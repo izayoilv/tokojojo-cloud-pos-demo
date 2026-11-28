@@ -1,4 +1,4 @@
-import type { Role } from "../auth/permissions.ts";
+import { hasPermission, type Role } from "../auth/permissions.ts";
 import { loadProductsByIds, type ProductView } from "../catalog/service.ts";
 import {
   type DbClient,
@@ -214,6 +214,24 @@ async function salesAggregates(
   };
 }
 
+async function allDuePayables(): Promise<PayableView[]> {
+  const items: PayableView[] = [];
+  const pageSize = 100;
+  for (let page = 1; ; page += 1) {
+    const result = await listPayables({
+      filter: {
+        dueOnOrBefore: jakartaToday(),
+        outstandingOnly: true,
+      },
+      page: { page, pageSize },
+      sort: { field: "dueDate", direction: "ASC" },
+    });
+    items.push(...result.items.filter((item) => Number(item.outstanding) > 0));
+    if (page >= result.pageInfo.totalPages) break;
+  }
+  return items;
+}
+
 export async function getDashboardSummary(input: {
   range?: DateRangeView | null;
   location?: "WAREHOUSE" | "STORE" | null;
@@ -221,13 +239,34 @@ export async function getDashboardSummary(input: {
 }): Promise<DashboardSummaryView> {
   const client = await getSqlClient();
   const bounds = boundsFor(input.range);
-  const from = iso(bounds.from);
-  const to = iso(bounds.to);
   const location = input.location ?? null;
-  const canViewSensitive = input.role === "OWNER" || input.role === "ADMIN";
+  const canReadSales =
+    input.role !== null &&
+    input.role !== undefined &&
+    hasPermission(input.role, "sales:read");
+  const canViewPayables = input.role === "OWNER" || input.role === "ADMIN";
 
-  const [aggregates, seriesRows, summary, lowStock, transfers, opnames] =
-    await Promise.all([
+  const [summary, lowStock, transfers, opnames] = await Promise.all([
+    stockSummary(location),
+    lowStockProducts(location),
+    listTransfers({
+      filter: { status: "PENDING" },
+      page: { page: 1, pageSize: 5 },
+      sort: { field: "createdAt", direction: "DESC" },
+    }),
+    listOpnames({
+      filter: { status: "PENDING" },
+      page: { page: 1, pageSize: 5 },
+      sort: { field: "createdAt", direction: "DESC" },
+    }),
+  ]);
+
+  let aggregates = { salesTotal: 0, cogsTotal: 0, returnsTotal: 0 };
+  let seriesRows: Array<Record<string, unknown>> = [];
+  if (canReadSales) {
+    const from = iso(bounds.from);
+    const to = iso(bounds.to);
+    [aggregates, seriesRows] = await Promise.all([
       salesAggregates(client, bounds),
       client`
         select
@@ -243,41 +282,22 @@ export async function getDashboardSummary(input: {
           and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
         group by 1
         order by 1`,
-      stockSummary(location),
-      lowStockProducts(location),
-      listTransfers({
-        filter: { status: "PENDING" },
-        page: { page: 1, pageSize: 5 },
-        sort: { field: "createdAt", direction: "DESC" },
-      }),
-      listOpnames({
-        filter: { status: "PENDING" },
-        page: { page: 1, pageSize: 5 },
-        sort: { field: "createdAt", direction: "DESC" },
-      }),
     ]);
+  }
 
   let payablesDue: PayableView[] = [];
   let recentSales: SaleView[] = [];
-  if (canViewSensitive) {
-    const [payables, recent] = await Promise.all([
-      listPayables({
-        filter: {
-          dueOnOrBefore: jakartaToday(),
-          outstandingOnly: true,
-        },
-        page: { page: 1, pageSize: 100 },
-        sort: { field: "dueDate", direction: "ASC" },
-      }),
-      listSales({
-        page: { page: 1, pageSize: 10 },
-        sort: { field: "createdAt", direction: "DESC" },
-      }),
-    ]);
-    payablesDue = payables.items.filter((item) => Number(item.outstanding) > 0);
+  if (canReadSales) {
+    const recent = await listSales({
+      page: { page: 1, pageSize: 10 },
+      sort: { field: "createdAt", direction: "DESC" },
+    });
     recentSales = recent.items
       .filter((sale) => sale.status === "COMPLETED")
       .slice(0, 5);
+  }
+  if (canViewPayables) {
+    payablesDue = await allDuePayables();
   }
 
   const grossProfit =

@@ -751,6 +751,17 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
     const cashierAuth = await webLogin(server, cashier);
     const warehouseAuth = await webLogin(server, warehouse);
 
+    await testSql`
+      insert into purchases (
+        purchase_no, supplier_id, supplier_name, created_by, due_date,
+        total_amount, status, received_at, created_at, updated_at
+      )
+      select
+        ${`PO-BULK-${suffix}-`} || n, ${dueSupplier.id},
+        ${`Bulk Supplier ${suffix}`}, ${owner.id}, ${jakartaDay(0)}::date,
+        1000, 'OPEN', now(), now(), now()
+      from generate_series(1, 101) as n`;
+
     for (const [role, roleAuth] of [
       ["OWNER", auth],
       ["ADMIN", adminAuth],
@@ -763,6 +774,14 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
           {
             dashboardSummary {
               salesTotal
+              cogsTotal
+              grossProfit
+              marginPercent
+              salesSeries {
+                date
+                saleCount
+                total
+              }
               payablesDue {
                 purchaseNo
               }
@@ -780,31 +799,55 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
         `${role}: ${JSON.stringify(dashboard.body.errors)}`,
       );
       const payload = dashboard.body.data?.dashboardSummary as {
+        salesTotal: string;
+        cogsTotal: string;
+        grossProfit: string;
+        marginPercent: string;
+        salesSeries: Array<{ date: string; saleCount: number; total: string }>;
         payablesDue: Array<{ purchaseNo: string }>;
         recentSales: Array<{ id: string }>;
       };
-      if (role === "OWNER" || role === "ADMIN") {
-        assert.ok(
-          payload.recentSales.some((item) => item.id === recentSale.id),
-          `${role} sees recent sales`,
-        );
-        const dueNos = payload.payablesDue.map((item) => item.purchaseNo);
-        assert.ok(
-          dueNos.includes(duePurchaseNos.overdue),
-          `${role} includes overdue payable`,
-        );
-        assert.ok(
-          dueNos.includes(duePurchaseNos.today),
-          `${role} includes today payable`,
-        );
-        assert.ok(
-          !dueNos.includes(duePurchaseNos.future),
-          `${role} excludes future payable`,
-        );
-      } else {
+      if (role === "WAREHOUSE") {
+        assert.equal(payload.salesTotal, "0", `${role} sales total`);
+        assert.equal(payload.cogsTotal, "0", `${role} cogs`);
+        assert.equal(payload.grossProfit, "0", `${role} gross profit`);
+        assert.equal(payload.marginPercent, "0.00", `${role} margin`);
+        assert.deepEqual(payload.salesSeries, [], `${role} series`);
         assert.deepEqual(payload.payablesDue, [], `${role} payables`);
         assert.deepEqual(payload.recentSales, [], `${role} recent sales`);
+        continue;
       }
+
+      assert.notEqual(payload.salesTotal, "0", `${role} sales total`);
+      assert.notEqual(payload.cogsTotal, "0", `${role} cogs`);
+      assert.ok(payload.salesSeries.length > 0, `${role} series`);
+      assert.ok(
+        payload.recentSales.some((item) => item.id === recentSale.id),
+        `${role} sees recent sales`,
+      );
+
+      if (role === "CASHIER") {
+        assert.deepEqual(payload.payablesDue, [], `${role} payables`);
+        continue;
+      }
+
+      const dueNos = payload.payablesDue.map((item) => item.purchaseNo);
+      assert.ok(
+        dueNos.length >= 104,
+        `${role} returns every due payable (${dueNos.length})`,
+      );
+      assert.ok(
+        dueNos.includes(duePurchaseNos.overdue),
+        `${role} includes overdue payable`,
+      );
+      assert.ok(
+        dueNos.includes(duePurchaseNos.today),
+        `${role} includes today payable`,
+      );
+      assert.ok(
+        !dueNos.includes(duePurchaseNos.future),
+        `${role} excludes future payable`,
+      );
     }
     const forbidden = await graphql(
       server,
