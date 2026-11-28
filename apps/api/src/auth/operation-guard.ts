@@ -16,6 +16,38 @@ import { tokenHashMatches } from "./tokens.ts";
 
 export type OperationKind = "query" | "mutation";
 
+/**
+ * TAURI tokens identify the terminal, not the person using it. These
+ * device-level operations authenticate the device itself and never authorize
+ * against a user role, so they may omit X-Acting-User-Id.
+ */
+const TAURI_HEADER_FREE_OPERATIONS = new Set([
+  "login",
+  "logout",
+  "refresh",
+  "rotateDeviceKey",
+  "upgradeOfflineSession",
+  "syncOfflineBatch",
+  "syncStatus",
+]);
+
+function requireTauriActingUser(
+  operation: string,
+  context: RequestContext,
+): void {
+  if (
+    context.authKind !== "native" ||
+    context.device?.platform !== "TAURI" ||
+    TAURI_HEADER_FREE_OPERATIONS.has(operation)
+  ) {
+    return;
+  }
+
+  if (!context.actingUserId) {
+    throw forbidden("TAURI memerlukan X-Acting-User-Id.");
+  }
+}
+
 function requireCsrf(context: RequestContext): void {
   if (!context.session) return;
 
@@ -76,6 +108,8 @@ export function authorizeOperation(
   if (!context.user || !context.role) {
     throw unauthenticated();
   }
+
+  requireTauriActingUser(operation, context);
 
   if (kind === "mutation" && operation !== "login" && context.session) {
     requireCsrf(context);

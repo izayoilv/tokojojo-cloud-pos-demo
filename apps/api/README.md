@@ -336,6 +336,10 @@ order; keep money, quantity, and sequence values as strings.
 - Android uses the native token subject.
 - TAURI uses the device token for the terminal and `X-Acting-User-Id` from the Rust
   core for user-scoped operations. The enrolling user's role is not inherited.
+  Every TAURI user-scoped operation requires the acting header; omitting it
+  returns `FORBIDDEN` rather than falling back to the token subject. Only
+  device-level `login`, `logout`, `refresh`, `rotateDeviceKey`,
+  `upgradeOfflineSession`, `syncOfflineBatch`, and `syncStatus` are header-free.
 - Shift-scoped operations use the shift user: `openShift` accepts `userId`,
   `currentShift` accepts `userId`, and `createSale`/`closeShift` derive the cashier
   from `shiftId`.
