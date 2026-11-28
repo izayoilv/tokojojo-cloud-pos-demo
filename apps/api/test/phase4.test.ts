@@ -510,7 +510,7 @@ test("shift lifecycle enforces one open shift, close rules, and cash derivation"
       `,
       {
         variables: { input: { shiftId: shift.id, actualCash: "110000" } },
-        headers: ownerAuth.headers,
+        headers: cashierAuth.headers,
       },
     );
     assert.equal(closed.body.errors, undefined, JSON.stringify(closed.body));

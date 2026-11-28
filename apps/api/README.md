@@ -343,9 +343,12 @@ order; keep money, quantity, and sequence values as strings.
   returns `FORBIDDEN` rather than falling back to the token subject. Only
   device-level `login`, `logout`, `refresh`, `rotateDeviceKey`,
   `upgradeOfflineSession`, `syncOfflineBatch`, and `syncStatus` are header-free.
-- Shift-scoped operations use the shift user: `openShift` accepts `userId`,
-  `currentShift` accepts `userId`, and `createSale`/`closeShift` derive the cashier
-  from `shiftId`.
+- Shift-scoped operations use the shift user. Opening, selling, and closing
+  require that user to be active with `shifts:write` (`sales:create` for a sale);
+  discounts use the effective acting role, not the enrolling device role. A
+  CASHIER may only sell on their own shift. `openShift`/`currentShift` for a
+  different `userId` require a TAURI device principal. `closeShift` is limited to
+  the shift owner, or an OWNER/ADMIN closing through a TAURI device.
 - `syncOfflineBatch` verifies each shift user is active and authorized; it does not
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)

@@ -1,4 +1,5 @@
 import { type DeviceView, loadDeviceView } from "../auth/device-view.ts";
+import { hasPermission, type Role } from "../auth/permissions.ts";
 import { findUserById, insertAuditEvent } from "../auth/repository.ts";
 import { userRowToContextUser } from "../auth/user-mapper.ts";
 import {
@@ -27,11 +28,20 @@ import type { ContextUser, RequestContext } from "../graphql/context.ts";
 import {
   apiError,
   conflict,
+  forbidden,
   notFound,
   validationFailed,
 } from "../graphql/errors.ts";
 
 const SALE_LOCATION = "STORE" as const;
+
+function hasDevicePrincipal(context: RequestContext): boolean {
+  return (
+    context.authKind === "native" &&
+    context.device?.platform === "TAURI" &&
+    Boolean(context.actingUserId)
+  );
+}
 
 export interface ShiftView {
   id: string;
@@ -238,6 +248,12 @@ export async function openShift(
   const target = await findUserById(userId);
   if (!target) throw notFound("Pengguna tidak ditemukan.");
   if (!target.isActive) throw apiError("USER_DISABLED");
+  if (!hasPermission(target.role, "shifts:write")) {
+    throw forbidden("Pengguna shift tidak berwenang membuka shift.");
+  }
+  if (userId !== context.user.id && !hasDevicePrincipal(context)) {
+    throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+  }
 
   const openingCash = Number(input.openingCash);
   if (!Number.isInteger(openingCash) || openingCash < 0) {
@@ -335,7 +351,11 @@ export async function currentShift(
   userId?: string | null,
 ): Promise<ShiftView | null> {
   if (!context.user) throw apiError("UNAUTHENTICATED");
-  return currentShiftForUser(userId ?? context.user.id);
+  const targetId = userId ?? context.user.id;
+  if (targetId !== context.user.id && !hasDevicePrincipal(context)) {
+    throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+  }
+  return currentShiftForUser(targetId);
 }
 
 export async function listShifts(input: {
@@ -443,15 +463,37 @@ export async function closeShift(
 
   await client.begin(async (transaction) => {
     const [shift] = (await transaction`
-      select id, status, source, opening_cash
+      select id, user_id, status, source, opening_cash
       from cashier_shifts where id = ${input.shiftId} for update`) as Array<{
       id: string;
+      user_id: string;
       status: "OPEN" | "CLOSED";
       source: "ONLINE" | "OFFLINE";
       opening_cash: string;
     }>;
     if (!shift) throw apiError("SHIFT_NOT_FOUND");
     if (shift.status === "CLOSED") throw apiError("SHIFT_CLOSED");
+
+    const [shiftUser] = (await transaction`
+      select role, is_active from users where id = ${shift.user_id} limit 1`) as Array<{
+      role: Role;
+      is_active: boolean;
+    }>;
+    if (!shiftUser) throw apiError("INVALID_SHIFT");
+    if (!shiftUser.is_active) throw apiError("USER_DISABLED");
+    if (!hasPermission(shiftUser.role, "shifts:write")) {
+      throw forbidden("Pengguna shift tidak berwenang menutup shift.");
+    }
+    const isShiftOwner = context.user!.id === shift.user_id;
+    const isDeviceAdmin =
+      (context.role === "OWNER" || context.role === "ADMIN") &&
+      hasDevicePrincipal(context);
+    if (!isShiftOwner && !isDeviceAdmin) {
+      throw forbidden(
+        "Hanya pemilik shift atau admin perangkat yang dapat menutup shift.",
+      );
+    }
+
     const closedAtClient = toDate(input.closedAtClient);
     if (shift.source === "OFFLINE" && !closedAtClient) {
       throw apiError("INVALID_SHIFT");
@@ -679,6 +721,8 @@ export async function createSale(
     if (existing) return { sale: existing, duplicate: true };
   }
 
+  const canDiscount =
+    context.role !== null && hasPermission(context.role, "sales:discount");
   if (
     input.items.some(
       (item) =>
@@ -686,10 +730,9 @@ export async function createSale(
         item.discount !== null &&
         Number(item.discount) > 0,
     ) &&
-    context.role !== "OWNER" &&
-    context.role !== "ADMIN"
+    !canDiscount
   ) {
-    throw apiError("FORBIDDEN", "Diskon hanya untuk OWNER/ADMIN.");
+    throw forbidden("Diskon hanya untuk pengguna dengan akses diskon.");
   }
 
   const client = await getSqlClient();
@@ -709,6 +752,12 @@ export async function createSale(
       }
       const cashier = await findUserById(shift.user_id);
       if (!cashier || !cashier.isActive) throw apiError("INVALID_SHIFT");
+      if (!hasPermission(cashier.role, "sales:create")) {
+        throw forbidden("Kasir shift tidak berwenang membuat penjualan.");
+      }
+      if (context.role === "CASHIER" && context.user!.id !== shift.user_id) {
+        throw forbidden("Kasir hanya dapat menjual pada shift sendiri.");
+      }
 
       const customer = input.customerId
         ? await getCustomer(input.customerId)

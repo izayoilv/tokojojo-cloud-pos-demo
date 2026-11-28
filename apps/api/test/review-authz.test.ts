@@ -818,3 +818,300 @@ test("Android tokens are limited to stock and read scopes", async () => {
     await server.close();
   }
 });
+
+test("shift operations authorize the shift user", async () => {
+  const owner = await createUser("OWNER");
+  const cashierA = await createUser("CASHIER");
+  const cashierB = await createUser("CASHIER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const cashierAWeb = await webLogin(server, cashierA);
+    const cashierBWeb = await webLogin(server, cashierB);
+    const fixture = await createStockFixture(server, ownerWeb);
+    const ownerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const ownerHeaders = nativeHeaders(ownerDevice, "TAURI", owner.id);
+    const actingCashierHeaders = nativeHeaders(
+      ownerDevice,
+      "TAURI",
+      cashierB.id,
+    );
+
+    const crossOpen = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: { userId: cashierB.id, openingCash: "0" },
+        },
+        headers: cashierAWeb.headers,
+      },
+    );
+    assert.equal(errorCode(crossOpen.body), "FORBIDDEN");
+
+    const shiftOpen = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { openingCash: "0" } },
+        headers: cashierBWeb.headers,
+      },
+    );
+    assert.equal(
+      shiftOpen.body.errors,
+      undefined,
+      JSON.stringify(shiftOpen.body),
+    );
+    const shiftId = (shiftOpen.body.data!.openShift as { id: string }).id;
+
+    const ownSale = await graphql(
+      server,
+      `
+        mutation ($input: CreateSaleInput!) {
+          createSale(input: $input) {
+            sale {
+              id
+              user {
+                id
+              }
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            shiftId,
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+                unitPrice: "10000",
+              },
+            ],
+            payments: [
+              { method: "CASH", amount: "10000", cashReceived: "10000" },
+            ],
+          },
+        },
+        headers: cashierBWeb.headers,
+      },
+    );
+    assert.equal(ownSale.body.errors, undefined, JSON.stringify(ownSale.body));
+
+    const crossCurrent = await graphql(
+      server,
+      `
+        query ($userId: ID) {
+          currentShift(userId: $userId) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { userId: cashierB.id },
+        headers: cashierAWeb.headers,
+      },
+    );
+    assert.equal(errorCode(crossCurrent.body), "FORBIDDEN");
+
+    const peerClose = await graphql(
+      server,
+      `
+        mutation ($input: CloseShiftInput!) {
+          closeShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { shiftId, actualCash: "10000" } },
+        headers: cashierAWeb.headers,
+      },
+    );
+    assert.equal(errorCode(peerClose.body), "FORBIDDEN");
+
+    const ownClose = await graphql(
+      server,
+      `
+        mutation ($input: CloseShiftInput!) {
+          closeShift(input: $input) {
+            id
+            status
+          }
+        }
+      `,
+      {
+        variables: { input: { shiftId, actualCash: "10000" } },
+        headers: cashierBWeb.headers,
+      },
+    );
+    assert.equal(
+      ownClose.body.errors,
+      undefined,
+      JSON.stringify(ownClose.body),
+    );
+
+    const secondOpen = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { openingCash: "0" } },
+        headers: cashierBWeb.headers,
+      },
+    );
+    assert.equal(
+      secondOpen.body.errors,
+      undefined,
+      JSON.stringify(secondOpen.body),
+    );
+    const secondShiftId = (secondOpen.body.data!.openShift as { id: string })
+      .id;
+
+    const webAdminClose = await graphql(
+      server,
+      `
+        mutation ($input: CloseShiftInput!) {
+          closeShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { shiftId: secondShiftId, actualCash: "0" } },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(errorCode(webAdminClose.body), "FORBIDDEN");
+
+    const adminClose = await graphql(
+      server,
+      `
+        mutation ($input: CloseShiftInput!) {
+          closeShift(input: $input) {
+            id
+            status
+          }
+        }
+      `,
+      {
+        variables: { input: { shiftId: secondShiftId, actualCash: "0" } },
+        headers: ownerHeaders,
+      },
+    );
+    assert.equal(
+      adminClose.body.errors,
+      undefined,
+      JSON.stringify(adminClose.body),
+    );
+    const closed = adminClose.body.data!.closeShift as { status: string };
+    assert.equal(closed.status, "CLOSED");
+
+    const [warehouseShift] = await testSql`
+      insert into cashier_shifts (
+        user_id, device_id, status, opening_cash
+      )
+      values (${warehouse.id}, ${ownerDevice.deviceId}, 'OPEN', 0)
+      returning id`;
+    const warehouseSale = await graphql(
+      server,
+      `
+        mutation ($input: CreateSaleInput!) {
+          createSale(input: $input) {
+            sale {
+              id
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            shiftId: warehouseShift.id,
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+                unitPrice: "10000",
+              },
+            ],
+            payments: [
+              { method: "CASH", amount: "10000", cashReceived: "10000" },
+            ],
+          },
+        },
+        headers: ownerHeaders,
+      },
+    );
+    assert.equal(errorCode(warehouseSale.body), "FORBIDDEN");
+
+    const [discountShift] = await testSql`
+      insert into cashier_shifts (
+        user_id, device_id, status, opening_cash
+      )
+      values (${cashierB.id}, ${ownerDevice.deviceId}, 'OPEN', 0)
+      returning id`;
+    const actingDiscount = await graphql(
+      server,
+      `
+        mutation ($input: CreateSaleInput!) {
+          createSale(input: $input) {
+            sale {
+              id
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            shiftId: discountShift.id,
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+                unitPrice: "10000",
+                discount: "1000",
+              },
+            ],
+            payments: [
+              { method: "CASH", amount: "9000", cashReceived: "9000" },
+            ],
+          },
+        },
+        headers: actingCashierHeaders,
+      },
+    );
+    assert.equal(errorCode(actingDiscount.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
