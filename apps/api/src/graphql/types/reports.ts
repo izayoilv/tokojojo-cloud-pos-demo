@@ -242,7 +242,11 @@ builder.queryFields((t) => ({
       location: t.arg({ type: StockLocationEnum }),
     },
     resolve: (_parent, args, context) =>
-      getDashboardSummary({ ...args, role: context.role }),
+      getDashboardSummary({
+        ...args,
+        role: context.role,
+        platform: context.device?.platform ?? null,
+      }),
   }),
   salesReport: t.field({
     type: SalesReportRef,

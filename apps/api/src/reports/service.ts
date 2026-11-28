@@ -236,15 +236,19 @@ export async function getDashboardSummary(input: {
   range?: DateRangeView | null;
   location?: "WAREHOUSE" | "STORE" | null;
   role?: Role | null;
+  platform?: "ANDROID" | "TAURI" | null;
 }): Promise<DashboardSummaryView> {
   const client = await getSqlClient();
   const bounds = boundsFor(input.range);
   const location = input.location ?? null;
+  const isAndroid = input.platform === "ANDROID";
   const canReadSales =
+    !isAndroid &&
     input.role !== null &&
     input.role !== undefined &&
     hasPermission(input.role, "sales:read");
-  const canViewPayables = input.role === "OWNER" || input.role === "ADMIN";
+  const canViewPayables =
+    !isAndroid && (input.role === "OWNER" || input.role === "ADMIN");
 
   const [summary, lowStock, transfers, opnames] = await Promise.all([
     stockSummary(location),
