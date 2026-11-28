@@ -104,7 +104,8 @@ The API package exposes the same scripts through
 Schema reference:
 [`SCHEMA.md`](SCHEMA.md) contains generated tables, columns, enums, and a Mermaid
 ER diagram; [`schema.dbml`](schema.dbml) is the DBML version for dbdiagram.io or
-VS Code DBML. Regenerate both with `pnpm db:docs`. Views and the append-only
+VS Code DBML. Regenerate both with
+`pnpm --filter @tokojojo/api db:docs`. Views and the append-only
 guard are documented below.
 
 ### Seed
@@ -118,7 +119,8 @@ The seed creates one store's development data:
 - opening stock at `WAREHOUSE` and `STORE` via `ADJUSTMENT` movements
 
 It uses fixed UUIDs and upserts, so running it twice does not duplicate rows.
-Seeding is refused when `NODE_ENV=production` unless `SEED_ALLOW=1` is set.
+Seeding is refused when `APP_ENV=production` (with `NODE_ENV` as a fallback)
+unless `SEED_ALLOW=1` is set.
 
 ### Fresh database
 
@@ -223,10 +225,14 @@ OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
 
 Android is restricted by a separate server-side allowlist:
-`ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It covers
-auth/session, catalog read, stock read/receive/adjust/transfer/opname, settings
-read, and dashboard only. Every other operation returns `FORBIDDEN` even for an
-Android OWNER/ADMIN token. Android never receives an offline token.
+`ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
+auth/session operations, product/category catalog reads, stock reads,
+receive/adjust/transfer/opname writes (including submit/approve/reject), store and
+receipt settings reads, and `dashboardSummary`. It does not allow supplier or
+customer reads, shifts, sales/returns/voids, purchases/payables, finance or report
+queries, administration, settings writes, or offline sync. Every operation outside
+the allowlist returns `FORBIDDEN` even for an Android OWNER/ADMIN token. Android
+never receives an offline token.
 
 ### Web authentication
 
@@ -254,8 +260,17 @@ X-Acting-User-Id: <uuid>                      # TAURI user-scoped operations
 ```
 
 `X-Device-Signature` is required for native `login`, `refresh`,
-`upgradeOfflineSession`, `syncOfflineBatch`, and `rotateDeviceKey`. A PENDING
-device receives null tokens and no writes until an admin approves it.
+`upgradeOfflineSession`, `syncOfflineBatch`, and `rotateDeviceKey`.
+
+Device enrollment is limited by platform and enrolling role:
+
+| Platform  | Allowed enrolling roles       |
+| --------- | ----------------------------- |
+| `TAURI`   | `OWNER`, `ADMIN`              |
+| `ANDROID` | `OWNER`, `ADMIN`, `WAREHOUSE` |
+
+`CASHIER` cannot enroll a device on either platform. A PENDING device receives
+null tokens and no writes until an admin approves it.
 
 ### Nonce endpoint
 
