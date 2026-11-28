@@ -343,6 +343,10 @@ order; keep money, quantity, and sequence values as strings.
   returns `FORBIDDEN` rather than falling back to the token subject. Only
   device-level `login`, `logout`, `refresh`, `rotateDeviceKey`,
   `upgradeOfflineSession`, `syncOfflineBatch`, and `syncStatus` are header-free.
+  An active acting user may call `me`, open their first shift (`openShift` with
+  their own `userId`), and read their own `currentShift` before a shift exists on
+  the device. All other user-scoped operations require the acting user to have an
+  open shift on that device.
 - Shift-scoped operations use the shift user. Opening, selling, and closing
   require that user to be active with `shifts:write` (`sales:create` for a sale);
   discounts use the effective acting role, not the enrolling device role. A

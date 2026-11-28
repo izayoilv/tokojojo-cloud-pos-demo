@@ -32,9 +32,33 @@ const TAURI_HEADER_FREE_OPERATIONS = new Set([
   "syncStatus",
 ]);
 
+const TAURI_BOOTSTRAP_OPERATIONS = new Set(["me", "openShift", "currentShift"]);
+
+function bootstrapOperationMatches(
+  operation: string,
+  context: RequestContext,
+  args: Record<string, unknown>,
+): boolean {
+  if (operation === "me") return true;
+
+  const input =
+    typeof args.input === "object" && args.input !== null
+      ? (args.input as { userId?: unknown })
+      : null;
+  const target =
+    operation === "openShift"
+      ? input?.userId
+      : operation === "currentShift"
+        ? args.userId
+        : undefined;
+  if (operation !== "openShift" && operation !== "currentShift") return false;
+  return target === undefined || target === null || target === context.user?.id;
+}
+
 function requireTauriActingUser(
   operation: string,
   context: RequestContext,
+  args: Record<string, unknown>,
 ): void {
   if (
     context.authKind !== "native" ||
@@ -46,6 +70,16 @@ function requireTauriActingUser(
 
   if (!context.actingUserId) {
     throw forbidden("TAURI memerlukan X-Acting-User-Id.");
+  }
+
+  if (
+    !context.actingUserBound &&
+    !(
+      TAURI_BOOTSTRAP_OPERATIONS.has(operation) &&
+      bootstrapOperationMatches(operation, context, args)
+    )
+  ) {
+    throw forbidden("Pengguna aktif belum memiliki shift pada perangkat ini.");
   }
 }
 
@@ -66,6 +100,7 @@ export function authorizeOperation(
   operation: string,
   kind: OperationKind,
   context: RequestContext,
+  args: Record<string, unknown> = {},
 ): void {
   const policy = policyForOperation(operation);
   if (!policy) {
@@ -110,7 +145,7 @@ export function authorizeOperation(
     throw unauthenticated();
   }
 
-  requireTauriActingUser(operation, context);
+  requireTauriActingUser(operation, context, args);
 
   if (!isOperationAllowedOnPlatform(context.device?.platform, operation)) {
     throw forbidden("Operasi ini tidak tersedia untuk perangkat Android.");
@@ -158,7 +193,12 @@ export function applyOperationPolicies(schema: GraphQLSchema): void {
       const originalResolve = field.resolve ?? defaultFieldResolver;
 
       field.resolve = (source, args, context, info) => {
-        authorizeOperation(operation, kind, context as RequestContext);
+        authorizeOperation(
+          operation,
+          kind,
+          context as RequestContext,
+          args as Record<string, unknown>,
+        );
         return originalResolve(source, args, context, info);
       };
     }

@@ -73,6 +73,7 @@ export interface RequestContext {
   deviceSignature: string | null;
   offlineToken: string | null;
   actingUserId: string | null;
+  actingUserBound: boolean;
   ip: string | null;
   userAgent: string | null;
   auth: AuthServices;
@@ -134,6 +135,7 @@ export async function createRequestContext(
     deviceSignature: request.headers.get("x-device-signature"),
     offlineToken: request.headers.get("x-offline-token"),
     actingUserId: request.headers.get("x-acting-user-id"),
+    actingUserBound: true,
     ip: options.ip ?? null,
     userAgent: request.headers.get("user-agent"),
     auth,
@@ -226,12 +228,11 @@ export async function createRequestContext(
       context.authFailure = "USER_DISABLED";
       return context;
     }
-    if (
-      actingUser.id !== tokenUser.id &&
-      !(await hasOpenShiftOnDevice(actingUser.id, device.id))
-    ) {
-      context.authFailure = "FORBIDDEN";
-      return context;
+    if (actingUser.id !== tokenUser.id) {
+      context.actingUserBound = await hasOpenShiftOnDevice(
+        actingUser.id,
+        device.id,
+      );
     }
     effectiveUser = actingUser;
   }

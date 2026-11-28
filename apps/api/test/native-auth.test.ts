@@ -1005,14 +1005,25 @@ test("TAURI acting user role comes from the acting user, Android ignores it", as
     assert.equal(errorCode(adminQuery.body), "FORBIDDEN");
 
     const unboundUser = await createTestUser("CASHIER");
+    const unboundHeaders = {
+      authorization: `Bearer ${tauriAccess}`,
+      "x-client-platform": "TAURI",
+      "x-acting-user-id": unboundUser.id,
+    };
     const unbound = await graphql(server, "{ me { id role } }", {
-      headers: {
-        authorization: `Bearer ${tauriAccess}`,
-        "x-client-platform": "TAURI",
-        "x-acting-user-id": unboundUser.id,
-      },
+      headers: unboundHeaders,
     });
-    assert.equal(errorCode(unbound.body), "FORBIDDEN");
+    assert.deepEqual(unbound.body.data?.me as unknown, {
+      id: unboundUser.id,
+      role: "CASHIER",
+    });
+
+    const unboundWrite = await graphql(
+      server,
+      "{ products { items { id } } }",
+      { headers: unboundHeaders },
+    );
+    assert.equal(errorCode(unboundWrite.body), "FORBIDDEN");
 
     const cashierEnroller = await createTestUser("CASHIER");
     const cashierDeviceKey = createDeviceKey();
@@ -1042,14 +1053,25 @@ test("TAURI acting user role comes from the acting user, Android ignores it", as
     const cashierAccess = (
       cashierLogin.body.data?.login as { accessToken: string }
     ).accessToken;
+    const ownerActingHeaders = {
+      authorization: `Bearer ${cashierAccess}`,
+      "x-client-platform": "TAURI",
+      "x-acting-user-id": tauriUser.id,
+    };
     const ownerActing = await graphql(server, "{ me { id role } }", {
-      headers: {
-        authorization: `Bearer ${cashierAccess}`,
-        "x-client-platform": "TAURI",
-        "x-acting-user-id": tauriUser.id,
-      },
+      headers: ownerActingHeaders,
     });
-    assert.equal(errorCode(ownerActing.body), "FORBIDDEN");
+    assert.deepEqual(ownerActing.body.data?.me as unknown, {
+      id: tauriUser.id,
+      role: "OWNER",
+    });
+
+    const ownerActingAdmin = await graphql(
+      server,
+      "{ devices { items { id } } }",
+      { headers: ownerActingHeaders },
+    );
+    assert.equal(errorCode(ownerActingAdmin.body), "FORBIDDEN");
 
     const androidUser = await createTestUser("OWNER");
     const androidDevice = await activeDeviceFor(server, androidUser, "ANDROID");

@@ -1115,3 +1115,130 @@ test("shift operations authorize the shift user", async () => {
     await server.close();
   }
 });
+
+test("TAURI acting user can bootstrap the first shift", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const unrelated = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const ownerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const cashierHeaders = nativeHeaders(ownerDevice, "TAURI", cashier.id);
+    const unrelatedHeaders = nativeHeaders(ownerDevice, "TAURI", unrelated.id);
+
+    const me = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: cashierHeaders,
+      },
+    );
+    assert.equal(me.body.errors, undefined, JSON.stringify(me.body));
+    assert.deepEqual(me.body.data?.me as unknown, {
+      id: cashier.id,
+      role: "CASHIER",
+    });
+
+    const before = await graphql(
+      server,
+      `
+        query ($userId: ID) {
+          currentShift(userId: $userId) {
+            id
+          }
+        }
+      `,
+      { variables: { userId: cashier.id }, headers: cashierHeaders },
+    );
+    assert.equal(before.body.errors, undefined, JSON.stringify(before.body));
+    assert.equal(before.body.data?.currentShift, null);
+
+    const crossOpen = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: { userId: unrelated.id, openingCash: "0" },
+        },
+        headers: cashierHeaders,
+      },
+    );
+    assert.equal(errorCode(crossOpen.body), "FORBIDDEN");
+
+    const opened = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+            userId
+            status
+          }
+        }
+      `,
+      {
+        variables: { input: { userId: cashier.id, openingCash: "0" } },
+        headers: cashierHeaders,
+      },
+    );
+    assert.equal(opened.body.errors, undefined, JSON.stringify(opened.body));
+    const shift = opened.body.data!.openShift as {
+      id: string;
+      userId: string;
+      status: string;
+    };
+    assert.equal(shift.userId, cashier.id);
+    assert.equal(shift.status, "OPEN");
+
+    const after = await graphql(
+      server,
+      `
+        query ($userId: ID) {
+          currentShift(userId: $userId) {
+            id
+          }
+        }
+      `,
+      { variables: { userId: cashier.id }, headers: cashierHeaders },
+    );
+    assert.equal(after.body.errors, undefined, JSON.stringify(after.body));
+    assert.deepEqual(after.body.data?.currentShift, { id: shift.id });
+
+    const unrelatedProducts = await graphql(
+      server,
+      `
+        {
+          products {
+            items {
+              id
+            }
+          }
+        }
+      `,
+      { headers: unrelatedHeaders },
+    );
+    assert.equal(errorCode(unrelatedProducts.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
