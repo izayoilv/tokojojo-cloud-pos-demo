@@ -232,13 +232,14 @@ user management, audit, device/session management, and server settings writes.
 
 Android is restricted by a separate server-side allowlist:
 `ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
-auth/session operations, product/category catalog reads, stock reads,
-receive/adjust/transfer/opname writes (including submit/approve/reject), store and
-receipt settings reads, and `dashboardSummary`. It does not allow supplier or
-customer reads, shifts, sales/returns/voids, purchases/payables, finance or report
-queries, administration, settings writes, or offline sync. Every operation outside
-the allowlist returns `FORBIDDEN` even for an Android OWNER/ADMIN token. Android
-never receives an offline token.
+auth/session operations, product/category catalog reads, supplier reads for the
+receive picker, stock reads, receive/adjust/transfer/opname writes
+(create/update/submit only), store and receipt settings reads, and
+`dashboardSummary`. It does not allow supplier or customer writes, customer
+reads, opname approval/rejection, shifts, sales/returns/voids,
+purchases/payables, finance or report queries, administration, settings writes,
+or offline sync. Every operation outside the allowlist returns `FORBIDDEN` even
+for an Android OWNER/ADMIN token. Android never receives an offline token.
 
 ### Web authentication
 
@@ -406,14 +407,18 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
 - `dashboardSummary` is available to every role with `dashboard:read`
   (OWNER/ADMIN/CASHIER/WAREHOUSE). It aggregates completed sales only and uses
   `v_stock_balances` for stock counts.
-- Sales sections (`salesTotal`, `cogsTotal`, `grossProfit`, `marginPercent`,
-  `salesSeries`, `recentSales`) require `sales:read`. CASHIER receives them;
-  WAREHOUSE receives zero values and empty arrays. Restricted queries are not
-  executed.
-- For OWNER/ADMIN, `payablesDue` includes every open purchase with
+- Android always receives stock-only sections: `stockStatus`, `lowStock`,
+  `pendingTransfers`, and `pendingOpnames`. `salesTotal`, `cogsTotal`,
+  `grossProfit`, `marginPercent`, `salesSeries`, `recentSales`, and `payablesDue`
+  are zero/empty for Android regardless of role, and their queries are skipped.
+- Web and TAURI sales sections (`salesTotal`, `cogsTotal`, `grossProfit`,
+  `marginPercent`, `salesSeries`, `recentSales`) require `sales:read`. CASHIER
+  receives them; WAREHOUSE receives zero values and empty arrays. Restricted
+  queries are not executed.
+- For web/TAURI OWNER/ADMIN, `payablesDue` includes every open purchase with
   `outstanding > 0` and `due_date <= today`; it is not capped at one page.
   Today is evaluated in `Asia/Jakarta`; purchases without a due date are
-  excluded. CASHIER/WAREHOUSE receive an empty list.
+  excluded. CASHIER/WAREHOUSE and every Android role receive an empty list.
 - `salesReport`, `inventoryReport`, and `financeReport` require `reports:read`
   (OWNER/ADMIN). Sales reports exclude `VOIDED` sales; finance uses
   `v_sale_balances` and `v_purchase_balances`, which exclude `VOIDED` sales and

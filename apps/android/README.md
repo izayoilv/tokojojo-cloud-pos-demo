@@ -4,12 +4,15 @@ Kotlin/JVM Android app for monitoring and barcode stock receiving.
 
 ## Scope
 
-- Dashboard monitoring: sales summary, low stock, stock value.
+- Dashboard monitoring: stock status, low stock, stock value, and pending stock
+  work. The server returns no sales or payables data to Android.
 - Stock list/search and product detail.
 - Barcode scanning for receiving/adding stock.
+- Supplier picker reads `suppliers`/`supplier`; supplier writes are denied.
 - `receiveStock` and `adjustStock` mutations.
 - Transfer and opname mutations: `createTransfer`/`completeTransfer`/
-  `cancelTransfer` and `createOpname`/`submitOpname`.
+  `cancelTransfer` and `createOpname`/`submitOpname`. Opname approval and
+  rejection are web-only.
 
 This app does **not** sell, does not create offline sales, and does not receive an
 offline token. It is online-only. A stock draft may be kept locally and retried, but
@@ -59,7 +62,7 @@ combination.
 1. CameraX preview + ML Kit bundled scanner.
 2. Debounce duplicate scans.
 3. Look up product by barcode/SKU.
-4. Enter quantity, supplier, and reference.
+4. Select a supplier from the `suppliers` read, then enter quantity and reference.
 5. Save a local draft; submit `receiveStock` when online.
 6. Retry on foreground or explicit action. No background WorkManager yet.
 
@@ -71,9 +74,9 @@ combination.
 - Biometric unlock is optional via `BiometricPrompt`; PIN/password is the fallback.
 - Never store tokens in plain SharedPreferences or logs.
 - Server enforces roles; UI hiding is not authorization.
-- The server's Android allowlist never authorizes sales, shifts, purchasing, or
-  finance, even when the token belongs to an OWNER/ADMIN. Do not treat a role in
-  the token as Android sales permission.
+- The server's Android allowlist never authorizes sales, shifts, purchasing,
+  finance, supplier writes, or opname approval, even when the token belongs to an
+  OWNER/ADMIN. Do not treat a role in the token as Android sales permission.
 
 ## Before PR
 

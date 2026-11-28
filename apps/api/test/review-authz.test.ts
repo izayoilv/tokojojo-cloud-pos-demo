@@ -1589,3 +1589,250 @@ test("Android dashboardSummary returns stock sections only", async () => {
     await server.close();
   }
 });
+
+test("Android supplier reads are allowed but writes stay denied", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const session = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    const headers = nativeHeaders(session, "ANDROID");
+
+    const suppliers = await graphql(
+      server,
+      `
+        {
+          suppliers {
+            items {
+              id
+              name
+            }
+          }
+        }
+      `,
+      { headers },
+    );
+    assert.equal(
+      suppliers.body.errors,
+      undefined,
+      JSON.stringify(suppliers.body),
+    );
+
+    const createSupplier = await graphql(
+      server,
+      `
+        mutation ($input: SupplierInput!) {
+          createSupplier(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { name: `Android supplier ${randomSuffix()}` } },
+        headers,
+      },
+    );
+    assert.equal(errorCode(createSupplier.body), "FORBIDDEN");
+
+    const updateSupplier = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $input: SupplierInput!) {
+          updateSupplier(id: $id, input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          id: randomUUID(),
+          input: { name: `Android supplier ${randomSuffix()}` },
+        },
+        headers,
+      },
+    );
+    assert.equal(errorCode(updateSupplier.body), "FORBIDDEN");
+
+    const createPurchase = await graphql(
+      server,
+      `
+        mutation ($input: CreatePurchaseInput!) {
+          createPurchase(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            supplierId: randomUUID(),
+            items: [
+              {
+                productId: randomUUID(),
+                productUnitId: randomUUID(),
+                qty: "1",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers,
+      },
+    );
+    assert.equal(errorCode(createPurchase.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
+
+test("Android opnames can be created and submitted but not reviewed", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const fixture = await createStockFixture(server, ownerWeb);
+    const ownerSession = await realNativeSession(
+      server,
+      owner,
+      "ANDROID",
+      ownerWeb,
+    );
+    const adminSession = await realNativeSession(
+      server,
+      admin,
+      "ANDROID",
+      ownerWeb,
+    );
+    const warehouseSession = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    const warehouseHeaders = nativeHeaders(warehouseSession, "ANDROID");
+
+    const createSubmittedOpname = async (): Promise<string> => {
+      const created = await graphql(
+        server,
+        `
+          mutation ($input: CreateOpnameInput!) {
+            createOpname(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              location: "WAREHOUSE",
+              items: [{ productId: fixture.productId, physicalQty: "1" }],
+            },
+          },
+          headers: warehouseHeaders,
+        },
+      );
+      assert.equal(
+        created.body.errors,
+        undefined,
+        JSON.stringify(created.body),
+      );
+      const id = (created.body.data!.createOpname as { id: string }).id;
+      const submitted = await graphql(
+        server,
+        `
+          mutation ($id: ID!) {
+            submitOpname(id: $id) {
+              id
+              status
+            }
+          }
+        `,
+        { variables: { id }, headers: warehouseHeaders },
+      );
+      assert.equal(
+        submitted.body.errors,
+        undefined,
+        JSON.stringify(submitted.body),
+      );
+      return id;
+    };
+
+    for (const session of [ownerSession, adminSession, warehouseSession]) {
+      for (const action of ["approveOpname", "rejectOpname"] as const) {
+        const id = await createSubmittedOpname();
+        const denied = await graphql(
+          server,
+          `mutation($id:ID!){${action}(id:$id){id}}`,
+          {
+            variables: { id },
+            headers: nativeHeaders(session, "ANDROID"),
+          },
+        );
+        assert.equal(
+          errorCode(denied.body),
+          "FORBIDDEN",
+          `${action}: ${JSON.stringify(denied.body)}`,
+        );
+      }
+    }
+
+    const ownerApproveId = await createSubmittedOpname();
+    const approved = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          approveOpname(id: $id) {
+            id
+            status
+          }
+        }
+      `,
+      { variables: { id: ownerApproveId }, headers: ownerWeb.headers },
+    );
+    assert.equal(
+      approved.body.errors,
+      undefined,
+      JSON.stringify(approved.body),
+    );
+    assert.equal(
+      (approved.body.data!.approveOpname as { status: string }).status,
+      "APPROVED",
+    );
+
+    const adminRejectId = await createSubmittedOpname();
+    const rejected = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          rejectOpname(id: $id) {
+            id
+            status
+          }
+        }
+      `,
+      { variables: { id: adminRejectId }, headers: adminWeb.headers },
+    );
+    assert.equal(
+      rejected.body.errors,
+      undefined,
+      JSON.stringify(rejected.body),
+    );
+    assert.equal(
+      (rejected.body.data!.rejectOpname as { status: string }).status,
+      "REJECTED",
+    );
+  } finally {
+    await server.close();
+  }
+});

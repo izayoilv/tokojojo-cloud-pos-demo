@@ -58,6 +58,8 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "sales",
     "cashFlows",
     "syncOfflineBatch",
+    "approveOpname",
+    "rejectOpname",
   ]) {
     assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), false);
   }
@@ -66,8 +68,11 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "adjustStock",
     "createTransfer",
     "createOpname",
+    "submitOpname",
     "stockBalances",
     "products",
+    "suppliers",
+    "supplier",
     "storeSettings",
     "dashboardSummary",
   ]) {
