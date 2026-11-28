@@ -222,8 +222,11 @@ SDL operation has exactly one policy. Summary:
 OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
 
-Android write scope is receive/adjust plus transfer/opname. Android never receives
-`sales:create` or an offline token.
+Android is restricted by a separate server-side allowlist:
+`ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It covers
+auth/session, catalog read, stock read/receive/adjust/transfer/opname, settings
+read, and dashboard only. Every other operation returns `FORBIDDEN` even for an
+Android OWNER/ADMIN token. Android never receives an offline token.
 
 ### Web authentication
 

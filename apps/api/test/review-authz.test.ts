@@ -329,6 +329,88 @@ function nativeHeaders(
   };
 }
 
+async function createStockFixture(
+  server: TestServer,
+  auth: WebAuth,
+): Promise<{ productId: string; productUnitId: string; supplierId: string }> {
+  const suffix = randomSuffix();
+  const category = await graphql(
+    server,
+    `
+      mutation ($input: CategoryInput!) {
+        createCategory(input: $input) {
+          id
+        }
+      }
+    `,
+    {
+      variables: { input: { name: `Review category ${suffix}` } },
+      headers: auth.headers,
+    },
+  );
+  assert.equal(category.body.errors, undefined, JSON.stringify(category.body));
+  const categoryId = (category.body.data!.createCategory as { id: string }).id;
+
+  const product = await graphql(
+    server,
+    `
+      mutation ($input: CreateProductInput!) {
+        createProduct(input: $input) {
+          id
+          units {
+            id
+            unitName
+          }
+        }
+      }
+    `,
+    {
+      variables: {
+        input: {
+          sku: `REVIEW-${suffix}`,
+          name: `Review product ${suffix}`,
+          categoryId,
+          baseUnit: "pcs",
+          units: [
+            {
+              unitName: "pcs",
+              conversionQty: "1",
+              sellingPrice: "10000",
+            },
+          ],
+        },
+      },
+      headers: auth.headers,
+    },
+  );
+  assert.equal(product.body.errors, undefined, JSON.stringify(product.body));
+  const productData = product.body.data!.createProduct as {
+    id: string;
+    units: Array<{ id: string; unitName: string }>;
+  };
+  const unit = productData.units.find((item) => item.unitName === "pcs");
+  assert.ok(unit);
+
+  const supplier = await graphql(
+    server,
+    `
+      mutation ($input: SupplierInput!) {
+        createSupplier(input: $input) {
+          id
+        }
+      }
+    `,
+    {
+      variables: { input: { name: `Review supplier ${suffix}` } },
+      headers: auth.headers,
+    },
+  );
+  assert.equal(supplier.body.errors, undefined, JSON.stringify(supplier.body));
+  const supplierId = (supplier.body.data!.createSupplier as { id: string }).id;
+
+  return { productId: productData.id, productUnitId: unit.id, supplierId };
+}
+
 test("TAURI user-scoped operations require an acting user", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");
@@ -469,6 +551,269 @@ test("TAURI user-scoped operations require an acting user", async () => {
       undefined,
       JSON.stringify(customer.body.errors),
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("Android tokens are limited to stock and read scopes", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const ownerSession = await realNativeSession(
+      server,
+      owner,
+      "ANDROID",
+      ownerWeb,
+    );
+    const warehouseSession = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    const ownerHeaders = nativeHeaders(ownerSession, "ANDROID");
+    const warehouseHeaders = nativeHeaders(warehouseSession, "ANDROID");
+
+    const denied = [
+      await graphql(
+        server,
+        `
+          mutation ($input: CreateSaleInput!) {
+            createSale(input: $input) {
+              sale {
+                id
+              }
+            }
+          }
+        `,
+        {
+          variables: {
+            input: { shiftId: randomUUID(), items: [], payments: [] },
+          },
+          headers: ownerHeaders,
+        },
+      ),
+      await graphql(
+        server,
+        `
+          mutation ($id: ID!) {
+            voidSale(id: $id, reason: "review") {
+              id
+            }
+          }
+        `,
+        { variables: { id: randomUUID() }, headers: ownerHeaders },
+      ),
+      await graphql(
+        server,
+        `
+          mutation ($input: CustomerInput!) {
+            createCustomer(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: { input: { name: `Android ${randomSuffix()}` } },
+          headers: ownerHeaders,
+        },
+      ),
+      await graphql(
+        server,
+        `
+          mutation ($input: CreatePurchaseInput!) {
+            createPurchase(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              supplierId: randomUUID(),
+              items: [
+                {
+                  productId: randomUUID(),
+                  productUnitId: randomUUID(),
+                  qty: "1",
+                  unitCost: "1000",
+                },
+              ],
+            },
+          },
+          headers: warehouseHeaders,
+        },
+      ),
+      await graphql(
+        server,
+        `
+          mutation ($input: OpenShiftInput!) {
+            openShift(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: { input: { openingCash: "0" } },
+          headers: warehouseHeaders,
+        },
+      ),
+    ];
+    for (const result of denied) {
+      assert.equal(
+        errorCode(result.body),
+        "FORBIDDEN",
+        JSON.stringify(result.body),
+      );
+    }
+
+    const fixture = await createStockFixture(server, ownerWeb);
+    const receive = await graphql(
+      server,
+      `
+        mutation ($input: ReceiveStockInput!) {
+          receiveStock(input: $input) {
+            purchase {
+              id
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            supplierId: fixture.supplierId,
+            location: "WAREHOUSE",
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "10",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: warehouseHeaders,
+      },
+    );
+    assert.equal(receive.body.errors, undefined, JSON.stringify(receive.body));
+
+    const adjust = await graphql(
+      server,
+      `
+        mutation ($input: AdjustStockInput!) {
+          adjustStock(input: $input) {
+            movements {
+              id
+              product {
+                id
+              }
+              location
+              qtyChange
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            location: "WAREHOUSE",
+            productId: fixture.productId,
+            physicalQty: "8",
+            systemQty: "10",
+            reason: "Review adjustment",
+          },
+        },
+        headers: warehouseHeaders,
+      },
+    );
+    assert.equal(adjust.body.errors, undefined, JSON.stringify(adjust.body));
+
+    const transfer = await graphql(
+      server,
+      `
+        mutation ($input: CreateTransferInput!) {
+          createTransfer(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            fromLocation: "WAREHOUSE",
+            toLocation: "STORE",
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "2",
+              },
+            ],
+          },
+        },
+        headers: warehouseHeaders,
+      },
+    );
+    assert.equal(
+      transfer.body.errors,
+      undefined,
+      JSON.stringify(transfer.body),
+    );
+
+    const opname = await graphql(
+      server,
+      `
+        mutation ($input: CreateOpnameInput!) {
+          createOpname(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            location: "WAREHOUSE",
+            items: [{ productId: fixture.productId, physicalQty: "6" }],
+          },
+        },
+        headers: warehouseHeaders,
+      },
+    );
+    assert.equal(opname.body.errors, undefined, JSON.stringify(opname.body));
+
+    const reads = await graphql(
+      server,
+      `
+        {
+          products {
+            items {
+              id
+            }
+          }
+          stockBalances {
+            items {
+              productId
+            }
+          }
+          storeSettings {
+            storeName
+          }
+          dashboardSummary {
+            stockStatus {
+              ok
+            }
+          }
+        }
+      `,
+      { headers: warehouseHeaders },
+    );
+    assert.equal(reads.body.errors, undefined, JSON.stringify(reads.body));
   } finally {
     await server.close();
   }

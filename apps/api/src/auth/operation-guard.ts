@@ -9,6 +9,7 @@ import {
 } from "../graphql/errors.ts";
 import {
   hasPermission,
+  isOperationAllowedOnPlatform,
   isWebSessionOnly,
   policyForOperation,
 } from "./permissions.ts";
@@ -110,6 +111,10 @@ export function authorizeOperation(
   }
 
   requireTauriActingUser(operation, context);
+
+  if (!isOperationAllowedOnPlatform(context.device?.platform, operation)) {
+    throw forbidden("Operasi ini tidak tersedia untuk perangkat Android.");
+  }
 
   if (kind === "mutation" && operation !== "login" && context.session) {
     requireCsrf(context);

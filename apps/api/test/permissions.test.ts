@@ -5,8 +5,10 @@ import { test } from "node:test";
 import { buildSchema } from "graphql";
 
 import {
+  ANDROID_ALLOWED_OPERATIONS,
   canManageUser,
   hasPermission,
+  isOperationAllowedOnPlatform,
   isWebSessionOnly,
   OPERATION_POLICIES,
   policyForOperation,
@@ -30,6 +32,43 @@ test("every SDL operation has exactly one RBAC policy", () => {
   assert.equal(mutationFields.length, 46);
   assert.equal(operations.length, 86);
   assert.deepEqual(policies, operations);
+
+  for (const operation of ANDROID_ALLOWED_OPERATIONS) {
+    assert.ok(operations.includes(operation), operation);
+  }
+  for (const operation of operations) {
+    assert.equal(
+      isOperationAllowedOnPlatform("ANDROID", operation),
+      ANDROID_ALLOWED_OPERATIONS.has(operation),
+      operation,
+    );
+    assert.equal(isOperationAllowedOnPlatform("TAURI", operation), true);
+    assert.equal(isOperationAllowedOnPlatform("WEB", operation), true);
+  }
+  for (const operation of [
+    "createSale",
+    "voidSale",
+    "createSaleReturn",
+    "createPurchase",
+    "openShift",
+    "purchases",
+    "sales",
+    "cashFlows",
+  ]) {
+    assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), false);
+  }
+  for (const operation of [
+    "receiveStock",
+    "adjustStock",
+    "createTransfer",
+    "createOpname",
+    "stockBalances",
+    "products",
+    "storeSettings",
+    "dashboardSummary",
+  ]) {
+    assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), true);
+  }
 });
 
 test("device and admin-only operations use the intended policy shape", () => {

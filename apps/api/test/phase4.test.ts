@@ -361,7 +361,7 @@ async function nativeHeaders(
           username: user.username,
           password: user.password,
           name: `Device ${randomSuffix()}`,
-          platform: "ANDROID",
+          platform: "TAURI",
           keyId: key.keyId,
           publicKey: key.publicKey,
         },
@@ -392,7 +392,7 @@ async function nativeHeaders(
         input: { username: user.username, password: user.password },
       },
       headers: {
-        "x-client-platform": "ANDROID",
+        "x-client-platform": "TAURI",
         "x-device-id": deviceId,
         "x-device-key-id": key.keyId,
         ...signDevice(
@@ -412,7 +412,8 @@ async function nativeHeaders(
   return {
     headers: {
       authorization: `Bearer ${accessToken}`,
-      "x-client-platform": "ANDROID",
+      "x-client-platform": "TAURI",
+      "x-acting-user-id": user.id,
     },
     deviceId,
   };

@@ -177,6 +177,56 @@ export const OPERATION_POLICIES = {
   syncOfflineBatch: { kind: "device" },
 } satisfies Record<string, Policy>;
 
+/**
+ * Android is a stock application. Keep its server-side scope in one table:
+ * auth/session, catalog read, stock read/receive/adjust/transfer/opname,
+ * settings read, and dashboard. Role checks still apply on top.
+ */
+export const ANDROID_ALLOWED_OPERATIONS = new Set([
+  "me",
+  "device",
+  "syncStatus",
+  "login",
+  "refresh",
+  "logout",
+  "enrollDevice",
+  "rotateDeviceKey",
+  "upgradeOfflineSession",
+  "products",
+  "product",
+  "categories",
+  "catalogSync",
+  "stockBalances",
+  "stockMovements",
+  "lowStockProducts",
+  "stockSummary",
+  "transfers",
+  "transfer",
+  "opnames",
+  "opname",
+  "receiveStock",
+  "adjustStock",
+  "createTransfer",
+  "completeTransfer",
+  "cancelTransfer",
+  "createOpname",
+  "updateOpname",
+  "submitOpname",
+  "approveOpname",
+  "rejectOpname",
+  "storeSettings",
+  "receiptSettings",
+  "dashboardSummary",
+]);
+
+export function isOperationAllowedOnPlatform(
+  platform: string | null | undefined,
+  operation: string,
+): boolean {
+  if (platform?.toUpperCase() !== "ANDROID") return true;
+  return ANDROID_ALLOWED_OPERATIONS.has(operation);
+}
+
 export const WEB_SESSION_ONLY_OPERATIONS = new Set([
   "users",
   "user",
