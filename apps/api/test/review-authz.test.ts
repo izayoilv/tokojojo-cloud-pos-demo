@@ -662,6 +662,27 @@ test("Android tokens are limited to stock and read scopes", async () => {
           headers: warehouseHeaders,
         },
       ),
+      await graphql(
+        server,
+        `
+          mutation ($input: SyncOfflineBatchInput!) {
+            syncOfflineBatch(input: $input) {
+              batchId
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              clientBatchId: randomUUID(),
+              batchHash: "0".repeat(64),
+              shifts: [],
+              orders: [],
+            },
+          },
+          headers: ownerHeaders,
+        },
+      ),
     ];
     for (const result of denied) {
       assert.equal(

@@ -54,6 +54,7 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "purchases",
     "sales",
     "cashFlows",
+    "syncOfflineBatch",
   ]) {
     assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), false);
   }

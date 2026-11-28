@@ -107,6 +107,15 @@ export function authorizeOperation(
     throw forbidden("Operasi tidak dikenal.");
   }
 
+  if (
+    !isOperationAllowedOnPlatform(
+      context.device?.platform ?? context.clientPlatform,
+      operation,
+    )
+  ) {
+    throw forbidden("Operasi ini tidak tersedia untuk perangkat Android.");
+  }
+
   if (kind === "mutation") {
     if (context.origin && !context.originAllowed) {
       throw forbidden("Origin is not allowed to access this API.");
@@ -146,10 +155,6 @@ export function authorizeOperation(
   }
 
   requireTauriActingUser(operation, context, args);
-
-  if (!isOperationAllowedOnPlatform(context.device?.platform, operation)) {
-    throw forbidden("Operasi ini tidak tersedia untuk perangkat Android.");
-  }
 
   if (kind === "mutation" && operation !== "login" && context.session) {
     requireCsrf(context);
