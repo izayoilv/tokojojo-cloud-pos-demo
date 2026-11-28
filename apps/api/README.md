@@ -80,11 +80,17 @@ podman secrets/environment, never PostgreSQL. Only explicit `development` may
 generate an ephemeral key; `test`/`production` refuse startup without configured
 keys.
 
-`TRUSTED_PROXIES` is an optional comma-separated list of proxy IPs/CIDRs. It is
-empty by default, so `cf-connecting-ip` and `X-Forwarded-For` are ignored and the
-socket address is authoritative. Only configure proxies you control (for example
-a local Cloudflare Tunnel/Caddy hop); the resolver then feeds GraphQL context,
-`/auth/nonce`, and every rate limiter.
+`TRUSTED_PROXIES` is an optional comma-separated list of trusted proxy addresses.
+It is empty by default, so `CF-Connecting-IP` and `X-Forwarded-For` are ignored and
+the socket address is authoritative. Only configure proxies you control, and only
+if each proxy overwrites or strips both headers on every request; otherwise a
+client can spoof its rate-limit IP. When the direct peer is trusted,
+`CF-Connecting-IP` wins, then the first valid `X-Forwarded-For` entry. The resolver
+feeds GraphQL context, `/auth/nonce`, and every rate limiter.
+
+Trusted entries can be exact addresses, IPv4 CIDRs, or the literal `loopback`.
+IPv6 CIDRs are not implemented and never match (they fail closed to the direct
+peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 
 | Command                                     | Purpose                                          |
 | ------------------------------------------- | ------------------------------------------------ |
@@ -431,6 +437,21 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   `AUTH_CLEANUP_OFFLINE_RETENTION_MS`.
 
 ### Hardening and contract gate
+
+- Login uses a fixed-window attempt budget: both budgets are checked before
+  credentials are verified, only failures consume them, and a successful login
+  clears both. Buckets are keyed by client IP and lowercased username.
+- Login limiter settings:
+
+  | Variable                         | Default  | Meaning                                                |
+  | -------------------------------- | -------- | ------------------------------------------------------ |
+  | `AUTH_LOGIN_RATE_LIMIT_IP`       | `20`     | Failed attempts allowed per client IP per window       |
+  | `AUTH_LOGIN_RATE_LIMIT_USERNAME` | `5`      | Failed attempts allowed per username per window        |
+  | `AUTH_LOGIN_RATE_WINDOW_MS`      | `900000` | Fixed window in milliseconds (15 minutes)              |
+  | `AUTH_RATE_LIMIT_MAX_KEYS`       | `10000`  | Maximum live bucket keys; least-recently-used eviction |
+  | `AUTH_RATE_LIMIT_SWEEP_MS`       | `60000`  | Expired-bucket sweep interval in milliseconds          |
+
+  Values must be positive integers; otherwise the defaults apply.
 
 - GraphQL requests are limited by depth (default 15) and complexity (default
   1000), configurable with `GRAPHQL_MAX_DEPTH` / `GRAPHQL_MAX_COMPLEXITY`.
