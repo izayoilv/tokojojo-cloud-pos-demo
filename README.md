@@ -15,9 +15,10 @@
 Cloud POS demo for TokoJojo: a SolidJS admin dashboard, a Kotlin Android stock app, a
 Tauri + Rust POS, and an Express GraphQL API.
 
-**This repository is pre-integration.** The core and Phase 2 PostgreSQL schema,
-migrations, seed, schema tests, and the shared GraphQL contract are in place. The
-Express/Yoga/Pothos server and client integration are the next implementation step.
+**This repository is in client integration.** The core and Phase 2 PostgreSQL
+schema, migrations, seed, schema tests, the Express/Yoga/Pothos API, and the shared
+GraphQL contract are implemented. Client integration is tracked separately (#8 POS,
+#12 Web, #13 Android).
 
 ## Stack
 
@@ -58,9 +59,9 @@ pnpm dev:pos
 repo-root `.env`. `pnpm db:seed` is idempotent and creates the development
 store, staff accounts, catalog, suppliers, and opening stock.
 
-The GraphQL API server is not implemented yet; the core + Phase 2 schema and the
-shared contract are in place. `pnpm dev:web` proxies `/graphql` to
-`http://localhost:3000`; data calls fail until the API exists.
+The API listens on `http://localhost:3000` by default (`PORT` overrides it);
+`pnpm dev:web` proxies `/graphql` to that address. The web dashboard still uses its
+local mock repository until API wiring lands in #12.
 
 ## Structure
 
@@ -187,7 +188,8 @@ Project: <https://github.com/users/izayoilv/projects/1>
 
 ## Shared contract
 
-- Pothos is the schema source of truth once the API is scaffolded.
-- Export `schema.graphql`; generate TypeScript, Kotlin, and Rust types from it.
+- `packages/graphql/schema.graphql` remains the reviewed contract until #7 is
+  stable. Pothos implements it, and `schema:check` fails on drift.
+- Generate TypeScript, Kotlin, and Rust types from the contract.
 - Do not hand-edit generated client models.
 - Money is a decimal string on the wire; IDs are UUIDv7 strings.
