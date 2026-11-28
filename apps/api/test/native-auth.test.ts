@@ -1018,12 +1018,23 @@ test("TAURI acting user role comes from the acting user, Android ignores it", as
       role: "CASHIER",
     });
 
-    const unboundWrite = await graphql(
+    const unboundProducts = await graphql(
       server,
       "{ products { items { id } } }",
       { headers: unboundHeaders },
     );
-    assert.equal(errorCode(unboundWrite.body), "FORBIDDEN");
+    assert.equal(
+      unboundProducts.body.errors,
+      undefined,
+      JSON.stringify(unboundProducts.body.errors),
+    );
+
+    const unboundCustomers = await graphql(
+      server,
+      "{ customers { items { id } } }",
+      { headers: unboundHeaders },
+    );
+    assert.equal(errorCode(unboundCustomers.body), "FORBIDDEN");
 
     const cashierEnroller = await createTestUser("CASHIER");
     const cashierDeviceKey = createDeviceKey();

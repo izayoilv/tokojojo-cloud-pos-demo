@@ -12,27 +12,26 @@ import {
   isOperationAllowedOnPlatform,
   isWebSessionOnly,
   policyForOperation,
+  TAURI_DEVICE_LEVEL_OPERATIONS,
+  TAURI_TERMINAL_OPERATIONS,
 } from "./permissions.ts";
 import { tokenHashMatches } from "./tokens.ts";
 
 export type OperationKind = "query" | "mutation";
 
-/**
- * TAURI tokens identify the terminal, not the person using it. These
- * device-level operations authenticate the device itself and never authorize
- * against a user role, so they may omit X-Acting-User-Id.
- */
-const TAURI_HEADER_FREE_OPERATIONS = new Set([
-  "login",
-  "logout",
-  "refresh",
-  "rotateDeviceKey",
-  "upgradeOfflineSession",
-  "syncOfflineBatch",
-  "syncStatus",
-]);
-
 const TAURI_BOOTSTRAP_OPERATIONS = new Set(["me", "openShift", "currentShift"]);
+
+function isTauriTerminalOperation(
+  operation: string,
+  context: RequestContext,
+  args: Record<string, unknown>,
+): boolean {
+  if (!TAURI_TERMINAL_OPERATIONS.has(operation)) return false;
+  if (operation !== "device") return true;
+  return (
+    typeof args.deviceId === "string" && args.deviceId === context.device?.id
+  );
+}
 
 function bootstrapOperationMatches(
   operation: string,
@@ -63,7 +62,8 @@ function requireTauriActingUser(
   if (
     context.authKind !== "native" ||
     context.device?.platform !== "TAURI" ||
-    TAURI_HEADER_FREE_OPERATIONS.has(operation)
+    TAURI_DEVICE_LEVEL_OPERATIONS.has(operation) ||
+    isTauriTerminalOperation(operation, context, args)
   ) {
     return;
   }

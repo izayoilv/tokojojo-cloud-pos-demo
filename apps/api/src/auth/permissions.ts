@@ -227,6 +227,45 @@ export function isOperationAllowedOnPlatform(
   return ANDROID_ALLOWED_OPERATIONS.has(operation);
 }
 
+/**
+ * Device-level TAURI operations authenticate the terminal itself and never
+ * need a local acting principal.
+ */
+export const TAURI_DEVICE_LEVEL_OPERATIONS = new Set([
+  "login",
+  "logout",
+  "enrollDevice",
+  "refresh",
+  "rotateDeviceKey",
+  "upgradeOfflineSession",
+  "syncOfflineBatch",
+  "syncStatus",
+]);
+
+/**
+ * Terminal-scoped reads the POS needs before clock-in. They still require a
+ * valid device token and the underlying catalog/settings permission, but not
+ * X-Acting-User-Id or an open shift. `device` is further limited to this
+ * device's own id by the operation guard.
+ */
+export const TAURI_TERMINAL_OPERATIONS = new Set([
+  "catalogSync",
+  "products",
+  "product",
+  "categories",
+  "storeSettings",
+  "receiptSettings",
+  "device",
+]);
+
+export type TauriOperationScope = "terminal" | "acting-user" | "device-level";
+
+export function tauriScopeForOperation(operation: string): TauriOperationScope {
+  if (TAURI_DEVICE_LEVEL_OPERATIONS.has(operation)) return "device-level";
+  if (TAURI_TERMINAL_OPERATIONS.has(operation)) return "terminal";
+  return "acting-user";
+}
+
 export const WEB_SESSION_ONLY_OPERATIONS = new Set([
   "users",
   "user",

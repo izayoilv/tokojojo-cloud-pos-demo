@@ -368,6 +368,12 @@ order; keep money, quantity, and sequence values as strings.
   their own `userId`), and read their own `currentShift` before a shift exists on
   the device. All other user-scoped operations require the acting user to have an
   open shift on that device.
+  Terminal-scoped reads needed before clock-in do not require the acting header
+  or an open shift: `catalogSync`, `products`, `product`, `categories`,
+  `storeSettings`, `receiptSettings`, and `device` for the terminal's own device.
+  They still require an ACTIVE device, an active token user, and the underlying
+  `catalog:read`/`settings:read` permission. A `device` read for another device
+  remains user-scoped.
 - Shift-scoped operations use the shift user. Opening, selling, and closing
   require that user to be active with `shifts:write` (`sales:create` for a sale);
   discounts use the effective acting role, not the enrolling device role. A

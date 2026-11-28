@@ -13,6 +13,9 @@ import {
   OPERATION_POLICIES,
   policyForOperation,
   ROLE_PERMISSIONS,
+  TAURI_DEVICE_LEVEL_OPERATIONS,
+  TAURI_TERMINAL_OPERATIONS,
+  tauriScopeForOperation,
   WEB_SESSION_ONLY_OPERATIONS,
 } from "../src/auth/permissions.ts";
 
@@ -69,6 +72,42 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "dashboardSummary",
   ]) {
     assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), true);
+  }
+
+  assert.deepEqual([...TAURI_TERMINAL_OPERATIONS].sort(), [
+    "catalogSync",
+    "categories",
+    "device",
+    "product",
+    "products",
+    "receiptSettings",
+    "storeSettings",
+  ]);
+  assert.deepEqual([...TAURI_DEVICE_LEVEL_OPERATIONS].sort(), [
+    "enrollDevice",
+    "login",
+    "logout",
+    "refresh",
+    "rotateDeviceKey",
+    "syncOfflineBatch",
+    "syncStatus",
+    "upgradeOfflineSession",
+  ]);
+  for (const operation of operations) {
+    const scope = tauriScopeForOperation(operation);
+    assert.ok(
+      scope === "terminal" ||
+        scope === "acting-user" ||
+        scope === "device-level",
+      operation,
+    );
+    if (TAURI_TERMINAL_OPERATIONS.has(operation)) {
+      assert.equal(scope, "terminal", operation);
+    } else if (TAURI_DEVICE_LEVEL_OPERATIONS.has(operation)) {
+      assert.equal(scope, "device-level", operation);
+    } else {
+      assert.equal(scope, "acting-user", operation);
+    }
   }
 });
 

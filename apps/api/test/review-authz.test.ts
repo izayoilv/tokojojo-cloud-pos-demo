@@ -556,6 +556,100 @@ test("TAURI user-scoped operations require an acting user", async () => {
   }
 });
 
+test("TAURI terminal reads work without an acting user or shift", async () => {
+  const owner = await createUser("OWNER");
+  const otherOwner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const session = await realNativeSession(server, owner, "TAURI", ownerWeb);
+    const otherSession = await realNativeSession(
+      server,
+      otherOwner,
+      "TAURI",
+      ownerWeb,
+    );
+    const headers = nativeHeaders(session, "TAURI");
+
+    const terminalQuery = `
+      query ($deviceId: ID!, $productId: ID!) {
+        catalogSync {
+          serverTime
+          products { id }
+          categories { id }
+          suppliers { id }
+        }
+        products { items { id } }
+        product(id: $productId) { id }
+        categories { id }
+        storeSettings { storeName }
+        receiptSettings { paperSize }
+        device(deviceId: $deviceId) { id }
+      }
+    `;
+    const terminal = await graphql(server, terminalQuery, {
+      variables: {
+        deviceId: session.deviceId,
+        productId: randomUUID(),
+      },
+      headers,
+    });
+    assert.equal(
+      terminal.body.errors,
+      undefined,
+      JSON.stringify(terminal.body.errors),
+    );
+    const terminalDevice = terminal.body.data!.device as { id: string };
+    assert.equal(terminalDevice.id, session.deviceId);
+
+    const crossDevice = await graphql(
+      server,
+      `
+        query ($deviceId: ID!) {
+          device(deviceId: $deviceId) {
+            id
+          }
+        }
+      `,
+      { variables: { deviceId: otherSession.deviceId }, headers },
+    );
+    assert.equal(errorCode(crossDevice.body), "FORBIDDEN");
+
+    const pendingSession = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const pendingHeaders = nativeHeaders(pendingSession, "TAURI");
+    await testSql`
+      update devices set status = 'PENDING' where id = ${pendingSession.deviceId}`;
+    const pending = await graphql(server, terminalQuery, {
+      variables: {
+        deviceId: pendingSession.deviceId,
+        productId: randomUUID(),
+      },
+      headers: pendingHeaders,
+    });
+    assert.equal(errorCode(pending.body), "DEVICE_PENDING");
+
+    await testSql`
+      update devices set status = 'REVOKED', revoked_at = now()
+      where id = ${pendingSession.deviceId}`;
+    const revoked = await graphql(server, terminalQuery, {
+      variables: {
+        deviceId: pendingSession.deviceId,
+        productId: randomUUID(),
+      },
+      headers: pendingHeaders,
+    });
+    assert.equal(errorCode(revoked.body), "DEVICE_REVOKED");
+  } finally {
+    await server.close();
+  }
+});
+
 test("Android tokens are limited to stock and read scopes", async () => {
   const owner = await createUser("OWNER");
   const warehouse = await createUser("WAREHOUSE");
@@ -1258,7 +1352,26 @@ test("TAURI acting user can bootstrap the first shift", async () => {
       `,
       { headers: unrelatedHeaders },
     );
-    assert.equal(errorCode(unrelatedProducts.body), "FORBIDDEN");
+    assert.equal(
+      unrelatedProducts.body.errors,
+      undefined,
+      JSON.stringify(unrelatedProducts.body.errors),
+    );
+
+    const unrelatedCustomers = await graphql(
+      server,
+      `
+        {
+          customers {
+            items {
+              id
+            }
+          }
+        }
+      `,
+      { headers: unrelatedHeaders },
+    );
+    assert.equal(errorCode(unrelatedCustomers.body), "FORBIDDEN");
   } finally {
     await server.close();
   }
