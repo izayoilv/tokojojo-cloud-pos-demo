@@ -29,8 +29,8 @@ that is not an authorization to sell offline.
 | Auth        | PASETO v4.public + opaque refresh                           |
 
 The version catalog already contains Apollo, Metro, Room, ML Kit, and CameraX. The
-current app module is a minimal Compose shell; apply each plugin/dependency when its
-feature lands.
+current app module uses Compose, Navigation 3, and local mock data; Apollo, Metro,
+Room, ML Kit, and CameraX are not wired into the build yet.
 
 ## Commands
 
@@ -71,7 +71,9 @@ combination.
 - Biometric unlock is optional via `BiometricPrompt`; PIN/password is the fallback.
 - Never store tokens in plain SharedPreferences or logs.
 - Server enforces roles; UI hiding is not authorization.
-- No `sales:create` scope is issued to this client.
+- The server's Android allowlist never authorizes sales, shifts, purchasing, or
+  finance, even when the token belongs to an OWNER/ADMIN. Do not treat a role in
+  the token as Android sales permission.
 
 ## Before PR
 

@@ -162,7 +162,7 @@ Closes #2
 - Required check: `ci-gate`.
 - `web`, `rust`, `android`, and `api` run only when their paths change.
 - The `api` job starts PostgreSQL 18, applies migrations, seeds twice, and runs
-  the schema tests.
+  the API test suite.
 - Docs-only PRs skip the build jobs, but `ci-gate` still runs.
 - A failed check is fixed on the same branch; push again and CI reruns.
 - A new push after approval dismisses the old approval; request review again.
