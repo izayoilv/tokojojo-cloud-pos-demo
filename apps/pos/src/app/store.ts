@@ -54,11 +54,13 @@ const formatSyncTime = () =>
   }).format(new Date())} WIB`;
 
 export function createPosStore() {
-  const [screen, setScreen] = createSignal<PosScreen>("ENROLLMENT");
+  const [screen, setScreen] = createSignal<PosScreen>(
+    demo.build ? "ENROLLMENT" : "LOCK",
+  );
   const [device, setDevice] = createSignal<PosDevice>({
     name: "POS-01 · Batavia",
     platform: "TAURI",
-    status: "PENDING",
+    status: demo.build ? "PENDING" : "ACTIVE",
     requestedAt: "2026-11-24T09:12:00+07:00",
     lastCheck: "2026-11-24T14:30:00+07:00",
   });
