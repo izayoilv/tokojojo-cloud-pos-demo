@@ -50,6 +50,13 @@
       "when": 1795680936035,
       "tag": "0006_store_settings_auth_nonces",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795981198217,
+      "tag": "0007_black_robbie_robertson",
+      "breakpoints": true
     }
   ]
 }

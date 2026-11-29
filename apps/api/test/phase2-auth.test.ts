@@ -373,8 +373,10 @@ test("refresh_tokens store unique hashes with rotation metadata", async () => {
   const expiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
 
   const [token] = await testSql`
-    insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
-    values (${device.id}, ${tokenHash}, ${familyId}, ${expiresAt})
+    insert into refresh_tokens (
+      device_id, user_id, token_hash, family_id, expires_at
+    )
+    values (${device.id}, ${userId}, ${tokenHash}, ${familyId}, ${expiresAt})
     returning id, family_id, rotated_at, revoked_at, created_at`;
   assert.equal(token.family_id, familyId);
   assert.equal(token.rotated_at, null);
@@ -383,8 +385,13 @@ test("refresh_tokens store unique hashes with rotation metadata", async () => {
 
   await expectPgError(
     testSql`
-      insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
-      values (${device.id}, ${tokenHash}, ${crypto.randomUUID()}, ${expiresAt})`,
+      insert into refresh_tokens (
+        device_id, user_id, token_hash, family_id, expires_at
+      )
+      values (
+        ${device.id}, ${userId}, ${tokenHash},
+        ${crypto.randomUUID()}, ${expiresAt}
+      )`,
     "23505",
     "refresh_tokens_token_hash_unique",
   );

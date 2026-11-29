@@ -51,6 +51,7 @@ export async function issueOfflineToken(
       sub: input.user.id,
       device_id: input.device.id,
       device_key_id: input.deviceKeyId,
+      credential_version: input.user.credentialVersion,
       scope: [...OFFLINE_TOKEN_SCOPE],
       jti,
       exp: expiresAt.toISOString(),
@@ -76,6 +77,7 @@ export async function issueOfflineToken(
     jti,
     deviceId: input.device.id,
     issuedToUserId: input.user.id,
+    credentialVersion: input.user.credentialVersion,
     scope: [...OFFLINE_TOKEN_SCOPE],
     issuedAt: now,
     expiresAt,
@@ -137,6 +139,12 @@ export async function verifyOfflineTokenForDevice(
   const user = await findUserById(row.issuedToUserId);
   if (!user) throw notFound("Pengguna tidak ditemukan.");
   if (!user.isActive) throw apiError("USER_DISABLED");
+  if (
+    claims.credential_version !== user.credentialVersion ||
+    row.credentialVersion !== user.credentialVersion
+  ) {
+    throw apiError("UNAUTHENTICATED");
+  }
 
   const now = context.auth.now();
   if (new Date(row.graceUntil).getTime() <= now.getTime()) {

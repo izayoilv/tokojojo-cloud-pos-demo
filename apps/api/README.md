@@ -315,6 +315,15 @@ already exists. The error message is generic, an `AUTH_LOGIN_FAILED` audit event
 is written with reason `PLATFORM_ROLE_FORBIDDEN`, and no tokens are issued.
 TAURI CASHIER login is unaffected by this rule.
 
+Native access tokens carry the user's `credential_version`; offline PASETO tokens
+carry it in claims and stored metadata, and opaque refresh tokens encode it.
+Request context, refresh, offline upgrade, and sync compare it to the current
+user row. Mismatches fail with `UNAUTHENTICATED` on access/refresh/upgrade, while a
+revoked offline row reports `OFFLINE_TOKEN_EXPIRED`; sync order rejection reports
+the same codes in the item result. Access, refresh, and offline tokens issued
+before this change lack the version and are rejected, forcing one re-login. The
+default native access-token TTL is 20 minutes (`PASETO_ACCESS_TTL_MS`).
+
 The effective platform is the authenticated device platform. `X-Client-Platform`
 is only a fallback when there is no device (web login), so an Android token
 sending `WEB` or no platform header still gets the Android allowlist and Android
@@ -477,7 +486,12 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
 - ADMIN cannot create, modify, deactivate, or reset an OWNER, and cannot grant the
   OWNER role. OWNER can manage every account.
 - `resetUserPassword` returns a one-time temporary password, bumps the credential
-  version, and revokes that user's active web sessions.
+  version, and in one transaction revokes active web sessions, refresh-token
+  families, and offline tokens. The audit event `AUTH_TOKENS_REVOKED` records
+  counts only. Deactivation performs the same native-token revocation and bumps
+  the credential version, so reactivation does not revive old tokens. A role
+  change also bumps the version and revokes refresh/offline tokens with reason
+  `ROLE_CHANGED`.
 - `auditEvents` requires `audit:read` and supports event, actor, device, entity,
   and date filters plus pagination/sort. `metadata` is JSON text and never contains
   password, token, nonce, or signature material.

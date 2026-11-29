@@ -101,8 +101,11 @@ export function clearCsrfCookie(): string {
   return clearCookie(CSRF_COOKIE, false);
 }
 
-export function generateRefreshToken(userId: string): string {
-  return `${userId}.${generateOpaqueToken()}`;
+export function generateRefreshToken(
+  userId: string,
+  credentialVersion: number,
+): string {
+  return `${userId}.${credentialVersion}.${generateOpaqueToken()}`;
 }
 
 export function refreshTokenSubject(token: string): string | null {
@@ -117,4 +120,11 @@ export function refreshTokenSubject(token: string): string | null {
     return null;
   }
   return userId;
+}
+
+export function refreshTokenCredentialVersion(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const parsed = Number(parts[1]);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 }

@@ -1347,6 +1347,7 @@ test("the previous PASETO public key keeps old access tokens valid", async () =>
       role: "CASHIER",
       deviceId: device.id,
       platform: "ANDROID",
+      credential_version: 1,
     },
     new Date(),
   ).token;

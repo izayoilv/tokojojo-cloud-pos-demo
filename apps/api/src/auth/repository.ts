@@ -266,6 +266,7 @@ export interface DeviceWithKeyRow {
 export interface RefreshTokenRow {
   id: string;
   deviceId: string;
+  userId: string;
   tokenHash: string;
   familyId: string;
   expiresAt: Date;
@@ -359,6 +360,7 @@ export async function updateUserRecord(
     userId: string;
     name?: string;
     role?: Role;
+    bumpCredentialVersion?: boolean;
   },
 ): Promise<UserRow | null> {
   const current = await client`
@@ -374,6 +376,7 @@ export async function updateUserRecord(
     set
       name = ${input.name ?? current[0].name},
       role = ${input.role ?? current[0].role},
+      credential_version = credential_version + ${input.bumpCredentialVersion ? 1 : 0},
       updated_at = now()
     where id = ${input.userId}
     returning ${USER_COLUMNS(client)}`;
@@ -382,11 +385,18 @@ export async function updateUserRecord(
 
 export async function setUserActiveById(
   client: DbClient,
-  input: { userId: string; isActive: boolean },
+  input: {
+    userId: string;
+    isActive: boolean;
+    bumpCredentialVersion?: boolean;
+  },
 ): Promise<UserRow | null> {
   const [row] = await client`
     update users
-    set is_active = ${input.isActive}, updated_at = now()
+    set
+      is_active = ${input.isActive},
+      credential_version = credential_version + ${input.bumpCredentialVersion ? 1 : 0},
+      updated_at = now()
     where id = ${input.userId}
     returning ${USER_COLUMNS(client)}`;
   return row ? mapUserRow(row) : null;
@@ -834,19 +844,22 @@ export async function insertRefreshToken(
   client: DbClient,
   input: {
     deviceId: string;
+    userId: string;
     tokenHash: string;
     familyId: string;
     expiresAt: Date;
   },
 ): Promise<RefreshTokenRow> {
   const [row] = await client`
-    insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
+    insert into refresh_tokens (
+      device_id, user_id, token_hash, family_id, expires_at
+    )
     values (
-      ${input.deviceId}, ${input.tokenHash}, ${input.familyId},
+      ${input.deviceId}, ${input.userId}, ${input.tokenHash}, ${input.familyId},
       ${input.expiresAt.toISOString()}::timestamptz
     )
     returning
-      id, device_id, token_hash, family_id, expires_at, rotated_at,
+      id, device_id, user_id, token_hash, family_id, expires_at, rotated_at,
       revoked_at, created_at`;
   return mapRefreshTokenRow(row);
 }
@@ -857,7 +870,7 @@ export async function findRefreshTokenByHash(
   const sql = await getSqlClient();
   const [row] = await sql`
     select
-      id, device_id, token_hash, family_id, expires_at, rotated_at,
+      id, device_id, user_id, token_hash, family_id, expires_at, rotated_at,
       revoked_at, created_at
     from refresh_tokens
     where token_hash = ${tokenHash}
@@ -895,6 +908,36 @@ export async function revokeDeviceRefreshTokens(
     update refresh_tokens
     set revoked_at = coalesce(revoked_at, now())
     where device_id = ${deviceId} and revoked_at is null`;
+}
+
+export async function revokeRefreshTokensForUser(
+  client: DbClient,
+  userId: string,
+): Promise<{ tokens: number; families: number }> {
+  const [row] = await client`
+    with revoked as (
+      update refresh_tokens
+      set revoked_at = now()
+      where user_id = ${userId} and revoked_at is null
+      returning family_id
+    )
+    select
+      count(*)::int as tokens,
+      count(distinct family_id)::int as families
+    from revoked`;
+  return { tokens: Number(row.tokens), families: Number(row.families) };
+}
+
+export async function revokeOfflineTokensForUser(
+  client: DbClient,
+  userId: string,
+): Promise<number> {
+  const rows = await client`
+    update offline_tokens
+    set revoked_at = now()
+    where issued_to_user_id = ${userId} and revoked_at is null
+    returning jti`;
+  return rows.length;
 }
 
 export async function listSessionsWithUsers(): Promise<SessionWithUserRow[]> {
@@ -972,6 +1015,7 @@ function mapRefreshTokenRow(row: postgres.Row): RefreshTokenRow {
   return {
     id: row.id,
     deviceId: row.device_id,
+    userId: row.user_id,
     tokenHash: row.token_hash,
     familyId: row.family_id,
     expiresAt: row.expires_at,
@@ -996,6 +1040,7 @@ export interface OfflineTokenRow {
   jti: string;
   deviceId: string;
   issuedToUserId: string;
+  credentialVersion: number;
   scope: string[];
   issuedAt: Date;
   expiresAt: Date;
@@ -1011,6 +1056,7 @@ export async function insertOfflineToken(
     jti: string;
     deviceId: string;
     issuedToUserId: string;
+    credentialVersion: number;
     scope: string[];
     issuedAt: Date;
     expiresAt: Date;
@@ -1019,18 +1065,19 @@ export async function insertOfflineToken(
 ): Promise<OfflineTokenRow> {
   const [row] = await client`
     insert into offline_tokens (
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
-      grace_until
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at,
+      expires_at, grace_until
     )
     values (
       ${input.jti}, ${input.deviceId}, ${input.issuedToUserId},
-      ${input.scope}::text[], ${input.issuedAt.toISOString()}::timestamptz,
+      ${input.credentialVersion}, ${input.scope}::text[],
+      ${input.issuedAt.toISOString()}::timestamptz,
       ${input.expiresAt.toISOString()}::timestamptz,
       ${input.graceUntil.toISOString()}::timestamptz
     )
     returning
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
-      grace_until, rotated_at, revoked_at, last_seen_at`;
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at,
+      expires_at, grace_until, rotated_at, revoked_at, last_seen_at`;
   return mapOfflineTokenRow(row);
 }
 
@@ -1040,8 +1087,8 @@ export async function findOfflineTokenByJti(
   const sql = await getSqlClient();
   const [row] = await sql`
     select
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
-      grace_until, rotated_at, revoked_at, last_seen_at
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at,
+      expires_at, grace_until, rotated_at, revoked_at, last_seen_at
     from offline_tokens where jti = ${jti} limit 1`;
   return row ? mapOfflineTokenRow(row) : null;
 }
@@ -1052,8 +1099,8 @@ export async function latestOfflineTokenForDevice(
   const sql = await getSqlClient();
   const [row] = await sql`
     select
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
-      grace_until, rotated_at, revoked_at, last_seen_at
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at,
+      expires_at, grace_until, rotated_at, revoked_at, last_seen_at
     from offline_tokens
     where device_id = ${deviceId}
     order by issued_at desc, jti desc
@@ -1068,8 +1115,8 @@ export async function offlineTokenForDeviceAt(
   const sql = await getSqlClient();
   const [row] = await sql`
     select
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
-      grace_until, rotated_at, revoked_at, last_seen_at
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at,
+      expires_at, grace_until, rotated_at, revoked_at, last_seen_at
     from offline_tokens
     where device_id = ${deviceId}
     order by
@@ -1185,6 +1232,7 @@ function mapOfflineTokenRow(row: postgres.Row): OfflineTokenRow {
     jti: row.jti,
     deviceId: row.device_id,
     issuedToUserId: row.issued_to_user_id,
+    credentialVersion: Number(row.credential_version),
     scope: row.scope as string[],
     issuedAt: row.issued_at,
     expiresAt: row.expires_at,

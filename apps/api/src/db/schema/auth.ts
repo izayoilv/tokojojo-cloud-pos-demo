@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   check,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -50,6 +51,9 @@ export const refreshTokens = pgTable(
     deviceId: uuid("device_id")
       .notNull()
       .references(() => devices.id, { onDelete: "restrict" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
     tokenHash: text("token_hash").notNull().unique(),
     familyId: uuid("family_id").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -61,6 +65,7 @@ export const refreshTokens = pgTable(
   },
   (table) => [
     index("refresh_tokens_device_id_idx").on(table.deviceId),
+    index("refresh_tokens_user_id_idx").on(table.userId),
     index("refresh_tokens_family_id_idx").on(table.familyId),
     index("refresh_tokens_expires_at_idx").on(table.expiresAt),
   ],
@@ -76,6 +81,7 @@ export const offlineTokens = pgTable(
     issuedToUserId: uuid("issued_to_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
+    credentialVersion: integer("credential_version").notNull().default(0),
     scope: text("scope").array().notNull(),
     issuedAt: timestamp("issued_at", { withTimezone: true })
       .notNull()

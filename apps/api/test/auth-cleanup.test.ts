@@ -93,27 +93,29 @@ test("auth cleanup removes expired artifacts and keeps live windows", async () =
   const expiredRotated = randomUUID();
   await testSql`
     insert into refresh_tokens (
-      device_id, token_hash, family_id, expires_at, rotated_at, created_at
+      device_id, user_id, token_hash, family_id, expires_at, rotated_at,
+      created_at
     )
     values (
-      ${device.id}, ${rotatedLiveFamily}, ${familyLive},
+      ${device.id}, ${user.id}, ${rotatedLiveFamily}, ${familyLive},
       ${old.toISOString()}::timestamptz, ${old.toISOString()}::timestamptz,
       ${old.toISOString()}::timestamptz
     )`;
   await testSql`
     insert into refresh_tokens (
-      device_id, token_hash, family_id, expires_at
+      device_id, user_id, token_hash, family_id, expires_at
     )
     values (
-      ${device.id}, ${liveFamilyToken}, ${familyLive},
+      ${device.id}, ${user.id}, ${liveFamilyToken}, ${familyLive},
       ${future.toISOString()}::timestamptz
     )`;
   await testSql`
     insert into refresh_tokens (
-      device_id, token_hash, family_id, expires_at, rotated_at, created_at
+      device_id, user_id, token_hash, family_id, expires_at, rotated_at,
+      created_at
     )
     values (
-      ${device.id}, ${expiredRotated}, ${familyExpired},
+      ${device.id}, ${user.id}, ${expiredRotated}, ${familyExpired},
       ${old.toISOString()}::timestamptz, ${old.toISOString()}::timestamptz,
       ${old.toISOString()}::timestamptz
     )`;

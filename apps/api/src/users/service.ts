@@ -15,6 +15,8 @@ import {
   listUsersWithLastLogin,
   resetUserPasswordById,
   revokeActiveSessionsForUser,
+  revokeOfflineTokensForUser,
+  revokeRefreshTokensForUser,
   setUserActiveById,
   updateUserRecord,
   type UserRow,
@@ -233,11 +235,13 @@ export async function updateUser(
       : normalizeName(input.name);
 
   const client = await getSqlClient();
+  const roleChanged = nextRole !== null && nextRole !== target.role;
   return client.begin(async (transaction) => {
     const updated = await updateUserRecord(transaction, {
       userId: id,
       ...(name === undefined ? {} : { name }),
       ...(nextRole === null ? {} : { role: nextRole }),
+      bumpCredentialVersion: roleChanged,
     });
     if (!updated) throw notFound("Pengguna tidak ditemukan.");
 
@@ -253,6 +257,22 @@ export async function updateUser(
         role: updated.role,
       },
     });
+    if (roleChanged) {
+      const refresh = await revokeRefreshTokensForUser(transaction, id);
+      const offlineTokens = await revokeOfflineTokensForUser(transaction, id);
+      await insertAuditEvent(transaction, {
+        eventType: "AUTH_TOKENS_REVOKED",
+        actorUserId: actor.id,
+        entityType: "user",
+        entityId: updated.id,
+        metadata: {
+          reason: "ROLE_CHANGED",
+          refreshFamilies: refresh.families,
+          refreshTokens: refresh.tokens,
+          offlineTokens,
+        },
+      });
+    }
     return toContext(updated);
   });
 }
@@ -273,12 +293,19 @@ export async function setUserActive(
     const updated = await setUserActiveById(transaction, {
       userId: id,
       isActive,
+      bumpCredentialVersion: !isActive,
     });
     if (!updated) throw notFound("Pengguna tidak ditemukan.");
 
     const sessions = isActive
       ? []
       : await revokeActiveSessionsForUser(transaction, id);
+    const refresh = isActive
+      ? { tokens: 0, families: 0 }
+      : await revokeRefreshTokensForUser(transaction, id);
+    const offlineTokens = isActive
+      ? 0
+      : await revokeOfflineTokensForUser(transaction, id);
 
     await insertAuditEvent(transaction, {
       eventType: isActive ? "USER_ACTIVATED" : "USER_DEACTIVATED",
@@ -287,6 +314,20 @@ export async function setUserActive(
       entityId: updated.id,
       metadata: { username: updated.username },
     });
+    if (!isActive) {
+      await insertAuditEvent(transaction, {
+        eventType: "AUTH_TOKENS_REVOKED",
+        actorUserId: actor.id,
+        entityType: "user",
+        entityId: updated.id,
+        metadata: {
+          reason: "USER_DEACTIVATED",
+          refreshFamilies: refresh.families,
+          refreshTokens: refresh.tokens,
+          offlineTokens,
+        },
+      });
+    }
     for (const session of sessions) {
       await insertAuditEvent(transaction, {
         eventType: "SESSION_REVOKED",
@@ -332,12 +373,26 @@ export async function resetUserPassword(
     if (!updated) throw notFound("Pengguna tidak ditemukan.");
 
     const sessions = await revokeActiveSessionsForUser(transaction, id);
+    const refresh = await revokeRefreshTokensForUser(transaction, id);
+    const offlineTokens = await revokeOfflineTokensForUser(transaction, id);
     await insertAuditEvent(transaction, {
       eventType: "USER_PASSWORD_RESET",
       actorUserId: actor.id,
       entityType: "user",
       entityId: updated.id,
       metadata: { username: updated.username },
+    });
+    await insertAuditEvent(transaction, {
+      eventType: "AUTH_TOKENS_REVOKED",
+      actorUserId: actor.id,
+      entityType: "user",
+      entityId: updated.id,
+      metadata: {
+        reason: "PASSWORD_RESET",
+        refreshFamilies: refresh.families,
+        refreshTokens: refresh.tokens,
+        offlineTokens,
+      },
     });
     for (const session of sessions) {
       await insertAuditEvent(transaction, {

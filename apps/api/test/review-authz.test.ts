@@ -16,6 +16,7 @@ import {
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
 import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { canonicalJson, sha256Hex } from "../src/sync/canonical.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -49,6 +50,8 @@ interface WebAuth {
 interface NativeSession {
   accessToken: string;
   refreshToken: string;
+  offlineToken: string | null;
+  platform: Platform;
   deviceId: string;
   keyId: string;
   privateKey: KeyObject;
@@ -170,7 +173,7 @@ function signedDeviceHeaders(input: {
   deviceId: string;
   keyId: string;
   privateKey: KeyObject;
-  operation: "login" | "refresh";
+  operation: "login" | "refresh" | "upgradeOfflineSession" | "syncOfflineBatch";
   payload: string;
   nonce: string;
 }) {
@@ -277,6 +280,7 @@ async function realNativeSession(
         login(input: $input) {
           accessToken
           refreshToken
+          offlineToken
           device {
             id
             status
@@ -307,10 +311,13 @@ async function realNativeSession(
   const payload = login.body.data!.login as {
     accessToken: string;
     refreshToken: string;
+    offlineToken: string | null;
   };
   return {
     accessToken: payload.accessToken,
     refreshToken: payload.refreshToken,
+    offlineToken: payload.offlineToken,
+    platform,
     deviceId,
     keyId: key.keyId,
     privateKey: key.privateKey,
@@ -352,6 +359,79 @@ async function nativeLoginAttempt(
           privateKey: session.privateKey,
           operation: "login",
           payload: user.username,
+          nonce,
+        }),
+      },
+    },
+  );
+}
+
+async function nativeRefreshAttempt(
+  server: TestServer,
+  session: NativeSession,
+  refreshToken: string,
+): Promise<{ response: Response; body: Body }> {
+  const nonce = await nonceFor(server, session.deviceId, session.keyId);
+  return graphql(
+    server,
+    `
+      mutation ($input: RefreshInput!) {
+        refresh(input: $input) {
+          accessToken
+          refreshToken
+        }
+      }
+    `,
+    {
+      variables: { input: { refreshToken } },
+      headers: {
+        "x-client-platform": session.platform ?? "TAURI",
+        "x-device-id": session.deviceId,
+        "x-device-key-id": session.keyId,
+        ...signedDeviceHeaders({
+          deviceId: session.deviceId,
+          keyId: session.keyId,
+          privateKey: session.privateKey,
+          operation: "refresh",
+          payload: refreshToken,
+          nonce,
+        }),
+      },
+    },
+  );
+}
+
+async function offlineUpgradeAttempt(
+  server: TestServer,
+  session: NativeSession,
+  offlineToken: string,
+  username: string,
+  password: string,
+): Promise<{ response: Response; body: Body }> {
+  const nonce = await nonceFor(server, session.deviceId, session.keyId);
+  return graphql(
+    server,
+    `
+      mutation ($input: UpgradeOfflineSessionInput!) {
+        upgradeOfflineSession(input: $input) {
+          accessToken
+          refreshToken
+        }
+      }
+    `,
+    {
+      variables: { input: { username, password } },
+      headers: {
+        "x-client-platform": "TAURI",
+        "x-offline-token": offlineToken,
+        "x-device-id": session.deviceId,
+        "x-device-key-id": session.keyId,
+        ...signedDeviceHeaders({
+          deviceId: session.deviceId,
+          keyId: session.keyId,
+          privateKey: session.privateKey,
+          operation: "upgradeOfflineSession",
+          payload: offlineToken,
           nonce,
         }),
       },
@@ -3094,6 +3174,462 @@ test("CASHIER shift queries expose only its own shifts", async () => {
         ownerShifts.some((shift) => shift.id === cashierShiftId) &&
         ownerShifts.some((shift) => shift.id === otherShiftId),
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("password reset invalidates native access, refresh, offline, and web tokens", async () => {
+  const owner = await createUser("OWNER");
+  const target = await createUser("ADMIN");
+  const other = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const targetWeb = await webLogin(server, target);
+    const targetSession = await realNativeSession(
+      server,
+      target,
+      "TAURI",
+      ownerWeb,
+    );
+    const otherSession = await realNativeSession(
+      server,
+      other,
+      "TAURI",
+      ownerWeb,
+    );
+    assert.ok(targetSession.offlineToken);
+
+    const syncShiftId = randomUUID();
+    const openedAtClient = new Date();
+    await testSql`
+      insert into cashier_shifts (
+        id, user_id, device_id, status, opening_cash, source, opened_at_client
+      )
+      values (
+        ${syncShiftId}, ${target.id}, ${targetSession.deviceId}, 'OPEN', 0,
+        'OFFLINE', ${openedAtClient.toISOString()}::timestamptz
+      )`;
+
+    const beforeAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${targetSession.accessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": target.id,
+        },
+      },
+    );
+    assert.equal(beforeAccess.body.errors, undefined);
+
+    const reset = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          resetUserPassword(id: $id) {
+            user {
+              id
+            }
+            temporaryPassword
+          }
+        }
+      `,
+      { variables: { id: target.id }, headers: ownerWeb.headers },
+    );
+    assert.equal(reset.body.errors, undefined, JSON.stringify(reset.body));
+    const temporaryPassword = (
+      reset.body.data!.resetUserPassword as { temporaryPassword: string }
+    ).temporaryPassword;
+
+    const oldAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${targetSession.accessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": target.id,
+        },
+      },
+    );
+    assert.equal(errorCode(oldAccess.body), "UNAUTHENTICATED");
+
+    const oldRefresh = await nativeRefreshAttempt(
+      server,
+      targetSession,
+      targetSession.refreshToken,
+    );
+    assert.equal(errorCode(oldRefresh.body), "UNAUTHENTICATED");
+
+    const oldOffline = await offlineUpgradeAttempt(
+      server,
+      targetSession,
+      targetSession.offlineToken!,
+      target.username,
+      temporaryPassword,
+    );
+    assert.equal(errorCode(oldOffline.body), "OFFLINE_TOKEN_EXPIRED");
+
+    const orderBase: Record<string, unknown> = {
+      clientOrderId: randomUUID(),
+      clientSeq: "1",
+      clientCreatedAt: openedAtClient.toISOString().replace(/\.\d{3}Z$/, "Z"),
+      shiftId: syncShiftId,
+      items: [
+        {
+          productId: randomUUID(),
+          productUnitId: randomUUID(),
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+      signature: "",
+    };
+    const signingObject: Record<string, unknown> = {
+      ...orderBase,
+      userId: target.id,
+    };
+    delete signingObject.signature;
+    orderBase.signature = `v1:${targetSession.keyId}:${cryptoSign(
+      null,
+      Buffer.from(canonicalJson(signingObject), "utf8"),
+      targetSession.privateKey,
+    ).toString("base64url")}`;
+    const batchBase = {
+      clientBatchId: randomUUID(),
+      shifts: [],
+      orders: [orderBase],
+    };
+    const batchHash = sha256Hex(canonicalJson(batchBase));
+    const syncNonce = await nonceFor(
+      server,
+      targetSession.deviceId,
+      targetSession.keyId,
+    );
+    const sync = await graphql(
+      server,
+      `
+        mutation ($input: SyncOfflineBatchInput!) {
+          syncOfflineBatch(input: $input) {
+            orders {
+              clientId
+              status
+              code
+            }
+          }
+        }
+      `,
+      {
+        variables: { input: { ...batchBase, batchHash } },
+        headers: {
+          "x-client-platform": "TAURI",
+          "x-device-id": targetSession.deviceId,
+          "x-device-key-id": targetSession.keyId,
+          "x-offline-token": targetSession.offlineToken!,
+          ...signedDeviceHeaders({
+            deviceId: targetSession.deviceId,
+            keyId: targetSession.keyId,
+            privateKey: targetSession.privateKey,
+            operation: "syncOfflineBatch",
+            payload: batchHash,
+            nonce: syncNonce,
+          }),
+        },
+      },
+    );
+    assert.equal(sync.body.errors, undefined, JSON.stringify(sync.body));
+    const syncOrder = (
+      sync.body.data!.syncOfflineBatch as {
+        orders: Array<{ status: string; code: string | null }>;
+      }
+    ).orders[0];
+    assert.equal(syncOrder?.status, "REJECTED");
+    assert.equal(syncOrder?.code, "OFFLINE_TOKEN_EXPIRED");
+
+    const oldWeb = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: targetWeb.headers,
+      },
+    );
+    assert.equal(errorCode(oldWeb.body), "UNAUTHENTICATED");
+
+    const otherAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${otherSession.accessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": other.id,
+        },
+      },
+    );
+    assert.equal(otherAccess.body.errors, undefined);
+
+    const targetAfter = { ...target, password: temporaryPassword };
+    const relogin = await nativeLoginAttempt(
+      server,
+      targetSession,
+      targetAfter,
+      "TAURI",
+    );
+    assert.equal(relogin.body.errors, undefined, JSON.stringify(relogin.body));
+    const newAccessToken = (relogin.body.data!.login as { accessToken: string })
+      .accessToken;
+    const newAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${newAccessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": target.id,
+        },
+      },
+    );
+    assert.equal(newAccess.body.errors, undefined);
+
+    const [refreshRows] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where user_id = ${target.id} and revoked_at is null`;
+    assert.equal(refreshRows.total, 1);
+    const [offlineRows] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where issued_to_user_id = ${target.id} and revoked_at is null`;
+    assert.equal(offlineRows.total, 1);
+
+    const [audit] = await testSql`
+      select metadata from audit_events
+      where actor_user_id = ${owner.id}
+        and event_type = 'AUTH_TOKENS_REVOKED'
+        and entity_id = ${target.id}
+        and metadata->>'reason' = 'PASSWORD_RESET'
+      order by created_at desc limit 1`;
+    assert.ok(audit);
+    const metadata = audit.metadata as Record<string, unknown>;
+    assert.equal(typeof metadata.refreshFamilies, "number");
+    assert.equal(typeof metadata.refreshTokens, "number");
+    assert.equal(typeof metadata.offlineTokens, "number");
+    assert.ok(!JSON.stringify(metadata).includes(targetSession.refreshToken));
+    assert.ok(!JSON.stringify(metadata).includes(targetSession.offlineToken!));
+  } finally {
+    await server.close();
+  }
+});
+
+test("role changes revoke native access, refresh, and offline tokens", async () => {
+  const owner = await createUser("OWNER");
+  const target = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const targetSession = await realNativeSession(
+      server,
+      target,
+      "TAURI",
+      ownerWeb,
+    );
+    assert.ok(targetSession.offlineToken);
+
+    const update = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $input: UpdateUserInput!) {
+          updateUser(id: $id, input: $input) {
+            id
+            role
+          }
+        }
+      `,
+      {
+        variables: { id: target.id, input: { role: "CASHIER" } },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(update.body.errors, undefined, JSON.stringify(update.body));
+
+    const oldAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${targetSession.accessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": target.id,
+        },
+      },
+    );
+    assert.equal(errorCode(oldAccess.body), "UNAUTHENTICATED");
+
+    const oldRefresh = await nativeRefreshAttempt(
+      server,
+      targetSession,
+      targetSession.refreshToken,
+    );
+    assert.equal(errorCode(oldRefresh.body), "UNAUTHENTICATED");
+
+    const oldOffline = await offlineUpgradeAttempt(
+      server,
+      targetSession,
+      targetSession.offlineToken!,
+      target.username,
+      target.password,
+    );
+    assert.equal(errorCode(oldOffline.body), "OFFLINE_TOKEN_EXPIRED");
+
+    const [revokedRefresh] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where user_id = ${target.id} and revoked_at is null`;
+    assert.equal(revokedRefresh.total, 0);
+    const [revokedOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where issued_to_user_id = ${target.id} and revoked_at is null`;
+    assert.equal(revokedOffline.total, 0);
+
+    const [revocationAudit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${owner.id}
+        and event_type = 'AUTH_TOKENS_REVOKED'
+        and entity_id = ${target.id}
+        and metadata->>'reason' = 'ROLE_CHANGED'`;
+    assert.equal(revocationAudit.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("deactivate then reactivate does not revive native tokens", async () => {
+  const owner = await createUser("OWNER");
+  const target = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const targetSession = await realNativeSession(
+      server,
+      target,
+      "TAURI",
+      ownerWeb,
+    );
+    const deactivate = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $active: Boolean!) {
+          setUserActive(id: $id, active: $active) {
+            id
+            isActive
+          }
+        }
+      `,
+      {
+        variables: { id: target.id, active: false },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(
+      deactivate.body.errors,
+      undefined,
+      JSON.stringify(deactivate.body),
+    );
+    const reactivate = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $active: Boolean!) {
+          setUserActive(id: $id, active: $active) {
+            id
+            isActive
+          }
+        }
+      `,
+      {
+        variables: { id: target.id, active: true },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(
+      reactivate.body.errors,
+      undefined,
+      JSON.stringify(reactivate.body),
+    );
+
+    const oldAccess = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+          }
+        }
+      `,
+      {
+        headers: {
+          authorization: `Bearer ${targetSession.accessToken}`,
+          "x-client-platform": "TAURI",
+          "x-acting-user-id": target.id,
+        },
+      },
+    );
+    assert.equal(errorCode(oldAccess.body), "UNAUTHENTICATED");
+
+    const oldRefresh = await nativeRefreshAttempt(
+      server,
+      targetSession,
+      targetSession.refreshToken,
+    );
+    assert.equal(errorCode(oldRefresh.body), "UNAUTHENTICATED");
+
+    const [refreshRows] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where user_id = ${target.id} and revoked_at is null`;
+    assert.equal(refreshRows.total, 0);
+    const [offlineRows] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where issued_to_user_id = ${target.id} and revoked_at is null`;
+    assert.equal(offlineRows.total, 0);
   } finally {
     await server.close();
   }

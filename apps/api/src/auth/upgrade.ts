@@ -90,10 +90,11 @@ export async function upgradeOfflineSession(
       role: user.role,
       deviceId: proof.device.id,
       platform: "TAURI",
+      credential_version: user.credentialVersion,
     },
     now,
   );
-  const refreshToken = generateRefreshToken(user.id);
+  const refreshToken = generateRefreshToken(user.id, user.credentialVersion);
   const refreshExpiresAt = new Date(now.getTime() + context.auth.refreshTtlMs);
   const offlineHolder: { value: OfflineTokenView | null } = { value: null };
 
@@ -109,6 +110,7 @@ export async function upgradeOfflineSession(
 
     await insertRefreshToken(transaction, {
       deviceId: proof.device.id,
+      userId: user.id,
       tokenHash: hashToken(refreshToken),
       familyId: randomUUID(),
       expiresAt: refreshExpiresAt,

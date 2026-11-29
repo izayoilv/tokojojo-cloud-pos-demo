@@ -770,6 +770,16 @@ async function processOrder(
       message: "Masa tenggang offline sudah berakhir.",
     };
   }
+  if (token.credentialVersion !== cashier.credentialVersion) {
+    await rejectOrder(context, proof, order, batchId, "UNAUTHENTICATED");
+    return {
+      clientId: order.clientOrderId,
+      status: "REJECTED",
+      serverId: null,
+      code: "UNAUTHENTICATED",
+      message: "Token offline tidak berlaku lagi.",
+    };
+  }
   const source =
     clientCreatedAt.getTime() <= new Date(token.expiresAt).getTime()
       ? "OFFLINE"

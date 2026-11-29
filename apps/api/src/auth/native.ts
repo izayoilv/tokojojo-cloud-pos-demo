@@ -33,6 +33,7 @@ import {
 import {
   generateRefreshToken,
   hashToken,
+  refreshTokenCredentialVersion,
   refreshTokenSubject,
 } from "./tokens.ts";
 import { userRowToContextUser } from "./user-mapper.ts";
@@ -75,12 +76,14 @@ function accessClaims(
   role: Role,
   deviceId: string,
   platform: "ANDROID" | "TAURI",
+  credentialVersion: number,
 ) {
   return {
     sub: userId,
     role,
     deviceId,
     platform,
+    credential_version: credentialVersion,
   };
 }
 
@@ -171,10 +174,16 @@ export async function loginNative(
   }
 
   const access = context.auth.paseto.signAccessToken(
-    accessClaims(user.id, user.role, proof.device.id, platform),
+    accessClaims(
+      user.id,
+      user.role,
+      proof.device.id,
+      platform,
+      user.credentialVersion,
+    ),
     now,
   );
-  const refreshToken = generateRefreshToken(user.id);
+  const refreshToken = generateRefreshToken(user.id, user.credentialVersion);
   const refreshExpiresAt = new Date(now.getTime() + context.auth.refreshTtlMs);
   const offlineHolder: { value: OfflineTokenView | null } = { value: null };
 
@@ -189,6 +198,7 @@ export async function loginNative(
 
     await insertRefreshToken(transaction, {
       deviceId: proof.device.id,
+      userId: user.id,
       tokenHash: hashToken(refreshToken),
       familyId: randomUUID(),
       expiresAt: refreshExpiresAt,
@@ -323,6 +333,14 @@ async function completeRefresh(
     throw apiError("DEVICE_REVOKED");
   }
 
+  const credentialVersion = refreshTokenCredentialVersion(input.refreshToken);
+  if (
+    credentialVersion === null ||
+    credentialVersion !== user.credentialVersion
+  ) {
+    throw unauthenticated("Refresh token tidak valid.");
+  }
+
   if (token.revokedAt) {
     throw unauthenticated("Refresh token tidak valid.");
   }
@@ -347,10 +365,19 @@ async function completeRefresh(
   }
 
   const access = context.auth.paseto.signAccessToken(
-    accessClaims(user.id, user.role, proof.device.id, platform),
+    accessClaims(
+      user.id,
+      user.role,
+      proof.device.id,
+      platform,
+      user.credentialVersion,
+    ),
     now,
   );
-  const nextRefreshToken = generateRefreshToken(user.id);
+  const nextRefreshToken = generateRefreshToken(
+    user.id,
+    user.credentialVersion,
+  );
   const nextRefreshExpiresAt = new Date(
     now.getTime() + context.auth.refreshTtlMs,
   );
@@ -363,6 +390,7 @@ async function completeRefresh(
 
     await insertRefreshToken(transaction, {
       deviceId: proof.device.id,
+      userId: user.id,
       tokenHash: hashToken(nextRefreshToken),
       familyId: token.familyId,
       expiresAt: nextRefreshExpiresAt,

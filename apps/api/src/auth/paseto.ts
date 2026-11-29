@@ -30,6 +30,7 @@ export interface AccessTokenClaims {
   role: Role;
   deviceId: string;
   platform: "ANDROID" | "TAURI";
+  credential_version: number;
   kid: string;
   jti: string;
   iat: string;
@@ -47,6 +48,7 @@ export interface OfflineTokenClaims {
   sub: string;
   device_id: string;
   device_key_id: string;
+  credential_version: number;
   scope: string[];
   kid: string;
   jti: string;
@@ -283,6 +285,7 @@ function isOfflineClaims(value: unknown): value is OfflineTokenClaims {
     typeof claims.device_key_id === "string" &&
     Array.isArray(claims.scope) &&
     claims.scope.every((scope) => typeof scope === "string") &&
+    typeof claims.credential_version === "number" &&
     typeof claims.kid === "string" &&
     typeof claims.jti === "string" &&
     typeof claims.iat === "string" &&
@@ -299,6 +302,7 @@ function isAccessClaims(value: unknown): value is AccessTokenClaims {
     typeof claims.role === "string" &&
     typeof claims.deviceId === "string" &&
     (claims.platform === "ANDROID" || claims.platform === "TAURI") &&
+    typeof claims.credential_version === "number" &&
     typeof claims.kid === "string" &&
     typeof claims.jti === "string" &&
     typeof claims.iat === "string" &&

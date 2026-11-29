@@ -44,7 +44,11 @@ export interface ContextSession {
 }
 
 export type AuthFailure =
-  "USER_DISABLED" | "DEVICE_REVOKED" | "DEVICE_PENDING" | "FORBIDDEN";
+  | "UNAUTHENTICATED"
+  | "USER_DISABLED"
+  | "DEVICE_REVOKED"
+  | "DEVICE_PENDING"
+  | "FORBIDDEN";
 export type AuthKind = "web" | "native";
 
 const UUID_PATTERN =
@@ -209,6 +213,11 @@ export async function createRequestContext(
 
   if (!tokenUser.isActive) {
     context.authFailure = "USER_DISABLED";
+    return context;
+  }
+
+  if (claims.credential_version !== tokenUser.credentialVersion) {
+    context.authFailure = "UNAUTHENTICATED";
     return context;
   }
 
