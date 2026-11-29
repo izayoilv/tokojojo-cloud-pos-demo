@@ -310,6 +310,21 @@ async function completeRefresh(
     throw unauthenticated("Refresh token tidak valid.");
   }
 
+  if (platform === "ANDROID" && user.role === "CASHIER") {
+    const sql = await getSqlClient();
+    await sql.begin(async (transaction) => {
+      await revokeRefreshTokenFamily(transaction, token.familyId);
+      await insertAuditEvent(transaction, {
+        eventType: "AUTH_REFRESH_REJECTED",
+        actorUserId: user.id,
+        deviceId: proof.device.id,
+        entityType: "refresh_token_family",
+        metadata: { reason: "PLATFORM_ROLE_FORBIDDEN", platform },
+      });
+    });
+    throw forbidden("Login tidak diizinkan.");
+  }
+
   const now = context.auth.now();
   const device = await loadDeviceView(proof.device.id);
 

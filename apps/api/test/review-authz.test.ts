@@ -3542,6 +3542,102 @@ test("role changes revoke native access, refresh, and offline tokens", async () 
   }
 });
 
+test("Android CASHIER refresh is forbidden", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const legacy = await createUser("WAREHOUSE");
+  const androidOwner = await createUser("OWNER");
+  const androidAdmin = await createUser("ADMIN");
+  const androidWarehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const legacySession = await realNativeSession(
+      server,
+      legacy,
+      "ANDROID",
+      ownerWeb,
+    );
+    await testSql`update users set role = 'CASHIER' where id = ${legacy.id}`;
+    const legacyRefresh = await nativeRefreshAttempt(
+      server,
+      legacySession,
+      legacySession.refreshToken,
+    );
+    assert.equal(errorCode(legacyRefresh.body), "FORBIDDEN");
+    const [legacyRevoked] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where user_id = ${legacy.id} and revoked_at is null`;
+    assert.equal(legacyRevoked.total, 0);
+    const [legacyAudit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${legacy.id}
+        and event_type = 'AUTH_REFRESH_REJECTED'
+        and metadata->>'reason' = 'PLATFORM_ROLE_FORBIDDEN'
+        and metadata->>'platform' = 'ANDROID'`;
+    assert.equal(legacyAudit.total, 1);
+
+    for (const user of [androidOwner, androidAdmin, androidWarehouse]) {
+      const session = await realNativeSession(
+        server,
+        user,
+        "ANDROID",
+        ownerWeb,
+      );
+      const refreshed = await nativeRefreshAttempt(
+        server,
+        session,
+        session.refreshToken,
+      );
+      assert.equal(
+        refreshed.body.errors,
+        undefined,
+        `${user.role}: ${JSON.stringify(refreshed.body)}`,
+      );
+    }
+
+    const ownerTauri = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const cashierLogin = await nativeLoginAttempt(
+      server,
+      ownerTauri,
+      cashier,
+      "TAURI",
+    );
+    assert.equal(
+      cashierLogin.body.errors,
+      undefined,
+      JSON.stringify(cashierLogin.body),
+    );
+    const cashierPayload = cashierLogin.body.data!.login as {
+      accessToken: string;
+      refreshToken: string;
+    };
+    const cashierSession: NativeSession = {
+      ...ownerTauri,
+      accessToken: cashierPayload.accessToken,
+      refreshToken: cashierPayload.refreshToken,
+    };
+    const cashierRefresh = await nativeRefreshAttempt(
+      server,
+      cashierSession,
+      cashierSession.refreshToken,
+    );
+    assert.equal(
+      cashierRefresh.body.errors,
+      undefined,
+      JSON.stringify(cashierRefresh.body),
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("deactivate then reactivate does not revive native tokens", async () => {
   const owner = await createUser("OWNER");
   const target = await createUser("ADMIN");

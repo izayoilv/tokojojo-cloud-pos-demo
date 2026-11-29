@@ -315,6 +315,10 @@ already exists. The error message is generic, an `AUTH_LOGIN_FAILED` audit event
 is written with reason `PLATFORM_ROLE_FORBIDDEN`, and no tokens are issued.
 TAURI CASHIER login is unaffected by this rule.
 
+Android refresh applies the same CASHIER rejection after device proof, revokes
+the refresh family, writes `AUTH_REFRESH_REJECTED`, and issues no tokens. TAURI
+CASHIER refresh is unaffected.
+
 Native access tokens carry the user's `credential_version`; offline PASETO tokens
 carry it in claims and stored metadata, and opaque refresh tokens encode it.
 Request context, refresh, offline upgrade, and sync compare it to the current
