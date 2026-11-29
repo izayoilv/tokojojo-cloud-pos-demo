@@ -118,6 +118,65 @@ describe("PIN unlock", () => {
   });
 });
 
+describe("idle lock", () => {
+  it("locks after the configured idle timeout", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
+
+    try {
+      const store = unlockedStore();
+      store.actions.saveSettings({ lockTimeoutMinutes: 5 });
+      store.actions.noteActivity();
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+
+      expect(store.actions.checkIdleLock()).toBe(true);
+      expect(store.state.screen()).toBe("LOCK");
+      expect(store.state.session()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not idle-lock before the timeout or after fresh activity", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
+
+    try {
+      const store = unlockedStore();
+      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
+      store.actions.noteActivity();
+
+      expect(store.actions.checkIdleLock()).toBe(false);
+      vi.advanceTimersByTime(59_000);
+      expect(store.actions.checkIdleLock()).toBe(false);
+
+      store.actions.noteActivity();
+      vi.advanceTimersByTime(59_000);
+      expect(store.actions.checkIdleLock()).toBe(false);
+      expect(store.state.screen()).toBe("SELL");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not idle-lock while the screen is already locked", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
+
+    try {
+      const store = unlockedStore();
+      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
+      store.actions.lock();
+      vi.advanceTimersByTime(2 * 60_000);
+
+      expect(store.actions.checkIdleLock()).toBe(false);
+      expect(store.state.screen()).toBe("LOCK");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("shift and cart", () => {
   it("opens a shift with the reference cart", () => {
     const store = unlockedStore();

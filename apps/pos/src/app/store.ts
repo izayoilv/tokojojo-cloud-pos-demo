@@ -70,6 +70,8 @@ export function createPosStore() {
   const [pinError, setPinError] = createSignal<string | null>(null);
   const [pinAttempts, setPinAttempts] = createSignal(0);
   const [pinLockedUntil, setPinLockedUntil] = createSignal<number | null>(null);
+  const [lastActivityAt, setLastActivityAt] = createSignal(Date.now());
+  const noteActivity = () => setLastActivityAt(Date.now());
   const [selectedUser, setSelectedUser] = createSignal<UserSession>(demoUser);
   const [shift, setShift] = createSignal<Shift | null>(null);
   const [cart, setCart] = createSignal<CartLine[]>([]);
@@ -111,6 +113,7 @@ export function createPosStore() {
 
   const beginSession = () => {
     setSession({ ...selectedUser() });
+    noteActivity();
     setPinError(null);
     setPinAttempts(0);
     setPinLockedUntil(null);
@@ -239,6 +242,25 @@ export function createPosStore() {
           ? "HARD_LOCK"
           : "LOCK",
     );
+  };
+
+  const checkIdleLock = (now = Date.now()) => {
+    if (!session()) return false;
+
+    const current = screen();
+    if (
+      current === "LOCK" ||
+      current === "ENROLLMENT" ||
+      current === "HARD_LOCK"
+    ) {
+      return false;
+    }
+
+    const timeout = posSettings().lockTimeoutMinutes * 60_000;
+    if (timeout <= 0 || now - lastActivityAt() < timeout) return false;
+
+    lock();
+    return true;
   };
 
   const openShift = (openingCash: number) => {
@@ -482,6 +504,7 @@ export function createPosStore() {
   };
 
   const go = (next: PosScreen) => {
+    noteActivity();
     if (
       connection() === "LOCKED" &&
       (next === "SELL" || next === "PAYMENT" || next === "OPEN_SHIFT")
@@ -880,6 +903,7 @@ export function createPosStore() {
       pinError,
       pinAttempts,
       pinLockedUntil,
+      lastActivityAt,
       shift,
       cart,
       heldCarts,
@@ -905,6 +929,8 @@ export function createPosStore() {
       unlockWithPassword,
       selectUser,
       lock,
+      noteActivity,
+      checkIdleLock,
       openShift,
       closeShift,
       addProduct,
