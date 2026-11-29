@@ -1353,6 +1353,508 @@ test("shift operations authorize the shift user", async () => {
   }
 });
 
+test("sale shift cash is scoped to the effective shift owner", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const cashierA = await createUser("CASHIER");
+  const cashierB = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const cashierAWeb = await webLogin(server, cashierA);
+    const cashierBWeb = await webLogin(server, cashierB);
+    const fixture = await createStockFixture(server, ownerWeb);
+    const deviceA = await realNativeSession(server, owner, "TAURI", ownerWeb);
+    const deviceB = await realNativeSession(server, owner, "TAURI", ownerWeb);
+    const adminDevice = await realNativeSession(
+      server,
+      admin,
+      "TAURI",
+      ownerWeb,
+    );
+    const aHeaders = nativeHeaders(deviceA, "TAURI", cashierA.id);
+    const bHeaders = nativeHeaders(deviceB, "TAURI", cashierB.id);
+    const adminHeaders = nativeHeaders(adminDevice, "TAURI", admin.id);
+
+    const open = async (
+      headers: Record<string, string>,
+      openingCash: string,
+    ): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: OpenShiftInput!) {
+            openShift(input: $input) {
+              id
+            }
+          }
+        `,
+        { variables: { input: { openingCash } }, headers },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.openShift as { id: string }).id;
+    };
+    const aShift = await open(aHeaders, "123000");
+    const bShift = await open(bHeaders, "456000");
+
+    const customer = await graphql(
+      server,
+      `
+        mutation ($input: CustomerInput!) {
+          createCustomer(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { name: `Debt customer ${randomSuffix()}` } },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(
+      customer.body.errors,
+      undefined,
+      JSON.stringify(customer.body),
+    );
+    const customerId = (customer.body.data!.createCustomer as { id: string })
+      .id;
+
+    const create = async (
+      headers: Record<string, string>,
+      input: Record<string, unknown>,
+    ): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: CreateSaleInput!) {
+            createSale(input: $input) {
+              sale {
+                id
+              }
+            }
+          }
+        `,
+        { variables: { input }, headers },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.createSale as { sale: { id: string } }).sale.id;
+    };
+    const saleInput = (
+      shiftId: string,
+      unitPrice: string,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      shiftId,
+      items: [
+        {
+          productId: fixture.productId,
+          productUnitId: fixture.productUnitId,
+          qty: "1",
+          unitPrice,
+        },
+      ],
+      payments: [
+        { method: "CASH", amount: unitPrice, cashReceived: unitPrice },
+      ],
+      ...extra,
+    });
+    const aSale1 = await create(aHeaders, saleInput(aShift, "10000"));
+    const aSale2 = await create(aHeaders, saleInput(aShift, "20000"));
+    const bSale = await create(bHeaders, saleInput(bShift, "20000"));
+    const bDebt = await create(
+      bHeaders,
+      saleInput(bShift, "30000", { customerId, payments: [] }),
+    );
+
+    const salesQuery = `
+      query ($filter: SaleFilter, $page: PageInput) {
+        sales(filter: $filter, page: $page) {
+          items {
+            id
+            shiftId
+            shift {
+              openingCash
+              expectedCash
+              actualCash
+              user {
+                id
+                username
+              }
+              device {
+                id
+                name
+              }
+            }
+          }
+          pageInfo {
+            page
+            pageSize
+            total
+            totalPages
+          }
+        }
+      }
+    `;
+    const dashboardQuery = `
+      {
+        dashboardSummary {
+          recentSales {
+            id
+            shift {
+              openingCash
+              expectedCash
+              actualCash
+              user { id username }
+              device { id name }
+            }
+          }
+        }
+      }
+    `;
+    const receivablesQuery = `
+      query ($filter: ReceivableFilter) {
+        receivables(filter: $filter) {
+          items {
+            invoiceNo
+            sale {
+              id
+              shift {
+                openingCash
+                expectedCash
+                actualCash
+                user { id username }
+                device { id name }
+              }
+            }
+          }
+          pageInfo {
+            total
+          }
+        }
+      }
+    `;
+
+    const aTauriSales = await graphql(server, salesQuery, {
+      variables: { page: { page: 1, pageSize: 20 } },
+      headers: aHeaders,
+    });
+    assert.equal(
+      aTauriSales.body.errors,
+      undefined,
+      JSON.stringify(aTauriSales.body),
+    );
+    const aTauriPage = aTauriSales.body.data!.sales as {
+      items: Array<{ id: string; shift: { user: { id: string } } }>;
+      pageInfo: { total: number };
+    };
+    assert.equal(aTauriPage.pageInfo.total, 2);
+    assert.deepEqual(
+      aTauriPage.items.map((item) => item.id).sort(),
+      [aSale1, aSale2].sort(),
+    );
+    assert.ok(
+      aTauriPage.items.every((item) => item.shift.user.id === cashierA.id),
+    );
+
+    const bTauriSales = await graphql(server, salesQuery, {
+      variables: { page: { page: 1, pageSize: 20 } },
+      headers: bHeaders,
+    });
+    assert.equal(
+      bTauriSales.body.errors,
+      undefined,
+      JSON.stringify(bTauriSales.body),
+    );
+    const bTauriPage = bTauriSales.body.data!.sales as {
+      items: Array<{ id: string; shift: { user: { id: string } } }>;
+      pageInfo: { total: number };
+    };
+    assert.equal(bTauriPage.pageInfo.total, 2);
+    assert.deepEqual(
+      bTauriPage.items.map((item) => item.id).sort(),
+      [bSale, bDebt].sort(),
+    );
+    assert.ok(
+      bTauriPage.items.every((item) => item.shift.user.id === cashierB.id),
+    );
+
+    const closeB = await graphql(
+      server,
+      `
+        mutation ($input: CloseShiftInput!) {
+          closeShift(input: $input) {
+            id
+            status
+          }
+        }
+      `,
+      {
+        variables: { input: { shiftId: bShift, actualCash: "460000" } },
+        headers: bHeaders,
+      },
+    );
+    assert.equal(closeB.body.errors, undefined, JSON.stringify(closeB.body));
+
+    const aPageOne = await graphql(server, salesQuery, {
+      variables: { page: { page: 1, pageSize: 1 } },
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aPageOne.body.errors,
+      undefined,
+      JSON.stringify(aPageOne.body),
+    );
+    const aFirst = aPageOne.body.data!.sales as {
+      items: Array<{ id: string; shift: { openingCash: string } }>;
+      pageInfo: { page: number; total: number; totalPages: number };
+    };
+    assert.equal(aFirst.pageInfo.total, 2);
+    assert.equal(aFirst.pageInfo.totalPages, 2);
+    assert.equal(aFirst.items[0]!.shift.openingCash, "123000");
+    const aPageTwo = await graphql(server, salesQuery, {
+      variables: { page: { page: 2, pageSize: 1 } },
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aPageTwo.body.errors,
+      undefined,
+      JSON.stringify(aPageTwo.body),
+    );
+    const aSecond = aPageTwo.body.data!.sales as {
+      items: Array<{ id: string }>;
+    };
+    assert.notEqual(aFirst.items[0]!.id, aSecond.items[0]!.id);
+
+    const aAllSales = await graphql(server, salesQuery, {
+      variables: { page: { page: 1, pageSize: 20 } },
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aAllSales.body.errors,
+      undefined,
+      JSON.stringify(aAllSales.body),
+    );
+    const aAll = JSON.stringify(aAllSales.body.data!.sales);
+    assert.ok(!aAll.includes(bSale));
+    assert.ok(!aAll.includes(bDebt));
+    assert.ok(!aAll.includes(cashierB.username));
+    assert.ok(!aAll.includes(deviceB.deviceId));
+    assert.ok(!aAll.includes("456000"));
+    assert.ok(!aAll.includes("476000"));
+    assert.ok(!aAll.includes("460000"));
+
+    const aFiltered = await graphql(server, salesQuery, {
+      variables: {
+        filter: { userId: cashierB.id },
+        page: { page: 1, pageSize: 20 },
+      },
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aFiltered.body.errors,
+      undefined,
+      JSON.stringify(aFiltered.body),
+    );
+    const aFilteredPage = aFiltered.body.data!.sales as {
+      items: unknown[];
+      pageInfo: { total: number };
+    };
+    assert.equal(aFilteredPage.pageInfo.total, 0);
+    assert.deepEqual(aFilteredPage.items, []);
+
+    const aSale = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          sale(id: $id) {
+            id
+            shift {
+              openingCash
+              expectedCash
+              actualCash
+              user {
+                id
+                username
+              }
+              device {
+                id
+                name
+              }
+            }
+          }
+        }
+      `,
+      { variables: { id: bSale }, headers: cashierAWeb.headers },
+    );
+    assert.equal(errorCode(aSale.body), "NOT_FOUND");
+    assert.equal(aSale.body.data?.sale, null);
+
+    const aDashboard = await graphql(server, dashboardQuery, {
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aDashboard.body.errors,
+      undefined,
+      JSON.stringify(aDashboard.body),
+    );
+    const aRecent = aDashboard.body.data!.dashboardSummary as {
+      recentSales: Array<{ id: string; shift: { openingCash: string } }>;
+    };
+    assert.equal(aRecent.recentSales.length, 2);
+    assert.ok(
+      aRecent.recentSales.every((sale) => [aSale1, aSale2].includes(sale.id)),
+    );
+    const aDashboardJson = JSON.stringify(aRecent.recentSales);
+    assert.ok(!aDashboardJson.includes(bSale));
+    assert.ok(!aDashboardJson.includes(bDebt));
+    assert.ok(!aDashboardJson.includes(cashierB.username));
+    assert.ok(!aDashboardJson.includes(deviceB.deviceId));
+
+    const aReceivables = await graphql(server, receivablesQuery, {
+      headers: cashierAWeb.headers,
+    });
+    assert.equal(
+      aReceivables.body.errors,
+      undefined,
+      JSON.stringify(aReceivables.body),
+    );
+    const aReceivablePage = aReceivables.body.data!.receivables as {
+      items: unknown[];
+      pageInfo: { total: number };
+    };
+    assert.equal(aReceivablePage.pageInfo.total, 0);
+    assert.deepEqual(aReceivablePage.items, []);
+
+    const bReceivables = await graphql(server, receivablesQuery, {
+      headers: cashierBWeb.headers,
+    });
+    assert.equal(
+      bReceivables.body.errors,
+      undefined,
+      JSON.stringify(bReceivables.body),
+    );
+    const bReceivablePage = bReceivables.body.data!.receivables as {
+      items: Array<{ sale: { id: string } }>;
+      pageInfo: { total: number };
+    };
+    assert.equal(bReceivablePage.pageInfo.total, 1);
+    assert.equal(bReceivablePage.items[0]!.sale.id, bDebt);
+
+    const ownerB = await graphql(server, salesQuery, {
+      variables: {
+        filter: { userId: cashierB.id },
+        page: { page: 1, pageSize: 20 },
+      },
+      headers: ownerWeb.headers,
+    });
+    assert.equal(ownerB.body.errors, undefined, JSON.stringify(ownerB.body));
+    assert.equal(
+      (ownerB.body.data!.sales as { pageInfo: { total: number } }).pageInfo
+        .total,
+      2,
+    );
+    const ownerSale = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          sale(id: $id) {
+            id
+            shift {
+              openingCash
+              expectedCash
+              actualCash
+            }
+          }
+        }
+      `,
+      { variables: { id: bSale }, headers: ownerWeb.headers },
+    );
+    assert.equal(
+      ownerSale.body.errors,
+      undefined,
+      JSON.stringify(ownerSale.body),
+    );
+    assert.deepEqual(ownerSale.body.data!.sale, {
+      id: bSale,
+      shift: {
+        openingCash: "456000",
+        expectedCash: "476000",
+        actualCash: "460000",
+      },
+    });
+    const ownerReceivables = await graphql(server, receivablesQuery, {
+      variables: { filter: { customerId } },
+      headers: ownerWeb.headers,
+    });
+    assert.equal(
+      ownerReceivables.body.errors,
+      undefined,
+      JSON.stringify(ownerReceivables.body),
+    );
+    assert.equal(
+      (
+        ownerReceivables.body.data!.receivables as {
+          pageInfo: { total: number };
+        }
+      ).pageInfo.total,
+      1,
+    );
+
+    const adminB = await graphql(server, salesQuery, {
+      variables: {
+        filter: { userId: cashierB.id },
+        page: { page: 1, pageSize: 20 },
+      },
+      headers: adminHeaders,
+    });
+    assert.equal(adminB.body.errors, undefined, JSON.stringify(adminB.body));
+    assert.equal(
+      (adminB.body.data!.sales as { pageInfo: { total: number } }).pageInfo
+        .total,
+      2,
+    );
+    const adminSale = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          sale(id: $id) {
+            id
+          }
+        }
+      `,
+      { variables: { id: bSale }, headers: adminHeaders },
+    );
+    assert.equal(
+      adminSale.body.errors,
+      undefined,
+      JSON.stringify(adminSale.body),
+    );
+    assert.deepEqual(adminSale.body.data!.sale, { id: bSale });
+
+    const adminWebB = await graphql(server, salesQuery, {
+      variables: {
+        filter: { userId: cashierB.id },
+        page: { page: 1, pageSize: 20 },
+      },
+      headers: adminWeb.headers,
+    });
+    assert.equal(
+      adminWebB.body.errors,
+      undefined,
+      JSON.stringify(adminWebB.body),
+    );
+    assert.equal(
+      (adminWebB.body.data!.sales as { pageInfo: { total: number } }).pageInfo
+        .total,
+      2,
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("TAURI acting user can bootstrap the first shift", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");

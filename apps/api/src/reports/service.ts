@@ -256,6 +256,7 @@ export async function getDashboardSummary(input: {
   location?: "WAREHOUSE" | "STORE" | null;
   role?: Role | null;
   platform?: "ANDROID" | "TAURI" | "WEB" | null;
+  userId?: string | null;
 }): Promise<DashboardSummaryView> {
   const client = await getSqlClient();
   const bounds = boundsFor(input.range);
@@ -320,10 +321,16 @@ export async function getDashboardSummary(input: {
   let payablesDue: PayableView[] = [];
   let recentSales: SaleView[] = [];
   if (canReadSales) {
-    const recent = await listSales({
-      page: { page: 1, pageSize: 10 },
-      sort: { field: "createdAt", direction: "DESC" },
-    });
+    const recent = await listSales(
+      {
+        role: input.role ?? null,
+        user: input.userId ? { id: input.userId } : null,
+      },
+      {
+        page: { page: 1, pageSize: 10 },
+        sort: { field: "createdAt", direction: "DESC" },
+      },
+    );
     recentSales = recent.items
       .filter((sale) => sale.status === "COMPLETED")
       .slice(0, 5);

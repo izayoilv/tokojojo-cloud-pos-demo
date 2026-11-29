@@ -43,6 +43,32 @@ function hasDevicePrincipal(context: RequestContext): boolean {
   );
 }
 
+export interface ShiftViewer {
+  role: Role | null;
+  user: { id: string } | null;
+}
+
+export function resolveShiftVisibility(viewer: ShiftViewer): {
+  unrestricted: boolean;
+  userId: string | null;
+} {
+  if (viewer.role === "OWNER" || viewer.role === "ADMIN") {
+    return { unrestricted: true, userId: null };
+  }
+  return { unrestricted: false, userId: viewer.user?.id ?? null };
+}
+
+export function canViewShift(
+  viewer: ShiftViewer,
+  shift: { userId: string },
+): boolean {
+  const scope = resolveShiftVisibility(viewer);
+  return (
+    scope.unrestricted ||
+    (scope.userId !== null && shift.userId === scope.userId)
+  );
+}
+
 export interface ShiftView {
   id: string;
   userId: string;
@@ -943,8 +969,14 @@ async function findSaleByClientOrder(
   return row ? getSale(row.id) : null;
 }
 
-export async function getSale(id: string): Promise<SaleView | null> {
+export async function getSale(
+  id: string,
+  viewer?: ShiftViewer,
+): Promise<SaleView | null> {
   const client = await getSqlClient();
+  const scope = viewer
+    ? resolveShiftVisibility(viewer)
+    : { unrestricted: true, userId: null };
   const [row] = await client`
     select
       s.id, s.invoice_no, s.shift_id, s.user_id, s.customer_id, s.subtotal,
@@ -956,6 +988,14 @@ export async function getSale(id: string): Promise<SaleView | null> {
     from sales s
     left join v_sale_balances b on b.sale_id = s.id
     where s.id = ${id}
+      and (
+        ${scope.unrestricted}
+        or exists (
+          select 1 from cashier_shifts scope_shift
+          where scope_shift.id = s.shift_id
+            and scope_shift.user_id = ${scope.userId}::uuid
+        )
+      )
     limit 1`;
   if (!row) return null;
 
@@ -1148,22 +1188,25 @@ export async function getSale(id: string): Promise<SaleView | null> {
   };
 }
 
-export async function listSales(input: {
-  filter?: {
-    search?: string | null;
-    customerId?: string | null;
-    userId?: string | null;
-    shiftId?: string | null;
-    settlementMethod?: string | null;
-    status?: string | null;
-    paymentStatus?: string | null;
-    source?: string | null;
-    deviceId?: string | null;
-    range?: { from?: Date | string | null; to?: Date | string | null } | null;
-  } | null;
-  page?: { page: number; pageSize: number } | null;
-  sort?: { field: string; direction: "ASC" | "DESC" } | null;
-}): Promise<SalePageView> {
+export async function listSales(
+  viewer: ShiftViewer,
+  input: {
+    filter?: {
+      search?: string | null;
+      customerId?: string | null;
+      userId?: string | null;
+      shiftId?: string | null;
+      settlementMethod?: string | null;
+      status?: string | null;
+      paymentStatus?: string | null;
+      source?: string | null;
+      deviceId?: string | null;
+      range?: { from?: Date | string | null; to?: Date | string | null } | null;
+    } | null;
+    page?: { page: number; pageSize: number } | null;
+    sort?: { field: string; direction: "ASC" | "DESC" } | null;
+  },
+): Promise<SalePageView> {
   const client = await getSqlClient();
   const page = normalizePage(input.page);
   const order = resolveSort(
@@ -1189,6 +1232,16 @@ export async function listSales(input: {
   const to = toDate(input.filter?.range?.to)?.toISOString() ?? null;
   const direction = order.direction === "ASC" ? client`asc` : client`desc`;
   const offset = (page.page - 1) * page.pageSize;
+  const scope = resolveShiftVisibility(viewer);
+  const scopedSales = client`
+    and (
+      ${scope.unrestricted}
+      or exists (
+        select 1 from cashier_shifts scope_shift
+        where scope_shift.id = s.shift_id
+          and scope_shift.user_id = ${scope.userId}::uuid
+      )
+    )`;
 
   const [countRow] = await client`
     select count(*)::int as total
@@ -1205,7 +1258,8 @@ export async function listSales(input: {
       and (${source}::text is null or s.source::text = ${source})
       and (${deviceId}::uuid is null or s.device_id = ${deviceId}::uuid)
       and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
-      and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)`;
+      and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
+      ${scopedSales}`;
 
   const rows = await client`
     select s.id
@@ -1223,26 +1277,30 @@ export async function listSales(input: {
       and (${deviceId}::uuid is null or s.device_id = ${deviceId}::uuid)
       and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+      ${scopedSales}
+    order by ${client(order.expression)} ${direction}, s.id ${direction}
     limit ${page.pageSize} offset ${offset}`;
 
   const items: SaleView[] = [];
   for (const row of rows) {
-    const sale = await getSale(row.id);
+    const sale = await getSale(row.id, viewer);
     if (sale) items.push(sale);
   }
   return { items, pageInfo: pageInfo(page, Number(countRow.total)) };
 }
 
-export async function listReceivables(input: {
-  filter?: {
-    search?: string | null;
-    customerId?: string | null;
-    paymentStatus?: string | null;
-  } | null;
-  page?: { page: number; pageSize: number } | null;
-  sort?: { field: string; direction: "ASC" | "DESC" } | null;
-}): Promise<ReceivablePageView> {
+export async function listReceivables(
+  viewer: ShiftViewer,
+  input: {
+    filter?: {
+      search?: string | null;
+      customerId?: string | null;
+      paymentStatus?: string | null;
+    } | null;
+    page?: { page: number; pageSize: number } | null;
+    sort?: { field: string; direction: "ASC" | "DESC" } | null;
+  },
+): Promise<ReceivablePageView> {
   const client = await getSqlClient();
   const page = normalizePage(input.page);
   const order = resolveSort(
@@ -1260,6 +1318,16 @@ export async function listReceivables(input: {
   const paymentStatus = input.filter?.paymentStatus ?? null;
   const direction = order.direction === "ASC" ? client`asc` : client`desc`;
   const offset = (page.page - 1) * page.pageSize;
+  const scope = resolveShiftVisibility(viewer);
+  const scopedSales = client`
+    and (
+      ${scope.unrestricted}
+      or exists (
+        select 1 from cashier_shifts scope_shift
+        where scope_shift.id = s.shift_id
+          and scope_shift.user_id = ${scope.userId}::uuid
+      )
+    )`;
 
   const [countRow] = await client`
     select count(*)::int as total
@@ -1269,7 +1337,8 @@ export async function listReceivables(input: {
     where s.status = 'COMPLETED' and b.outstanding > 0
       and (${search}::text is null or s.invoice_no ilike ${search} or c.name ilike ${search})
       and (${customerId}::uuid is null or s.customer_id = ${customerId}::uuid)
-      and (${paymentStatus}::text is null or b.payment_status = ${paymentStatus})`;
+      and (${paymentStatus}::text is null or b.payment_status = ${paymentStatus})
+      ${scopedSales}`;
 
   const rows = (await client`
     select s.id, b.total_amount, b.paid, b.outstanding, b.payment_status
@@ -1280,7 +1349,8 @@ export async function listReceivables(input: {
       and (${search}::text is null or s.invoice_no ilike ${search} or c.name ilike ${search})
       and (${customerId}::uuid is null or s.customer_id = ${customerId}::uuid)
       and (${paymentStatus}::text is null or b.payment_status = ${paymentStatus})
-    order by ${client(order.expression)} ${direction}
+      ${scopedSales}
+    order by ${client(order.expression)} ${direction}, s.id ${direction}
     limit ${page.pageSize} offset ${offset}`) as Array<{
     id: string;
     total_amount: string;
@@ -1291,7 +1361,7 @@ export async function listReceivables(input: {
 
   const items: ReceivableView[] = [];
   for (const row of rows) {
-    const sale = await getSale(row.id);
+    const sale = await getSale(row.id, viewer);
     if (!sale || !sale.customer) continue;
     items.push({
       sale,

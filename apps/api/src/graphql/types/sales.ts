@@ -14,6 +14,7 @@ import type {
   ShiftView,
 } from "../../sales/service.ts";
 import {
+  canViewShift,
   closeShift,
   createSale,
   createSaleReturn,
@@ -27,6 +28,7 @@ import {
   voidSale,
 } from "../../sales/service.ts";
 import { builder } from "../builder.ts";
+import { notFound } from "../errors.ts";
 import { DeviceRef } from "./auth.ts";
 import { CustomerRef, ProductRef, ProductUnitRef } from "./catalog.ts";
 import {
@@ -359,7 +361,12 @@ SaleRef.implement({
     shift: t.field({
       type: CashierShiftRef,
       nullable: false,
-      resolve: (sale) => sale.shift,
+      resolve: (sale, _args, context) => {
+        if (!canViewShift(context, sale.shift)) {
+          throw notFound("Penjualan tidak ditemukan.");
+        }
+        return sale.shift;
+      },
     }),
     user: t.field({
       type: UserRef,
@@ -601,12 +608,16 @@ builder.queryFields((t) => ({
       page: t.arg({ type: PageInputRef }),
       sort: t.arg({ type: SortInputRef }),
     },
-    resolve: (_parent, args) => listSales(args as never),
+    resolve: (_parent, args, context) => listSales(context, args as never),
   }),
   sale: t.field({
     type: SaleRef,
     args: { id: t.arg.id({ required: true }) },
-    resolve: (_parent, { id }) => getSale(String(id)),
+    resolve: async (_parent, { id }, context) => {
+      const sale = await getSale(String(id), context);
+      if (!sale) throw notFound("Penjualan tidak ditemukan.");
+      return sale;
+    },
   }),
   receivables: t.field({
     type: ReceivablePageRef,
@@ -616,7 +627,8 @@ builder.queryFields((t) => ({
       page: t.arg({ type: PageInputRef }),
       sort: t.arg({ type: SortInputRef }),
     },
-    resolve: (_parent, args) => listReceivables(args as never),
+    resolve: (_parent, args, context) =>
+      listReceivables(context, args as never),
   }),
   shifts: t.field({
     type: ShiftPageRef,

@@ -329,6 +329,7 @@ builder.queryFields((t) => ({
       getDashboardSummary({
         ...args,
         role: context.role,
+        userId: context.user?.id ?? null,
         platform: resolveRequestPlatform(
           context.device?.platform,
           context.clientPlatform,
