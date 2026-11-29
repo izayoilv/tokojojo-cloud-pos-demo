@@ -43,6 +43,16 @@ function hasDevicePrincipal(context: RequestContext): boolean {
   );
 }
 
+function tokenSubject(context: RequestContext): {
+  id: string;
+  role: Role;
+} {
+  return {
+    id: context.tokenSubjectId ?? context.user!.id,
+    role: context.tokenSubjectRole ?? context.user!.role,
+  };
+}
+
 export interface ShiftView {
   id: string;
   userId: string;
@@ -251,8 +261,13 @@ export async function openShift(
   if (!hasPermission(target.role, "shifts:write")) {
     throw forbidden("Pengguna shift tidak berwenang membuka shift.");
   }
-  if (userId !== context.user.id && !hasDevicePrincipal(context)) {
-    throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+  const subject = tokenSubject(context);
+  if (userId !== subject.id) {
+    const subjectCanManage =
+      subject.role === "OWNER" || subject.role === "ADMIN";
+    if (!subjectCanManage || !hasDevicePrincipal(context)) {
+      throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+    }
   }
 
   const openingCash = Number(input.openingCash);
@@ -352,8 +367,13 @@ export async function currentShift(
 ): Promise<ShiftView | null> {
   if (!context.user) throw apiError("UNAUTHENTICATED");
   const targetId = userId ?? context.user.id;
-  if (targetId !== context.user.id && !hasDevicePrincipal(context)) {
-    throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+  const subject = tokenSubject(context);
+  if (targetId !== subject.id) {
+    const subjectCanManage =
+      subject.role === "OWNER" || subject.role === "ADMIN";
+    if (!subjectCanManage || !hasDevicePrincipal(context)) {
+      throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
+    }
   }
   return currentShiftForUser(targetId);
 }

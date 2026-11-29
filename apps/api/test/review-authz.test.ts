@@ -2577,3 +2577,339 @@ test("Android CASHIER native login is rejected without issuing tokens", async ()
     await server.close();
   }
 });
+
+test("TAURI acting identity cannot escalate beyond the token subject", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const cashier = await createUser("CASHIER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const ownerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const cashierLogin = await nativeLoginAttempt(
+      server,
+      ownerDevice,
+      cashier,
+      "TAURI",
+    );
+    assert.equal(
+      cashierLogin.body.errors,
+      undefined,
+      JSON.stringify(cashierLogin.body),
+    );
+    const cashierSession: NativeSession = {
+      ...ownerDevice,
+      accessToken: (cashierLogin.body.data!.login as { accessToken: string })
+        .accessToken,
+    };
+    const ownerHeader = nativeHeaders(cashierSession, "TAURI", owner.id);
+    const [beforeOwnerShifts] = await testSql`
+      select count(*)::int as total from cashier_shifts where user_id = ${owner.id}`;
+
+    const createOwnerShift = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+            userId
+          }
+        }
+      `,
+      {
+        variables: {
+          input: { userId: owner.id, openingCash: "0" },
+        },
+        headers: ownerHeader,
+      },
+    );
+    assert.equal(errorCode(createOwnerShift.body), "FORBIDDEN");
+
+    const bootstrapOwnerShift = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+            userId
+          }
+        }
+      `,
+      {
+        variables: { input: { openingCash: "0" } },
+        headers: ownerHeader,
+      },
+    );
+    assert.equal(errorCode(bootstrapOwnerShift.body), "FORBIDDEN");
+
+    const payables = await graphql(
+      server,
+      `
+        {
+          payables {
+            items {
+              purchaseNo
+            }
+          }
+        }
+      `,
+      { headers: ownerHeader },
+    );
+    assert.equal(errorCode(payables.body), "FORBIDDEN");
+
+    const products = await graphql(
+      server,
+      `
+        {
+          products {
+            items {
+              id
+              avgCost
+            }
+          }
+        }
+      `,
+      { headers: ownerHeader },
+    );
+    assert.equal(errorCode(products.body), "FORBIDDEN");
+
+    const catalog = await graphql(
+      server,
+      `
+        {
+          catalogSync {
+            suppliers {
+              id
+            }
+          }
+        }
+      `,
+      { headers: ownerHeader },
+    );
+    assert.equal(errorCode(catalog.body), "FORBIDDEN");
+
+    const [afterOwnerShifts] = await testSql`
+      select count(*)::int as total from cashier_shifts where user_id = ${owner.id}`;
+    assert.equal(afterOwnerShifts.total, beforeOwnerShifts.total);
+
+    const secondOwnerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    await testSql`
+      insert into cashier_shifts (
+        user_id, device_id, status, opening_cash
+      )
+      values (${owner.id}, ${secondOwnerDevice.deviceId}, 'OPEN', 0)`;
+    const secondCashierLogin = await nativeLoginAttempt(
+      server,
+      secondOwnerDevice,
+      cashier,
+      "TAURI",
+    );
+    assert.equal(
+      secondCashierLogin.body.errors,
+      undefined,
+      JSON.stringify(secondCashierLogin.body),
+    );
+    const secondCashierSession: NativeSession = {
+      ...secondOwnerDevice,
+      accessToken: (
+        secondCashierLogin.body.data!.login as {
+          accessToken: string;
+        }
+      ).accessToken,
+    };
+    const boundOwnerHeader = nativeHeaders(
+      secondCashierSession,
+      "TAURI",
+      owner.id,
+    );
+    const boundPayables = await graphql(
+      server,
+      `
+        {
+          payables {
+            items {
+              purchaseNo
+            }
+          }
+        }
+      `,
+      { headers: boundOwnerHeader },
+    );
+    assert.equal(errorCode(boundPayables.body), "FORBIDDEN");
+    const boundProducts = await graphql(
+      server,
+      `
+        {
+          products {
+            items {
+              id
+              avgCost
+            }
+          }
+        }
+      `,
+      { headers: boundOwnerHeader },
+    );
+    assert.equal(errorCode(boundProducts.body), "FORBIDDEN");
+
+    const warehouseLogin = await nativeLoginAttempt(
+      server,
+      ownerDevice,
+      warehouse,
+      "TAURI",
+    );
+    assert.equal(
+      warehouseLogin.body.errors,
+      undefined,
+      JSON.stringify(warehouseLogin.body),
+    );
+    const warehouseSession: NativeSession = {
+      ...ownerDevice,
+      accessToken: (warehouseLogin.body.data!.login as { accessToken: string })
+        .accessToken,
+    };
+    const warehouseAsCashier = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(warehouseSession, "TAURI", cashier.id),
+      },
+    );
+    assert.equal(errorCode(warehouseAsCashier.body), "FORBIDDEN");
+
+    const adminSession = await realNativeSession(
+      server,
+      admin,
+      "TAURI",
+      ownerWeb,
+    );
+    const adminAsOwner = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(adminSession, "TAURI", owner.id),
+      },
+    );
+    assert.equal(errorCode(adminAsOwner.body), "FORBIDDEN");
+
+    const ownerAsCashier = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(ownerDevice, "TAURI", cashier.id),
+      },
+    );
+    assert.equal(
+      ownerAsCashier.body.errors,
+      undefined,
+      JSON.stringify(ownerAsCashier.body),
+    );
+    assert.deepEqual(ownerAsCashier.body.data?.me as unknown, {
+      id: cashier.id,
+      role: "CASHIER",
+    });
+
+    const adminAsCashier = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(adminSession, "TAURI", cashier.id),
+      },
+    );
+    assert.equal(
+      adminAsCashier.body.errors,
+      undefined,
+      JSON.stringify(adminAsCashier.body),
+    );
+    assert.deepEqual(adminAsCashier.body.data?.me as unknown, {
+      id: cashier.id,
+      role: "CASHIER",
+    });
+
+    const cashierWeb = await webLogin(server, cashier);
+    const webHeaderIgnored = await graphql(
+      server,
+      `
+        {
+          payables {
+            items {
+              purchaseNo
+            }
+          }
+        }
+      `,
+      {
+        headers: {
+          ...cashierWeb.headers,
+          "x-acting-user-id": owner.id,
+        },
+      },
+    );
+    assert.equal(errorCode(webHeaderIgnored.body), "FORBIDDEN");
+
+    const warehouseAndroid = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    const androidHeaderIgnored = await graphql(
+      server,
+      `
+        {
+          payables {
+            items {
+              purchaseNo
+            }
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(warehouseAndroid, "ANDROID", owner.id),
+      },
+    );
+    assert.equal(errorCode(androidHeaderIgnored.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});

@@ -1,4 +1,4 @@
-import type { Role } from "../auth/permissions.ts";
+import { canActAsRole, type Role } from "../auth/permissions.ts";
 import {
   findDeviceById,
   findSessionByTokenHash,
@@ -74,6 +74,8 @@ export interface RequestContext {
   offlineToken: string | null;
   actingUserId: string | null;
   actingUserBound: boolean;
+  tokenSubjectId: string | null;
+  tokenSubjectRole: Role | null;
   ip: string | null;
   userAgent: string | null;
   auth: AuthServices;
@@ -136,6 +138,8 @@ export async function createRequestContext(
     offlineToken: request.headers.get("x-offline-token"),
     actingUserId: request.headers.get("x-acting-user-id"),
     actingUserBound: true,
+    tokenSubjectId: null,
+    tokenSubjectRole: null,
     ip: options.ip ?? null,
     userAgent: request.headers.get("user-agent"),
     auth,
@@ -213,6 +217,9 @@ export async function createRequestContext(
     return context;
   }
 
+  context.tokenSubjectId = tokenUser.id;
+  context.tokenSubjectRole = tokenUser.role;
+
   let effectiveUser = tokenUser;
   if (device.platform === "TAURI" && context.actingUserId) {
     if (!UUID_PATTERN.test(context.actingUserId)) {
@@ -226,6 +233,16 @@ export async function createRequestContext(
     }
     if (!actingUser.isActive) {
       context.authFailure = "USER_DISABLED";
+      return context;
+    }
+    if (
+      !canActAsRole(
+        tokenUser.role,
+        actingUser.role,
+        actingUser.id === tokenUser.id,
+      )
+    ) {
+      context.authFailure = "FORBIDDEN";
       return context;
     }
     if (actingUser.id !== tokenUser.id) {

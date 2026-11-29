@@ -1072,10 +1072,7 @@ test("TAURI acting user role comes from the acting user, Android ignores it", as
     const ownerActing = await graphql(server, "{ me { id role } }", {
       headers: ownerActingHeaders,
     });
-    assert.deepEqual(ownerActing.body.data?.me as unknown, {
-      id: tauriUser.id,
-      role: "OWNER",
-    });
+    assert.equal(errorCode(ownerActing.body), "FORBIDDEN");
 
     const ownerActingAdmin = await graphql(
       server,
