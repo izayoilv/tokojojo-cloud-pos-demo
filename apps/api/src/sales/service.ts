@@ -43,16 +43,6 @@ function hasDevicePrincipal(context: RequestContext): boolean {
   );
 }
 
-function tokenSubject(context: RequestContext): {
-  id: string;
-  role: Role;
-} {
-  return {
-    id: context.tokenSubjectId ?? context.user!.id,
-    role: context.tokenSubjectRole ?? context.user!.role,
-  };
-}
-
 export interface ShiftView {
   id: string;
   userId: string;
@@ -244,6 +234,22 @@ export async function getShift(id: string): Promise<ShiftView | null> {
   return row ? buildShift(row) : null;
 }
 
+export async function getShiftForViewer(
+  context: RequestContext,
+  id: string,
+): Promise<ShiftView | null> {
+  if (!context.user) throw apiError("UNAUTHENTICATED");
+  const shift = await getShift(id);
+  if (!shift) return null;
+  if (
+    (context.role === "CASHIER" || context.role === "WAREHOUSE") &&
+    shift.userId !== context.user.id
+  ) {
+    throw notFound("Shift tidak ditemukan.");
+  }
+  return shift;
+}
+
 export async function openShift(
   context: RequestContext,
   input: {
@@ -261,11 +267,9 @@ export async function openShift(
   if (!hasPermission(target.role, "shifts:write")) {
     throw forbidden("Pengguna shift tidak berwenang membuka shift.");
   }
-  const subject = tokenSubject(context);
-  if (userId !== subject.id) {
-    const subjectCanManage =
-      subject.role === "OWNER" || subject.role === "ADMIN";
-    if (!subjectCanManage || !hasDevicePrincipal(context)) {
+  if (userId !== context.user.id) {
+    const canManageShift = context.role === "OWNER" || context.role === "ADMIN";
+    if (!canManageShift || !hasDevicePrincipal(context)) {
       throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
     }
   }
@@ -367,28 +371,29 @@ export async function currentShift(
 ): Promise<ShiftView | null> {
   if (!context.user) throw apiError("UNAUTHENTICATED");
   const targetId = userId ?? context.user.id;
-  const subject = tokenSubject(context);
-  if (targetId !== subject.id) {
-    const subjectCanManage =
-      subject.role === "OWNER" || subject.role === "ADMIN";
-    if (!subjectCanManage || !hasDevicePrincipal(context)) {
+  if (targetId !== context.user.id) {
+    const canManageShift = context.role === "OWNER" || context.role === "ADMIN";
+    if (!canManageShift || !hasDevicePrincipal(context)) {
       throw forbidden("Shift pengguna lain memerlukan perangkat TAURI.");
     }
   }
   return currentShiftForUser(targetId);
 }
 
-export async function listShifts(input: {
-  filter?: {
-    userId?: string | null;
-    status?: string | null;
-    source?: string | null;
-    deviceId?: string | null;
-    range?: { from?: Date | string | null; to?: Date | string | null } | null;
-  } | null;
-  page?: { page: number; pageSize: number } | null;
-  sort?: { field: string; direction: "ASC" | "DESC" } | null;
-}): Promise<ShiftPageView> {
+export async function listShifts(
+  context: RequestContext,
+  input: {
+    filter?: {
+      userId?: string | null;
+      status?: string | null;
+      source?: string | null;
+      deviceId?: string | null;
+      range?: { from?: Date | string | null; to?: Date | string | null } | null;
+    } | null;
+    page?: { page: number; pageSize: number } | null;
+    sort?: { field: string; direction: "ASC" | "DESC" } | null;
+  },
+): Promise<ShiftPageView> {
   const client = await getSqlClient();
   const page = normalizePage(input.page);
   const order = resolveSort(
@@ -400,7 +405,11 @@ export async function listShifts(input: {
     },
     "cs.opened_at",
   );
-  const userId = input.filter?.userId ?? null;
+  const restrictedToOwn =
+    context.role === "CASHIER" || context.role === "WAREHOUSE";
+  const userId = restrictedToOwn
+    ? (context.user?.id ?? null)
+    : (input.filter?.userId ?? null);
   const status = input.filter?.status ?? null;
   const source = input.filter?.source ?? null;
   const deviceId = input.filter?.deviceId ?? null;

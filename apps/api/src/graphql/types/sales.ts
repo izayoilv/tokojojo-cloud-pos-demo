@@ -19,7 +19,7 @@ import {
   createSaleReturn,
   currentShift,
   getSale,
-  getShift,
+  getShiftForViewer,
   listReceivables,
   listSales,
   listShifts,
@@ -626,12 +626,13 @@ builder.queryFields((t) => ({
       page: t.arg({ type: PageInputRef }),
       sort: t.arg({ type: SortInputRef }),
     },
-    resolve: (_parent, args) => listShifts(args as never),
+    resolve: (_parent, args, context) => listShifts(context, args as never),
   }),
   shift: t.field({
     type: CashierShiftRef,
     args: { id: t.arg.id({ required: true }) },
-    resolve: (_parent, { id }) => getShift(String(id)),
+    resolve: (_parent, { id }, context) =>
+      getShiftForViewer(context, String(id)),
   }),
   currentShift: t.field({
     type: CashierShiftRef,

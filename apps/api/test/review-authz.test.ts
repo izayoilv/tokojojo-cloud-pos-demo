@@ -2818,6 +2818,42 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
     );
     assert.equal(errorCode(adminAsOwner.body), "FORBIDDEN");
 
+    const nonEnrollingOwner = await createUser("OWNER");
+    const nonEnrollingLogin = await nativeLoginAttempt(
+      server,
+      ownerDevice,
+      nonEnrollingOwner,
+      "TAURI",
+    );
+    assert.equal(
+      nonEnrollingLogin.body.errors,
+      undefined,
+      JSON.stringify(nonEnrollingLogin.body),
+    );
+    const nonEnrollingSession: NativeSession = {
+      ...ownerDevice,
+      accessToken: (
+        nonEnrollingLogin.body.data!.login as {
+          accessToken: string;
+        }
+      ).accessToken,
+    };
+    const nonEnrollingOwnerAsCashier = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      {
+        headers: nativeHeaders(nonEnrollingSession, "TAURI", cashier.id),
+      },
+    );
+    assert.equal(errorCode(nonEnrollingOwnerAsCashier.body), "FORBIDDEN");
+
     const ownerAsCashier = await graphql(
       server,
       `
@@ -2909,6 +2945,155 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
       },
     );
     assert.equal(errorCode(androidHeaderIgnored.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
+
+test("CASHIER shift queries expose only its own shifts", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const otherCashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const cashierWeb = await webLogin(server, cashier);
+    const otherCashierWeb = await webLogin(server, otherCashier);
+
+    const openShift = async (auth: WebAuth): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: OpenShiftInput!) {
+            openShift(input: $input) {
+              id
+              userId
+            }
+          }
+        `,
+        {
+          variables: { input: { openingCash: "12345" } },
+          headers: auth.headers,
+        },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.openShift as { id: string }).id;
+    };
+    const ownerShiftId = await openShift(ownerWeb);
+    const cashierShiftId = await openShift(cashierWeb);
+    const otherShiftId = await openShift(otherCashierWeb);
+
+    const list = await graphql(
+      server,
+      `
+        {
+          shifts {
+            items {
+              id
+              userId
+              openingCash
+              expectedCash
+              actualCash
+            }
+          }
+        }
+      `,
+      { headers: cashierWeb.headers },
+    );
+    assert.equal(list.body.errors, undefined, JSON.stringify(list.body));
+    const shifts = (
+      list.body.data!.shifts as {
+        items: Array<{
+          id: string;
+          userId: string;
+          openingCash: string;
+          expectedCash: string | null;
+          actualCash: string | null;
+        }>;
+      }
+    ).items;
+    assert.ok(shifts.length > 0);
+    assert.ok(shifts.every((shift) => shift.userId === cashier.id));
+    assert.deepEqual(
+      shifts.map((shift) => shift.id),
+      [cashierShiftId],
+    );
+
+    const own = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          shift(id: $id) {
+            id
+            userId
+            openingCash
+          }
+        }
+      `,
+      { variables: { id: cashierShiftId }, headers: cashierWeb.headers },
+    );
+    assert.equal(own.body.errors, undefined, JSON.stringify(own.body));
+
+    const ownerShift = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          shift(id: $id) {
+            id
+            userId
+            openingCash
+          }
+        }
+      `,
+      { variables: { id: ownerShiftId }, headers: cashierWeb.headers },
+    );
+    assert.equal(errorCode(ownerShift.body), "NOT_FOUND");
+
+    const otherShift = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          shift(id: $id) {
+            id
+            userId
+            openingCash
+          }
+        }
+      `,
+      { variables: { id: otherShiftId }, headers: cashierWeb.headers },
+    );
+    assert.equal(errorCode(otherShift.body), "NOT_FOUND");
+
+    const ownerList = await graphql(
+      server,
+      `
+        {
+          shifts {
+            items {
+              id
+              userId
+            }
+          }
+        }
+      `,
+      { headers: ownerWeb.headers },
+    );
+    assert.equal(
+      ownerList.body.errors,
+      undefined,
+      JSON.stringify(ownerList.body),
+    );
+    const ownerShifts = (
+      ownerList.body.data!.shifts as {
+        items: Array<{ id: string; userId: string }>;
+      }
+    ).items;
+    assert.ok(
+      ownerShifts.some((shift) => shift.id === ownerShiftId) &&
+        ownerShifts.some((shift) => shift.id === cashierShiftId) &&
+        ownerShifts.some((shift) => shift.id === otherShiftId),
+    );
   } finally {
     await server.close();
   }

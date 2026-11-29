@@ -1,4 +1,4 @@
-import { canActAsRole, type Role } from "../auth/permissions.ts";
+import type { Role } from "../auth/permissions.ts";
 import {
   findDeviceById,
   findSessionByTokenHash,
@@ -235,12 +235,15 @@ export async function createRequestContext(
       context.authFailure = "USER_DISABLED";
       return context;
     }
+    const sameUser = actingUser.id === tokenUser.id;
+    const subjectIsEnroller = tokenUser.id === device.enrolledByUserId;
+    const subjectIsPrivileged =
+      tokenUser.role === "OWNER" || tokenUser.role === "ADMIN";
+    const adminActingAsOwner =
+      tokenUser.role === "ADMIN" && actingUser.role === "OWNER";
     if (
-      !canActAsRole(
-        tokenUser.role,
-        actingUser.role,
-        actingUser.id === tokenUser.id,
-      )
+      !sameUser &&
+      (!subjectIsEnroller || !subjectIsPrivileged || adminActingAsOwner)
     ) {
       context.authFailure = "FORBIDDEN";
       return context;

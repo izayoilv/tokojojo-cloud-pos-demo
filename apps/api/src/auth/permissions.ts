@@ -37,23 +37,6 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number];
 export type Role = "OWNER" | "ADMIN" | "CASHIER" | "WAREHOUSE";
 
-export const ROLE_RANK: Record<Role, number> = {
-  OWNER: 3,
-  ADMIN: 2,
-  CASHIER: 1,
-  WAREHOUSE: 1,
-};
-
-export function canActAsRole(
-  subjectRole: Role,
-  actingRole: Role,
-  sameUser: boolean,
-): boolean {
-  if (sameUser) return true;
-  if (subjectRole !== "OWNER" && subjectRole !== "ADMIN") return false;
-  return ROLE_RANK[actingRole] <= ROLE_RANK[subjectRole];
-}
-
 export type Policy =
   | { kind: "public" }
   | { kind: "authenticated" }
