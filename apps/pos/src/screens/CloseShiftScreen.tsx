@@ -11,13 +11,16 @@ import type { JSX } from "solid-js";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
+import { formatDateTime } from "../lib/format";
 import { expectedCash, formatRupiah } from "../lib/posCalc";
 
 export function CloseShiftScreen() {
   const pos = usePos();
   const [actualText, setActualText] = createSignal("");
   const [confirmOpen, setConfirmOpen] = createSignal(false);
+  const [summaryOpen, setSummaryOpen] = createSignal(false);
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
+  const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   const shift = () => pos.state.shift();
   const expected = () =>
@@ -277,9 +280,7 @@ export function CloseShiftScreen() {
             <Button
               variant="secondary"
               size="lg"
-              onClick={() =>
-                setPrintNotice("Ringkasan shift dikirim ke printer demo.")
-              }
+              onClick={() => setSummaryOpen(true)}
             >
               <Printer size={14} /> Cetak ringkasan
             </Button>
@@ -323,6 +324,92 @@ export function CloseShiftScreen() {
           berikutnya.
         </p>
       </Modal>
+
+      <Modal
+        open={summaryOpen()}
+        onOpenChange={setSummaryOpen}
+        title="Ringkasan Shift"
+        description={shift()?.id.replace("SHIFT-", "Shift ")}
+        size="sm"
+        footer={
+          <>
+            <Button size="lg" onClick={() => setSummaryOpen(false)}>
+              Tutup
+            </Button>
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={!printerReady()}
+              title={printerReady() ? undefined : "Printer tidak tersedia."}
+              onClick={() => {
+                setPrintNotice("Ringkasan shift dikirim ke printer.");
+                setSummaryOpen(false);
+              }}
+            >
+              <Printer size={14} /> Cetak
+            </Button>
+          </>
+        }
+      >
+        <div class="space-y-1.5 text-sm">
+          <SummaryRow
+            label="Kasir"
+            value={shift()?.userName ?? pos.state.session()?.name ?? "Kasir"}
+          />
+          <SummaryRow
+            label="Dibuka"
+            value={shift()?.openedAt ? formatDateTime(shift()!.openedAt) : "—"}
+          />
+          <SummaryRow
+            label="Modal awal"
+            value={formatRupiah(shift()?.openingCash ?? 0)}
+          />
+          <SummaryRow
+            label="Penjualan tunai"
+            value={formatRupiah(shift()?.cashSales ?? 0)}
+          />
+          <SummaryRow
+            label="Refund tunai"
+            value={formatRupiah(shift()?.refunds ?? 0)}
+          />
+          <SummaryRow
+            label="Uang seharusnya"
+            value={formatRupiah(expected())}
+            strong
+          />
+          <SummaryRow
+            label="Uang aktual"
+            value={hasActual() ? formatRupiah(actual()) : "—"}
+          />
+          <SummaryRow
+            label="Selisih"
+            value={hasActual() ? formatRupiah(difference()) : "—"}
+            strong
+          />
+        </div>
+        <Show when={!printerReady()}>
+          <p class="mt-3 text-sm font-semibold text-danger">
+            Printer tidak tersedia.
+          </p>
+        </Show>
+      </Modal>
+    </div>
+  );
+}
+
+function SummaryRow(props: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div class="flex justify-between gap-2">
+      <span class="text-ink-secondary">{props.label}</span>
+      <span
+        class={`font-mono tabular-nums ${
+          props.strong
+            ? "font-extrabold text-ink"
+            : "font-bold text-ink-secondary"
+        }`}
+      >
+        {props.value}
+      </span>
     </div>
   );
 }

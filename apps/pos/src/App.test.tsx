@@ -393,6 +393,30 @@ describe("app shell", () => {
     expect(returned.reversal?.reason).toBe("Barang rusak");
   });
 
+  it("shows a printable shift summary before closing", () => {
+    const { root } = mount();
+    openSell(root);
+    click(
+      root.querySelector<HTMLButtonElement>(
+        '[data-action="open-close-shift"]',
+      )!,
+    );
+
+    const actual = root.querySelector<HTMLInputElement>("#actual-cash")!;
+    actual.value = "500000";
+    actual.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      root.querySelector<HTMLButtonElement>('[data-action="close-shift"]')!,
+    );
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    click(findButton(dialog, "Cetak ringkasan")!);
+
+    expect(document.body.textContent).toContain("Ringkasan Shift");
+    expect(document.body.textContent).toContain("Uang seharusnya");
+    expect(document.body.textContent).toContain("Modal awal");
+  });
+
   it("closes a shift with a cash difference", () => {
     const { root, store } = mount();
     openSell(root);
