@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { RequestContext } from "../graphql/context.ts";
 import {
   apiError,
+  forbidden,
   unauthenticated,
   validationFailed,
 } from "../graphql/errors.ts";
@@ -106,6 +107,16 @@ export async function loginNative(
   }
   const credentials = await verifyLoginCredentials(context, input);
   const { user, rehashedPassword, rehashedPepperVersion } = credentials;
+  if (platform === "ANDROID" && user.role === "CASHIER") {
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "PLATFORM_ROLE_FORBIDDEN",
+      { platform, deviceId: proof.device.id },
+    );
+    throw forbidden("Login tidak diizinkan.");
+  }
   const now = context.auth.now();
   const sql = await getSqlClient();
 

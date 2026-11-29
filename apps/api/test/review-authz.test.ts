@@ -317,6 +317,48 @@ async function realNativeSession(
   };
 }
 
+async function nativeLoginAttempt(
+  server: TestServer,
+  session: NativeSession,
+  user: TestUser,
+  platform: Platform,
+): Promise<{ response: Response; body: Body }> {
+  const nonce = await nonceFor(server, session.deviceId, session.keyId);
+  return graphql(
+    server,
+    `
+      mutation ($input: LoginInput!) {
+        login(input: $input) {
+          accessToken
+          refreshToken
+          user {
+            id
+            role
+          }
+        }
+      }
+    `,
+    {
+      variables: {
+        input: { username: user.username, password: user.password },
+      },
+      headers: {
+        "x-client-platform": platform,
+        "x-device-id": session.deviceId,
+        "x-device-key-id": session.keyId,
+        ...signedDeviceHeaders({
+          deviceId: session.deviceId,
+          keyId: session.keyId,
+          privateKey: session.privateKey,
+          operation: "login",
+          payload: user.username,
+          nonce,
+        }),
+      },
+    },
+  );
+}
+
 function nativeHeaders(
   session: NativeSession,
   platform: Platform,
@@ -2441,6 +2483,96 @@ test("Android device platform wins over the client platform header", async () =>
       );
       assert.equal(errorCode(sale.body), "FORBIDDEN");
     }
+  } finally {
+    await server.close();
+  }
+});
+
+test("Android CASHIER native login is rejected without issuing tokens", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const tauriAdmin = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const androidOwner = await realNativeSession(
+      server,
+      owner,
+      "ANDROID",
+      ownerWeb,
+    );
+    const androidAdmin = await realNativeSession(
+      server,
+      admin,
+      "ANDROID",
+      ownerWeb,
+    );
+    const androidWarehouse = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    for (const session of [androidOwner, androidAdmin, androidWarehouse]) {
+      assert.ok(session.accessToken.length > 0);
+    }
+
+    await testSql`
+      update users set role = 'CASHIER' where id = ${warehouse.id}`;
+    const [before] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${androidWarehouse.deviceId}`;
+
+    const denied = await nativeLoginAttempt(
+      server,
+      androidWarehouse,
+      warehouse,
+      "ANDROID",
+    );
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+    assert.equal(denied.body.data, null);
+    assert.equal(denied.body.errors?.[0]?.message, "Login tidak diizinkan.");
+    assert.ok(!denied.body.errors?.[0]?.message.includes(warehouse.username));
+
+    const [after] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${androidWarehouse.deviceId}`;
+    assert.equal(after.total, before.total);
+
+    const [audit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${warehouse.id}
+        and event_type = 'AUTH_LOGIN_FAILED'
+        and metadata->>'reason' = 'PLATFORM_ROLE_FORBIDDEN'`;
+    assert.equal(audit.total, 1);
+
+    const tauriSession = await realNativeSession(
+      server,
+      tauriAdmin,
+      "TAURI",
+      ownerWeb,
+    );
+    await testSql`
+      update users set role = 'CASHIER' where id = ${tauriAdmin.id}`;
+    const tauriLogin = await nativeLoginAttempt(
+      server,
+      tauriSession,
+      tauriAdmin,
+      "TAURI",
+    );
+    assert.equal(
+      tauriLogin.body.errors,
+      undefined,
+      JSON.stringify(tauriLogin.body),
+    );
+    const tauriPayload = tauriLogin.body.data!.login as {
+      accessToken: string;
+      user: { role: string };
+    };
+    assert.ok(tauriPayload.accessToken.length > 0);
+    assert.equal(tauriPayload.user.role, "CASHIER");
   } finally {
     await server.close();
   }
