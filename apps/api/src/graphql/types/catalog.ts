@@ -206,7 +206,7 @@ ProductRef.implement({
       resolve: (product) => product.category,
     }),
     baseUnit: t.exposeString("baseUnit", { nullable: false }),
-    avgCost: t.exposeString("avgCost", { nullable: false }),
+    avgCost: t.exposeString("avgCost", { nullable: true }),
     isActive: t.exposeBoolean("isActive", { nullable: false }),
     units: t.field({
       type: [ProductUnitRef],

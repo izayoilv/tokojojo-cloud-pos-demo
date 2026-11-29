@@ -254,7 +254,7 @@ StockLocationSummaryRef.implement({
       resolve: (summary) => summary.location,
     }),
     totalQty: t.exposeString("totalQty", { nullable: false }),
-    value: t.exposeString("value", { nullable: false }),
+    value: t.exposeString("value", { nullable: true }),
   }),
 });
 
@@ -269,7 +269,7 @@ StockSummaryRef.implement({
     lowCount: t.exposeInt("lowCount", { nullable: false }),
     outCount: t.exposeInt("outCount", { nullable: false }),
     negativeCount: t.exposeInt("negativeCount", { nullable: false }),
-    totalValue: t.exposeString("totalValue", { nullable: false }),
+    totalValue: t.exposeString("totalValue", { nullable: true }),
     byLocation: t.field({
       type: [StockLocationSummaryRef],
       nullable: false,

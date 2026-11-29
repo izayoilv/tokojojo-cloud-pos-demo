@@ -271,7 +271,6 @@ SaleItemRef.implement({
     qtyBase: t.exposeString("qtyBase", { nullable: false }),
     unitPrice: t.exposeString("unitPrice", { nullable: false }),
     discount: t.exposeString("discount", { nullable: false }),
-    unitCost: t.exposeString("unitCost", { nullable: false }),
     subtotal: t.exposeString("subtotal", { nullable: false }),
   }),
 });

@@ -286,7 +286,7 @@ const SALE_MUTATION = `
         deviceId clientOrderId source
         user { id }
         customer { id }
-        items { id qty qtyBase unitPrice discount unitCost subtotal }
+        items { id qty qtyBase unitPrice discount subtotal }
         payments { id method amount cashReceived change shiftId }
         returns { id totalRefund cashRefund refundMethod }
       }

@@ -70,9 +70,9 @@ DashboardSummaryRef.implement({
       resolve: (summary) => summary.asOf,
     }),
     salesTotal: t.exposeString("salesTotal", { nullable: false }),
-    cogsTotal: t.exposeString("cogsTotal", { nullable: false }),
-    grossProfit: t.exposeString("grossProfit", { nullable: false }),
-    marginPercent: t.exposeString("marginPercent", { nullable: false }),
+    cogsTotal: t.exposeString("cogsTotal", { nullable: true }),
+    grossProfit: t.exposeString("grossProfit", { nullable: true }),
+    marginPercent: t.exposeString("marginPercent", { nullable: true }),
     salesSeries: t.field({
       type: [SalesSeriesPointRef],
       nullable: false,
