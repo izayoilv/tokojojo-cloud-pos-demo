@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 
 import type { PosSale } from "../data/types";
 import { formatDate, formatTime } from "../lib/format";
+import { isFullReturn } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
 import { formatRupiah } from "../lib/posCalc";
 
@@ -33,7 +34,9 @@ export function ReceiptPreview(props: {
         <div class="my-1.5 border-2 border-danger py-1 text-center text-xs font-extrabold tracking-[0.08em] text-danger uppercase">
           {props.sale.status === "VOIDED"
             ? "VOID · STRUK TIDAK SAH"
-            : "RETUR SEBAGIAN"}
+            : isFullReturn(props.sale)
+              ? "RETUR PENUH"
+              : "RETUR SEBAGIAN"}
         </div>
       </Show>
 

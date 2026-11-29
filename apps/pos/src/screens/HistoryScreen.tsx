@@ -25,6 +25,7 @@ import type { PosSale } from "../data/types";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
   filterSales,
+  isFullReturn,
   saleMethod,
   type SaleMethodFilter,
   type SaleStatusFilter,
@@ -53,7 +54,11 @@ const statusOptions: SaleStatusFilter[] = [
 ];
 
 const statusFilterLabel = (status: SaleStatusFilter) =>
-  status === "ALL" ? "Semua status" : saleStatusLabel(status);
+  status === "ALL"
+    ? "Semua status"
+    : status === "PARTIAL_RETURN"
+      ? "Retur"
+      : saleStatusLabel(status);
 
 const headerGrid =
   "grid grid-cols-[1.3fr_1fr_1fr_0.85fr_1fr_auto] items-center gap-2";
@@ -554,8 +559,9 @@ export function HistoryScreen() {
                 </Show>
                 <Show when={sale().status === "PARTIAL_RETURN"}>
                   <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
-                    Retur sebagian dicatat. Rincian item retur tersedia pada
-                    integrasi server.
+                    {isFullReturn(sale())
+                      ? "Retur penuh dicatat. Seluruh nilai transaksi dikembalikan."
+                      : "Retur sebagian dicatat. Rincian item retur tersedia pada integrasi server."}
                   </p>
                 </Show>
                 <Show when={sale().status === "VOIDED"}>
@@ -698,6 +704,7 @@ export function HistoryScreen() {
             setConfirmAction(null);
             setReasonText("");
             setConfirmError(null);
+            pos.actions.clearError();
           }
         }}
         title={

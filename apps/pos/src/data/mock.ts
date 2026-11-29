@@ -107,7 +107,7 @@ export const products: PosProduct[] = [
     barcode: "8999999001124",
     name: "Kecap Bango Refill 520ml",
     category: "Sembako",
-    stock: 11,
+    stock: 4,
     units: [unit("PU-007", "Pouch", 1, 25000, "8999999001124")],
   },
   {
@@ -310,6 +310,7 @@ export const initialSync: SyncSnapshot = {
   duplicate: 2,
   flagged: 1,
   rejected: 1,
+  rejectedItems: [],
   quarantine: [
     {
       id: "INV/2026/11/00118",

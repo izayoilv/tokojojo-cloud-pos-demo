@@ -130,6 +130,7 @@ export type SyncSnapshot = {
   flagged: number;
   rejected: number;
   quarantine: Array<{ id: string; reason: string }>;
+  rejectedItems: Array<{ id: string; reason: string; by: string; at: string }>;
 };
 
 export type PosSettings = {

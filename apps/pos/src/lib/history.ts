@@ -63,13 +63,11 @@ export function saleStatusLabel(status: SaleStatus): string {
   }
 }
 
+export const isFullReturn = (sale: PosSale) =>
+  sale.status === "PARTIAL_RETURN" && (sale.refundedAmount ?? 0) >= sale.total;
+
 export function saleStatusText(sale: PosSale): string {
-  if (
-    sale.status === "PARTIAL_RETURN" &&
-    (sale.refundedAmount ?? 0) >= sale.total
-  ) {
-    return "Retur penuh";
-  }
+  if (isFullReturn(sale)) return "Retur penuh";
 
   return saleStatusLabel(sale.status);
 }

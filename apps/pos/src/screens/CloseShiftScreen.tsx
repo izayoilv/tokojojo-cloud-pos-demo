@@ -268,129 +268,139 @@ export function CloseShiftScreen() {
 
       <Modal
         open={confirmOpen()}
-        onOpenChange={setConfirmOpen}
-        title="Tutup shift ini?"
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          if (!open) setSummaryOpen(false);
+        }}
+        title={summaryOpen() ? "Ringkasan Shift" : "Tutup shift ini?"}
         description={shift()?.id.replace("SHIFT-", "Shift ")}
         size="sm"
         footer={
-          <>
-            <Button size="lg" onClick={() => setConfirmOpen(false)}>
-              Batal
-            </Button>
-            <Button
-              variant="secondary"
-              size="lg"
-              onClick={() => setSummaryOpen(true)}
-            >
-              <Printer size={14} /> Cetak ringkasan
-            </Button>
-            <Button
-              variant="primary"
-              size="lg"
-              data-action="confirm-close-shift"
-              onClick={closeShift}
-            >
-              Tutup Shift
-            </Button>
-          </>
+          summaryOpen() ? (
+            <>
+              <Button size="lg" onClick={() => setConfirmOpen(false)}>
+                Tutup
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                disabled={!printerReady()}
+                title={printerReady() ? undefined : "Printer tidak tersedia."}
+                onClick={() => {
+                  setPrintNotice("Ringkasan shift dikirim ke printer.");
+                  setConfirmOpen(false);
+                }}
+              >
+                <Printer size={14} /> Cetak
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="lg" onClick={() => setConfirmOpen(false)}>
+                Batal
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() => setSummaryOpen(true)}
+              >
+                <Printer size={14} /> Cetak ringkasan
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                data-action="confirm-close-shift"
+                onClick={closeShift}
+              >
+                Tutup Shift
+              </Button>
+            </>
+          )
         }
       >
-        <div class="space-y-1.5 text-sm">
-          <div class="flex justify-between gap-2">
-            <span class="text-ink-secondary">Uang seharusnya</span>
-            <span class="font-mono font-bold text-ink tabular-nums">
-              {formatRupiah(expected())}
-            </span>
+        <Show
+          when={summaryOpen()}
+          fallback={
+            <>
+              <div class="space-y-1.5 text-sm">
+                <div class="flex justify-between gap-2">
+                  <span class="text-ink-secondary">Uang seharusnya</span>
+                  <span class="font-mono font-bold text-ink tabular-nums">
+                    {formatRupiah(expected())}
+                  </span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-ink-secondary">Uang aktual</span>
+                  <span class="font-mono font-bold text-ink tabular-nums">
+                    {formatRupiah(actual())}
+                  </span>
+                </div>
+                <div class="flex justify-between gap-2 border-t border-line pt-1.5">
+                  <span class="font-bold text-ink">Selisih</span>
+                  <span
+                    class={`font-mono font-extrabold tabular-nums ${
+                      difference() === 0 ? "text-success" : "text-danger"
+                    }`}
+                  >
+                    {formatRupiah(difference())}
+                  </span>
+                </div>
+              </div>
+              <p class="mt-3 text-xs leading-relaxed text-ink-muted">
+                Setelah ditutup, kasir perlu membuka shift baru untuk transaksi
+                berikutnya.
+              </p>
+            </>
+          }
+        >
+          <div class="space-y-1.5 text-sm">
+            <SummaryRow
+              label="Kasir"
+              value={shift()?.userName ?? pos.state.session()?.name ?? "Kasir"}
+            />
+            <SummaryRow
+              label="Sumber"
+              value={shift()?.source === "OFFLINE" ? "Offline" : "Online"}
+            />
+            <SummaryRow label="Perangkat" value={pos.state.device().name} />
+            <SummaryRow
+              label="Dibuka"
+              value={
+                shift()?.openedAt ? formatDateTime(shift()!.openedAt) : "—"
+              }
+            />
+            <SummaryRow
+              label="Modal awal"
+              value={formatRupiah(shift()?.openingCash ?? 0)}
+            />
+            <SummaryRow
+              label="Penjualan tunai"
+              value={formatRupiah(shift()?.cashSales ?? 0)}
+            />
+            <SummaryRow
+              label="Refund tunai"
+              value={formatRupiah(shift()?.refunds ?? 0)}
+            />
+            <SummaryRow
+              label="Uang seharusnya"
+              value={formatRupiah(expected())}
+              strong
+            />
+            <SummaryRow
+              label="Uang aktual"
+              value={hasActual() ? formatRupiah(actual()) : "—"}
+            />
+            <SummaryRow
+              label="Selisih"
+              value={hasActual() ? formatRupiah(difference()) : "—"}
+              strong
+            />
           </div>
-          <div class="flex justify-between gap-2">
-            <span class="text-ink-secondary">Uang aktual</span>
-            <span class="font-mono font-bold text-ink tabular-nums">
-              {formatRupiah(actual())}
-            </span>
-          </div>
-          <div class="flex justify-between gap-2 border-t border-line pt-1.5">
-            <span class="font-bold text-ink">Selisih</span>
-            <span
-              class={`font-mono font-extrabold tabular-nums ${
-                difference() === 0 ? "text-success" : "text-danger"
-              }`}
-            >
-              {formatRupiah(difference())}
-            </span>
-          </div>
-        </div>
-        <p class="mt-3 text-xs leading-relaxed text-ink-muted">
-          Setelah ditutup, kasir perlu membuka shift baru untuk transaksi
-          berikutnya.
-        </p>
-      </Modal>
-
-      <Modal
-        open={summaryOpen()}
-        onOpenChange={setSummaryOpen}
-        title="Ringkasan Shift"
-        description={shift()?.id.replace("SHIFT-", "Shift ")}
-        size="sm"
-        footer={
-          <>
-            <Button size="lg" onClick={() => setSummaryOpen(false)}>
-              Tutup
-            </Button>
-            <Button
-              variant="primary"
-              size="lg"
-              disabled={!printerReady()}
-              title={printerReady() ? undefined : "Printer tidak tersedia."}
-              onClick={() => {
-                setPrintNotice("Ringkasan shift dikirim ke printer.");
-                setSummaryOpen(false);
-              }}
-            >
-              <Printer size={14} /> Cetak
-            </Button>
-          </>
-        }
-      >
-        <div class="space-y-1.5 text-sm">
-          <SummaryRow
-            label="Kasir"
-            value={shift()?.userName ?? pos.state.session()?.name ?? "Kasir"}
-          />
-          <SummaryRow
-            label="Dibuka"
-            value={shift()?.openedAt ? formatDateTime(shift()!.openedAt) : "—"}
-          />
-          <SummaryRow
-            label="Modal awal"
-            value={formatRupiah(shift()?.openingCash ?? 0)}
-          />
-          <SummaryRow
-            label="Penjualan tunai"
-            value={formatRupiah(shift()?.cashSales ?? 0)}
-          />
-          <SummaryRow
-            label="Refund tunai"
-            value={formatRupiah(shift()?.refunds ?? 0)}
-          />
-          <SummaryRow
-            label="Uang seharusnya"
-            value={formatRupiah(expected())}
-            strong
-          />
-          <SummaryRow
-            label="Uang aktual"
-            value={hasActual() ? formatRupiah(actual()) : "—"}
-          />
-          <SummaryRow
-            label="Selisih"
-            value={hasActual() ? formatRupiah(difference()) : "—"}
-            strong
-          />
-        </div>
-        <Show when={!printerReady()}>
-          <p class="mt-3 text-sm font-semibold text-danger">
-            Printer tidak tersedia.
-          </p>
+          <Show when={!printerReady()}>
+            <p class="mt-3 text-sm font-semibold text-danger">
+              Printer tidak tersedia.
+            </p>
+          </Show>
         </Show>
       </Modal>
     </div>

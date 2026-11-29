@@ -96,6 +96,7 @@ export function createPosStore() {
   const [queue, setQueue] = createSignal<SyncSnapshot>({
     ...initialSync,
     quarantine: [...initialSync.quarantine],
+    rejectedItems: [...initialSync.rejectedItems],
   });
   const [posSettings, setPosSettings] = createSignal<PosSettings>({
     ...defaultSettings,
@@ -234,6 +235,11 @@ export function createPosStore() {
 
   const lock = () => {
     setSession(null);
+    setPaymentMethod(null);
+    setCashReceivedSignal(0);
+    setSplitCashSignal(0);
+    setSplitMethodSignal("QRIS");
+    setPaymentReferenceSignal("");
     setError(null);
     setScreen(
       device().status !== "ACTIVE"
@@ -798,7 +804,14 @@ export function createPosStore() {
 
   const retryQuarantine = (id: string) => {
     if (!canReviewQuarantine()) return;
-    if (!queue().quarantine.some((item) => item.id === id)) return;
+    if (connection() !== "ONLINE") {
+      setError("Sinkronisasi membutuhkan koneksi online.");
+      return;
+    }
+    if (!queue().quarantine.some((item) => item.id === id)) {
+      setError("Transaksi karantina tidak ditemukan.");
+      return;
+    }
 
     setQueue((current) => ({
       ...current,
@@ -810,12 +823,30 @@ export function createPosStore() {
 
   const dismissQuarantine = (id: string) => {
     if (!canReviewQuarantine()) return;
-    if (!queue().quarantine.some((item) => item.id === id)) return;
+    if (connection() !== "ONLINE") {
+      setError("Sinkronisasi membutuhkan koneksi online.");
+      return;
+    }
+
+    const item = queue().quarantine.find((entry) => entry.id === id);
+    if (!item) {
+      setError("Transaksi karantina tidak ditemukan.");
+      return;
+    }
 
     setQueue((current) => ({
       ...current,
       rejected: current.rejected + 1,
-      quarantine: current.quarantine.filter((item) => item.id !== id),
+      rejectedItems: [
+        {
+          id: item.id,
+          reason: item.reason,
+          by: session()?.name ?? "Kasir",
+          at: nowIso(),
+        },
+        ...current.rejectedItems,
+      ],
+      quarantine: current.quarantine.filter((entry) => entry.id !== id),
     }));
     setError(null);
   };
@@ -878,8 +909,8 @@ export function createPosStore() {
     }
 
     const refund = refundAmount ?? target.total;
-    if (!Number.isFinite(refund) || refund <= 0 || refund > target.total) {
-      setError("Jumlah retur tidak valid.");
+    if (!Number.isInteger(refund) || refund <= 0 || refund > target.total) {
+      setError("Jumlah retur tidak valid atau bukan rupiah bulat.");
       return;
     }
 

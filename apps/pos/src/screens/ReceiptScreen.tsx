@@ -11,11 +11,7 @@ export function ReceiptScreen() {
   const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   onMount(() => {
-    if (!printerReady()) {
-      setPrintNotice("Printer tidak tersedia.");
-      return;
-    }
-    if (pos.state.settings().autoPrint) {
+    if (printerReady() && pos.state.settings().autoPrint) {
       setPrintNotice("Auto-print aktif: struk dikirim ke printer.");
     }
   });
@@ -31,7 +27,9 @@ export function ReceiptScreen() {
         <div>
           <h1 class="text-sm font-extrabold text-ink">Pembayaran berhasil</h1>
           <p class="text-sm font-semibold text-ink-muted">
-            Struk siap dicetak untuk pelanggan.
+            {printerReady()
+              ? "Struk siap dicetak untuk pelanggan."
+              : "Printer tidak tersedia. Periksa pengaturan printer."}
           </p>
         </div>
       </div>

@@ -125,9 +125,9 @@ describe("idle lock", () => {
 
     try {
       const store = unlockedStore();
-      store.actions.saveSettings({ lockTimeoutMinutes: 5 });
+      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
       store.actions.noteActivity();
-      vi.advanceTimersByTime(5 * 60_000 + 1);
+      vi.advanceTimersByTime(61_000);
 
       expect(store.actions.checkIdleLock()).toBe(true);
       expect(store.state.screen()).toBe("LOCK");
@@ -248,6 +248,18 @@ describe("session and shift gates", () => {
 
     expect(store.state.receipt()).not.toBeNull();
     expect(store.state.receipt()?.shiftId).toBe("SHIFT-02");
+  });
+
+  it("clears transient payment state when locking", () => {
+    const store = unlockedStore();
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-LEAK");
+
+    store.actions.lock();
+
+    expect(store.state.paymentMethod()).toBeNull();
+    expect(store.state.paymentReference()).toBe("");
+    expect(store.state.cashReceived()).toBe(0);
   });
 
   it("clears the session as soon as the device hard-locks", () => {
@@ -463,6 +475,12 @@ describe("payment and offline behavior", () => {
 
     store.actions.returnSale(sale.id, 10000);
     expect(store.state.error()).toContain("Alasan");
+    expect(
+      store.state.sales().find((item) => item.id === sale.id)?.status,
+    ).toBe("COMPLETED");
+
+    store.actions.returnSale(sale.id, 10000.5, "Barang rusak");
+    expect(store.state.error()).toContain("bulat");
     expect(
       store.state.sales().find((item) => item.id === sale.id)?.status,
     ).toBe("COMPLETED");
@@ -721,6 +739,26 @@ describe("sync quarantine", () => {
     expect(store.state.error()).toBeNull();
     expect(store.state.queue().quarantine).toHaveLength(0);
     expect(store.state.queue().rejected).toBe(rejectedBefore + 1);
+    expect(store.state.queue().rejectedItems[0]).toMatchObject({
+      id: item.id,
+      reason: item.reason,
+      by: "Dewi Lestari",
+    });
+  });
+
+  it("requires online before retrying or dismissing quarantine items", () => {
+    const store = signedInStore();
+    store.actions.setSessionRole("ADMIN");
+    store.actions.setConnection("OFFLINE");
+    const item = store.state.queue().quarantine[0]!;
+
+    store.actions.retryQuarantine(item.id);
+    expect(store.state.error()).toContain("online");
+    expect(store.state.queue().quarantine).toHaveLength(1);
+
+    store.actions.dismissQuarantine(item.id);
+    expect(store.state.error()).toContain("online");
+    expect(store.state.queue().quarantine).toHaveLength(1);
   });
 });
 

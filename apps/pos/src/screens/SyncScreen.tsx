@@ -1,4 +1,4 @@
-import { Button } from "@tokojojo/ui";
+import { Button, Modal } from "@tokojojo/ui";
 import {
   Clock3,
   CloudOff,
@@ -13,6 +13,7 @@ import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
 import type { PosConnection } from "../data/types";
+import { formatDateTime } from "../lib/format";
 
 const connections: Array<{ value: PosConnection; label: string }> = [
   { value: "ONLINE", label: "Online" },
@@ -33,25 +34,35 @@ const toneText: Record<ResultTone, string> = {
 export function SyncScreen() {
   const pos = usePos();
   const [notice, setNotice] = createSignal<string | null>(null);
+  const [dismissTarget, setDismissTarget] = createSignal<{
+    id: string;
+    reason: string;
+  } | null>(null);
 
   const queue = () => pos.state.queue();
   const canSync = () => pos.state.connection() === "ONLINE";
-  const canReview = () => {
+  const isAdmin = () => {
     const role = pos.state.session()?.role;
     return role === "ADMIN" || role === "OWNER";
   };
+  const reviewReason = () => {
+    if (!isAdmin()) return "Minta admin";
+    if (pos.state.connection() !== "ONLINE") return "Butuh koneksi online";
+    return null;
+  };
 
-  const runQuarantineAction = (action: "retry" | "dismiss", id: string) => {
-    if (action === "retry") {
-      pos.actions.retryQuarantine(id);
-      if (!pos.state.error()) {
-        setNotice("Transaksi dikembalikan ke antrean sinkronisasi.");
-      }
-    } else {
-      pos.actions.dismissQuarantine(id);
-      if (!pos.state.error()) {
-        setNotice("Transaksi karantina diabaikan dan dicatat sebagai ditolak.");
-      }
+  const retryQuarantine = (id: string) => {
+    pos.actions.retryQuarantine(id);
+    if (!pos.state.error()) {
+      setNotice("Transaksi dikembalikan ke antrean sinkronisasi.");
+    }
+  };
+
+  const dismissQuarantine = (id: string) => {
+    pos.actions.dismissQuarantine(id);
+    if (!pos.state.error()) {
+      setDismissTarget(null);
+      setNotice("Transaksi karantina diabaikan dan dicatat sebagai ditolak.");
     }
   };
 
@@ -232,18 +243,18 @@ export function SyncScreen() {
                     <div class="flex gap-1">
                       <button
                         type="button"
-                        disabled={!canReview()}
-                        title={canReview() ? undefined : "Minta admin"}
-                        onClick={() => runQuarantineAction("retry", item.id)}
+                        disabled={reviewReason() !== null}
+                        title={reviewReason() ?? undefined}
+                        onClick={() => retryQuarantine(item.id)}
                         class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Coba ulang
                       </button>
                       <button
                         type="button"
-                        disabled={!canReview()}
-                        title={canReview() ? undefined : "Minta admin"}
-                        onClick={() => runQuarantineAction("dismiss", item.id)}
+                        disabled={reviewReason() !== null}
+                        title={reviewReason() ?? undefined}
+                        onClick={() => setDismissTarget(item)}
                         class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Abaikan
@@ -255,7 +266,88 @@ export function SyncScreen() {
             </For>
           </Show>
         </div>
+
+        <div class="rounded-[10px] border border-line bg-surface">
+          <div class="flex items-center gap-2 border-b border-line px-3 py-2">
+            <div class="text-xs font-extrabold text-ink">Ditolak</div>
+            <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-sm font-bold text-danger">
+              {queue().rejectedItems.length}
+            </span>
+            <span class="ml-auto text-sm font-semibold text-ink-muted">
+              Audit transaksi yang diabaikan
+            </span>
+          </div>
+          <Show
+            when={queue().rejectedItems.length > 0}
+            fallback={
+              <p class="px-3 py-7 text-center text-xs font-semibold text-ink-muted">
+                Belum ada transaksi yang diabaikan.
+              </p>
+            }
+          >
+            <For each={queue().rejectedItems}>
+              {(item) => (
+                <div class="flex items-start gap-2 border-b border-line px-3 py-2 last:border-0">
+                  <ShieldAlert size={15} class="mt-0.5 shrink-0 text-danger" />
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate font-mono text-sm font-bold text-ink">
+                      {item.id}
+                    </div>
+                    <div class="text-sm font-semibold text-ink-muted">
+                      {item.reason}
+                    </div>
+                    <div class="text-xs text-ink-muted">
+                      {item.by} · {formatDateTime(item.at)}
+                    </div>
+                  </div>
+                  <span class="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-xs font-bold text-danger">
+                    Ditolak
+                  </span>
+                </div>
+              )}
+            </For>
+          </Show>
+        </div>
       </div>
+
+      <Modal
+        open={dismissTarget() !== null}
+        onOpenChange={(open) => {
+          if (!open) setDismissTarget(null);
+        }}
+        title="Abaikan transaksi karantina?"
+        description={dismissTarget()?.id}
+        size="sm"
+        footer={
+          <>
+            <Button size="lg" onClick={() => setDismissTarget(null)}>
+              Batal
+            </Button>
+            <Button
+              variant="soft-danger"
+              size="lg"
+              onClick={() => {
+                const target = dismissTarget();
+                if (target) dismissQuarantine(target.id);
+              }}
+            >
+              Abaikan transaksi
+            </Button>
+          </>
+        }
+      >
+        <p class="text-sm leading-relaxed text-ink-secondary">
+          Transaksi ini dihapus dari karantina dan dicatat sebagai ditolak.
+          Tindakan ini tidak dapat dibatalkan.
+        </p>
+        <Show when={dismissTarget()}>
+          {(target) => (
+            <p class="mt-2 rounded-[6px] bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary">
+              {target().reason}
+            </p>
+          )}
+        </Show>
+      </Modal>
     </div>
   );
 }

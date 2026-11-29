@@ -218,7 +218,7 @@ export function SettingsScreen() {
               </Badge>
             </div>
             <Show when={demo.build}>
-              <FieldLabel text="Simulasi status printer" />
+              <FieldLabel text="Hanya untuk demo · simulasi status printer" />
               <Segment
                 options={[
                   { value: "READY", label: "Siap" },
@@ -246,6 +246,11 @@ export function SettingsScreen() {
             >
               <Printer size={14} /> Tes cetak
             </Button>
+            <Show when={pos.state.settings().printerStatus !== "READY"}>
+              <p class="mt-1 text-sm font-semibold text-danger">
+                Printer tidak tersedia. Tes cetak dinonaktifkan.
+              </p>
+            </Show>
           </Section>
 
           <Section
