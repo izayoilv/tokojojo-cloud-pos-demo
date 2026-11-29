@@ -686,6 +686,44 @@ describe("sales history actions", () => {
   });
 });
 
+describe("sync quarantine", () => {
+  const signedInStore = () => {
+    const store = createPosStore();
+    store.actions.approveDevice();
+    store.actions.unlockPin("4321");
+    return store;
+  };
+
+  it("re-queues quarantine items for admins only", () => {
+    const store = signedInStore();
+    const item = store.state.queue().quarantine[0]!;
+
+    store.actions.retryQuarantine(item.id);
+    expect(store.state.error()).toContain("admin");
+    expect(store.state.queue().quarantine).toHaveLength(1);
+
+    store.actions.setSessionRole("ADMIN");
+    store.actions.retryQuarantine(item.id);
+
+    expect(store.state.error()).toBeNull();
+    expect(store.state.queue().quarantine).toHaveLength(0);
+    expect(store.state.queue().pending).toBe(1);
+  });
+
+  it("dismisses a quarantine item as rejected", () => {
+    const store = signedInStore();
+    store.actions.setSessionRole("OWNER");
+    const item = store.state.queue().quarantine[0]!;
+    const rejectedBefore = store.state.queue().rejected;
+
+    store.actions.dismissQuarantine(item.id);
+
+    expect(store.state.error()).toBeNull();
+    expect(store.state.queue().quarantine).toHaveLength(0);
+    expect(store.state.queue().rejected).toBe(rejectedBefore + 1);
+  });
+});
+
 describe("connection states", () => {
   it("enters hard lock without losing the queued sale", () => {
     const store = unlockedStore();

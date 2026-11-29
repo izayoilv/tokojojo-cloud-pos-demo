@@ -393,6 +393,22 @@ describe("app shell", () => {
     expect(returned.reversal?.reason).toBe("Barang rusak");
   });
 
+  it("gates quarantine actions to admins", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("SYNC");
+
+    const retry = findButton(root, "Coba ulang")!;
+    expect(retry.disabled).toBe(true);
+
+    store.actions.setSessionRole("ADMIN");
+    expect(retry.disabled).toBe(false);
+
+    click(retry);
+    expect(store.state.queue().quarantine).toHaveLength(0);
+    expect(root.textContent).toContain("dikembalikan ke antrean");
+  });
+
   it("shows a printable shift summary before closing", () => {
     const { root } = mount();
     openSell(root);

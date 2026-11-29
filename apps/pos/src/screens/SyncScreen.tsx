@@ -36,6 +36,24 @@ export function SyncScreen() {
 
   const queue = () => pos.state.queue();
   const canSync = () => pos.state.connection() === "ONLINE";
+  const canReview = () => {
+    const role = pos.state.session()?.role;
+    return role === "ADMIN" || role === "OWNER";
+  };
+
+  const runQuarantineAction = (action: "retry" | "dismiss", id: string) => {
+    if (action === "retry") {
+      pos.actions.retryQuarantine(id);
+      if (!pos.state.error()) {
+        setNotice("Transaksi dikembalikan ke antrean sinkronisasi.");
+      }
+    } else {
+      pos.actions.dismissQuarantine(id);
+      if (!pos.state.error()) {
+        setNotice("Transaksi karantina diabaikan dan dicatat sebagai ditolak.");
+      }
+    }
+  };
 
   const syncNow = () => {
     const acceptedBefore = queue().accepted;
@@ -207,9 +225,31 @@ export function SyncScreen() {
                       {item.reason}
                     </div>
                   </div>
-                  <span class="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-xs font-bold text-danger">
-                    Karantina
-                  </span>
+                  <div class="flex shrink-0 flex-col items-end gap-1">
+                    <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-xs font-bold text-danger">
+                      Karantina
+                    </span>
+                    <div class="flex gap-1">
+                      <button
+                        type="button"
+                        disabled={!canReview()}
+                        title={canReview() ? undefined : "Minta admin"}
+                        onClick={() => runQuarantineAction("retry", item.id)}
+                        class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Coba ulang
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canReview()}
+                        title={canReview() ? undefined : "Minta admin"}
+                        onClick={() => runQuarantineAction("dismiss", item.id)}
+                        class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Abaikan
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </For>

@@ -787,6 +787,39 @@ export function createPosStore() {
     setError(null);
   };
 
+  const canReviewQuarantine = () => {
+    const role = session()?.role;
+    if (role !== "ADMIN" && role !== "OWNER") {
+      setError("Minta admin untuk meninjau transaksi karantina.");
+      return false;
+    }
+    return true;
+  };
+
+  const retryQuarantine = (id: string) => {
+    if (!canReviewQuarantine()) return;
+    if (!queue().quarantine.some((item) => item.id === id)) return;
+
+    setQueue((current) => ({
+      ...current,
+      pending: current.pending + 1,
+      quarantine: current.quarantine.filter((item) => item.id !== id),
+    }));
+    setError(null);
+  };
+
+  const dismissQuarantine = (id: string) => {
+    if (!canReviewQuarantine()) return;
+    if (!queue().quarantine.some((item) => item.id === id)) return;
+
+    setQueue((current) => ({
+      ...current,
+      rejected: current.rejected + 1,
+      quarantine: current.quarantine.filter((item) => item.id !== id),
+    }));
+    setError(null);
+  };
+
   const saveSettings = (next: Partial<PosSettings>) => {
     setPosSettings((current) => ({ ...current, ...next }));
     setError(null);
@@ -987,6 +1020,8 @@ export function createPosStore() {
       newTransaction,
       setConnection,
       syncNow,
+      retryQuarantine,
+      dismissQuarantine,
       saveSettings,
       setSessionRole,
       returnSale,
