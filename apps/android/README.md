@@ -11,12 +11,13 @@ Kotlin/JVM Android app for monitoring and barcode stock receiving.
 - Supplier picker reads `suppliers`/`supplier`; supplier writes are denied.
 - `receiveStock` and `adjustStock` mutations.
 - Transfer and opname mutations: `createTransfer`/`completeTransfer`/
-  `cancelTransfer` and `createOpname`/`submitOpname`. Opname approval and
-  rejection are web-only.
+  `cancelTransfer` and `createOpname`/`submitOpname`. `updateOpname`, approval,
+  and rejection are web-only.
 
 This app does **not** sell, does not create offline sales, and does not receive an
 offline token. It is online-only. A stock draft may be kept locally and retried, but
-that is not an authorization to sell offline.
+that is not an authorization to sell offline. Android cannot call
+`upgradeOfflineSession`.
 
 ## Stack
 

@@ -2303,3 +2303,62 @@ test("catalogSync filters suppliers by the effective principal", async () => {
     await server.close();
   }
 });
+
+test("Android offline upgrade and opname update are denied", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const sessions = await Promise.all([
+      realNativeSession(server, owner, "ANDROID", ownerWeb),
+      realNativeSession(server, admin, "ANDROID", ownerWeb),
+      realNativeSession(server, warehouse, "ANDROID", ownerWeb),
+    ]);
+
+    for (const session of sessions) {
+      const upgrade = await graphql(
+        server,
+        `
+          mutation ($input: UpgradeOfflineSessionInput!) {
+            upgradeOfflineSession(input: $input) {
+              accessToken
+            }
+          }
+        `,
+        {
+          variables: {
+            input: { username: "none", password: "none" },
+          },
+          headers: nativeHeaders(session, "ANDROID"),
+        },
+      );
+      assert.equal(errorCode(upgrade.body), "FORBIDDEN");
+
+      const update = await graphql(
+        server,
+        `
+          mutation ($id: ID!, $input: UpdateOpnameInput!) {
+            updateOpname(id: $id, input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: {
+            id: randomUUID(),
+            input: {
+              items: [{ productId: randomUUID(), physicalQty: "1" }],
+            },
+          },
+          headers: nativeHeaders(session, "ANDROID"),
+        },
+      );
+      assert.equal(errorCode(update.body), "FORBIDDEN");
+    }
+  } finally {
+    await server.close();
+  }
+});

@@ -234,12 +234,13 @@ Android is restricted by a separate server-side allowlist:
 `ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
 auth/session operations, product/category catalog reads, supplier reads for the
 receive picker, stock reads, receive/adjust/transfer/opname writes
-(create/update/submit only), store and receipt settings reads, and
-`dashboardSummary`. It does not allow supplier or customer writes, customer
-reads, opname approval/rejection, shifts, sales/returns/voids,
-purchases/payables, finance or report queries, administration, settings writes,
-or offline sync. Every operation outside the allowlist returns `FORBIDDEN` even
-for an Android OWNER/ADMIN token. Android never receives an offline token.
+(createOpname/submitOpname only; update/review are web-only), store and receipt
+settings reads, and `dashboardSummary`. It does not allow supplier or customer
+writes, customer reads, opname update/approval/rejection, shifts,
+sales/returns/voids, purchases/payables, finance or report queries,
+administration, settings writes, offline sync, or `upgradeOfflineSession`. Every
+operation outside the allowlist returns `FORBIDDEN` even for an Android
+OWNER/ADMIN token. Android never receives an offline token.
 
 ### Cost visibility
 

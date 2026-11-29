@@ -58,6 +58,8 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "sales",
     "cashFlows",
     "syncOfflineBatch",
+    "upgradeOfflineSession",
+    "updateOpname",
     "approveOpname",
     "rejectOpname",
   ]) {
