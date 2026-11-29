@@ -196,11 +196,53 @@ export function SettingsScreen() {
                 label="Auto-print struk"
               />
             </div>
+            <div class="mt-3 flex items-center gap-2 rounded-[6px] border border-line px-2.5 py-2">
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-bold text-ink">Status printer</div>
+                <div class="text-sm font-semibold text-ink-muted">
+                  {pos.state.settings().printerStatus === "READY"
+                    ? "Siap menerima struk."
+                    : "Tidak tersedia. Cetak dinonaktifkan."}
+                </div>
+              </div>
+              <Badge
+                tone={
+                  pos.state.settings().printerStatus === "READY"
+                    ? "success"
+                    : "danger"
+                }
+              >
+                {pos.state.settings().printerStatus === "READY"
+                  ? "Siap"
+                  : "Tidak tersedia"}
+              </Badge>
+            </div>
+            <Show when={demo.build}>
+              <FieldLabel text="Simulasi status printer" />
+              <Segment
+                options={[
+                  { value: "READY", label: "Siap" },
+                  { value: "UNAVAILABLE", label: "Tidak tersedia" },
+                ]}
+                value={pos.state.settings().printerStatus}
+                onChange={(value) =>
+                  pos.actions.saveSettings({
+                    printerStatus: value as "READY" | "UNAVAILABLE",
+                  })
+                }
+              />
+            </Show>
             <Button
               variant="secondary"
               size="lg"
               class="mt-2"
-              onClick={() => setNotice("Tes cetak dikirim ke printer demo.")}
+              disabled={pos.state.settings().printerStatus !== "READY"}
+              title={
+                pos.state.settings().printerStatus === "READY"
+                  ? undefined
+                  : "Printer tidak tersedia."
+              }
+              onClick={() => setNotice("Tes cetak dikirim ke printer.")}
             >
               <Printer size={14} /> Tes cetak
             </Button>

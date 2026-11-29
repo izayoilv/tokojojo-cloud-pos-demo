@@ -350,6 +350,21 @@ describe("app shell", () => {
     expect(dialog!.textContent).not.toContain("refund tunai yang dikembalikan");
   });
 
+  it("shows printer status and blocks printing when unavailable", () => {
+    const { root, store } = mount();
+    openSell(root);
+    click(findButton(root, "Bayar")!);
+    click(findButton(root, "Selesaikan & Cetak Struk")!);
+
+    expect(findButton(root, "Cetak Struk")).toBeDefined();
+    expect(root.textContent).toContain("Printer siap.");
+
+    store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
+
+    expect(root.textContent).toContain("Printer tidak tersedia.");
+    expect(findButton(root, "Cetak Struk")!.disabled).toBe(true);
+  });
+
   it("requires a reason before recording a return", () => {
     const { root, store } = mount();
     openSell(root);

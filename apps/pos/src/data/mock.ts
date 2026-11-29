@@ -322,6 +322,7 @@ export const settings: PosSettings = {
   paperSize: "80mm",
   autoPrint: false,
   localPin: "4321",
+  printerStatus: "READY",
   lockTimeoutMinutes: 5,
 };
 

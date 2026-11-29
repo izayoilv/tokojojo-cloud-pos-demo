@@ -8,10 +8,15 @@ import { ReceiptPreview } from "../components/ReceiptPreview";
 export function ReceiptScreen() {
   const pos = usePos();
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
+  const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   onMount(() => {
+    if (!printerReady()) {
+      setPrintNotice("Printer tidak tersedia.");
+      return;
+    }
     if (pos.state.settings().autoPrint) {
-      setPrintNotice("Auto-print aktif: struk dikirim ke printer demo.");
+      setPrintNotice("Auto-print aktif: struk dikirim ke printer.");
     }
   });
 
@@ -50,7 +55,9 @@ export function ReceiptScreen() {
             <Button
               variant="primary"
               size="lg"
-              onClick={() => setPrintNotice("Struk dikirim ke printer demo.")}
+              disabled={!printerReady()}
+              title={printerReady() ? undefined : "Printer tidak tersedia."}
+              onClick={() => setPrintNotice("Struk dikirim ke printer.")}
             >
               <Printer size={16} /> Cetak Struk
             </Button>
@@ -84,11 +91,16 @@ export function ReceiptScreen() {
               ))}
             </div>
 
-            <Show when={printNotice()}>
-              <p role="status" class="text-sm font-bold text-success">
-                {printNotice()}
-              </p>
-            </Show>
+            <p
+              role="status"
+              class={`text-sm font-bold ${
+                printerReady() ? "text-success" : "text-danger"
+              }`}
+            >
+              {printerReady()
+                ? (printNotice() ?? "Printer siap.")
+                : "Printer tidak tersedia."}
+            </p>
           </div>
 
           <p class="text-center text-sm font-semibold text-ink-muted">

@@ -135,6 +135,7 @@ export type SyncSnapshot = {
 export type PosSettings = {
   paperSize: "58mm" | "80mm";
   autoPrint: boolean;
+  printerStatus: "READY" | "UNAVAILABLE";
   localPin: string;
   lockTimeoutMinutes: number;
 };
