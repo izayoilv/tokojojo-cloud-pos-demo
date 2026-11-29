@@ -4,12 +4,11 @@ One schema and one set of operations for every client.
 
 ## Status
 
-**Contract defined; API server pending.** `schema.graphql` is the written
-contract for the whole screen-to-API matrix plus the Phase 2
-auth/device/offline/sync surface. No GraphQL server, resolvers, or generated
-clients exist yet. Pothos in `apps/api` must match this SDL exactly when the
-API is implemented; a build/export step will then verify the exported schema
-against this file.
+**Contract defined; API implementation is in PR #29 review.** `schema.graphql`
+is the written contract for the whole screen-to-API matrix plus the Phase 2
+auth/device/offline/sync surface. `main` still has no GraphQL server or Pothos
+implementation; PR #29 must adapt to this contract. Pothos in `apps/api` must
+match this SDL exactly, and CI verifies the exported schema against this file.
 
 Validate the contract with:
 
@@ -152,6 +151,29 @@ movements }`. Receiving creates a purchase + `PURCHASE` movements in one
   shape is fixed here.
 - Prettier formats `.graphql` natively, so the schema is checked by
   `pnpm format:check` like every other file (no `.prettierignore` entry).
+
+### Cost and profitability fields
+
+Cost is not ordinary catalog data. The contract uses nullable fields for
+mixed-role types and leaves permission enforcement to the API:
+
+- `Product.avgCost` is nullable and requires `cost:read` in the API.
+- `SaleItem.unitCost` is removed from the public contract. The server keeps the
+  `sale_items.unit_cost` snapshot for COGS reporting.
+- `StockSummary.totalValue` and `StockLocationSummary.value` are nullable and
+  require `cost:read`.
+- `DashboardSummary.cogsTotal`, `grossProfit`, and `marginPercent` are nullable
+  and require `finance:read`.
+- `PurchaseItem.unitCost` and the report cost fields remain non-null and stay
+  behind `purchases:read` / `reports:read`.
+- `cost:read` is `OWNER`/`ADMIN`/`WAREHOUSE`; `CASHIER` does not receive cost.
+  `finance:read` remains `OWNER`/`ADMIN`.
+- Clients must handle `null` for the nullable fields. Sorting by `avgCost`
+  without `cost:read` is rejected by the API; it is not a way to infer cost
+  ordering.
+
+No PostgreSQL migration is required: the cost columns remain internal, and the
+API is the field-level enforcement point.
 
 ## Error codes
 

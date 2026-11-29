@@ -326,7 +326,8 @@ type Product {
   categoryId: ID!
   category: Category!
   baseUnit: String!
-  avgCost: String!
+  # Null when the caller lacks cost:read; cost is not public catalog data.
+  avgCost: String
   isActive: Boolean!
   units: [ProductUnit!]!
   thresholds: [ProductStockThreshold!]!
@@ -410,14 +411,16 @@ type StockSummary {
   lowCount: Int!
   outCount: Int!
   negativeCount: Int!
-  totalValue: String!
+  # Null when the caller lacks cost:read.
+  totalValue: String
   byLocation: [StockLocationSummary!]!
 }
 
 type StockLocationSummary {
   location: StockLocation!
   totalQty: String!
-  value: String!
+  # Null when the caller lacks cost:read.
+  value: String
 }
 
 type StockTransfer {
@@ -608,7 +611,6 @@ type SaleItem {
   qtyBase: String!
   unitPrice: String!
   discount: String!
-  unitCost: String!
   subtotal: String!
 }
 
@@ -683,9 +685,10 @@ type CashFlow {
 type DashboardSummary {
   asOf: DateTime!
   salesTotal: String!
-  cogsTotal: String!
-  grossProfit: String!
-  marginPercent: String!
+  # Null when the caller lacks finance:read.
+  cogsTotal: String
+  grossProfit: String
+  marginPercent: String
   salesSeries: [SalesSeriesPoint!]!
   stockStatus: StockStatusCounts!
   lowStock: [StockBalance!]!
