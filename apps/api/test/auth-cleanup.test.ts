@@ -124,21 +124,21 @@ test("auth cleanup removes expired artifacts and keeps live windows", async () =
   const offlineExpired = randomUUID();
   await testSql`
     insert into offline_tokens (
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at, expires_at,
       grace_until
     )
     values (
-      ${offlineGraceLive}, ${device.id}, ${user.id},
+      ${offlineGraceLive}, ${device.id}, ${user.id}, 1,
       '{sales:create}', ${old.toISOString()}::timestamptz,
       ${old.toISOString()}::timestamptz, ${future.toISOString()}::timestamptz
     )`;
   await testSql`
     insert into offline_tokens (
-      jti, device_id, issued_to_user_id, scope, issued_at, expires_at,
+      jti, device_id, issued_to_user_id, credential_version, scope, issued_at, expires_at,
       grace_until
     )
     values (
-      ${offlineExpired}, ${device.id}, ${user.id},
+      ${offlineExpired}, ${device.id}, ${user.id}, 1,
       '{sales:create}', ${new Date(old.getTime() - 60_000).toISOString()}::timestamptz,
       ${old.toISOString()}::timestamptz,
       ${new Date(old.getTime() + 30 * 60 * 1000).toISOString()}::timestamptz

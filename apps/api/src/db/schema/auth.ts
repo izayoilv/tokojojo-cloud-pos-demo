@@ -81,7 +81,7 @@ export const offlineTokens = pgTable(
     issuedToUserId: uuid("issued_to_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
-    credentialVersion: integer("credential_version").notNull().default(0),
+    credentialVersion: integer("credential_version").notNull(),
     scope: text("scope").array().notNull(),
     issuedAt: timestamp("issued_at", { withTimezone: true })
       .notNull()

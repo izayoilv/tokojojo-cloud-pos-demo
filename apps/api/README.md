@@ -130,7 +130,9 @@ unless `SEED_ALLOW=1` is set.
 
 ### Fresh database
 
-The core schema ships as five logical migrations, `0000`–`0004`. They are
+The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
+adds `0005`, store/receipt settings and auth nonces add `0006`, and
+credential-version token columns add `0007_credential_version_tokens`. They are
 intended for a new database. A pre-merge dev database that applied the earlier
 incremental chain must be reset with the compose `down -v` flow before
 `pnpm db:migrate`.

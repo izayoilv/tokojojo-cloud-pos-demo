@@ -175,7 +175,7 @@ Table "offline_tokens" {
   "jti" uuid [primary key, not null]
   "device_id" uuid [not null]
   "issued_to_user_id" uuid [not null]
-  "credential_version" integer [not null, default: 0]
+  "credential_version" integer [not null]
   "scope" text[] [not null]
   "issued_at" timestamptz [not null, default: `now()`]
   "expires_at" timestamptz [not null]

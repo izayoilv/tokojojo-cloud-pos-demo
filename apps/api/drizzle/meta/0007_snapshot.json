@@ -341,8 +341,7 @@
           "name": "credential_version",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": true
         },
         "scope": {
           "name": "scope",

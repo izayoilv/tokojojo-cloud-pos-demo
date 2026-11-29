@@ -308,7 +308,7 @@
 | **jti**            | uuid                     | -       | NO       | -        | -                      | -       |
 | device_id          | uuid                     | -       | NO       | -        | [devices.id](#devices) | -       |
 | issued_to_user_id  | uuid                     | -       | NO       | -        | [users.id](#users)     | -       |
-| credential_version | integer                  | `0`     | NO       | -        | -                      | -       |
+| credential_version | integer                  | -       | NO       | -        | -                      | -       |
 | scope              | text[]                   | -       | NO       | -        | -                      | -       |
 | issued_at          | timestamp with time zone | `now()` | NO       | -        | -                      | -       |
 | expires_at         | timestamp with time zone | -       | NO       | -        | -                      | -       |
