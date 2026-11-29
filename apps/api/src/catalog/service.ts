@@ -911,6 +911,7 @@ export async function setCustomerActive(
 export async function catalogSync(
   since: Date | null,
   includeCost = true,
+  includeSuppliers = true,
 ): Promise<CatalogSyncView> {
   const client = await getSqlClient();
   const sinceValue = since?.toISOString() ?? null;
@@ -933,11 +934,14 @@ export async function catalogSync(
     where (${sinceValue}::timestamptz is null or updated_at > ${sinceValue}::timestamptz)
     order by updated_at, id`;
 
-  const supplierRows = await client`
-    select id, name, phone, address, notes, is_active, created_at, updated_at
-    from suppliers
-    where (${sinceValue}::timestamptz is null or updated_at > ${sinceValue}::timestamptz)
-    order by updated_at, id`;
+  const supplierRows = includeSuppliers
+    ? await client`
+        select
+          id, name, phone, address, notes, is_active, created_at, updated_at
+        from suppliers
+        where (${sinceValue}::timestamptz is null or updated_at > ${sinceValue}::timestamptz)
+        order by updated_at, id`
+    : [];
 
   return {
     serverTime: new Date(),

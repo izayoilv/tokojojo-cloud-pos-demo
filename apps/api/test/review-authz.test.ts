@@ -2171,3 +2171,135 @@ test("cashier sales keep unit cost snapshots while profit fields stay hidden", a
     await server.close();
   }
 });
+
+test("catalogSync filters suppliers by the effective principal", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const warehouseWeb = await webLogin(server, warehouse);
+    const cashierWeb = await webLogin(server, cashier);
+    const fixture = await createStockFixture(server, ownerWeb);
+
+    const query = `
+      {
+        catalogSync {
+          products { id }
+          categories { id }
+          suppliers { id name phone address notes }
+          tombstones { entityId }
+        }
+      }
+    `;
+
+    for (const auth of [ownerWeb, adminWeb, warehouseWeb]) {
+      const result = await graphql(server, query, { headers: auth.headers });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      const payload = result.body.data!.catalogSync as {
+        products: unknown[];
+        categories: unknown[];
+        suppliers: Array<{ id: string }>;
+        tombstones: unknown[];
+      };
+      assert.ok(payload.products.length > 0);
+      assert.ok(payload.categories.length > 0);
+      assert.ok(
+        payload.suppliers.some(
+          (supplier) => supplier.id === fixture.supplierId,
+        ),
+      );
+      assert.deepEqual(payload.tombstones, []);
+    }
+
+    const cashierResult = await graphql(server, query, {
+      headers: cashierWeb.headers,
+    });
+    assert.equal(
+      cashierResult.body.errors,
+      undefined,
+      JSON.stringify(cashierResult.body),
+    );
+    const cashierPayload = cashierResult.body.data!.catalogSync as {
+      products: unknown[];
+      categories: unknown[];
+      suppliers: unknown[];
+      tombstones: unknown[];
+    };
+    assert.ok(cashierPayload.products.length > 0);
+    assert.ok(cashierPayload.categories.length > 0);
+    assert.deepEqual(cashierPayload.suppliers, []);
+    assert.deepEqual(cashierPayload.tombstones, []);
+
+    const tauriSession = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const tauriTerminal = await graphql(server, query, {
+      headers: nativeHeaders(tauriSession, "TAURI"),
+    });
+    assert.equal(
+      tauriTerminal.body.errors,
+      undefined,
+      JSON.stringify(tauriTerminal.body),
+    );
+    const terminalPayload = tauriTerminal.body.data!.catalogSync as {
+      products: unknown[];
+      categories: unknown[];
+      suppliers: unknown[];
+      tombstones: unknown[];
+    };
+    assert.ok(terminalPayload.products.length > 0);
+    assert.ok(terminalPayload.categories.length > 0);
+    assert.deepEqual(terminalPayload.suppliers, []);
+    assert.deepEqual(terminalPayload.tombstones, []);
+
+    const tauriActing = await graphql(server, query, {
+      headers: nativeHeaders(tauriSession, "TAURI", owner.id),
+    });
+    assert.equal(
+      tauriActing.body.errors,
+      undefined,
+      JSON.stringify(tauriActing.body),
+    );
+    const actingPayload = tauriActing.body.data!.catalogSync as {
+      suppliers: Array<{ id: string }>;
+    };
+    assert.ok(
+      actingPayload.suppliers.some(
+        (supplier) => supplier.id === fixture.supplierId,
+      ),
+    );
+
+    const androidWarehouse = await realNativeSession(
+      server,
+      warehouse,
+      "ANDROID",
+      ownerWeb,
+    );
+    const androidResult = await graphql(server, query, {
+      headers: nativeHeaders(androidWarehouse, "ANDROID"),
+    });
+    assert.equal(
+      androidResult.body.errors,
+      undefined,
+      JSON.stringify(androidResult.body),
+    );
+    const androidPayload = androidResult.body.data!.catalogSync as {
+      suppliers: Array<{ id: string }>;
+    };
+    assert.ok(
+      androidPayload.suppliers.some(
+        (supplier) => supplier.id === fixture.supplierId,
+      ),
+    );
+  } finally {
+    await server.close();
+  }
+});

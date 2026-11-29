@@ -1,4 +1,5 @@
 import { canReadCostField } from "../../auth/cost-policy.ts";
+import { hasPermission } from "../../auth/permissions.ts";
 import type {
   CatalogSyncView,
   CategoryView,
@@ -33,6 +34,7 @@ import {
   updateSupplier,
 } from "../../catalog/service.ts";
 import { builder } from "../builder.ts";
+import type { RequestContext } from "../context.ts";
 import { forbidden } from "../errors.ts";
 import { PageInfoRef, PageInputRef, SortInputRef } from "./common.ts";
 import { CatalogEntityTypeEnum, StockLocationEnum } from "./domain.ts";
@@ -59,6 +61,18 @@ const CatalogSyncPayloadRef =
 
 const SortInput = SortInputRef;
 const PageInput = PageInputRef;
+
+function canReadSuppliers(context: RequestContext): boolean {
+  if (!context.role) return false;
+  if (
+    context.authKind === "native" &&
+    context.device?.platform === "TAURI" &&
+    !context.actingUserId
+  ) {
+    return false;
+  }
+  return hasPermission(context.role, "suppliers:read");
+}
 
 const ProductUnitInputRef = builder.inputType("ProductUnitInput", {
   fields: (t) => ({
@@ -440,6 +454,7 @@ builder.queryFields((t) => ({
       catalogSync(
         since ? new Date(since as Date | string) : null,
         canReadCostField(context, "Product.avgCost"),
+        canReadSuppliers(context),
       ),
   }),
 }));
