@@ -414,28 +414,26 @@ order; keep money, quantity, and sequence values as strings.
 - Web uses the session user.
 - Android uses the native token subject.
 - TAURI uses the device token for the terminal and `X-Acting-User-Id` from the Rust
-  core for user-scoped operations. The enrolling user's role is not inherited.
-  Every TAURI user-scoped operation requires the acting header; omitting it
-  returns `FORBIDDEN` rather than falling back to the token subject. Only
-  device-level `login`, `logout`, `refresh`, `rotateDeviceKey`,
-  `upgradeOfflineSession`, `syncOfflineBatch`, and `syncStatus` are header-free.
-  An active acting user may call `me`, open their first shift (`openShift` with
-  their own `userId`), and read their own `currentShift` before a shift exists on
-  the device. All other user-scoped operations require the acting user to have an
-  open shift on that device.
-  Terminal-scoped reads needed before clock-in do not require the acting header
-  or an open shift: `catalogSync`, `products`, `product`, `categories`,
-  `storeSettings`, `receiptSettings`, and `device` for the terminal's own device.
-  They still require an ACTIVE device, an active token user, and the underlying
-  `catalog:read`/`settings:read` permission. A `device` read for another device
-  remains user-scoped. `suppliers`/`supplier` and `stockSummary` are deliberately
-  not terminal-scoped; they require the acting-user path.
-- Shift-scoped operations use the shift user. Opening, selling, and closing
-  require that user to be active with `shifts:write` (`sales:create` for a sale);
-  discounts use the effective acting role, not the enrolling device role. A
-  CASHIER may only sell on their own shift. `openShift`/`currentShift` for a
-  different `userId` require a TAURI device principal. `closeShift` is limited to
-  the shift owner, or an OWNER/ADMIN closing through a TAURI device.
+  core for user-scoped operations. Acting identity is validated once in request
+  context for every operation, including terminal reads and the first-shift
+  bootstrap. A different acting user is allowed only when the token subject is the
+  device's enrolling user and currently has role OWNER or ADMIN; the decision is
+  never made from the acting role. An ADMIN-enrolled terminal cannot act as OWNER.
+  A failing TAURI header returns `FORBIDDEN`; WEB and ANDROID ignore the header.
+  Acting as the token subject counts as device-bound without a shift. Acting as a
+  different user additionally requires an open shift on that device.
+  Every user-scoped operation requires the acting header. Device-level `login`,
+  `logout`, `refresh`, `rotateDeviceKey`, `upgradeOfflineSession`,
+  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads
+  (`catalogSync`, `products`, `product`, `categories`, `storeSettings`,
+  `receiptSettings`, and own `device`) may omit the header and run as the token
+  subject with no acting user: cost stays `null` and `catalogSync.suppliers` is
+  empty. `suppliers`/`supplier` and `stockSummary` are not terminal-scoped.
+  The `openShift` bootstrap applies only when the target equals the validated
+  acting user. Cross-user `openShift`/`currentShift` require the effective
+  principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER and
+  WAREHOUSE shift lists contain only their own shifts; `shift(id)` returns
+  `NOT_FOUND` for another user's shift. OWNER/ADMIN retain full shift access.
 - `syncOfflineBatch` verifies each shift user is active and authorized; it does not
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
