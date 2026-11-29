@@ -441,11 +441,41 @@ describe("payment and offline behavior", () => {
     ).toBe("COMPLETED");
     expect(store.state.shift()?.refunds).toBe(refundsBefore);
 
-    store.actions.voidSale(sale.id);
+    store.actions.voidSale(sale.id, "Salah input pelanggan");
     const voided = store.state.sales().find((item) => item.id === sale.id)!;
     expect(voided.status).toBe("VOIDED");
     expect(voided.outstanding).toBe(0);
     expect(voided.refundedAmount).toBe(0);
+    expect(voided.reversal).toMatchObject({
+      type: "VOID",
+      reason: "Salah input pelanggan",
+    });
+  });
+
+  it("requires and records a reason for paid returns", () => {
+    const store = unlockedStore();
+    store.actions.setSessionRole("OWNER");
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-REASON-1");
+    store.actions.completeSale();
+
+    const sale = store.state.receipt()!;
+
+    store.actions.returnSale(sale.id, 10000);
+    expect(store.state.error()).toContain("Alasan");
+    expect(
+      store.state.sales().find((item) => item.id === sale.id)?.status,
+    ).toBe("COMPLETED");
+
+    store.actions.returnSale(sale.id, 10000, "Barang rusak");
+    const returned = store.state.sales().find((item) => item.id === sale.id)!;
+    expect(returned.status).toBe("PARTIAL_RETURN");
+    expect(returned.reversal).toMatchObject({
+      type: "RETURN",
+      reason: "Barang rusak",
+      amount: 10000,
+      by: "Dewi Lestari",
+    });
   });
 
   it("caps the cash refund at the cash portion of a split sale", () => {
@@ -459,7 +489,7 @@ describe("payment and offline behavior", () => {
     const sale = store.state.receipt()!;
     const refundsBefore = store.state.shift()?.refunds ?? 0;
 
-    store.actions.returnSale(sale.id, 166500);
+    store.actions.returnSale(sale.id, 166500, "Uji retur");
 
     expect(store.state.error()).toBeNull();
     expect(store.state.shift()?.refunds).toBe(refundsBefore + 100000);
@@ -528,13 +558,13 @@ describe("sales history actions", () => {
       .find((sale) => sale.status === "COMPLETED")!;
     store.actions.setConnection("OFFLINE");
 
-    store.actions.voidSale(target.id);
+    store.actions.voidSale(target.id, "Uji void");
     expect(store.state.error()).toContain("koneksi online");
     expect(
       store.state.sales().find((sale) => sale.id === target.id)?.status,
     ).toBe("COMPLETED");
 
-    store.actions.returnSale(target.id);
+    store.actions.returnSale(target.id, undefined, "Uji retur");
     expect(
       store.state.sales().find((sale) => sale.id === target.id)?.status,
     ).toBe("COMPLETED");
@@ -548,7 +578,7 @@ describe("sales history actions", () => {
 
     const sale = store.state.receipt()!;
     store.actions.setSessionRole("OWNER");
-    store.actions.voidSale(sale.id);
+    store.actions.voidSale(sale.id, "Uji void");
 
     expect(store.state.error()).toContain("tanpa pembayaran");
     expect(
@@ -561,14 +591,14 @@ describe("sales history actions", () => {
     const store = unlockedStore();
     store.actions.setSessionRole("OWNER");
 
-    store.actions.returnSale("SALE-001", 31000);
+    store.actions.returnSale("SALE-001", 31000, "Uji retur");
     expect(store.state.shift()?.refunds).toBe(31000);
     expect(
       store.state.sales().find((sale) => sale.id === "SALE-001")
         ?.refundedAmount,
     ).toBe(31000);
 
-    store.actions.returnSale("SALE-002", 52000);
+    store.actions.returnSale("SALE-002", 52000, "Uji retur");
     expect(store.state.shift()?.refunds).toBe(31000);
     expect(
       store.state.sales().find((sale) => sale.id === "SALE-002")?.status,
@@ -586,7 +616,7 @@ describe("sales history actions", () => {
     store.actions.unlockPin("4321");
     store.actions.setSessionRole("OWNER");
 
-    store.actions.returnSale("SALE-001", 31000);
+    store.actions.returnSale("SALE-001", 31000, "Uji retur");
 
     expect(store.state.error()).toContain("Buka shift");
     expect(
@@ -603,13 +633,13 @@ describe("sales history actions", () => {
     const sale = store.state.receipt()!;
     store.actions.setSessionRole("OWNER");
 
-    store.actions.returnSale(sale.id, 200000);
+    store.actions.returnSale(sale.id, 200000, "Uji retur");
     expect(store.state.error()).toContain("tidak valid");
     expect(
       store.state.sales().find((item) => item.id === sale.id)?.status,
     ).toBe("COMPLETED");
 
-    store.actions.returnSale(sale.id, 50000);
+    store.actions.returnSale(sale.id, 50000, "Uji retur");
     expect(store.state.shift()?.refunds).toBe(50000);
     expect(
       store.state.sales().find((item) => item.id === sale.id)?.status,
@@ -630,25 +660,25 @@ describe("sales history actions", () => {
     const first = completed[0]!;
     const second = completed[1]!;
 
-    store.actions.voidSale(first.id);
+    store.actions.voidSale(first.id, "Uji void");
     expect(store.state.error()).toContain("ADMIN/OWNER");
     expect(
       store.state.sales().find((sale) => sale.id === first.id)?.status,
     ).toBe("COMPLETED");
 
     store.actions.setSessionRole("OWNER");
-    store.actions.voidSale(first.id);
+    store.actions.voidSale(first.id, "Uji void");
     expect(store.state.error()).toContain("tanpa pembayaran");
     expect(
       store.state.sales().find((sale) => sale.id === first.id)?.status,
     ).toBe("COMPLETED");
 
-    store.actions.returnSale(second.id);
+    store.actions.returnSale(second.id, undefined, "Uji retur");
     expect(
       store.state.sales().find((sale) => sale.id === second.id)?.status,
     ).toBe("PARTIAL_RETURN");
 
-    store.actions.voidSale("SALE-003");
+    store.actions.voidSale("SALE-003", "Uji void");
     expect(store.state.error()).toContain("tidak dapat diubah");
     expect(
       store.state.sales().find((sale) => sale.id === "SALE-003")?.status,

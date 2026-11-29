@@ -71,6 +71,14 @@ export type Payment = {
 
 export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "VOIDED";
 
+export type SaleReversal = {
+  type: "RETURN" | "VOID";
+  reason: string;
+  at: string;
+  by: string;
+  amount?: number;
+};
+
 export type PosSale = {
   id: string;
   invoice: string;
@@ -88,6 +96,7 @@ export type PosSale = {
   outstanding?: number;
   flaggedForReview?: boolean;
   refundedAmount?: number;
+  reversal?: SaleReversal;
 };
 
 export type Shift = {

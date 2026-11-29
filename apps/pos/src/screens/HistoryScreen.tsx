@@ -62,17 +62,23 @@ export function HistoryScreen() {
   const [query, setQuery] = createSignal("");
   const [method, setMethod] = createSignal<SaleMethodFilter>("ALL");
   const [status, setStatus] = createSignal<SaleStatusFilter>("ALL");
+  const [fromDate, setFromDate] = createSignal("");
+  const [toDate, setToDate] = createSignal("");
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [reprintOpen, setReprintOpen] = createSignal(false);
   const [confirmAction, setConfirmAction] = createSignal<
     "RETURN" | "VOID" | null
   >(null);
   const [refundText, setRefundText] = createSignal("");
+  const [reasonText, setReasonText] = createSignal("");
   const [confirmError, setConfirmError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
 
   const filtered = createMemo(() =>
-    filterSales(pos.state.sales(), query(), method(), status()),
+    filterSales(pos.state.sales(), query(), method(), status(), {
+      from: fromDate() || undefined,
+      to: toDate() || undefined,
+    }),
   );
 
   const selected = createMemo(
@@ -139,18 +145,20 @@ export function HistoryScreen() {
         );
         return;
       }
-      pos.actions.returnSale(sale.id, amount);
+      pos.actions.returnSale(sale.id, amount, reasonText());
       if (pos.state.error()) {
         setConfirmError(pos.state.error());
         return;
       }
+      setReasonText("");
       setNotice(`Retur ${formatRupiah(amount)} dicatat untuk ditinjau.`);
     } else {
-      pos.actions.voidSale(sale.id);
+      pos.actions.voidSale(sale.id, reasonText());
       if (pos.state.error()) {
         setConfirmError(pos.state.error());
         return;
       }
+      setReasonText("");
       setNotice("Void transaksi dicatat.");
     }
 
@@ -161,6 +169,8 @@ export function HistoryScreen() {
     setQuery("");
     setMethod("ALL");
     setStatus("ALL");
+    setFromDate("");
+    setToDate("");
   };
 
   return (
@@ -236,6 +246,49 @@ export function HistoryScreen() {
                 </For>
               </Select>
             </div>
+          </div>
+
+          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <label
+              for="history-from"
+              class="text-sm font-semibold text-ink-muted"
+            >
+              Dari
+            </label>
+            <input
+              id="history-from"
+              type="date"
+              aria-label="Dari tanggal"
+              value={fromDate()}
+              onInput={(event) => setFromDate(event.currentTarget.value)}
+              class="h-11 rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <label
+              for="history-to"
+              class="text-sm font-semibold text-ink-muted"
+            >
+              Sampai
+            </label>
+            <input
+              id="history-to"
+              type="date"
+              aria-label="Sampai tanggal"
+              value={toDate()}
+              onInput={(event) => setToDate(event.currentTarget.value)}
+              class="h-11 rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <Show when={fromDate() || toDate()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate("");
+                  setToDate("");
+                }}
+                class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-ink-secondary hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                Hapus tanggal
+              </button>
+            </Show>
           </div>
 
           <Show when={pos.state.connection() !== "ONLINE"}>
@@ -483,6 +536,20 @@ export function HistoryScreen() {
                     </p>
                   )}
                 </Show>
+                <Show when={sale().reversal}>
+                  {(reversal) => (
+                    <div class="mt-2 rounded-[6px] bg-subtle px-2.5 py-1.5 text-sm text-ink-secondary">
+                      <div class="font-bold text-ink">
+                        {reversal().type === "RETURN" ? "Retur" : "Void"} ·{" "}
+                        {reversal().by}
+                      </div>
+                      <div>{reversal().reason}</div>
+                      <div class="text-xs text-ink-muted">
+                        {formatDateTime(reversal().at)}
+                      </div>
+                    </div>
+                  )}
+                </Show>
                 <Show when={sale().status === "PARTIAL_RETURN"}>
                   <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
                     Retur sebagian dicatat. Rincian item retur tersedia pada
@@ -516,6 +583,7 @@ export function HistoryScreen() {
                     disabled={actionReason() !== null}
                     onClick={() => {
                       setRefundText(String(selected()?.total ?? ""));
+                      setReasonText("");
                       setConfirmError(null);
                       setConfirmAction("RETURN");
                     }}
@@ -529,6 +597,7 @@ export function HistoryScreen() {
                     disabled={voidReason() !== null}
                     title={voidReason() ?? "Void transaksi"}
                     onClick={() => {
+                      setReasonText("");
                       setConfirmError(null);
                       setConfirmAction("VOID");
                     }}
@@ -620,6 +689,7 @@ export function HistoryScreen() {
         onOpenChange={(open) => {
           if (!open) {
             setConfirmAction(null);
+            setReasonText("");
             setConfirmError(null);
           }
         }}
@@ -716,6 +786,27 @@ export function HistoryScreen() {
             </div>
           )}
         </Show>
+
+        <div class="mt-3">
+          <label
+            for="reversal-reason"
+            class="text-sm font-bold text-ink-secondary"
+          >
+            {confirmAction() === "RETURN" ? "Alasan retur" : "Alasan void"}
+          </label>
+          <Input
+            id="reversal-reason"
+            autocomplete="off"
+            placeholder="Contoh: barang rusak / salah input"
+            value={reasonText()}
+            onInput={(event) => {
+              setReasonText(event.currentTarget.value);
+              setConfirmError(null);
+            }}
+            class="mt-1"
+            style={{ height: "44px" }}
+          />
+        </div>
 
         <Show when={confirmError()}>
           <p class="mt-2 text-xs font-bold text-danger">{confirmError()}</p>

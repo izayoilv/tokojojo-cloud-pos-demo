@@ -74,6 +74,26 @@ describe("filterSales", () => {
     ]);
   });
 
+  it("filters by an inclusive WIB date range", () => {
+    expect(
+      ids(
+        filterSales(initialSales, "", "ALL", "ALL", {
+          from: "2026-11-24",
+          to: "2026-11-24",
+        }),
+      ),
+    ).toEqual(["SALE-001", "SALE-002"]);
+
+    expect(
+      ids(
+        filterSales(initialSales, "", "ALL", "ALL", {
+          from: "2026-11-23",
+          to: "2026-11-24",
+        }),
+      ),
+    ).toEqual(["SALE-001", "SALE-002", "SALE-003", "SALE-004"]);
+  });
+
   it("returns no results for a miss", () => {
     expect(filterSales(initialSales, "tidak-ada", "ALL", "ALL")).toEqual([]);
   });

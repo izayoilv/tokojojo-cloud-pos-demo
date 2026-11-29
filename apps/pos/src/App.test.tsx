@@ -350,6 +350,34 @@ describe("app shell", () => {
     expect(dialog!.textContent).not.toContain("refund tunai yang dikembalikan");
   });
 
+  it("requires a reason before recording a return", () => {
+    const { root, store } = mount();
+    openSell(root);
+    click(findButton(root, "Riwayat")!);
+
+    const nonCash = root.querySelector<HTMLButtonElement>(
+      '[data-sale-id="SALE-002"]',
+    );
+    click(nonCash!);
+    click(findButton(root, "Aktifkan izin demo OWNER")!);
+    click(root.querySelector<HTMLButtonElement>('[data-action="return"]')!);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    click(findButton(dialog, "Retur")!);
+    expect(dialog.textContent).toContain("Alasan retur wajib diisi.");
+
+    const reason = dialog.querySelector<HTMLInputElement>("#reversal-reason")!;
+    reason.value = "Barang rusak";
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+    click(findButton(dialog, "Retur")!);
+
+    const returned = store.state
+      .sales()
+      .find((sale) => sale.id === "SALE-002")!;
+    expect(returned.status).toBe("PARTIAL_RETURN");
+    expect(returned.reversal?.reason).toBe("Barang rusak");
+  });
+
   it("closes a shift with a cash difference", () => {
     const { root, store } = mount();
     openSell(root);

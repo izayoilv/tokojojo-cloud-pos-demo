@@ -823,7 +823,11 @@ export function createPosStore() {
     return sale;
   };
 
-  const returnSale = (saleId: string, refundAmount?: number) => {
+  const returnSale = (
+    saleId: string,
+    refundAmount?: number,
+    reason?: string,
+  ) => {
     const target = saleActionTarget(saleId);
     if (!target) return;
 
@@ -831,6 +835,12 @@ export function createPosStore() {
       setError(
         "Transaksi hutang belum bisa diretur. Selesaikan hutang pelanggan terlebih dahulu.",
       );
+      return;
+    }
+
+    const reasonText = reason?.trim() ?? "";
+    if (!reasonText) {
+      setError("Alasan retur wajib diisi.");
       return;
     }
 
@@ -856,14 +866,25 @@ export function createPosStore() {
     setSales((current) =>
       current.map((sale) =>
         sale.id === saleId
-          ? { ...sale, status: "PARTIAL_RETURN", refundedAmount: refund }
+          ? {
+              ...sale,
+              status: "PARTIAL_RETURN",
+              refundedAmount: refund,
+              reversal: {
+                type: "RETURN",
+                reason: reasonText,
+                at: nowIso(),
+                by: session()?.name ?? "Kasir",
+                amount: refund,
+              },
+            }
           : sale,
       ),
     );
     setError(null);
   };
 
-  const voidSale = (saleId: string) => {
+  const voidSale = (saleId: string, reason?: string) => {
     const target = saleActionTarget(saleId);
     if (!target) return;
 
@@ -872,10 +893,27 @@ export function createPosStore() {
       return;
     }
 
+    const reasonText = reason?.trim() ?? "";
+    if (!reasonText) {
+      setError("Alasan void wajib diisi.");
+      return;
+    }
+
     setSales((current) =>
       current.map((sale) =>
         sale.id === saleId
-          ? { ...sale, status: "VOIDED", outstanding: 0, refundedAmount: 0 }
+          ? {
+              ...sale,
+              status: "VOIDED",
+              outstanding: 0,
+              refundedAmount: 0,
+              reversal: {
+                type: "VOID",
+                reason: reasonText,
+                at: nowIso(),
+                by: session()?.name ?? "Kasir",
+              },
+            }
           : sale,
       ),
     );

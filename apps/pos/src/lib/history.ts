@@ -2,8 +2,17 @@ import type { PaymentMethod, PosSale, SaleStatus } from "../data/types";
 
 export type SaleMethodFilter = PaymentMethod | "ALL";
 export type SaleStatusFilter = SaleStatus | "ALL";
+export type SaleDateRange = { from?: string; to?: string };
 
 const timeValue = (sale: PosSale) => new Date(sale.time).getTime();
+
+export const saleDate = (sale: PosSale) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(sale.time));
 
 export function saleMethod(sale: PosSale): PaymentMethod {
   if (sale.payments.length === 0) return "HUTANG";
@@ -17,6 +26,7 @@ export function filterSales(
   query: string,
   method: SaleMethodFilter,
   status: SaleStatusFilter,
+  range: SaleDateRange = {},
 ): PosSale[] {
   const needle = query.trim().toLowerCase();
 
@@ -32,8 +42,11 @@ export function filterSales(
         );
       const matchesMethod = method === "ALL" || saleMethod(sale) === method;
       const matchesStatus = status === "ALL" || sale.status === status;
+      const date = saleDate(sale);
+      const matchesDate =
+        (!range.from || date >= range.from) && (!range.to || date <= range.to);
 
-      return matchesQuery && matchesMethod && matchesStatus;
+      return matchesQuery && matchesMethod && matchesStatus && matchesDate;
     })
     .slice()
     .sort((a, b) => timeValue(b) - timeValue(a));
