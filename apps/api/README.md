@@ -99,7 +99,7 @@ peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 | `pnpm db:migrate`                           | Apply pending migrations                         |
 | `pnpm db:seed`                              | Seed the development store (idempotent)          |
 | `pnpm db:studio`                            | Open Drizzle Studio                              |
-| `pnpm --filter @tokojojo/api test`          | Run schema tests against `DATABASE_URL`          |
+| `pnpm --filter @tokojojo/api test`          | Run the API test suite against `DATABASE_URL`    |
 | `pnpm --filter @tokojojo/api schema:check`  | Fail if Pothos drifts from the contract          |
 | `pnpm --filter @tokojojo/api schema:export` | Print the Pothos schema (or pass `--out <file>`) |
 | `pnpm --filter @tokojojo/graphql check`     | Validate the shared GraphQL contract             |
@@ -220,12 +220,12 @@ server and client implementation.
 The static matrix is `apps/api/src/auth/permissions.ts`. A test asserts that every
 SDL operation has exactly one policy. Summary:
 
-| Role        | Access                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `OWNER`     | All operations                                                                                                                       |
-| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                     |
-| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                   |
-| `WAREHOUSE` | Catalog read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
+| Role        | Access                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`     | All operations                                                                                                                            |
+| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                          |
+| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                        |
+| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
 
 OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
@@ -240,6 +240,32 @@ reads, opname approval/rejection, shifts, sales/returns/voids,
 purchases/payables, finance or report queries, administration, settings writes,
 or offline sync. Every operation outside the allowlist returns `FORBIDDEN` even
 for an Android OWNER/ADMIN token. Android never receives an offline token.
+
+### Cost visibility
+
+`cost:read` is granted to OWNER, ADMIN, and WAREHOUSE; CASHIER does not have it.
+Cost/profit fields are nullable and return `null` when the effective principal
+lacks access, never `0` or the real value.
+
+- `Product.avgCost`, `StockSummary.totalValue`, and
+  `StockLocationSummary.value` require `cost:read`.
+- `DashboardSummary.cogsTotal`, `grossProfit`, and `marginPercent` require
+  `finance:read` (OWNER/ADMIN). CASHIER, WAREHOUSE, and every Android role receive
+  `null`.
+- `Product.avgCost` sorting requires `cost:read`; otherwise the sort returns
+  `FORBIDDEN`. There is no cost filter in the current SDL.
+- Sales/inventory report cost fields stay behind `reports:read`.
+  `PurchaseItem.unitCost` stays non-null behind `purchases:read`.
+- `SaleItem.unitCost` is not exposed. The sale still snapshots the real cost in
+  `sale_items.unit_cost`, so stored COGS and report totals are unchanged.
+- Web and TAURI user-scoped reads evaluate the effective acting user. TAURI
+  terminal reads (`catalogSync`, `products`, `product`, `categories`,
+  `storeSettings`, `receiptSettings`, and own `device`) run as the token subject
+  without an acting user, so their cost fields stay `null` even for an
+  OWNER-enrolled token.
+- Android uses the effective role for `cost:read` (WAREHOUSE sees `avgCost`), but
+  Android `dashboardSummary` remains stock-only and its cost/profit fields are
+  always `null`.
 
 ### Web authentication
 
@@ -408,13 +434,14 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   (OWNER/ADMIN/CASHIER/WAREHOUSE). It aggregates completed sales only and uses
   `v_stock_balances` for stock counts.
 - Android always receives stock-only sections: `stockStatus`, `lowStock`,
-  `pendingTransfers`, and `pendingOpnames`. `salesTotal`, `cogsTotal`,
-  `grossProfit`, `marginPercent`, `salesSeries`, `recentSales`, and `payablesDue`
-  are zero/empty for Android regardless of role, and their queries are skipped.
-- Web and TAURI sales sections (`salesTotal`, `cogsTotal`, `grossProfit`,
-  `marginPercent`, `salesSeries`, `recentSales`) require `sales:read`. CASHIER
-  receives them; WAREHOUSE receives zero values and empty arrays. Restricted
-  queries are not executed.
+  `pendingTransfers`, and `pendingOpnames`. `salesTotal`, `salesSeries`,
+  `recentSales`, and `payablesDue` are zero/empty regardless of role;
+  `cogsTotal`, `grossProfit`, and `marginPercent` are `null`; and their queries
+  are skipped.
+- Web and TAURI sales sections (`salesTotal`, `salesSeries`, `recentSales`)
+  require `sales:read`. CASHIER receives them; WAREHOUSE receives zero values and
+  empty arrays. `cogsTotal`, `grossProfit`, and `marginPercent` additionally
+  require `finance:read` (OWNER/ADMIN). Restricted queries are not executed.
 - For web/TAURI OWNER/ADMIN, `payablesDue` includes every open purchase with
   `outstanding > 0` and `due_date <= today`; it is not capped at one page.
   Today is evaluated in `Asia/Jakarta`; purchases without a due date are
