@@ -263,7 +263,7 @@ describe("app shell", () => {
     expect(document.body.textContent).toContain("TOKO JOJO");
 
     click(findButton(root, "Cetak struk", document)!);
-    expect(root.textContent).toContain("Struk dikirim ke printer demo.");
+    expect(root.textContent).toContain("Struk dikirim ke printer.");
 
     store.actions.setConnection("OFFLINE");
     expect(root.textContent).toContain(
@@ -392,6 +392,23 @@ describe("app shell", () => {
       .find((sale) => sale.id === "SALE-002")!;
     expect(returned.status).toBe("PARTIAL_RETURN");
     expect(returned.reversal?.reason).toBe("Barang rusak");
+  });
+
+  it("blocks receipt reprints when the printer is unavailable", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("HISTORY");
+
+    const sale = root.querySelector<HTMLButtonElement>(
+      '[data-sale-id="SALE-001"]',
+    )!;
+    click(sale);
+    store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
+    click(findButton(root, "Cetak")!);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Printer tidak tersedia.");
+    expect(findButton(dialog, "Cetak struk")!.disabled).toBe(true);
   });
 
   it("flags low stock on the product grid", () => {

@@ -132,6 +132,7 @@ export function HistoryScreen() {
 
   const methodSummary = (sale: PosSale) =>
     paymentMethodLabels[saleMethod(sale)];
+  const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   const runConfirmedAction = () => {
     const sale = selected();
@@ -671,17 +672,22 @@ export function HistoryScreen() {
             )}
           </Show>
         </div>
-        <div class="mt-3 flex justify-center gap-2">
+        <div class="mt-3 flex flex-col items-center gap-1.5">
           <Button
             variant="primary"
             size="lg"
+            disabled={!printerReady()}
+            title={printerReady() ? undefined : "Printer tidak tersedia."}
             onClick={() => {
               setReprintOpen(false);
-              setNotice("Struk dikirim ke printer demo.");
+              setNotice("Struk dikirim ke printer.");
             }}
           >
             <Printer size={15} /> Cetak struk
           </Button>
+          <Show when={!printerReady()}>
+            <p class="text-sm font-bold text-danger">Printer tidak tersedia.</p>
+          </Show>
         </div>
       </Modal>
 
