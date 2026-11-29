@@ -12,6 +12,7 @@ import {
   isOperationAllowedOnPlatform,
   isWebSessionOnly,
   policyForOperation,
+  resolveRequestPlatform,
   TAURI_DEVICE_LEVEL_OPERATIONS,
   TAURI_TERMINAL_OPERATIONS,
 } from "./permissions.ts";
@@ -109,7 +110,7 @@ export function authorizeOperation(
 
   if (
     !isOperationAllowedOnPlatform(
-      context.device?.platform ?? context.clientPlatform,
+      resolveRequestPlatform(context.device?.platform, context.clientPlatform),
       operation,
     )
   ) {

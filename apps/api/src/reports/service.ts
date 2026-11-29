@@ -255,7 +255,7 @@ export async function getDashboardSummary(input: {
   range?: DateRangeView | null;
   location?: "WAREHOUSE" | "STORE" | null;
   role?: Role | null;
-  platform?: "ANDROID" | "TAURI" | null;
+  platform?: "ANDROID" | "TAURI" | "WEB" | null;
 }): Promise<DashboardSummaryView> {
   const client = await getSqlClient();
   const bounds = boundsFor(input.range);

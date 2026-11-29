@@ -219,6 +219,14 @@ export const ANDROID_ALLOWED_OPERATIONS = new Set([
   "dashboardSummary",
 ]);
 
+export function resolveRequestPlatform(
+  devicePlatform: string | null | undefined,
+  headerPlatform: string | null | undefined,
+): string | null {
+  if (devicePlatform) return devicePlatform.toUpperCase();
+  return headerPlatform?.toUpperCase() ?? null;
+}
+
 export function isOperationAllowedOnPlatform(
   platform: string | null | undefined,
   operation: string,

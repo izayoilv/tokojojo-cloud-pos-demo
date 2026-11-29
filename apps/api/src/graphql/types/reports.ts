@@ -1,4 +1,5 @@
 import { canReadCostField } from "../../auth/cost-policy.ts";
+import { resolveRequestPlatform } from "../../auth/permissions.ts";
 import type {
   DashboardSummaryView,
   FinanceCategoryRowView,
@@ -328,7 +329,10 @@ builder.queryFields((t) => ({
       getDashboardSummary({
         ...args,
         role: context.role,
-        platform: context.device?.platform ?? null,
+        platform: resolveRequestPlatform(
+          context.device?.platform,
+          context.clientPlatform,
+        ) as "ANDROID" | "TAURI" | "WEB" | null,
       }),
   }),
   salesReport: t.field({

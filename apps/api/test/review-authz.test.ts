@@ -2362,3 +2362,86 @@ test("Android offline upgrade and opname update are denied", async () => {
     await server.close();
   }
 });
+
+test("Android device platform wins over the client platform header", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const session = await realNativeSession(server, owner, "ANDROID", ownerWeb);
+    const baseHeaders = nativeHeaders(session, "ANDROID");
+    const webSpoofHeaders = {
+      ...baseHeaders,
+      "x-client-platform": "WEB",
+    };
+    const noHeaderHeaders: Record<string, string> = { ...baseHeaders };
+    delete noHeaderHeaders["x-client-platform"];
+
+    for (const headers of [webSpoofHeaders, noHeaderHeaders]) {
+      const dashboard = await graphql(
+        server,
+        `
+          {
+            dashboardSummary {
+              salesTotal
+              cogsTotal
+              grossProfit
+              marginPercent
+              stockStatus {
+                ok
+                low
+                out
+              }
+            }
+          }
+        `,
+        { headers },
+      );
+      assert.equal(
+        dashboard.body.errors,
+        undefined,
+        JSON.stringify(dashboard.body),
+      );
+      const summary = dashboard.body.data!.dashboardSummary as {
+        salesTotal: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
+        stockStatus: { ok: number; low: number; out: number };
+      };
+      assert.equal(summary.salesTotal, "0");
+      assert.equal(summary.cogsTotal, null);
+      assert.equal(summary.grossProfit, null);
+      assert.equal(summary.marginPercent, null);
+      assert.ok(
+        summary.stockStatus.ok +
+          summary.stockStatus.low +
+          summary.stockStatus.out >
+          0,
+      );
+
+      const sale = await graphql(
+        server,
+        `
+          mutation ($input: CreateSaleInput!) {
+            createSale(input: $input) {
+              sale {
+                id
+              }
+            }
+          }
+        `,
+        {
+          variables: {
+            input: { shiftId: randomUUID(), items: [], payments: [] },
+          },
+          headers,
+        },
+      );
+      assert.equal(errorCode(sale.body), "FORBIDDEN");
+    }
+  } finally {
+    await server.close();
+  }
+});
