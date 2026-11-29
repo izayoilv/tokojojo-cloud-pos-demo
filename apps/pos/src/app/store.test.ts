@@ -79,6 +79,32 @@ describe("PIN unlock", () => {
     expect(store.state.session()?.name).toBe("Dewi Lestari");
   });
 
+  it("requires the admin password after ten cumulative failures", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-27T10:00:00+07:00"));
+
+    try {
+      const store = createPosStore();
+      store.actions.approveDevice();
+
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        store.actions.unlockPin("0000");
+        vi.advanceTimersByTime(5 * 60_000 + 1_000);
+      }
+
+      expect(store.state.pinAttempts()).toBe(10);
+
+      store.actions.unlockPin("4321");
+      expect(store.state.screen()).toBe("LOCK");
+      expect(store.state.pinError()).toContain("kata sandi admin");
+
+      store.actions.unlockWithPassword("tokojojo");
+      expect(store.state.screen()).toBe("OPEN_SHIFT");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("locks out after five failed attempts", () => {
     const store = createPosStore();
     store.actions.approveDevice();
@@ -163,6 +189,16 @@ describe("session and shift gates", () => {
 
     expect(store.state.receipt()).not.toBeNull();
     expect(store.state.receipt()?.shiftId).toBe("SHIFT-02");
+  });
+
+  it("clears the session as soon as the device hard-locks", () => {
+    const store = unlockedStore();
+    expect(store.state.session()).not.toBeNull();
+
+    store.actions.setConnection("LOCKED");
+
+    expect(store.state.screen()).toBe("HARD_LOCK");
+    expect(store.state.session()).toBeNull();
   });
 
   it("routes hard-lock recovery to lock when the session is gone", () => {
@@ -273,6 +309,28 @@ describe("payment and offline behavior", () => {
     expect(store.state.totals().itemCount).toBe(1);
   });
 
+  it("counts mixed-unit lines against the same product stock", () => {
+    const store = unlockedStore();
+    store.actions.clearCart();
+    const product = products.find((item) => item.id === "PRD-002")!;
+    const pouch = product.units.find((unit) => unit.name === "Pouch")!;
+    const dus = product.units.find((unit) => unit.name === "Dus")!;
+
+    store.actions.addProduct(product.id, dus.id);
+    store.actions.addProduct(product.id, pouch.id);
+    store.actions.setQuantity("LINE-2", product.stock - dus.conversionQty + 1);
+
+    expect(
+      store.state.cart().find((line) => line.unitId === pouch.id)?.quantity,
+    ).toBe(1);
+    expect(store.state.error()).toContain("Stok");
+
+    store.actions.setQuantity("LINE-2", product.stock - dus.conversionQty);
+    expect(
+      store.state.cart().find((line) => line.unitId === pouch.id)?.quantity,
+    ).toBe(product.stock - dus.conversionQty);
+  });
+
   it("records split tender with cash and non-cash components", () => {
     const store = unlockedStore();
     store.actions.selectPaymentMethod("CAMPURAN");
@@ -305,6 +363,47 @@ describe("payment and offline behavior", () => {
     expect(sale.outstanding).toBe(166500);
     expect(sale.payments).toHaveLength(0);
     expect(store.state.shift()?.cashSales).toBe(0);
+  });
+
+  it("blocks returns on Hutang sales and clears the debt on void", () => {
+    const store = unlockedStore();
+    store.actions.setSessionRole("OWNER");
+    store.actions.selectPaymentMethod("HUTANG");
+    store.actions.setPaymentReference("Warung Bu Sari");
+    store.actions.completeSale();
+
+    const sale = store.state.receipt()!;
+    const refundsBefore = store.state.shift()?.refunds ?? 0;
+
+    store.actions.returnSale(sale.id, 10000);
+    expect(store.state.error()).toContain("hutang");
+    expect(
+      store.state.sales().find((item) => item.id === sale.id)?.status,
+    ).toBe("COMPLETED");
+    expect(store.state.shift()?.refunds).toBe(refundsBefore);
+
+    store.actions.voidSale(sale.id);
+    const voided = store.state.sales().find((item) => item.id === sale.id)!;
+    expect(voided.status).toBe("VOIDED");
+    expect(voided.outstanding).toBe(0);
+    expect(voided.refundedAmount).toBe(0);
+  });
+
+  it("caps the cash refund at the cash portion of a split sale", () => {
+    const store = unlockedStore();
+    store.actions.setSessionRole("OWNER");
+    store.actions.selectPaymentMethod("CAMPURAN");
+    store.actions.setSplitCash(100000);
+    store.actions.setPaymentReference("QRIS-SPLIT-1");
+    store.actions.completeSale();
+
+    const sale = store.state.receipt()!;
+    const refundsBefore = store.state.shift()?.refunds ?? 0;
+
+    store.actions.returnSale(sale.id, 166500);
+
+    expect(store.state.error()).toBeNull();
+    expect(store.state.shift()?.refunds).toBe(refundsBefore + 100000);
   });
 
   it("flags grace sales in the sync queue", () => {

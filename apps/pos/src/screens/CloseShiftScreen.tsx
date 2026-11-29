@@ -211,7 +211,7 @@ export function CloseShiftScreen() {
                 <div class="flex items-start gap-2 rounded-[6px] bg-warning-soft px-3 py-2 text-sm text-warning">
                   <CloudOff size={14} class="mt-0.5 shrink-0" />
                   <p>
-                    Tutup shift offline disimpan lokal pada build demo ini.
+                    Tutup shift offline disimpan lokal pada perangkat ini.
                     Sinkronisasi shift belum diaktifkan.
                   </p>
                 </div>

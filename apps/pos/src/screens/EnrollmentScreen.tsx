@@ -10,6 +10,7 @@ import {
 import { Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import type { DeviceStatus } from "../data/types";
 import { formatDateTime } from "../lib/format";
@@ -127,7 +128,7 @@ export function EnrollmentScreen() {
 
           <div class="mt-5 flex flex-wrap items-center gap-2">
             <Show when={status() === "PENDING"}>
-              <Show when={import.meta.env.DEV}>
+              <Show when={demo.build}>
                 <Button
                   variant="primary"
                   size="lg"
@@ -153,7 +154,7 @@ export function EnrollmentScreen() {
               >
                 Lanjutkan ke PIN <ArrowRight size={16} />
               </Button>
-              <Show when={import.meta.env.DEV}>
+              <Show when={demo.build}>
                 <Button
                   variant="secondary"
                   size="lg"
@@ -182,7 +183,7 @@ export function EnrollmentScreen() {
             </a>
           </div>
 
-          <Show when={import.meta.env.DEV}>
+          <Show when={demo.build}>
             <div class="mt-4 rounded-[8px] border border-dashed border-line-strong bg-subtle/60 px-3 py-2.5">
               <div class="mb-2 text-sm font-extrabold tracking-[0.12em] text-ink-muted uppercase">
                 Hanya untuk demo · kontrol perangkat

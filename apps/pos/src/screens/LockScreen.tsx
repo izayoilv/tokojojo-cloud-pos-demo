@@ -2,6 +2,7 @@ import { Button, Input } from "@tokojojo/ui";
 import { KeyRound, Lock, ShieldCheck } from "lucide-solid";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { PinPad } from "../components/PinPad";
 import { demoUsers } from "../data/mock";
@@ -197,7 +198,7 @@ export function LockScreen() {
             {passwordMode() ? "Kembali ke PIN" : "Masuk dengan kata sandi"}
           </button>
 
-          <Show when={import.meta.env.DEV}>
+          <Show when={demo.build}>
             <button
               type="button"
               aria-expanded={userPickerOpen()}
@@ -208,7 +209,7 @@ export function LockScreen() {
             </button>
           </Show>
 
-          <Show when={import.meta.env.DEV && userPickerOpen()}>
+          <Show when={demo.build && userPickerOpen()}>
             <div class="w-full space-y-1 rounded-[6px] border border-line bg-subtle p-2">
               <For each={demoUsers}>
                 {(user) => (
@@ -250,7 +251,7 @@ export function LockScreen() {
           </p>
         </div>
 
-        <Show when={import.meta.env.DEV}>
+        <Show when={demo.build}>
           <p class="mt-1.5 text-center text-sm font-semibold text-ink-muted">
             Hanya untuk demo: PIN awal 4321 · Kata sandi tokojojo
           </p>

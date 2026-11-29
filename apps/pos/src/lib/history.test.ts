@@ -50,6 +50,30 @@ describe("filterSales", () => {
     );
   });
 
+  it("derives split and Hutang methods for filtering", () => {
+    const split: PosSale = {
+      ...initialSales[0]!,
+      id: "SALE-SPLIT",
+      payments: [
+        { method: "TUNAI", amount: 100000 },
+        { method: "QRIS", amount: 66500, reference: "QRIS-SPLIT-1" },
+      ],
+    };
+    const debt: PosSale = {
+      ...initialSales[0]!,
+      id: "SALE-DEBT",
+      payments: [],
+      outstanding: 166500,
+    };
+
+    expect(ids(filterSales([split, debt], "", "CAMPURAN", "ALL"))).toEqual([
+      "SALE-SPLIT",
+    ]);
+    expect(ids(filterSales([split, debt], "", "HUTANG", "ALL"))).toEqual([
+      "SALE-DEBT",
+    ]);
+  });
+
   it("returns no results for a miss", () => {
     expect(filterSales(initialSales, "tidak-ada", "ALL", "ALL")).toEqual([]);
   });

@@ -97,6 +97,33 @@ export function PaymentScreen() {
   const splitRemainder = () =>
     Math.max(0, totals().total - pos.state.splitCash());
 
+  const blockedReason = () => {
+    if (!method()) return null;
+    const reference = pos.state.paymentReference().trim();
+
+    if (method() === "TUNAI") {
+      return pos.state.cashReceived() >= totals().total
+        ? null
+        : "Uang diterima kurang dari total.";
+    }
+
+    if (method() === "CAMPURAN") {
+      const cash = pos.state.splitCash();
+      if (cash <= 0) return "Isi porsi tunai.";
+      if (cash >= totals().total) {
+        return "Porsi tunai harus kurang dari total.";
+      }
+      if (!reference) return "Isi referensi pembayaran non-tunai.";
+      return null;
+    }
+
+    if (method() === "HUTANG") {
+      return reference ? null : "Isi nama pelanggan untuk transaksi hutang.";
+    }
+
+    return reference ? null : "Isi referensi pembayaran.";
+  };
+
   const complete = () => {
     if (canComplete()) {
       pos.actions.completeSale();
@@ -400,6 +427,10 @@ export function PaymentScreen() {
             </div>
           </Show>
         </div>
+
+        <Show when={method() && !canComplete() && blockedReason()}>
+          <p class="text-xs font-bold text-ink-muted">{blockedReason()}</p>
+        </Show>
 
         <Show when={pos.state.error()}>
           <p

@@ -1,6 +1,7 @@
 import { Lock, LogOut, Settings, Store } from "lucide-solid";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { formatClock, formatDate, formatTime } from "../lib/format";
 import { StateChip, StateChipMenu } from "./StateChip";
@@ -98,7 +99,7 @@ export function AppTopBar() {
 
       <div class="ml-auto flex shrink-0 items-center gap-3">
         <Show
-          when={import.meta.env.DEV && pos.state.connection() !== "LOCKED"}
+          when={demo.build && pos.state.connection() !== "LOCKED"}
           fallback={<StateChip connection={pos.state.connection()} />}
         >
           <StateChipMenu />

@@ -137,7 +137,7 @@ export function SellScreen() {
                 searchRef?.focus();
                 searchRef?.select();
               }}
-              title="Fokus ke kolom pindai (demo)"
+              title="Fokus ke kolom pindai"
               class="flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] border border-line-control bg-surface px-3 text-sm font-bold text-ink-secondary transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
               <ScanBarcode size={16} /> Pindai

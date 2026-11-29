@@ -5,6 +5,13 @@ export type SaleStatusFilter = SaleStatus | "ALL";
 
 const timeValue = (sale: PosSale) => new Date(sale.time).getTime();
 
+export function saleMethod(sale: PosSale): PaymentMethod {
+  if (sale.payments.length === 0) return "HUTANG";
+
+  const methods = new Set(sale.payments.map((payment) => payment.method));
+  return methods.size > 1 ? "CAMPURAN" : (sale.payments[0]?.method ?? "TUNAI");
+}
+
 export function filterSales(
   sales: PosSale[],
   query: string,
@@ -23,9 +30,7 @@ export function filterSales(
         sale.payments.some((payment) =>
           payment.reference?.toLowerCase().includes(needle),
         );
-      const matchesMethod =
-        method === "ALL" ||
-        sale.payments.some((payment) => payment.method === method);
+      const matchesMethod = method === "ALL" || saleMethod(sale) === method;
       const matchesStatus = status === "ALL" || sale.status === status;
 
       return matchesQuery && matchesMethod && matchesStatus;

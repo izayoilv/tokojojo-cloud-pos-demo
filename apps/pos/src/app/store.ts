@@ -30,6 +30,7 @@ import {
   expectedCash,
   paymentMethodsFor,
 } from "../lib/posCalc";
+import { demo } from "./demo";
 
 export const DEMO_PIN = "4321";
 export const DEMO_PASSWORD = "tokojojo";
@@ -172,7 +173,6 @@ export function createPosStore() {
 
     if (lockedUntil) {
       setPinLockedUntil(null);
-      setPinAttempts(0);
     }
 
     if (pinAttempts() >= 10) {
@@ -206,7 +206,12 @@ export function createPosStore() {
       return;
     }
 
-    if (password === DEMO_PASSWORD) {
+    if (connection() !== "ONLINE") {
+      setPinError("Kata sandi admin membutuhkan koneksi online.");
+      return;
+    }
+
+    if (demo.build && password === DEMO_PASSWORD) {
       beginSession();
       return;
     }
@@ -317,6 +322,20 @@ export function createPosStore() {
     setScreen("LOCK");
   };
 
+  const baseQtyInCart = (productId: string, excludeLineId?: string) => {
+    const product = products.find((item) => item.id === productId);
+    if (!product) return 0;
+
+    return cart()
+      .filter(
+        (line) => line.productId === productId && line.id !== excludeLineId,
+      )
+      .reduce((sum, line) => {
+        const unit = product.units.find((item) => item.id === line.unitId);
+        return sum + line.quantity * (unit?.conversionQty ?? 1);
+      }, 0);
+  };
+
   const addProduct = (productId: string, unitId?: string) => {
     const product = products.find((item) => item.id === productId);
     if (!product) {
@@ -341,7 +360,11 @@ export function createPosStore() {
       (line) => line.productId === product.id && line.unitId === unit.id,
     );
 
-    if (((existing?.quantity ?? 0) + 1) * unit.conversionQty > product.stock) {
+    const otherBaseQty = baseQtyInCart(product.id, existing?.id);
+    if (
+      otherBaseQty + ((existing?.quantity ?? 0) + 1) * unit.conversionQty >
+      product.stock
+    ) {
       setError(`Stok ${product.name} tidak cukup untuk jumlah ini.`);
       return;
     }
@@ -374,6 +397,7 @@ export function createPosStore() {
   };
 
   const setQuantity = (lineId: string, quantity: number) => {
+    if (!Number.isFinite(quantity)) return;
     const nextQuantity = Math.floor(quantity);
     if (nextQuantity <= 0) {
       setCart((lines) => lines.filter((line) => line.id !== lineId));
@@ -385,7 +409,8 @@ export function createPosStore() {
     const unit = product?.units.find((item) => item.id === line?.unitId);
 
     if (line && product && unit) {
-      if (nextQuantity * unit.conversionQty > product.stock) {
+      const otherBaseQty = baseQtyInCart(product.id, line.id);
+      if (otherBaseQty + nextQuantity * unit.conversionQty > product.stock) {
         setError(`Stok ${product.name} tidak cukup untuk jumlah ini.`);
         return;
       }
@@ -525,9 +550,7 @@ export function createPosStore() {
 
   const setSplitCash = (amount: number) => {
     if (!Number.isFinite(amount)) return;
-    setSplitCashSignal(
-      Math.min(currentTotals().total, Math.max(0, Math.round(amount))),
-    );
+    setSplitCashSignal(Math.max(0, Math.round(amount)));
   };
 
   const setSplitMethod = (method: PaymentMethod) => {
@@ -707,6 +730,7 @@ export function createPosStore() {
       setError(null);
 
       if (next === "LOCKED") {
+        setSession(null);
         setScreen("HARD_LOCK");
         return;
       }
@@ -778,15 +802,29 @@ export function createPosStore() {
     const target = saleActionTarget(saleId);
     if (!target) return;
 
+    if ((target.outstanding ?? 0) > 0 || target.payments.length === 0) {
+      setError(
+        "Transaksi hutang belum bisa diretur. Selesaikan hutang pelanggan terlebih dahulu.",
+      );
+      return;
+    }
+
     const refund = refundAmount ?? target.total;
     if (!Number.isFinite(refund) || refund <= 0 || refund > target.total) {
       setError("Jumlah retur tidak valid.");
       return;
     }
 
-    if (target.payments.some((payment) => payment.method === "TUNAI")) {
+    const cashPaid = target.payments
+      .filter((payment) => payment.method === "TUNAI")
+      .reduce((sum, payment) => sum + payment.amount, 0);
+    const cashRefund = Math.min(refund, cashPaid);
+
+    if (cashRefund > 0) {
       setShift((current) =>
-        current ? { ...current, refunds: current.refunds + refund } : current,
+        current
+          ? { ...current, refunds: current.refunds + cashRefund }
+          : current,
       );
     }
 
@@ -809,18 +847,10 @@ export function createPosStore() {
       return;
     }
 
-    if (target.payments.some((payment) => payment.method === "TUNAI")) {
-      setShift((current) =>
-        current
-          ? { ...current, refunds: current.refunds + target.total }
-          : current,
-      );
-    }
-
     setSales((current) =>
       current.map((sale) =>
         sale.id === saleId
-          ? { ...sale, status: "VOIDED", refundedAmount: target.total }
+          ? { ...sale, status: "VOIDED", outstanding: 0, refundedAmount: 0 }
           : sale,
       ),
     );

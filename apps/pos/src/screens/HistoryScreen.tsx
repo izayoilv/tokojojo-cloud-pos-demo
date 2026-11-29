@@ -18,12 +18,14 @@ import {
 } from "lucide-solid";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PosSale } from "../data/types";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
   filterSales,
+  saleMethod,
   type SaleMethodFilter,
   type SaleStatusFilter,
   saleStatusLabel,
@@ -122,9 +124,7 @@ export function HistoryScreen() {
     selected()?.payments.some((payment) => payment.method === "TUNAI") ?? false;
 
   const methodSummary = (sale: PosSale) =>
-    sale.payments
-      .map((payment) => paymentMethodLabels[payment.method])
-      .join(" + ");
+    paymentMethodLabels[saleMethod(sale)];
 
   const runConfirmedAction = () => {
     const sale = selected();
@@ -140,15 +140,18 @@ export function HistoryScreen() {
         return;
       }
       pos.actions.returnSale(sale.id, amount);
+      if (pos.state.error()) {
+        setConfirmError(pos.state.error());
+        return;
+      }
       setNotice(`Retur ${formatRupiah(amount)} dicatat untuk ditinjau.`);
     } else {
       pos.actions.voidSale(sale.id);
+      if (pos.state.error()) {
+        setConfirmError(pos.state.error());
+        return;
+      }
       setNotice("Void transaksi dicatat.");
-    }
-
-    if (pos.state.error()) {
-      setConfirmError(pos.state.error());
-      return;
     }
 
     setConfirmAction(null);
@@ -547,7 +550,7 @@ export function HistoryScreen() {
                             sale().status === "COMPLETED"
                           }
                         >
-                          <Show when={import.meta.env.DEV}>
+                          <Show when={demo.build}>
                             <button
                               type="button"
                               onClick={() => {
@@ -650,17 +653,12 @@ export function HistoryScreen() {
           {(sale) => (
             <div class="mt-3 rounded-[6px] bg-subtle px-3 py-2 text-sm leading-relaxed text-ink-secondary">
               <p>
-                {selectedHasCash()
-                  ? `Void tunai mengembalikan ${formatRupiah(sale().total)} dan mengurangi uang seharusnya pada shift aktif.`
-                  : "Void non-tunai tidak mengurangi kas fisik; proses reversal lewat metode asal."}
+                Void hanya tersedia untuk transaksi tanpa pembayaran (hutang).
+                Tidak ada kas fisik yang dikembalikan.
               </p>
-              <Show
-                when={
-                  selectedHasCash() && sale().shiftId !== pos.state.shift()?.id
-                }
-              >
+              <Show when={sale().shiftId !== pos.state.shift()?.id}>
                 <p class="mt-1 font-bold text-warning">
-                  Transaksi dari shift lain; refund tunai dibebankan ke shift
+                  Transaksi dari shift lain; perubahan tercatat pada shift
                   aktif.
                 </p>
               </Show>

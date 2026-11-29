@@ -9,6 +9,7 @@ import {
 } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
 import type { PosConnection } from "../data/types";
@@ -83,7 +84,7 @@ export function SyncScreen() {
           </Button>
         </div>
 
-        <Show when={import.meta.env.DEV}>
+        <Show when={demo.build}>
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="mr-1 text-xs font-extrabold tracking-[0.12em] text-ink-muted uppercase">
               Hanya untuk demo · simulasi status

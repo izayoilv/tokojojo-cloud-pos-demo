@@ -22,6 +22,7 @@ import {
 import type { JSX } from "solid-js";
 import { createSignal, For, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
 import type { DeviceStatus } from "../data/types";
@@ -94,7 +95,7 @@ export function SettingsScreen() {
 
     pos.actions.saveSettings({ localPin: nextPin() });
     setPinOpen(false);
-    setNotice("PIN lokal diperbarui untuk sesi demo ini.");
+    setNotice("PIN lokal diperbarui untuk perangkat ini.");
   };
 
   return (
@@ -307,7 +308,7 @@ export function SettingsScreen() {
           <Section
             title="Tentang"
             icon={<Info size={17} />}
-            description="Versi dan batasan build demo."
+            description="Versi dan batasan build."
           >
             <div class="space-y-1 text-sm text-ink-secondary">
               <p class="font-bold text-ink">TokoJoJo POS · UI mock v0.1.0</p>
@@ -316,8 +317,8 @@ export function SettingsScreen() {
                 Design system Pandan/Kunyit · Plus Jakarta Sans + IBM Plex Mono.
               </p>
               <p class="font-semibold text-ink-muted">
-                Data demo hanya tersimpan di memori. Tidak ada auth, SQLite,
-                outbox, atau sinkronisasi server pada build ini.
+                Data hanya tersimpan di memori. Tidak ada auth, SQLite, outbox,
+                atau sinkronisasi server pada build ini.
               </p>
             </div>
           </Section>
@@ -363,9 +364,12 @@ export function SettingsScreen() {
           <Show when={pinError()}>
             <p class="text-sm font-bold text-danger">{pinError()}</p>
           </Show>
-          <p class="text-sm font-semibold text-ink-muted">
-            Demo: PIN awal 4321. Perubahan berlaku sampai aplikasi dimuat ulang.
-          </p>
+          <Show when={demo.build}>
+            <p class="text-sm font-semibold text-ink-muted">
+              Hanya untuk demo: PIN awal 4321. Perubahan berlaku sampai aplikasi
+              dimuat ulang.
+            </p>
+          </Show>
         </div>
       </Modal>
     </div>
