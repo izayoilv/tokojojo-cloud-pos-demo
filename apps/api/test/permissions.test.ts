@@ -90,6 +90,12 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "receiptSettings",
     "storeSettings",
   ]);
+  assert.equal(tauriScopeForOperation("suppliers"), "acting-user");
+  assert.equal(tauriScopeForOperation("supplier"), "acting-user");
+  assert.equal(tauriScopeForOperation("stockSummary"), "acting-user");
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("suppliers"), false);
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("supplier"), false);
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("stockSummary"), false);
   assert.deepEqual([...TAURI_DEVICE_LEVEL_OPERATIONS].sort(), [
     "enrollDevice",
     "login",

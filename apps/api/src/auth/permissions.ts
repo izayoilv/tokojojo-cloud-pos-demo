@@ -265,6 +265,8 @@ export const TAURI_TERMINAL_OPERATIONS = new Set([
   "receiptSettings",
   "device",
 ]);
+// Not terminal: suppliers/supplier; the POS does not need a supplier picker before clock-in.
+// Not terminal: stockSummary; it is a stock report, not a pre-clock-in catalog/settings read.
 
 export type TauriOperationScope = "terminal" | "acting-user" | "device-level";
 

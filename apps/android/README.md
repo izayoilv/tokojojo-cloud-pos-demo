@@ -8,7 +8,8 @@ Kotlin/JVM Android app for monitoring and barcode stock receiving.
   work. The server returns no sales or payables data to Android.
 - Stock list/search and product detail.
 - Barcode scanning for receiving/adding stock.
-- Supplier picker reads `suppliers`/`supplier`; supplier writes are denied.
+- Supplier picker reads the direct GraphQL `suppliers` query (`supplier` for one
+  record); supplier writes are denied.
 - `receiveStock` and `adjustStock` mutations.
 - Transfer and opname mutations: `createTransfer`/`completeTransfer`/
   `cancelTransfer` and `createOpname`/`submitOpname`. `updateOpname`, approval,
