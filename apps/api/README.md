@@ -242,6 +242,10 @@ administration, settings writes, offline sync, or `upgradeOfflineSession`. Every
 operation outside the allowlist returns `FORBIDDEN` even for an Android
 OWNER/ADMIN token. Android never receives an offline token.
 
+`catalogSync.suppliers` is filtered by `suppliers:read` on the effective
+principal. CASHIER and TAURI terminal reads without an acting user receive an
+empty supplier list; products, categories, and tombstones are unchanged.
+
 ### Cost visibility
 
 `cost:read` is granted to OWNER, ADMIN, and WAREHOUSE; CASHIER does not have it.
@@ -305,6 +309,16 @@ Device enrollment is limited by platform and enrolling role:
 
 `CASHIER` cannot enroll a device on either platform. A PENDING device receives
 null tokens and no writes until an admin approves it.
+
+Android native login rejects CASHIER with `FORBIDDEN` even if a legacy device
+already exists. The error message is generic, an `AUTH_LOGIN_FAILED` audit event
+is written with reason `PLATFORM_ROLE_FORBIDDEN`, and no tokens are issued.
+TAURI CASHIER login is unaffected by this rule.
+
+The effective platform is the authenticated device platform. `X-Client-Platform`
+is only a fallback when there is no device (web login), so an Android token
+sending `WEB` or no platform header still gets the Android allowlist and Android
+dashboard behavior.
 
 ### Nonce endpoint
 
@@ -401,7 +415,8 @@ order; keep money, quantity, and sequence values as strings.
   `storeSettings`, `receiptSettings`, and `device` for the terminal's own device.
   They still require an ACTIVE device, an active token user, and the underlying
   `catalog:read`/`settings:read` permission. A `device` read for another device
-  remains user-scoped.
+  remains user-scoped. `suppliers`/`supplier` and `stockSummary` are deliberately
+  not terminal-scoped; they require the acting-user path.
 - Shift-scoped operations use the shift user. Opening, selling, and closing
   require that user to be active with `shifts:write` (`sales:create` for a sale);
   discounts use the effective acting role, not the enrolling device role. A
@@ -444,9 +459,10 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   empty arrays. `cogsTotal`, `grossProfit`, and `marginPercent` additionally
   require `finance:read` (OWNER/ADMIN). Restricted queries are not executed.
 - For web/TAURI OWNER/ADMIN, `payablesDue` includes every open purchase with
-  `outstanding > 0` and `due_date <= today`; it is not capped at one page.
-  Today is evaluated in `Asia/Jakarta`; purchases without a due date are
-  excluded. CASHIER/WAREHOUSE and every Android role receive an empty list.
+  `outstanding > 0` and `due_date <= today`; it is not capped at one page and
+  pages use `due_date ASC, id ASC` as a total order. Today is evaluated in
+  `Asia/Jakarta`; purchases without a due date are excluded. CASHIER/WAREHOUSE
+  and every Android role receive an empty list.
 - `salesReport`, `inventoryReport`, and `financeReport` require `reports:read`
   (OWNER/ADMIN). Sales reports exclude `VOIDED` sales; finance uses
   `v_sale_balances` and `v_purchase_balances`, which exclude `VOIDED` sales and
