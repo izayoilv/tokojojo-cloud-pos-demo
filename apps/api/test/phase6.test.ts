@@ -752,6 +752,21 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
     const cashierAuth = await webLogin(server, cashier);
     const warehouseAuth = await webLogin(server, warehouse);
 
+    const [cashierShift] = await testSql`
+      insert into cashier_shifts (user_id, status, opening_cash)
+      values (${cashier.id}, 'OPEN', 0)
+      returning id`;
+    const [cashierSale] = await testSql`
+      insert into sales (
+        invoice_no, shift_id, user_id, subtotal, discount, total_amount,
+        settlement_method, status, created_at, updated_at
+      )
+      values (
+        ${`INV-CASHIER-${suffix}`}, ${cashierShift.id}, ${cashier.id},
+        1000, 0, 1000, 'CASH', 'COMPLETED', now(), now()
+      )
+      returning id`;
+
     const bulkDueCount = 2 * PAYABLES_PAGE_SIZE + 1;
     await testSql`
       insert into purchases (
@@ -828,12 +843,16 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
 
       assert.notEqual(payload.salesTotal, "0", `${role} sales total`);
       assert.ok(payload.salesSeries.length > 0, `${role} series`);
-      assert.ok(
-        payload.recentSales.some((item) => item.id === recentSale.id),
-        `${role} sees recent sales`,
-      );
 
       if (role === "CASHIER") {
+        assert.ok(
+          payload.recentSales.some((item) => item.id === cashierSale.id),
+          `${role} sees own recent sale`,
+        );
+        assert.ok(
+          !payload.recentSales.some((item) => item.id === recentSale.id),
+          `${role} does not see another user's recent sale`,
+        );
         assert.equal(payload.cogsTotal, null, `${role} cogs`);
         assert.equal(payload.grossProfit, null, `${role} gross profit`);
         assert.equal(payload.marginPercent, null, `${role} margin`);
@@ -841,6 +860,14 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
         continue;
       }
 
+      assert.ok(
+        payload.recentSales.some((item) => item.id === recentSale.id),
+        `${role} sees recent sales`,
+      );
+      assert.ok(
+        payload.recentSales.some((item) => item.id === cashierSale.id),
+        `${role} sees the cashier's recent sale`,
+      );
       assert.ok(payload.cogsTotal !== null, `${role} cogs`);
       assert.notEqual(payload.cogsTotal, "0", `${role} cogs`);
       assert.ok(payload.grossProfit !== null, `${role} gross profit`);
