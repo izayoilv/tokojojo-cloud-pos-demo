@@ -423,7 +423,8 @@ order; keep money, quantity, and sequence values as strings.
   never made from the acting role. An ADMIN-enrolled terminal cannot act as OWNER.
   A failing TAURI header returns `FORBIDDEN`; WEB and ANDROID ignore the header.
   Acting as the token subject counts as device-bound without a shift. Acting as a
-  different user additionally requires an open shift on that device.
+  different user additionally requires an open shift on that device, except the
+  first-shift bootstrap where the acting user opens or reads their own shift.
   Every user-scoped operation requires the acting header. Device-level `login`,
   `logout`, `refresh`, `rotateDeviceKey`, `upgradeOfflineSession`,
   `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads
@@ -433,9 +434,23 @@ order; keep money, quantity, and sequence values as strings.
   empty. `suppliers`/`supplier` and `stockSummary` are not terminal-scoped.
   The `openShift` bootstrap applies only when the target equals the validated
   acting user. Cross-user `openShift`/`currentShift` require the effective
-  principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER and
-  WAREHOUSE shift lists contain only their own shifts; `shift(id)` returns
-  `NOT_FOUND` for another user's shift. OWNER/ADMIN retain full shift access.
+  principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER shift
+  lists contain only their own shifts; `shift(id)` returns `NOT_FOUND` for
+  another user's shift. WAREHOUSE has no `shifts:read`, so it cannot call
+  `shifts`, `shift`, or `currentShift`. OWNER/ADMIN have full shift read access.
+  Cross-user shift close is terminal-only: a web OWNER/ADMIN session cannot
+  close another user's shift, while an OWNER/ADMIN TAURI device principal can.
+  That device principal may also close a stranded open shift when the shift
+  user is inactive or no longer has `shifts:write`; `SHIFT_CLOSED` metadata
+  records `override: "DEVICE_ADMIN"`, `shiftUserInactive`,
+  `shiftUserRoleChanged`, `shiftUserRole`, and `previousRole` when available.
+  `Sale.shift` is non-null, so sale visibility is scoped at the parent query:
+  CASHIER `sales`, `sale(id)`, `receivables`, and
+  `dashboardSummary.recentSales` only include sales on their own shifts, and
+  `sale(id)` returns `NOT_FOUND` for another user's sale. WAREHOUSE lacks
+  `sales:read`. OWNER/ADMIN see all sales. Hidden sales do not load their nested
+  shift user or device, and list pageInfo totals use the scoped count with
+  `createdAt` plus `id` as the stable order.
 - `syncOfflineBatch` verifies each shift user is active and authorized; it does not
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
