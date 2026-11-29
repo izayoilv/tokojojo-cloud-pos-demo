@@ -63,6 +63,17 @@ export function saleStatusLabel(status: SaleStatus): string {
   }
 }
 
+export function saleStatusText(sale: PosSale): string {
+  if (
+    sale.status === "PARTIAL_RETURN" &&
+    (sale.refundedAmount ?? 0) >= sale.total
+  ) {
+    return "Retur penuh";
+  }
+
+  return saleStatusLabel(sale.status);
+}
+
 export function saleStatusTone(
   status: SaleStatus,
 ): "success" | "warning" | "danger" {

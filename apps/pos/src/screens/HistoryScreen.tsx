@@ -29,6 +29,7 @@ import {
   type SaleMethodFilter,
   type SaleStatusFilter,
   saleStatusLabel,
+  saleStatusText,
   saleStatusTone,
 } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
@@ -373,7 +374,7 @@ export function HistoryScreen() {
                     {formatRupiah(sale.total)}
                   </span>
                   <Badge tone={saleStatusTone(sale.status)}>
-                    {saleStatusLabel(sale.status)}
+                    {saleStatusText(sale)}
                   </Badge>
                 </button>
               )}
@@ -410,7 +411,7 @@ export function HistoryScreen() {
                     tone={saleStatusTone(sale().status)}
                     class="ml-auto shrink-0"
                   >
-                    {saleStatusLabel(sale().status)}
+                    {saleStatusText(sale())}
                   </Badge>
                   <button
                     type="button"

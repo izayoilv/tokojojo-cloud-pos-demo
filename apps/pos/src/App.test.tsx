@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import App from "./App";
 import { PosProvider } from "./app/PosProvider";
 import { createPosStore } from "./app/store";
+import { products } from "./data/mock";
 
 const click = (element: Element) => {
   element.dispatchEvent(
@@ -391,6 +392,20 @@ describe("app shell", () => {
       .find((sale) => sale.id === "SALE-002")!;
     expect(returned.status).toBe("PARTIAL_RETURN");
     expect(returned.reversal?.reason).toBe("Barang rusak");
+  });
+
+  it("flags low stock on the product grid", () => {
+    const product = products.find((item) => item.stock > 5)!;
+    const originalStock = product.stock;
+    product.stock = 3;
+
+    try {
+      const { root } = mount();
+      openSell(root);
+      expect(root.textContent).toContain("Stok rendah");
+    } finally {
+      product.stock = originalStock;
+    }
   });
 
   it("gates quarantine actions to admins", () => {

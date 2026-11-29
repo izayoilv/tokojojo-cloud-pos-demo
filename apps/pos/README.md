@@ -66,9 +66,26 @@ The current POS UI is a UI mock backed by the in-memory store in
 SQLite, or sync; integration remains #8, and the API (#7) is complete.
 
 Demo users, demo PIN/password copy, the connection/device state switcher, and
-role escalation are development-only. Full-UI work (#26) must move them behind
-an explicit dev/demo build flag and keep them out of the release path. Tests
-should use fixtures and the mock store, not visible demo credentials.
+role escalation are development-only behind the `demo.build` flag in
+`apps/pos/src/app/demo.ts`, and stay out of the release path. Tests use fixtures
+and the mock store, not visible demo credentials.
+
+Issue #26 completes the mock flow:
+
+- enrollment, PIN lock with 5-minute lockout / 10-failure admin recovery, user
+  switch, idle lock, and hard-lock re-authentication;
+- catalog search/scan, multi-unit picker, hold/recall, stock limits, low-stock
+  badges, split tender, and Hutang with outstanding;
+- receipt preview with 58/80 mm paper, auto-print, and printer status;
+- history with search, date/method/status filters, reprint, reason-captured
+  returns/voids, and full-return labeling;
+- shift open/close with expected/actual cash, printable shift summary, and
+  sync queue/quarantine retry or dismissal;
+- settings, printer, security, device diagnostics, loading/empty/error states,
+  keyboard shortcuts, and 44px targets.
+
+The Vitest suite covers the store, calculators, history filters, and app-level
+flows (`pnpm --filter @tokojojo/pos test`).
 
 ## Offline flow
 
