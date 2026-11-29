@@ -17,6 +17,7 @@ import {
 } from "../src/auth/passwords.ts";
 import { createAuthServices } from "../src/auth/services.ts";
 import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { PAYABLES_PAGE_SIZE } from "../src/reports/service.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -751,14 +752,14 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
     const cashierAuth = await webLogin(server, cashier);
     const warehouseAuth = await webLogin(server, warehouse);
 
-    const bulkDueCount = 101;
+    const bulkDueCount = 2 * PAYABLES_PAGE_SIZE + 1;
     await testSql`
       insert into purchases (
-        purchase_no, supplier_id, supplier_name, created_by, due_date,
+        id, purchase_no, supplier_id, supplier_name, created_by, due_date,
         total_amount, status, received_at, created_at, updated_at
       )
       select
-        ${`PO-BULK-${suffix}-`} || n, ${dueSupplier.id},
+        gen_random_uuid(), ${`PO-BULK-${suffix}-`} || n, ${dueSupplier.id},
         ${`Bulk Supplier ${suffix}`}, ${owner.id}, ${jakartaDay(0)}::date,
         1000, 'OPEN', now(), now(), now()
       from generate_series(1, ${bulkDueCount}) as n`;
@@ -784,6 +785,9 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
                 total
               }
               payablesDue {
+                purchase {
+                  id
+                }
                 purchaseNo
               }
               recentSales {
@@ -805,7 +809,10 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
         grossProfit: string | null;
         marginPercent: string | null;
         salesSeries: Array<{ date: string; saleCount: number; total: string }>;
-        payablesDue: Array<{ purchaseNo: string }>;
+        payablesDue: Array<{
+          purchaseNo: string;
+          purchase: { id: string };
+        }>;
         recentSales: Array<{ id: string }>;
       };
       if (role === "WAREHOUSE") {
@@ -842,20 +849,40 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
       assert.notEqual(payload.marginPercent, "0.00", `${role} margin`);
 
       const dueNos = payload.payablesDue.map((item) => item.purchaseNo);
-      const expectedDueCount =
-        bulkDueCount +
-        Object.keys(duePurchaseNos).filter((bucket) => bucket !== "future")
-          .length;
-      const createdDueCount = dueNos.filter(
-        (purchaseNo) =>
-          purchaseNo.startsWith(`PO-BULK-${suffix}-`) ||
-          purchaseNo === duePurchaseNos.overdue ||
-          purchaseNo === duePurchaseNos.today,
-      ).length;
+      const bulkIds = payload.payablesDue
+        .filter((item) => item.purchaseNo.startsWith(`PO-BULK-${suffix}-`))
+        .map((item) => item.purchase.id);
+      assert.deepEqual(
+        bulkIds,
+        [...bulkIds].sort(),
+        `${role} pages are ordered by due date then id`,
+      );
+      const expectedCreatedDueNos = [
+        ...Array.from(
+          { length: bulkDueCount },
+          (_, index) => `PO-BULK-${suffix}-${index + 1}`,
+        ),
+        duePurchaseNos.overdue,
+        duePurchaseNos.today,
+      ].sort();
+      const expectedCreatedSet = new Set(expectedCreatedDueNos);
+      const createdDueNos = dueNos
+        .filter((purchaseNo) => expectedCreatedSet.has(purchaseNo))
+        .sort();
       assert.equal(
-        createdDueCount,
-        expectedDueCount,
-        `${role} returns every due payable (${createdDueCount}/${expectedDueCount})`,
+        createdDueNos.length,
+        expectedCreatedDueNos.length,
+        `${role} returns every due payable (${createdDueNos.length}/${expectedCreatedDueNos.length})`,
+      );
+      assert.equal(
+        new Set(createdDueNos).size,
+        createdDueNos.length,
+        `${role} has no duplicate due payables`,
+      );
+      assert.deepEqual(
+        createdDueNos,
+        expectedCreatedDueNos,
+        `${role} has no missing due payables`,
       );
       assert.ok(
         dueNos.includes(duePurchaseNos.overdue),

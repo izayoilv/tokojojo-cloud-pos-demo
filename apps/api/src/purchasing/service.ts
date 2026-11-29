@@ -740,7 +740,7 @@ export async function listPayables(input: {
       and (${dueBefore}::date is null or p.due_date < ${dueBefore}::date)
       and (${dueOnOrBefore}::date is null or p.due_date <= ${dueOnOrBefore}::date)
       and (${outstandingOnly}::boolean is not true or b.outstanding > 0)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, p.id asc
     limit ${page.pageSize} offset ${offset}`) as PurchaseRow[];
 
   const items: PayableView[] = [];

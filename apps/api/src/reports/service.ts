@@ -231,9 +231,11 @@ async function salesAggregates(
   };
 }
 
+export const PAYABLES_PAGE_SIZE = 100;
+
 async function allDuePayables(): Promise<PayableView[]> {
   const items: PayableView[] = [];
-  const pageSize = 100;
+  const pageSize = PAYABLES_PAGE_SIZE;
   for (let page = 1; ; page += 1) {
     const result = await listPayables({
       filter: {
