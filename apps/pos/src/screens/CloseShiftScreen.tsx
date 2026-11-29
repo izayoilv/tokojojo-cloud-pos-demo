@@ -21,6 +21,10 @@ export function CloseShiftScreen() {
   const [summaryOpen, setSummaryOpen] = createSignal(false);
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
   const printerReady = () => pos.state.settings().printerStatus === "READY";
+  const openConfirm = () => {
+    setSummaryOpen(false);
+    setConfirmOpen(true);
+  };
 
   const shift = () => pos.state.shift();
   const expected = () =>
@@ -162,7 +166,7 @@ export function CloseShiftScreen() {
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && hasActual()) {
                         event.preventDefault();
-                        setConfirmOpen(true);
+                        openConfirm();
                       }
                     }}
                     autofocus
@@ -244,7 +248,7 @@ export function CloseShiftScreen() {
                   size="lg"
                   data-action="close-shift"
                   disabled={!hasActual()}
-                  onClick={() => setConfirmOpen(true)}
+                  onClick={openConfirm}
                 >
                   <DoorClosed size={16} /> Tutup shift
                 </Button>
@@ -278,7 +282,13 @@ export function CloseShiftScreen() {
         footer={
           summaryOpen() ? (
             <>
-              <Button size="lg" onClick={() => setConfirmOpen(false)}>
+              <Button
+                size="lg"
+                onClick={() => {
+                  setSummaryOpen(false);
+                  setConfirmOpen(false);
+                }}
+              >
                 Tutup
               </Button>
               <Button
@@ -288,6 +298,7 @@ export function CloseShiftScreen() {
                 title={printerReady() ? undefined : "Printer tidak tersedia."}
                 onClick={() => {
                   setPrintNotice("Ringkasan shift dikirim ke printer.");
+                  setSummaryOpen(false);
                   setConfirmOpen(false);
                 }}
               >

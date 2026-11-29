@@ -523,6 +523,17 @@ describe("app shell", () => {
 
     store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
     expect(findButton(dialogs[0]!, "Cetak")!.disabled).toBe(true);
+
+    store.actions.saveSettings({ printerStatus: "READY" });
+    click(findButton(dialogs[0]!, "Tutup")!);
+    click(
+      root.querySelector<HTMLButtonElement>('[data-action="close-shift"]')!,
+    );
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(
+        (item) => item.textContent?.includes("Tutup shift ini?"),
+      ),
+    ).toBe(true);
   });
 
   it("closes a shift with a cash difference", () => {
