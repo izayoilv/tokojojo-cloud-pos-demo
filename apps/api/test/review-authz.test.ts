@@ -1855,6 +1855,202 @@ test("sale shift cash is scoped to the effective shift owner", async () => {
   }
 });
 
+test("device admin can close a disabled or demoted user's shift", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const disabledCashier = await createUser("CASHIER");
+  const demotedCashier = await createUser("CASHIER");
+  const peerCashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const disabledWeb = await webLogin(server, disabledCashier);
+    const demotedWeb = await webLogin(server, demotedCashier);
+    const peerWeb = await webLogin(server, peerCashier);
+    const ownerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const adminDevice = await realNativeSession(
+      server,
+      admin,
+      "TAURI",
+      ownerWeb,
+    );
+    const ownerHeaders = nativeHeaders(ownerDevice, "TAURI", owner.id);
+    const adminHeaders = nativeHeaders(adminDevice, "TAURI", admin.id);
+
+    const open = async (web: WebAuth): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: OpenShiftInput!) {
+            openShift(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: { input: { openingCash: "100000" } },
+          headers: web.headers,
+        },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.openShift as { id: string }).id;
+    };
+    const close = (
+      headers: Record<string, string>,
+      shiftId: string,
+      actualCash = "100000",
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CloseShiftInput!) {
+            closeShift(input: $input) {
+              id
+              status
+              openingCash
+              expectedCash
+              actualCash
+            }
+          }
+        `,
+        {
+          variables: { input: { shiftId, actualCash } },
+          headers,
+        },
+      );
+
+    const disabledShift = await open(disabledWeb);
+    const deactivate = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $active: Boolean!) {
+          setUserActive(id: $id, active: $active) {
+            id
+            isActive
+          }
+        }
+      `,
+      {
+        variables: { id: disabledCashier.id, active: false },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(
+      deactivate.body.errors,
+      undefined,
+      JSON.stringify(deactivate.body),
+    );
+
+    const disabledSelf = await close(disabledWeb.headers, disabledShift);
+    assert.equal(errorCode(disabledSelf.body), "UNAUTHENTICATED");
+    const webCloseDisabled = await close(ownerWeb.headers, disabledShift);
+    assert.equal(errorCode(webCloseDisabled.body), "FORBIDDEN");
+    const deviceCloseDisabled = await close(ownerHeaders, disabledShift);
+    assert.equal(
+      deviceCloseDisabled.body.errors,
+      undefined,
+      JSON.stringify(deviceCloseDisabled.body),
+    );
+    assert.deepEqual(deviceCloseDisabled.body.data!.closeShift, {
+      id: disabledShift,
+      status: "CLOSED",
+      openingCash: "100000",
+      expectedCash: "100000",
+      actualCash: "100000",
+    });
+    const [disabledAudit] = await testSql`
+      select metadata from audit_events
+      where event_type = 'SHIFT_CLOSED' and entity_id = ${disabledShift}
+      order by created_at desc limit 1`;
+    assert.ok(disabledAudit);
+    const disabledMetadata = disabledAudit.metadata as Record<string, unknown>;
+    assert.equal(disabledMetadata.shiftUserInactive, true);
+    assert.equal(disabledMetadata.shiftUserRoleChanged, false);
+    assert.equal(disabledMetadata.shiftUserRole, "CASHIER");
+    assert.equal(disabledMetadata.previousRole ?? null, null);
+
+    const demotedShift = await open(demotedWeb);
+    const peerClose = await close(peerWeb.headers, demotedShift);
+    assert.equal(errorCode(peerClose.body), "FORBIDDEN");
+    const demote = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $input: UpdateUserInput!) {
+          updateUser(id: $id, input: $input) {
+            id
+            role
+          }
+        }
+      `,
+      {
+        variables: {
+          id: demotedCashier.id,
+          input: { role: "WAREHOUSE" },
+        },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(demote.body.errors, undefined, JSON.stringify(demote.body));
+
+    const webCloseDemoted = await close(adminWeb.headers, demotedShift);
+    assert.equal(errorCode(webCloseDemoted.body), "FORBIDDEN");
+    const negativeActual = await close(adminHeaders, demotedShift, "-1");
+    assert.equal(errorCode(negativeActual.body), "VALIDATION_FAILED");
+    const deviceCloseDemoted = await close(adminHeaders, demotedShift);
+    assert.equal(
+      deviceCloseDemoted.body.errors,
+      undefined,
+      JSON.stringify(deviceCloseDemoted.body),
+    );
+    assert.deepEqual(deviceCloseDemoted.body.data!.closeShift, {
+      id: demotedShift,
+      status: "CLOSED",
+      openingCash: "100000",
+      expectedCash: "100000",
+      actualCash: "100000",
+    });
+    const [demotedAudit] = await testSql`
+      select metadata from audit_events
+      where event_type = 'SHIFT_CLOSED' and entity_id = ${demotedShift}
+      order by created_at desc limit 1`;
+    assert.ok(demotedAudit);
+    const demotedMetadata = demotedAudit.metadata as Record<string, unknown>;
+    assert.equal(demotedMetadata.shiftUserInactive, false);
+    assert.equal(demotedMetadata.shiftUserRoleChanged, true);
+    assert.equal(demotedMetadata.shiftUserRole, "WAREHOUSE");
+    assert.equal(demotedMetadata.previousRole, "CASHIER");
+
+    const peerShift = await open(peerWeb);
+    const normalClose = await close(peerWeb.headers, peerShift);
+    assert.equal(
+      normalClose.body.errors,
+      undefined,
+      JSON.stringify(normalClose.body),
+    );
+    assert.equal(
+      (normalClose.body.data!.closeShift as { status: string }).status,
+      "CLOSED",
+    );
+    const [normalAudit] = await testSql`
+      select metadata from audit_events
+      where event_type = 'SHIFT_CLOSED' and entity_id = ${peerShift}
+      order by created_at desc limit 1`;
+    assert.ok(normalAudit);
+    const normalMetadata = normalAudit.metadata as Record<string, unknown>;
+    assert.equal(normalMetadata.shiftUserInactive, undefined);
+    assert.equal(normalMetadata.shiftUserRoleChanged, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
 test("TAURI acting user can bootstrap the first shift", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");

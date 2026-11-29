@@ -529,16 +529,6 @@ export async function closeShift(
     if (!shift) throw apiError("SHIFT_NOT_FOUND");
     if (shift.status === "CLOSED") throw apiError("SHIFT_CLOSED");
 
-    const [shiftUser] = (await transaction`
-      select role, is_active from users where id = ${shift.user_id} limit 1`) as Array<{
-      role: Role;
-      is_active: boolean;
-    }>;
-    if (!shiftUser) throw apiError("INVALID_SHIFT");
-    if (!shiftUser.is_active) throw apiError("USER_DISABLED");
-    if (!hasPermission(shiftUser.role, "shifts:write")) {
-      throw forbidden("Pengguna shift tidak berwenang menutup shift.");
-    }
     const isShiftOwner = context.user!.id === shift.user_id;
     const isDeviceAdmin =
       (context.role === "OWNER" || context.role === "ADMIN") &&
@@ -547,6 +537,38 @@ export async function closeShift(
       throw forbidden(
         "Hanya pemilik shift atau admin perangkat yang dapat menutup shift.",
       );
+    }
+
+    const [shiftUser] = (await transaction`
+      select role, is_active from users where id = ${shift.user_id} limit 1`) as Array<{
+      role: Role;
+      is_active: boolean;
+    }>;
+    if (!shiftUser) throw apiError("INVALID_SHIFT");
+    const shiftUserInactive = !shiftUser.is_active;
+    const shiftUserRoleChanged = !hasPermission(shiftUser.role, "shifts:write");
+    if (isShiftOwner) {
+      if (shiftUserInactive) throw apiError("USER_DISABLED");
+      if (shiftUserRoleChanged) {
+        throw forbidden("Pengguna shift tidak berwenang menutup shift.");
+      }
+    }
+    const overrideShiftUser =
+      isDeviceAdmin &&
+      !isShiftOwner &&
+      (shiftUserInactive || shiftUserRoleChanged);
+    let previousRole: string | null = null;
+    if (overrideShiftUser) {
+      const [roleChange] = (await transaction`
+        select metadata->>'previousRole' as previous_role
+        from audit_events
+        where event_type = 'USER_UPDATED' and entity_type = 'user'
+          and entity_id = ${shift.user_id}
+          and metadata->>'previousRole' is not null
+        order by created_at desc limit 1`) as Array<{
+        previous_role: string | null;
+      }>;
+      previousRole = roleChange?.previous_role ?? null;
     }
 
     const closedAtClient = toDate(input.closedAtClient);
@@ -577,6 +599,15 @@ export async function closeShift(
         expectedCash,
         actualCash,
         platform: context.clientPlatform ?? "WEB",
+        ...(overrideShiftUser
+          ? {
+              override: "DEVICE_ADMIN",
+              shiftUserInactive,
+              shiftUserRoleChanged,
+              shiftUserRole: shiftUser.role,
+              previousRole,
+            }
+          : {}),
       },
     });
   });
