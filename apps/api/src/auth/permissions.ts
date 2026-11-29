@@ -1,6 +1,7 @@
 export const PERMISSIONS = [
   "catalog:read",
   "catalog:write",
+  "cost:read",
   "customers:read",
   "customers:write",
   "suppliers:read",
@@ -61,6 +62,7 @@ const CASHIER_PERMISSIONS = new Set<Permission>([
 
 const WAREHOUSE_PERMISSIONS = new Set<Permission>([
   "catalog:read",
+  "cost:read",
   "suppliers:read",
   "suppliers:write",
   "stock:read",

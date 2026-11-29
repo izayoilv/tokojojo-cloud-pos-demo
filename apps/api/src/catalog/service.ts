@@ -43,7 +43,7 @@ export interface ProductView {
   categoryId: string;
   category: CategoryView;
   baseUnit: string;
-  avgCost: string;
+  avgCost: string | null;
   isActive: boolean;
   units: ProductUnitView[];
   thresholds: ProductStockThresholdView[];
@@ -110,7 +110,7 @@ interface ProductRow {
   category_created_at: Date;
   category_updated_at: Date;
   base_unit: string;
-  avg_cost: string;
+  avg_cost: string | null;
   is_active: boolean;
   created_at: Date;
   updated_at: Date;
@@ -142,7 +142,7 @@ function productFromRow(
     categoryId: row.category_id,
     category: categoryFromRow(row),
     baseUnit: row.base_unit,
-    avgCost: money(row.avg_cost),
+    avgCost: row.avg_cost === null ? null : money(row.avg_cost),
     isActive: row.is_active,
     units,
     thresholds,
@@ -233,9 +233,11 @@ export async function listProducts(input: {
   } | null;
   page?: { page: number; pageSize: number } | null;
   sort?: { field: string; direction: "ASC" | "DESC" } | null;
+  includeCost?: boolean;
 }): Promise<ProductPageView> {
   const client = await getSqlClient();
   const page = normalizePage(input.page);
+  const includeCost = input.includeCost ?? true;
   const order = resolveSort(
     input.sort,
     {
@@ -272,7 +274,8 @@ export async function listProducts(input: {
       ))`;
 
   const rows = (await client`
-    select p.id, p.sku, p.name, p.category_id, p.base_unit, p.avg_cost,
+    select p.id, p.sku, p.name, p.category_id, p.base_unit,
+      case when ${includeCost}::boolean then p.avg_cost else null end as avg_cost,
       p.is_active, p.created_at, p.updated_at,
       c.name as category_name,
       c.created_at as category_created_at,
@@ -300,10 +303,14 @@ export async function listProducts(input: {
   };
 }
 
-export async function getProduct(id: string): Promise<ProductView | null> {
+export async function getProduct(
+  id: string,
+  includeCost = true,
+): Promise<ProductView | null> {
   const client = await getSqlClient();
   const [row] = await client`
-    select p.id, p.sku, p.name, p.category_id, p.base_unit, p.avg_cost,
+    select p.id, p.sku, p.name, p.category_id, p.base_unit,
+      case when ${includeCost}::boolean then p.avg_cost else null end as avg_cost,
       p.is_active, p.created_at, p.updated_at,
       c.name as category_name,
       c.created_at as category_created_at,
@@ -903,12 +910,14 @@ export async function setCustomerActive(
 
 export async function catalogSync(
   since: Date | null,
+  includeCost = true,
 ): Promise<CatalogSyncView> {
   const client = await getSqlClient();
   const sinceValue = since?.toISOString() ?? null;
 
   const productRows = (await client`
-    select p.id, p.sku, p.name, p.category_id, p.base_unit, p.avg_cost,
+    select p.id, p.sku, p.name, p.category_id, p.base_unit,
+      case when ${includeCost}::boolean then p.avg_cost else null end as avg_cost,
       p.is_active, p.created_at, p.updated_at,
       c.name as category_name,
       c.created_at as category_created_at,

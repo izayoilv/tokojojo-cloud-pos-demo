@@ -1,3 +1,4 @@
+import { canReadCostField } from "../../auth/cost-policy.ts";
 import type {
   CatalogSyncView,
   CategoryView,
@@ -32,6 +33,7 @@ import {
   updateSupplier,
 } from "../../catalog/service.ts";
 import { builder } from "../builder.ts";
+import { forbidden } from "../errors.ts";
 import { PageInfoRef, PageInputRef, SortInputRef } from "./common.ts";
 import { CatalogEntityTypeEnum, StockLocationEnum } from "./domain.ts";
 
@@ -206,7 +208,11 @@ ProductRef.implement({
       resolve: (product) => product.category,
     }),
     baseUnit: t.exposeString("baseUnit", { nullable: false }),
-    avgCost: t.exposeString("avgCost", { nullable: true }),
+    avgCost: t.field({
+      type: "String",
+      resolve: (product, _args, context) =>
+        canReadCostField(context, "Product.avgCost") ? product.avgCost : null,
+    }),
     isActive: t.exposeBoolean("isActive", { nullable: false }),
     units: t.field({
       type: [ProductUnitRef],
@@ -376,12 +382,20 @@ builder.queryFields((t) => ({
       page: t.arg({ type: PageInput }),
       sort: t.arg({ type: SortInput }),
     },
-    resolve: (_parent, args) => listProducts(args as never),
+    resolve: (_parent, args, context) => {
+      const includeCost = canReadCostField(context, "Product.avgCost");
+      const sort = args.sort as { field?: string } | null | undefined;
+      if (sort?.field === "avgCost" && !includeCost) {
+        throw forbidden("Sorting by avgCost memerlukan akses biaya.");
+      }
+      return listProducts({ ...args, includeCost } as never);
+    },
   }),
   product: t.field({
     type: ProductRef,
     args: { id: t.arg.id({ required: true }) },
-    resolve: (_parent, { id }) => getProduct(String(id)),
+    resolve: (_parent, { id }, context) =>
+      getProduct(String(id), canReadCostField(context, "Product.avgCost")),
   }),
   categories: t.field({
     type: [CategoryRef],
@@ -422,8 +436,11 @@ builder.queryFields((t) => ({
     type: CatalogSyncPayloadRef,
     nullable: false,
     args: { since: t.arg({ type: "DateTime" }) },
-    resolve: (_parent, { since }) =>
-      catalogSync(since ? new Date(since as Date | string) : null),
+    resolve: (_parent, { since }, context) =>
+      catalogSync(
+        since ? new Date(since as Date | string) : null,
+        canReadCostField(context, "Product.avgCost"),
+      ),
   }),
 }));
 

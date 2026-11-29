@@ -1,3 +1,4 @@
+import { canReadCostField } from "../../auth/cost-policy.ts";
 import type {
   PayablePageView,
   PayableView,
@@ -15,6 +16,7 @@ import {
   listPurchases,
 } from "../../purchasing/service.ts";
 import { builder } from "../builder.ts";
+import { forbidden } from "../errors.ts";
 import { ProductRef, ProductUnitRef, SupplierRef } from "./catalog.ts";
 import {
   DateRangeInputRef,
@@ -108,7 +110,16 @@ PurchaseItemRef.implement({
     unitName: t.exposeString("unitName", { nullable: false }),
     qty: t.exposeString("qty", { nullable: false }),
     qtyBase: t.exposeString("qtyBase", { nullable: false }),
-    unitCost: t.exposeString("unitCost", { nullable: false }),
+    unitCost: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (item, _args, context) => {
+        if (!canReadCostField(context, "PurchaseItem.unitCost")) {
+          throw forbidden();
+        }
+        return item.unitCost;
+      },
+    }),
     subtotal: t.exposeString("subtotal", { nullable: false }),
   }),
 });

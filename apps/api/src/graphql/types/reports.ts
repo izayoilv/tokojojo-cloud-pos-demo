@@ -1,3 +1,4 @@
+import { canReadCostField } from "../../auth/cost-policy.ts";
 import type {
   DashboardSummaryView,
   FinanceCategoryRowView,
@@ -16,6 +17,7 @@ import {
   getSalesReport,
 } from "../../reports/service.ts";
 import { builder } from "../builder.ts";
+import { forbidden } from "../errors.ts";
 import { ProductRef } from "./catalog.ts";
 import { DateRangeInputRef } from "./common.ts";
 import {
@@ -70,9 +72,27 @@ DashboardSummaryRef.implement({
       resolve: (summary) => summary.asOf,
     }),
     salesTotal: t.exposeString("salesTotal", { nullable: false }),
-    cogsTotal: t.exposeString("cogsTotal", { nullable: true }),
-    grossProfit: t.exposeString("grossProfit", { nullable: true }),
-    marginPercent: t.exposeString("marginPercent", { nullable: true }),
+    cogsTotal: t.field({
+      type: "String",
+      resolve: (summary, _args, context) =>
+        canReadCostField(context, "DashboardSummary.cogsTotal")
+          ? summary.cogsTotal
+          : null,
+    }),
+    grossProfit: t.field({
+      type: "String",
+      resolve: (summary, _args, context) =>
+        canReadCostField(context, "DashboardSummary.grossProfit")
+          ? summary.grossProfit
+          : null,
+    }),
+    marginPercent: t.field({
+      type: "String",
+      resolve: (summary, _args, context) =>
+        canReadCostField(context, "DashboardSummary.marginPercent")
+          ? summary.marginPercent
+          : null,
+    }),
     salesSeries: t.field({
       type: [SalesSeriesPointRef],
       nullable: false,
@@ -120,8 +140,26 @@ SalesReportRowRef.implement({
     sales: t.exposeString("sales", { nullable: false }),
     discount: t.exposeString("discount", { nullable: false }),
     returns: t.exposeString("returns", { nullable: false }),
-    cogs: t.exposeString("cogs", { nullable: false }),
-    grossProfit: t.exposeString("grossProfit", { nullable: false }),
+    cogs: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (row, _args, context) => {
+        if (!canReadCostField(context, "SalesReportRow.cogs")) {
+          throw forbidden();
+        }
+        return row.cogs;
+      },
+    }),
+    grossProfit: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (row, _args, context) => {
+        if (!canReadCostField(context, "SalesReportRow.grossProfit")) {
+          throw forbidden();
+        }
+        return row.grossProfit;
+      },
+    }),
   }),
 });
 
@@ -141,8 +179,26 @@ SalesReportRef.implement({
     salesTotal: t.exposeString("salesTotal", { nullable: false }),
     discountTotal: t.exposeString("discountTotal", { nullable: false }),
     returnsTotal: t.exposeString("returnsTotal", { nullable: false }),
-    cogsTotal: t.exposeString("cogsTotal", { nullable: false }),
-    grossProfitTotal: t.exposeString("grossProfitTotal", { nullable: false }),
+    cogsTotal: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (report, _args, context) => {
+        if (!canReadCostField(context, "SalesReport.cogsTotal")) {
+          throw forbidden();
+        }
+        return report.cogsTotal;
+      },
+    }),
+    grossProfitTotal: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (report, _args, context) => {
+        if (!canReadCostField(context, "SalesReport.grossProfitTotal")) {
+          throw forbidden();
+        }
+        return report.grossProfitTotal;
+      },
+    }),
   }),
 });
 
@@ -163,8 +219,26 @@ InventoryReportRowRef.implement({
     soldQty: t.exposeString("soldQty", { nullable: false }),
     adjustedQty: t.exposeString("adjustedQty", { nullable: false }),
     closingQty: t.exposeString("closingQty", { nullable: false }),
-    avgCost: t.exposeString("avgCost", { nullable: false }),
-    value: t.exposeString("value", { nullable: false }),
+    avgCost: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (row, _args, context) => {
+        if (!canReadCostField(context, "InventoryReportRow.avgCost")) {
+          throw forbidden();
+        }
+        return row.avgCost;
+      },
+    }),
+    value: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (row, _args, context) => {
+        if (!canReadCostField(context, "InventoryReportRow.value")) {
+          throw forbidden();
+        }
+        return row.value;
+      },
+    }),
     minQty: t.exposeString("minQty"),
     status: t.field({
       type: StockStatusEnum,
@@ -186,7 +260,16 @@ InventoryReportRef.implement({
       nullable: false,
       resolve: (report) => report.rows,
     }),
-    totalValue: t.exposeString("totalValue", { nullable: false }),
+    totalValue: t.field({
+      type: "String",
+      nullable: false,
+      resolve: (report, _args, context) => {
+        if (!canReadCostField(context, "InventoryReport.totalValue")) {
+          throw forbidden();
+        }
+        return report.totalValue;
+      },
+    }),
     lowCount: t.exposeInt("lowCount", { nullable: false }),
     outCount: t.exposeInt("outCount", { nullable: false }),
   }),

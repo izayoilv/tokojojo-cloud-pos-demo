@@ -65,7 +65,7 @@ export interface StockMovementView {
 export interface StockLocationSummaryView {
   location: "WAREHOUSE" | "STORE";
   totalQty: string;
-  value: string;
+  value: string | null;
 }
 
 export interface StockSummaryView {
@@ -74,7 +74,7 @@ export interface StockSummaryView {
   lowCount: number;
   outCount: number;
   negativeCount: number;
-  totalValue: string;
+  totalValue: string | null;
   byLocation: StockLocationSummaryView[];
 }
 
@@ -330,12 +330,13 @@ export async function lowStockProducts(
 
 export async function stockSummary(
   location: "WAREHOUSE" | "STORE" | null,
+  includeCost = true,
 ): Promise<StockSummaryView> {
   const client = await getSqlClient();
   const rows = await client`
     select
       b.product_id, b.location, b.qty, b.is_negative, t.min_qty,
-      p.avg_cost
+      case when ${includeCost}::boolean then p.avg_cost else null end as avg_cost
     from v_stock_balances b
     join products p on p.id = b.product_id
     left join product_stock_thresholds t
@@ -361,11 +362,13 @@ export async function stockSummary(
     if (status === "OUT") outCount += 1;
     if (row.is_negative) negativeCount += 1;
 
-    const value = Math.round(qty * Number(row.avg_cost));
-    totalValue += value;
     const summary = byLocation.get(row.location) ?? { qty: 0, value: 0 };
     summary.qty += qty;
-    summary.value += value;
+    if (includeCost) {
+      const value = Math.round(qty * Number(row.avg_cost));
+      totalValue += value;
+      summary.value += value;
+    }
     byLocation.set(row.location, summary);
   }
 
@@ -375,13 +378,13 @@ export async function stockSummary(
     lowCount,
     outCount,
     negativeCount,
-    totalValue: String(totalValue),
+    totalValue: includeCost ? String(totalValue) : null,
     byLocation: [...byLocation.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([loc, summary]) => ({
         location: loc,
         totalQty: decimal(summary.qty),
-        value: String(summary.value),
+        value: includeCost ? String(summary.value) : null,
       })),
   };
 }

@@ -140,8 +140,10 @@ test("role matrix matches the approved UI access", () => {
   assert.equal(hasPermission("CASHIER", "sales:return"), false);
   assert.equal(hasPermission("CASHIER", "customers:write"), true);
   assert.equal(hasPermission("CASHIER", "dashboard:read"), true);
+  assert.equal(hasPermission("CASHIER", "cost:read"), false);
 
   assert.equal(hasPermission("WAREHOUSE", "stock:receive"), true);
+  assert.equal(hasPermission("WAREHOUSE", "cost:read"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:adjust"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:transfer"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:opname"), true);
@@ -152,7 +154,9 @@ test("role matrix matches the approved UI access", () => {
 
   assert.equal(hasPermission("ADMIN", "settings:write"), true);
   assert.equal(hasPermission("ADMIN", "sales:discount"), true);
+  assert.equal(hasPermission("ADMIN", "cost:read"), true);
   assert.equal(hasPermission("OWNER", "settings:write"), true);
+  assert.equal(hasPermission("OWNER", "cost:read"), true);
   assert.equal(ROLE_PERMISSIONS.OWNER.size, ROLE_PERMISSIONS.ADMIN.size);
 });
 

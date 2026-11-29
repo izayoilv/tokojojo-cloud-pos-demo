@@ -1,3 +1,4 @@
+import { canReadCostField } from "../../auth/cost-policy.ts";
 import type {
   OpnamePageView,
   StockBalancePageView,
@@ -254,7 +255,13 @@ StockLocationSummaryRef.implement({
       resolve: (summary) => summary.location,
     }),
     totalQty: t.exposeString("totalQty", { nullable: false }),
-    value: t.exposeString("value", { nullable: true }),
+    value: t.field({
+      type: "String",
+      resolve: (summary, _args, context) =>
+        canReadCostField(context, "StockLocationSummary.value")
+          ? summary.value
+          : null,
+    }),
   }),
 });
 
@@ -269,7 +276,13 @@ StockSummaryRef.implement({
     lowCount: t.exposeInt("lowCount", { nullable: false }),
     outCount: t.exposeInt("outCount", { nullable: false }),
     negativeCount: t.exposeInt("negativeCount", { nullable: false }),
-    totalValue: t.exposeString("totalValue", { nullable: true }),
+    totalValue: t.field({
+      type: "String",
+      resolve: (summary, _args, context) =>
+        canReadCostField(context, "StockSummary.totalValue")
+          ? summary.totalValue
+          : null,
+    }),
     byLocation: t.field({
       type: [StockLocationSummaryRef],
       nullable: false,
@@ -533,7 +546,11 @@ builder.queryFields((t) => ({
     type: StockSummaryRef,
     nullable: false,
     args: { location: t.arg({ type: StockLocationEnum }) },
-    resolve: (_parent, { location }) => stockSummary(location ?? null),
+    resolve: (_parent, { location }, context) =>
+      stockSummary(
+        location ?? null,
+        canReadCostField(context, "StockSummary.totalValue"),
+      ),
   }),
   transfers: t.field({
     type: TransferPageRef,

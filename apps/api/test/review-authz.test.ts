@@ -1501,9 +1501,9 @@ test("Android dashboardSummary returns stock sections only", async () => {
       assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
       const dashboard = result.body.data!.dashboardSummary as {
         salesTotal: string;
-        cogsTotal: string;
-        grossProfit: string;
-        marginPercent: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
         salesSeries: unknown[];
         stockStatus: { ok: number; low: number; out: number };
         lowStock: unknown[];
@@ -1513,9 +1513,9 @@ test("Android dashboardSummary returns stock sections only", async () => {
         pendingOpnames: unknown[];
       };
       assert.equal(dashboard.salesTotal, "0");
-      assert.equal(dashboard.cogsTotal, "0");
-      assert.equal(dashboard.grossProfit, "0");
-      assert.equal(dashboard.marginPercent, "0.00");
+      assert.equal(dashboard.cogsTotal, null);
+      assert.equal(dashboard.grossProfit, null);
+      assert.equal(dashboard.marginPercent, null);
       assert.deepEqual(dashboard.salesSeries, []);
       assert.deepEqual(dashboard.payablesDue, []);
       assert.deepEqual(dashboard.recentSales, []);
@@ -1540,8 +1540,8 @@ test("Android dashboardSummary returns stock sections only", async () => {
     );
     const ownerDashboard = webOwner.body.data!.dashboardSummary as {
       salesTotal: string;
-      grossProfit: string;
-      marginPercent: string;
+      grossProfit: string | null;
+      marginPercent: string | null;
       salesSeries: unknown[];
       payablesDue: unknown[];
       recentSales: Array<{ id: string }>;
@@ -1550,10 +1550,13 @@ test("Android dashboardSummary returns stock sections only", async () => {
       BigInt(ownerDashboard.salesTotal) - BigInt(ownerBefore.salesTotal),
       10000n,
     );
+    assert.ok(ownerBefore.grossProfit !== null);
+    assert.ok(ownerDashboard.grossProfit !== null);
     assert.equal(
       BigInt(ownerDashboard.grossProfit) - BigInt(ownerBefore.grossProfit),
       10000n,
     );
+    assert.ok(ownerDashboard.marginPercent !== null);
     assert.notEqual(ownerDashboard.marginPercent, "0.00");
     assert.ok(ownerDashboard.salesSeries.length > 0);
     assert.ok(ownerDashboard.recentSales.some((item) => item.id === saleId));
@@ -1569,7 +1572,9 @@ test("Android dashboardSummary returns stock sections only", async () => {
     );
     const cashierDashboard = webCashier.body.data!.dashboardSummary as {
       salesTotal: string;
-      grossProfit: string;
+      cogsTotal: string | null;
+      grossProfit: string | null;
+      marginPercent: string | null;
       salesSeries: unknown[];
       payablesDue: unknown[];
       recentSales: Array<{ id: string }>;
@@ -1578,10 +1583,9 @@ test("Android dashboardSummary returns stock sections only", async () => {
       BigInt(cashierDashboard.salesTotal) - BigInt(cashierBefore.salesTotal),
       10000n,
     );
-    assert.equal(
-      BigInt(cashierDashboard.grossProfit) - BigInt(cashierBefore.grossProfit),
-      10000n,
-    );
+    assert.equal(cashierDashboard.cogsTotal, null);
+    assert.equal(cashierDashboard.grossProfit, null);
+    assert.equal(cashierDashboard.marginPercent, null);
     assert.ok(cashierDashboard.salesSeries.length > 0);
     assert.ok(cashierDashboard.recentSales.some((item) => item.id === saleId));
     assert.deepEqual(cashierDashboard.payablesDue, []);
@@ -1832,6 +1836,337 @@ test("Android opnames can be created and submitted but not reviewed", async () =
       (rejected.body.data!.rejectOpname as { status: string }).status,
       "REJECTED",
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("cost fields follow the effective principal", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const warehouseWeb = await webLogin(server, warehouse);
+    const cashierWeb = await webLogin(server, cashier);
+    const fixture = await createStockFixture(server, ownerWeb);
+    await testSql`
+      update products set avg_cost = 1234 where id = ${fixture.productId}`;
+    await testSql`
+      insert into stock_movements (
+        product_id, location, qty_change, movement_type, reference_type,
+        created_by
+      )
+      values (
+        ${fixture.productId}, 'WAREHOUSE', 5, 'ADJUSTMENT', 'MANUAL',
+        ${owner.id}
+      )`;
+
+    const costQuery = `
+      query ($productId: ID!) {
+        products { items { id avgCost } }
+        product(id: $productId) { id avgCost }
+        catalogSync { products { id avgCost } }
+        stockSummary {
+          totalValue
+          byLocation { value }
+        }
+      }
+    `;
+    const sortQuery = `
+      {
+        products(sort: { field: "avgCost", direction: ASC }) {
+          items { id }
+        }
+      }
+    `;
+
+    const webCases = [
+      ["OWNER", ownerWeb, true],
+      ["ADMIN", adminWeb, true],
+      ["WAREHOUSE", warehouseWeb, true],
+      ["CASHIER", cashierWeb, false],
+    ] as const;
+    for (const [role, auth, canReadCost] of webCases) {
+      const result = await graphql(server, costQuery, {
+        variables: { productId: fixture.productId },
+        headers: auth.headers,
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      const data = result.body.data as {
+        products: { items: Array<{ id: string; avgCost: string | null }> };
+        product: { id: string; avgCost: string | null };
+        catalogSync: {
+          products: Array<{ id: string; avgCost: string | null }>;
+        };
+        stockSummary: {
+          totalValue: string | null;
+          byLocation: Array<{ value: string | null }>;
+        };
+      };
+      const expected = canReadCost ? "1234" : null;
+      assert.equal(data.product.avgCost, expected, `${role} product`);
+      assert.equal(
+        data.products.items.find((item) => item.id === fixture.productId)
+          ?.avgCost,
+        expected,
+        `${role} products`,
+      );
+      assert.equal(
+        data.catalogSync.products.find((item) => item.id === fixture.productId)
+          ?.avgCost,
+        expected,
+        `${role} catalogSync`,
+      );
+      if (canReadCost) {
+        assert.notEqual(
+          data.stockSummary.totalValue,
+          null,
+          `${role} stock value`,
+        );
+        assert.ok(
+          data.stockSummary.byLocation.every(
+            (location) => location.value !== null,
+          ),
+          `${role} location value`,
+        );
+      } else {
+        assert.equal(data.stockSummary.totalValue, null, `${role} stock value`);
+        assert.ok(
+          data.stockSummary.byLocation.every(
+            (location) => location.value === null,
+          ),
+          `${role} location value`,
+        );
+      }
+
+      const sorted = await graphql(server, sortQuery, {
+        headers: auth.headers,
+      });
+      if (canReadCost) {
+        assert.equal(
+          sorted.body.errors,
+          undefined,
+          `${role}: ${JSON.stringify(sorted.body.errors)}`,
+        );
+      } else {
+        assert.equal(errorCode(sorted.body), "FORBIDDEN", role);
+      }
+    }
+
+    const tauriSession = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+    const terminalCostQuery = `
+      query ($productId: ID!) {
+        products { items { id avgCost } }
+        product(id: $productId) { id avgCost }
+        catalogSync { products { id avgCost } }
+      }
+    `;
+    const tauriTerminal = await graphql(server, terminalCostQuery, {
+      variables: { productId: fixture.productId },
+      headers: nativeHeaders(tauriSession, "TAURI"),
+    });
+    assert.equal(
+      tauriTerminal.body.errors,
+      undefined,
+      JSON.stringify(tauriTerminal.body),
+    );
+    const terminalData = tauriTerminal.body.data as {
+      product: { avgCost: string | null };
+      products: { items: Array<{ id: string; avgCost: string | null }> };
+      catalogSync: { products: Array<{ id: string; avgCost: string | null }> };
+    };
+    assert.equal(terminalData.product.avgCost, null);
+    assert.equal(
+      terminalData.products.items.find((item) => item.id === fixture.productId)
+        ?.avgCost,
+      null,
+    );
+    assert.equal(
+      terminalData.catalogSync.products.find(
+        (item) => item.id === fixture.productId,
+      )?.avgCost,
+      null,
+    );
+
+    const tauriActing = await graphql(server, costQuery, {
+      variables: { productId: fixture.productId },
+      headers: nativeHeaders(tauriSession, "TAURI", owner.id),
+    });
+    assert.equal(
+      tauriActing.body.errors,
+      undefined,
+      JSON.stringify(tauriActing.body),
+    );
+    const actingData = tauriActing.body.data as {
+      product: { avgCost: string | null };
+      stockSummary: { totalValue: string | null };
+    };
+    assert.equal(actingData.product.avgCost, "1234");
+    assert.notEqual(actingData.stockSummary.totalValue, null);
+
+    const androidSessions = await Promise.all([
+      realNativeSession(server, owner, "ANDROID", ownerWeb),
+      realNativeSession(server, admin, "ANDROID", ownerWeb),
+      realNativeSession(server, warehouse, "ANDROID", ownerWeb),
+    ]);
+    for (const session of androidSessions) {
+      const result = await graphql(server, costQuery, {
+        variables: { productId: fixture.productId },
+        headers: nativeHeaders(session, "ANDROID"),
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      const data = result.body.data as {
+        product: { avgCost: string | null };
+        stockSummary: { totalValue: string | null };
+      };
+      assert.equal(data.product.avgCost, "1234");
+      assert.notEqual(data.stockSummary.totalValue, null);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("cashier sales keep unit cost snapshots while profit fields stay hidden", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const cashierWeb = await webLogin(server, cashier);
+    const fixture = await createStockFixture(server, ownerWeb);
+    await testSql`
+      update products set avg_cost = 4321 where id = ${fixture.productId}`;
+    await testSql`
+      insert into stock_movements (
+        product_id, location, qty_change, movement_type, reference_type,
+        created_by
+      )
+      values (
+        ${fixture.productId}, 'STORE', 10, 'ADJUSTMENT', 'MANUAL',
+        ${owner.id}
+      )`;
+
+    const shiftOpen = await graphql(
+      server,
+      `
+        mutation ($input: OpenShiftInput!) {
+          openShift(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { openingCash: "0" } },
+        headers: cashierWeb.headers,
+      },
+    );
+    assert.equal(
+      shiftOpen.body.errors,
+      undefined,
+      JSON.stringify(shiftOpen.body),
+    );
+    const shiftId = (shiftOpen.body.data!.openShift as { id: string }).id;
+    const sale = await graphql(
+      server,
+      `
+        mutation ($input: CreateSaleInput!) {
+          createSale(input: $input) {
+            sale {
+              id
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            shiftId,
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "2",
+                unitPrice: "10000",
+              },
+            ],
+            payments: [
+              { method: "CASH", amount: "20000", cashReceived: "20000" },
+            ],
+          },
+        },
+        headers: cashierWeb.headers,
+      },
+    );
+    assert.equal(sale.body.errors, undefined, JSON.stringify(sale.body));
+    const saleId = (sale.body.data!.createSale as { sale: { id: string } }).sale
+      .id;
+    const [snapshot] = await testSql`
+      select unit_cost from sale_items where sale_id = ${saleId}`;
+    assert.equal(String(snapshot.unit_cost), "4321");
+
+    const dashboardQuery = `
+      {
+        dashboardSummary {
+          salesTotal
+          cogsTotal
+          grossProfit
+          marginPercent
+          salesSeries { saleCount }
+          recentSales { id }
+        }
+      }
+    `;
+    const cashierDashboard = await graphql(server, dashboardQuery, {
+      headers: cashierWeb.headers,
+    });
+    assert.equal(
+      cashierDashboard.body.errors,
+      undefined,
+      JSON.stringify(cashierDashboard.body),
+    );
+    const cashierSummary = cashierDashboard.body.data!.dashboardSummary as {
+      salesTotal: string;
+      cogsTotal: string | null;
+      grossProfit: string | null;
+      marginPercent: string | null;
+      salesSeries: unknown[];
+      recentSales: Array<{ id: string }>;
+    };
+    assert.notEqual(cashierSummary.salesTotal, "0");
+    assert.equal(cashierSummary.cogsTotal, null);
+    assert.equal(cashierSummary.grossProfit, null);
+    assert.equal(cashierSummary.marginPercent, null);
+    assert.ok(cashierSummary.salesSeries.length > 0);
+    assert.ok(cashierSummary.recentSales.some((item) => item.id === saleId));
+
+    const ownerDashboard = await graphql(server, dashboardQuery, {
+      headers: ownerWeb.headers,
+    });
+    assert.equal(
+      ownerDashboard.body.errors,
+      undefined,
+      JSON.stringify(ownerDashboard.body),
+    );
+    const ownerSummary = ownerDashboard.body.data!.dashboardSummary as {
+      cogsTotal: string | null;
+      grossProfit: string | null;
+      marginPercent: string | null;
+    };
+    assert.notEqual(ownerSummary.cogsTotal, null);
+    assert.notEqual(ownerSummary.grossProfit, null);
+    assert.notEqual(ownerSummary.marginPercent, null);
   } finally {
     await server.close();
   }

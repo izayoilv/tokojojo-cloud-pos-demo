@@ -45,9 +45,9 @@ export interface StockStatusCountsView {
 export interface DashboardSummaryView {
   asOf: Date;
   salesTotal: string;
-  cogsTotal: string;
-  grossProfit: string;
-  marginPercent: string;
+  cogsTotal: string | null;
+  grossProfit: string | null;
+  marginPercent: string | null;
   salesSeries: SalesSeriesPointView[];
   stockStatus: StockStatusCountsView;
   lowStock: StockBalanceView[];
@@ -184,7 +184,12 @@ function marginPercent(grossProfit: number, sales: number): string {
 async function salesAggregates(
   client: DbClient,
   bounds: Bounds,
-): Promise<{ salesTotal: number; cogsTotal: number; returnsTotal: number }> {
+  includeCost: boolean,
+): Promise<{
+  salesTotal: number;
+  cogsTotal: number | null;
+  returnsTotal: number;
+}> {
   const from = iso(bounds.from);
   const to = iso(bounds.to);
   const [row] = await client`
@@ -198,18 +203,30 @@ async function salesAggregates(
     select
       coalesce((select sum(total_amount) from completed), 0)::bigint as sales_total,
       coalesce((
-        select sum(si.qty_base * si.unit_cost)
-        from sale_items si
-        join completed c on c.id = si.sale_id
-      ), 0)::bigint as cogs_total,
-      coalesce((
         select sum(sr.total_refund)
         from sale_returns sr
         join completed c on c.id = sr.sale_id
       ), 0)::bigint as returns_total`;
+
+  let cogsTotal: number | null = null;
+  if (includeCost) {
+    const [cogs] = await client`
+      with completed as (
+        select s.id
+        from sales s
+        where s.status = 'COMPLETED'
+          and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
+          and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
+      )
+      select coalesce(sum(si.qty_base * si.unit_cost), 0)::bigint as cogs_total
+      from sale_items si
+      join completed c on c.id = si.sale_id`;
+    cogsTotal = Number(cogs.cogs_total);
+  }
+
   return {
     salesTotal: Number(row.sales_total),
-    cogsTotal: Number(row.cogs_total),
+    cogsTotal,
     returnsTotal: Number(row.returns_total),
   };
 }
@@ -249,9 +266,14 @@ export async function getDashboardSummary(input: {
     hasPermission(input.role, "sales:read");
   const canViewPayables =
     !isAndroid && (input.role === "OWNER" || input.role === "ADMIN");
+  const canReadFinance =
+    !isAndroid &&
+    input.role !== null &&
+    input.role !== undefined &&
+    hasPermission(input.role, "finance:read");
 
   const [summary, lowStock, transfers, opnames] = await Promise.all([
-    stockSummary(location),
+    stockSummary(location, false),
     lowStockProducts(location),
     listTransfers({
       filter: { status: "PENDING" },
@@ -265,13 +287,17 @@ export async function getDashboardSummary(input: {
     }),
   ]);
 
-  let aggregates = { salesTotal: 0, cogsTotal: 0, returnsTotal: 0 };
+  let aggregates: {
+    salesTotal: number;
+    cogsTotal: number | null;
+    returnsTotal: number;
+  } = { salesTotal: 0, cogsTotal: null, returnsTotal: 0 };
   let seriesRows: Array<Record<string, unknown>> = [];
   if (canReadSales) {
     const from = iso(bounds.from);
     const to = iso(bounds.to);
     [aggregates, seriesRows] = await Promise.all([
-      salesAggregates(client, bounds),
+      salesAggregates(client, bounds, canReadFinance),
       client`
         select
           to_char(
@@ -305,13 +331,21 @@ export async function getDashboardSummary(input: {
   }
 
   const grossProfit =
-    aggregates.salesTotal - aggregates.returnsTotal - aggregates.cogsTotal;
+    canReadFinance && aggregates.cogsTotal !== null
+      ? aggregates.salesTotal - aggregates.returnsTotal - aggregates.cogsTotal
+      : null;
   return {
     asOf: new Date(),
     salesTotal: String(aggregates.salesTotal),
-    cogsTotal: String(aggregates.cogsTotal),
-    grossProfit: String(grossProfit),
-    marginPercent: marginPercent(grossProfit, aggregates.salesTotal),
+    cogsTotal:
+      canReadFinance && aggregates.cogsTotal !== null
+        ? String(aggregates.cogsTotal)
+        : null,
+    grossProfit: grossProfit === null ? null : String(grossProfit),
+    marginPercent:
+      grossProfit === null
+        ? null
+        : marginPercent(grossProfit, aggregates.salesTotal),
     salesSeries: seriesRows.map((row: Record<string, unknown>) => ({
       date: String(row.date),
       saleCount: Number(row.sale_count),

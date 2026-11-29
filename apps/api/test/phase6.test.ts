@@ -801,18 +801,18 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
       );
       const payload = dashboard.body.data?.dashboardSummary as {
         salesTotal: string;
-        cogsTotal: string;
-        grossProfit: string;
-        marginPercent: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
         salesSeries: Array<{ date: string; saleCount: number; total: string }>;
         payablesDue: Array<{ purchaseNo: string }>;
         recentSales: Array<{ id: string }>;
       };
       if (role === "WAREHOUSE") {
         assert.equal(payload.salesTotal, "0", `${role} sales total`);
-        assert.equal(payload.cogsTotal, "0", `${role} cogs`);
-        assert.equal(payload.grossProfit, "0", `${role} gross profit`);
-        assert.equal(payload.marginPercent, "0.00", `${role} margin`);
+        assert.equal(payload.cogsTotal, null, `${role} cogs`);
+        assert.equal(payload.grossProfit, null, `${role} gross profit`);
+        assert.equal(payload.marginPercent, null, `${role} margin`);
         assert.deepEqual(payload.salesSeries, [], `${role} series`);
         assert.deepEqual(payload.payablesDue, [], `${role} payables`);
         assert.deepEqual(payload.recentSales, [], `${role} recent sales`);
@@ -820,7 +820,6 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
       }
 
       assert.notEqual(payload.salesTotal, "0", `${role} sales total`);
-      assert.notEqual(payload.cogsTotal, "0", `${role} cogs`);
       assert.ok(payload.salesSeries.length > 0, `${role} series`);
       assert.ok(
         payload.recentSales.some((item) => item.id === recentSale.id),
@@ -828,9 +827,19 @@ test("reports aggregate sales, inventory, and finance from the views", async () 
       );
 
       if (role === "CASHIER") {
+        assert.equal(payload.cogsTotal, null, `${role} cogs`);
+        assert.equal(payload.grossProfit, null, `${role} gross profit`);
+        assert.equal(payload.marginPercent, null, `${role} margin`);
         assert.deepEqual(payload.payablesDue, [], `${role} payables`);
         continue;
       }
+
+      assert.ok(payload.cogsTotal !== null, `${role} cogs`);
+      assert.notEqual(payload.cogsTotal, "0", `${role} cogs`);
+      assert.ok(payload.grossProfit !== null, `${role} gross profit`);
+      assert.notEqual(payload.grossProfit, "0", `${role} gross profit`);
+      assert.ok(payload.marginPercent !== null, `${role} margin`);
+      assert.notEqual(payload.marginPercent, "0.00", `${role} margin`);
 
       const dueNos = payload.payablesDue.map((item) => item.purchaseNo);
       const expectedDueCount =
