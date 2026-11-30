@@ -129,7 +129,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.21.0
+          version: 12.23.0
       - uses: actions/setup-node@v7
         with:
           node-version: 26.13.1
@@ -164,7 +164,7 @@ jobs:
             libssl-dev
       - uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -203,7 +203,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_DB: tokojojo
           POSTGRES_USER: tokojojo
@@ -226,7 +226,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.21.0
+          version: 12.23.0
       - uses: actions/setup-node@v7
         with:
           node-version: 26.13.1
@@ -256,7 +256,7 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
         with:
-          version: 12.21.0
+          version: 12.23.0
       - uses: actions/setup-node@v7
         with:
           node-version: 26.13.1

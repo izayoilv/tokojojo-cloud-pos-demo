@@ -8,7 +8,7 @@ The only client that sells. Tauri shell, SolidJS UI, Rust core.
 | -------------- | ---------------------------------------------- |
 | Shell          | Tauri 2.12.x                                   |
 | UI             | SolidJS 1.9.x + Vite 8                         |
-| Core           | Rust 1.100.0                                   |
+| Core           | Rust 1.100.1                                   |
 | Local database | SQLite + SQLCipher                             |
 | Crypto         | Ed25519 device key, PASETO v4.public, Argon2id |
 | IDs            | UUIDv7                                         |
