@@ -21,5 +21,5 @@ Closes #
 
 - [ ] PR title is conventional (`feat:`, `fix:`, `docs:`, `ci:`)
 - [ ] No secrets, tokens, or local database files
-- [ ] Shared GraphQL contract updated if the API changed
+- [ ] Generated SDL regenerated and committed if the API schema changed
 - [ ] Platform README updated if setup or commands changed

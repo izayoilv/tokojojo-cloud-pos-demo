@@ -237,7 +237,7 @@ jobs:
       - run: pnpm --filter @tokojojo/api lint
       - run: pnpm exec prettier --check apps/api
       - run: pnpm --filter @tokojojo/api db:check
-      - name: Contract gate (Pothos printSchema)
+      - name: Generated SDL gate (Pothos export)
         run: pnpm --filter @tokojojo/api schema:check
       - run: pnpm --filter @tokojojo/api db:migrate
       - run: pnpm --filter @tokojojo/api db:seed
@@ -262,7 +262,7 @@ jobs:
           node-version: 26.13.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Contract gate (Pothos printSchema)
+      - name: Generated SDL gate (Pothos export)
         run: pnpm --filter @tokojojo/api schema:check
       - run: pnpm --filter @tokojojo/graphql check
 

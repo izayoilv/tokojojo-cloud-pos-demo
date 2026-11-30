@@ -15,7 +15,7 @@
     "db:seed": "node --env-file-if-exists=../../.env --import tsx src/db/seed.ts",
     "db:studio": "drizzle-kit studio",
     "schema:export": "node --import tsx scripts/export-schema.ts",
-    "schema:check": "node --import tsx scripts/check-schema-drift.ts",
+    "schema:check": "node --import tsx scripts/check-schema-artifact.ts",
     "test": "node --env-file-if-exists=../../.env --import tsx --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {
