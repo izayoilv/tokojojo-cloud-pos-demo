@@ -435,7 +435,7 @@ export function DashboardPage() {
                             <tr class="hover:bg-hover">
                               <Td>
                                 <b class="text-ink">{product.name}</b>
-                                <div class="font-mono text-[11px] text-ink-muted">
+                                <div class="font-mono text-xs text-ink-muted">
                                   {product.sku}
                                 </div>
                               </Td>
@@ -544,9 +544,7 @@ export function DashboardPage() {
                         <For each={recentSales()}>
                           {(sale) => (
                             <tr class="hover:bg-hover">
-                              <Td class="font-mono text-[11px]">
-                                {sale.number}
-                              </Td>
+                              <Td class="font-mono text-xs">{sale.number}</Td>
                               <Td>{sale.cashier.split(" ")[0]}</Td>
                               <Td>
                                 <Badge tone={methodTone(sale.method)}>

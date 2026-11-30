@@ -1,4 +1,5 @@
 import type { JSX } from "solid-js";
+import { Show } from "solid-js";
 
 export type BadgeTone =
   "neutral" | "primary" | "success" | "warning" | "danger" | "info" | "violet";
@@ -22,6 +23,12 @@ export function Badge(props: {
     <span
       class={`inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-bold whitespace-nowrap ${tones[props.tone ?? "neutral"]} ${props.class ?? ""}`}
     >
+      <Show when={(props.tone ?? "neutral") !== "neutral"}>
+        <span
+          aria-hidden="true"
+          class="size-1.5 shrink-0 rounded-full bg-current"
+        />
+      </Show>
       {props.children}
     </span>
   );

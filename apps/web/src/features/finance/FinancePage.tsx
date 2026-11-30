@@ -241,7 +241,7 @@ export function FinancePage() {
                                 {flow.type === "IN" ? "+" : "−"}
                                 {formatRupiah(flow.amount)}
                               </Td>
-                              <Td class="font-mono text-[11px]">
+                              <Td class="font-mono text-xs">
                                 {flow.reference}
                               </Td>
                               <Td>{flow.source}</Td>

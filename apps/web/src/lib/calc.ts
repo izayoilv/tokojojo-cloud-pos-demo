@@ -78,6 +78,35 @@ export function baseUnit(product: Product): ProductUnit {
   );
 }
 
+export function unitById(product: Product, unitId: string): ProductUnit {
+  return (
+    productUnits(product).find((unit) => unit.id === unitId) ??
+    baseUnit(product)
+  );
+}
+
+export function baseUnitPrice(product: Product): number {
+  return baseUnit(product).sellingPrice;
+}
+
+export function baseUnitCost(product: Product): number | null {
+  if (product.cost === null) return null;
+
+  const declaredUnit =
+    productUnits(product).find((unit) => unit.name === product.unit) ??
+    baseUnit(product);
+
+  return Math.round(product.cost / Math.max(1, declaredUnit.conversionQty));
+}
+
+export function toBaseQuantity(
+  product: Product,
+  unitId: string,
+  quantity: number,
+): number {
+  return quantity * unitById(product, unitId).conversionQty;
+}
+
 export function stockStatus(product: Product): StockStatus {
   const total = totalStock(product);
 
@@ -96,10 +125,11 @@ export function stockStatus(product: Product): StockStatus {
 }
 
 export function inventoryValue(products: Product[]): number | null {
-  if (products.some((product) => product.cost === null)) return null;
+  if (products.some((product) => baseUnitCost(product) === null)) return null;
 
   return products.reduce(
-    (total, product) => total + totalStock(product) * (product.cost ?? 0),
+    (total, product) =>
+      total + totalStock(product) * (baseUnitCost(product) ?? 0),
     0,
   );
 }
@@ -218,7 +248,7 @@ export function dailySalesSeries(
 export function stockValuationByLocation(
   products: Product[],
 ): StockValuationSlice[] {
-  if (products.some((product) => product.cost === null)) {
+  if (products.some((product) => baseUnitCost(product) === null)) {
     return [
       {
         location: "WH-BACK",
@@ -236,11 +266,13 @@ export function stockValuationByLocation(
   }
 
   const warehouse = products.reduce(
-    (total, product) => total + product.warehouseStock * (product.cost ?? 0),
+    (total, product) =>
+      total + product.warehouseStock * (baseUnitCost(product) ?? 0),
     0,
   );
   const store = products.reduce(
-    (total, product) => total + product.storeStock * (product.cost ?? 0),
+    (total, product) =>
+      total + product.storeStock * (baseUnitCost(product) ?? 0),
     0,
   );
 

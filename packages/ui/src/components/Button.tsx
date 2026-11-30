@@ -18,8 +18,8 @@ const variants: Record<Variant, string> = {
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-8 px-3 text-xs",
-  md: "h-10 px-4 text-sm",
+  sm: "h-11 px-3 text-xs",
+  md: "h-11 px-4 text-sm",
   lg: "h-12 px-5 text-sm",
 };
 
@@ -75,7 +75,7 @@ export function IconButton(
       type={rest.type ?? "button"}
       aria-label={local.label}
       title={local.label}
-      class={`inline-flex size-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-55 ${
+      class={`inline-flex size-11 cursor-pointer items-center justify-center rounded-[6px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-55 ${
         local.variant === "ghost"
           ? "text-ink-muted hover:bg-subtle hover:text-ink"
           : "border border-line-control bg-surface text-ink-secondary hover:bg-hover"

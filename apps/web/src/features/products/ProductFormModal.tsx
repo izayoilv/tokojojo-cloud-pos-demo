@@ -14,6 +14,10 @@ import { createSignal, For, Show } from "solid-js";
 
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
+import { baseUnitCost, baseUnitPrice } from "../../lib/calc";
+import { validateProductInput } from "./productValidation";
+
+let unitSequence = 1;
 
 const categories = [
   "Sembako",
@@ -41,6 +45,7 @@ type FormState = {
 export function ProductFormModal(props: {
   product: Product | null;
   canEdit: boolean;
+  canViewCost: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -53,8 +58,8 @@ export function ProductFormModal(props: {
     barcode: props.product?.barcode ?? "",
     category: props.product?.category ?? categories[0]!,
     brand: props.product?.brand ?? "",
-    cost: String(props.product?.cost ?? ""),
-    price: String(props.product?.price ?? ""),
+    cost: props.product ? String(baseUnitCost(props.product) ?? "") : "",
+    price: String(props.product ? baseUnitPrice(props.product) : 0),
     minStock: String(props.product?.minStock ?? 20),
     minStoreStock: String(props.product?.minStoreStock ?? 8),
     active: props.product?.active ?? true,
@@ -76,6 +81,17 @@ export function ProductFormModal(props: {
   const update = (key: keyof FormState, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: "" }));
+
+    if (
+      key === "barcode" &&
+      !props.product &&
+      productUnits().length === 1 &&
+      typeof value === "string"
+    ) {
+      setProductUnits((current) =>
+        current.map((unit) => ({ ...unit, barcode: value })),
+      );
+    }
   };
 
   const updateUnit = (
@@ -91,39 +107,40 @@ export function ProductFormModal(props: {
   };
 
   const save = async () => {
-    const next: Record<string, string> = {};
     const values = form();
-
-    if (!values.name.trim()) next.name = "Nama produk wajib diisi.";
-    if (!values.sku.trim()) next.sku = "SKU wajib diisi.";
-    if (!values.barcode.trim()) next.barcode = "Barcode wajib diisi.";
-    if (!(Number(values.price) > 0)) next.price = "Harga jual harus > 0.";
-    if (productUnits().some((unit) => unit.conversionQty < 1)) {
-      next.units = "Konversi satuan minimal 1.";
-    }
+    const price = Math.round(Number(values.price));
+    const cost =
+      values.cost.trim() === "" ? null : Math.round(Number(values.cost));
+    const units = productUnits().map((unit) =>
+      unit.conversionQty === 1 ? { ...unit, sellingPrice: price } : unit,
+    );
+    const base = units.find((unit) => unit.conversionQty === 1);
+    const input = {
+      id: props.product?.id ?? "",
+      sku: values.sku.trim(),
+      barcode: values.barcode.trim(),
+      name: values.name.trim(),
+      category: values.category,
+      brand: values.brand.trim() || "Umum",
+      unit: base?.name ?? "Pcs",
+      cost,
+      price,
+      warehouseStock: props.product?.warehouseStock ?? 0,
+      storeStock: props.product?.storeStock ?? 0,
+      minStock: Math.round(Number(values.minStock)),
+      minStoreStock: Math.round(Number(values.minStoreStock)),
+      color: props.product?.color ?? "#0F766E",
+      units,
+      active: values.active,
+    };
+    const existing = await repository.listProducts();
+    const next = validateProductInput(input, existing, props.product?.id);
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
     setSaving(true);
     try {
-      const saved = await repository.saveProduct({
-        id: props.product?.id ?? "",
-        sku: values.sku.trim(),
-        barcode: values.barcode.trim(),
-        name: values.name.trim(),
-        category: values.category,
-        brand: values.brand.trim() || "Umum",
-        unit: productUnits()[0]?.name ?? "Pcs",
-        cost: Math.round(Number(values.cost) || 0),
-        price: Math.round(Number(values.price) || 0),
-        warehouseStock: props.product?.warehouseStock ?? 0,
-        storeStock: props.product?.storeStock ?? 0,
-        minStock: Math.round(Number(values.minStock) || 0),
-        minStoreStock: Math.round(Number(values.minStoreStock) || 0),
-        color: props.product?.color ?? "#0F766E",
-        units: productUnits(),
-        active: values.active,
-      });
+      const saved = await repository.saveProduct(input);
       toast.notify(`Produk ${saved.name} tersimpan.`);
       props.onSaved();
       props.onClose();
@@ -216,14 +233,16 @@ export function ProductFormModal(props: {
               onInput={(event) => update("brand", event.currentTarget.value)}
             />
           </Field>
-          <Field label="HPP dasar">
-            <Input
-              type="number"
-              value={form().cost}
-              disabled={readOnly}
-              onInput={(event) => update("cost", event.currentTarget.value)}
-            />
-          </Field>
+          <Show when={props.canViewCost}>
+            <Field label="HPP dasar" error={errors().cost}>
+              <Input
+                type="number"
+                value={form().cost}
+                disabled={readOnly}
+                onInput={(event) => update("cost", event.currentTarget.value)}
+              />
+            </Field>
+          </Show>
           <Field label="Harga jual dasar" required error={errors().price}>
             <Input
               type="number"
@@ -262,7 +281,7 @@ export function ProductFormModal(props: {
                   setProductUnits((current) => [
                     ...current,
                     {
-                      id: `PU-NEW-${current.length + 1}`,
+                      id: `PU-NEW-${Date.now()}-${unitSequence++}`,
                       name: "Pcs",
                       conversionQty: 1,
                       sellingPrice: Number(form().price) || 0,
@@ -278,7 +297,7 @@ export function ProductFormModal(props: {
           <div class="space-y-2 p-3">
             <For each={productUnits()}>
               {(unit, index) => (
-                <div class="grid grid-cols-1 gap-2 rounded-[6px] bg-subtle p-2 sm:grid-cols-[1.2fr_80px_110px_1.3fr_36px] sm:items-center">
+                <div class="grid grid-cols-1 gap-2 rounded-[6px] bg-subtle p-2 sm:grid-cols-[1.2fr_80px_110px_1.3fr_44px] sm:items-center">
                   <Input
                     aria-label="Nama satuan"
                     value={unit.name}

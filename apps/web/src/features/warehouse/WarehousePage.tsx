@@ -26,6 +26,7 @@ import { useAuth } from "../../app/auth";
 import { canReviewOpname } from "../../app/rbac";
 import { repository } from "../../data/repository";
 import type { LocationCode, Transfer, TransferItem } from "../../data/types";
+import { baseUnit, productUnits, unitById } from "../../lib/calc";
 import { formatDateTime } from "../../lib/format";
 import {
   validateOpnameDraft,
@@ -49,6 +50,7 @@ export function WarehousePage() {
   const [from, setFrom] = createSignal<LocationCode>("WH-BACK");
   const [to, setTo] = createSignal<LocationCode>("STORE-FRONT");
   const [productId, setProductId] = createSignal("");
+  const [unitId, setUnitId] = createSignal("");
   const [qty, setQty] = createSignal("1");
   const [createError, setCreateError] = createSignal("");
   const [transferAction, setTransferAction] = createSignal<{
@@ -102,7 +104,11 @@ export function WarehousePage() {
 
   const selectedProduct = () =>
     (productsQuery.data ?? []).find((product) => product.id === productId());
-  const availableStock = () => {
+  const selectedUnit = () => {
+    const product = selectedProduct();
+    return product ? unitById(product, unitId()) : null;
+  };
+  const availableBase = () => {
     const product = selectedProduct();
     if (!product) return 0;
     const reserved = (transfersQuery.data ?? [])
@@ -111,12 +117,26 @@ export function WarehousePage() {
       )
       .flatMap((transfer) => transfer.items ?? [])
       .filter((item) => item.productId === productId())
-      .reduce((sum, item) => sum + item.quantity, 0);
+      .reduce(
+        (sum, item) =>
+          sum +
+          item.quantity *
+            (item.productUnitId
+              ? unitById(product, item.productUnitId).conversionQty
+              : 1),
+        0,
+      );
 
     return (
       (from() === "WH-BACK" ? product.warehouseStock : product.storeStock) -
       reserved
     );
+  };
+  const availableStock = () => {
+    const unit = selectedUnit();
+    return unit
+      ? Math.max(0, Math.floor(availableBase() / unit.conversionQty))
+      : 0;
   };
 
   const createTransfer = async () => {
@@ -127,6 +147,7 @@ export function WarehousePage() {
       from: from(),
       to: to(),
       productId: productId(),
+      unitId: unitId(),
       quantity,
       products: productsQuery.data ?? [],
     });
@@ -138,10 +159,12 @@ export function WarehousePage() {
 
     if (!product) return;
 
+    const unit = unitById(product, unitId());
     const item: TransferItem = {
       productId: product.id,
       productName: product.name,
-      unit: product.unit,
+      productUnitId: unit.id,
+      unit: unit.name,
       quantity,
     };
 
@@ -610,7 +633,12 @@ export function WarehousePage() {
               <Select
                 value={productId()}
                 onChange={(event) => {
-                  setProductId(event.currentTarget.value);
+                  const next = event.currentTarget.value;
+                  setProductId(next);
+                  const product = (productsQuery.data ?? []).find(
+                    (entry) => entry.id === next,
+                  );
+                  setUnitId(product ? baseUnit(product).id : "");
                   setCreateError("");
                 }}
               >
@@ -619,6 +647,27 @@ export function WarehousePage() {
                   {(product) => (
                     <option value={product.id}>{product.name}</option>
                   )}
+                </For>
+              </Select>
+            </Field>
+            <Field label="Satuan">
+              <Select
+                value={unitId()}
+                disabled={!productId()}
+                onChange={(event) => {
+                  setUnitId(event.currentTarget.value);
+                  setCreateError("");
+                }}
+              >
+                <option value="">Pilih satuan...</option>
+                <For
+                  each={
+                    selectedProduct()
+                      ? productUnits(selectedProduct()!)
+                      : ([] as ReturnType<typeof productUnits>)
+                  }
+                >
+                  {(unit) => <option value={unit.id}>{unit.name}</option>}
                 </For>
               </Select>
             </Field>
@@ -634,7 +683,8 @@ export function WarehousePage() {
               />
             </Field>
             <p class="text-xs text-ink-muted">
-              Stok tersedia di lokasi asal: <b>{availableStock()}</b>
+              Stok tersedia di lokasi asal: <b>{availableStock()}</b>{" "}
+              {selectedUnit()?.name ?? ""}
             </p>
             <Show when={createError()}>
               <p role="alert" class="text-xs font-semibold text-danger">

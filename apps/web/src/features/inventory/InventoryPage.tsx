@@ -19,7 +19,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { useAuth } from "../../app/auth";
 import { canViewCost } from "../../app/rbac";
 import { repository } from "../../data/repository";
-import { stockStatus, totalStock } from "../../lib/calc";
+import { baseUnitCost, stockStatus, totalStock } from "../../lib/calc";
 import { formatDate, formatRupiah } from "../../lib/format";
 
 type InventoryTab = "STOK" | "MUTASI";
@@ -235,7 +235,7 @@ export function InventoryPage() {
                                   {movement.quantity > 0 ? "+" : ""}
                                   {movement.quantity}
                                 </Td>
-                                <Td class="font-mono text-[11px]">
+                                <Td class="font-mono text-xs">
                                   {movement.reference}
                                 </Td>
                                 <Td>{movement.createdBy}</Td>
@@ -277,9 +277,7 @@ export function InventoryPage() {
                         <For each={products()}>
                           {(product) => (
                             <tr class="hover:bg-hover">
-                              <Td class="font-mono text-[11px]">
-                                {product.sku}
-                              </Td>
+                              <Td class="font-mono text-xs">{product.sku}</Td>
                               <Td>
                                 <b class="text-ink">{product.name}</b>
                                 <div class="text-xs text-ink-muted">
@@ -311,10 +309,11 @@ export function InventoryPage() {
                               </Td>
                               <Show when={canSeeCost()}>
                                 <Td align="right">
-                                  {product.cost === null
+                                  {baseUnitCost(product) === null
                                     ? "—"
                                     : formatRupiah(
-                                        totalStock(product) * product.cost,
+                                        totalStock(product) *
+                                          baseUnitCost(product)!,
                                       )}
                                 </Td>
                               </Show>

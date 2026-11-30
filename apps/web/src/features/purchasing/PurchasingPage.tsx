@@ -25,6 +25,7 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { repository } from "../../data/repository";
 import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
+import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
 import { formatDate, formatRupiah } from "../../lib/format";
 import {
   type PurchaseDraft,
@@ -34,6 +35,8 @@ import {
 const emptyLine = (): PurchaseItem => ({
   productId: "",
   productName: "",
+  productUnitId: "",
+  unitName: "",
   quantity: 1,
   unitCost: 0,
 });
@@ -393,7 +396,7 @@ export function PurchasingPage() {
                           {(purchase) => (
                             <tr class="hover:bg-hover">
                               <Td>
-                                <div class="font-mono text-[11px]">
+                                <div class="font-mono text-xs">
                                   {purchase.number}
                                 </div>
                                 <div class="text-xs text-ink-muted">
@@ -525,9 +528,7 @@ export function PurchasingPage() {
                       <For each={suppliers()}>
                         {(supplier) => (
                           <tr class="hover:bg-hover">
-                            <Td class="font-mono text-[11px]">
-                              {supplier.code}
-                            </Td>
+                            <Td class="font-mono text-xs">{supplier.code}</Td>
                             <Td>
                               <b class="text-ink">{supplier.name}</b>
                               <div class="text-xs text-ink-muted">
@@ -580,9 +581,7 @@ export function PurchasingPage() {
                             <Td>
                               <b class="text-ink">{payable.supplierName}</b>
                             </Td>
-                            <Td class="font-mono text-[11px]">
-                              {payable.invoice}
-                            </Td>
+                            <Td class="font-mono text-xs">{payable.invoice}</Td>
                             <Td>{formatDate(payable.due)}</Td>
                             <Td align="right">{formatRupiah(payable.total)}</Td>
                             <Td align="right">{formatRupiah(payable.paid)}</Td>
@@ -692,7 +691,7 @@ export function PurchasingPage() {
                 </div>
                 <For each={purchaseDraft().items}>
                   {(item, index) => (
-                    <div class="grid grid-cols-1 gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1.6fr_80px_120px_36px]">
+                    <div class="grid grid-cols-1 gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1.5fr_105px_75px_115px_44px]">
                       <Select
                         aria-label="Produk"
                         value={item.productId}
@@ -700,10 +699,16 @@ export function PurchasingPage() {
                           const product = (productsQuery.data ?? []).find(
                             (entry) => entry.id === event.currentTarget.value,
                           );
+                          const unit = product ? baseUnit(product) : null;
                           updateLine(index(), {
                             productId: event.currentTarget.value,
                             productName: product?.name ?? "",
-                            unitCost: product?.cost ?? item.unitCost,
+                            productUnitId: unit?.id ?? "",
+                            unitName: unit?.name ?? "",
+                            unitCost: unit
+                              ? (baseUnitCost(product!) ?? 0) *
+                                unit.conversionQty
+                              : item.unitCost,
                           });
                         }}
                       >
@@ -711,6 +716,46 @@ export function PurchasingPage() {
                         <For each={productsQuery.data ?? []}>
                           {(product) => (
                             <option value={product.id}>{product.name}</option>
+                          )}
+                        </For>
+                      </Select>
+                      <Select
+                        aria-label="Satuan"
+                        value={item.productUnitId ?? ""}
+                        disabled={!item.productId}
+                        onChange={(event) => {
+                          const product = (productsQuery.data ?? []).find(
+                            (entry) => entry.id === item.productId,
+                          );
+                          if (!product) return;
+                          const unit = unitById(
+                            product,
+                            event.currentTarget.value,
+                          );
+                          updateLine(index(), {
+                            productUnitId: unit.id,
+                            unitName: unit.name,
+                            unitCost:
+                              (baseUnitCost(product) ?? 0) * unit.conversionQty,
+                          });
+                        }}
+                      >
+                        <option value="">Pilih satuan...</option>
+                        <For
+                          each={
+                            (productsQuery.data ?? []).find(
+                              (product) => product.id === item.productId,
+                            )
+                              ? productUnits(
+                                  (productsQuery.data ?? []).find(
+                                    (product) => product.id === item.productId,
+                                  )!,
+                                )
+                              : []
+                          }
+                        >
+                          {(unit) => (
+                            <option value={unit.id}>{unit.name}</option>
                           )}
                         </For>
                       </Select>

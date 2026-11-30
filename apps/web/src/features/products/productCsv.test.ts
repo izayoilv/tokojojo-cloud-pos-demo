@@ -45,6 +45,33 @@ describe("productsToCsv", () => {
     expect(row).toContain(",73500,");
   });
 
+  it("exports base-unit price and cost for multi-unit products", () => {
+    const csv = productsToCsv([
+      product({
+        unit: "Karung",
+        units: [
+          {
+            id: "PU-KG",
+            name: "Kilogram",
+            conversionQty: 1,
+            sellingPrice: 15500,
+            barcode: "8992761110012",
+          },
+          {
+            id: "PU-KARUNG",
+            name: "Karung",
+            conversionQty: 5,
+            sellingPrice: 73500,
+            barcode: "8992761110020",
+          },
+        ],
+      }),
+    ]);
+    const row = csv.split("\r\n")[1]!;
+
+    expect(row).toContain(",Kilogram,12840,15500,");
+  });
+
   it("renders an empty cost cell when cost is unavailable", () => {
     const csv = productsToCsv([product({ cost: null })]);
     const row = csv.split("\r\n")[1]!;

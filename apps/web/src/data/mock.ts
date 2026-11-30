@@ -517,12 +517,14 @@ export const transfers: Transfer[] = [
       {
         productId: "PRD-001",
         productName: "Beras Setra Ramos Cap Topi Koki 5kg",
+        productUnitId: "PU-001",
         unit: "Karung",
         quantity: 4,
       },
       {
         productId: "PRD-002",
         productName: "Minyak Goreng Bimoli Klasik Pouch 2L",
+        productUnitId: "PU-003",
         unit: "Pouch",
         quantity: 6,
       },
@@ -543,12 +545,14 @@ export const transfers: Transfer[] = [
       {
         productId: "PRD-003",
         productName: "Indomie Mi Instan Goreng Spesial 85g",
+        productUnitId: "PU-005",
         unit: "Bungkus",
         quantity: 12,
       },
       {
         productId: "PRD-009",
         productName: "Aqua Botol 600ml (Dus 24)",
+        productUnitId: "PU-007",
         unit: "Botol",
         quantity: 2,
       },

@@ -37,6 +37,9 @@ export function UsersPage() {
   const [tab, setTab] = createSignal<UsersTab>("PENGGUNA");
   const [search, setSearch] = createSignal("");
   const [editing, setEditing] = createSignal<User | null | undefined>();
+  const [temporaryPassword, setTemporaryPassword] = createSignal<string | null>(
+    null,
+  );
   const [form, setForm] = createSignal({
     name: "",
     username: "",
@@ -102,16 +105,24 @@ export function UsersPage() {
       );
       return;
     }
-    await repository.saveUser({
-      id: editing()?.id ?? "",
-      name: form().name.trim(),
-      username: form().username.trim(),
-      role: form().role,
-      email: form().email.trim(),
-      phone: form().phone.trim(),
-      active: form().active,
-      lastLogin: editing()?.lastLogin ?? new Date().toISOString(),
-    });
+    try {
+      await repository.saveUser({
+        id: editing()?.id ?? "",
+        name: form().name.trim(),
+        username: form().username.trim().toLowerCase(),
+        role: form().role,
+        email: form().email.trim(),
+        phone: form().phone.trim(),
+        active: form().active,
+        lastLogin: editing()?.lastLogin ?? new Date().toISOString(),
+      });
+    } catch (caught) {
+      toast.notify(
+        caught instanceof Error ? caught.message : "Pengguna gagal disimpan.",
+        "danger",
+      );
+      return;
+    }
     await queryClient.invalidateQueries({ queryKey: ["users"] });
     setEditing(undefined);
     toast.notify("Pengguna tersimpan.");
@@ -255,9 +266,7 @@ export function UsersPage() {
                               <Td>
                                 <b class="text-ink">{user.name}</b>
                               </Td>
-                              <Td class="font-mono text-[11px]">
-                                {user.username}
-                              </Td>
+                              <Td class="font-mono text-xs">{user.username}</Td>
                               <Td>
                                 {user.email}
                                 <div class="text-xs text-ink-muted">
@@ -296,12 +305,23 @@ export function UsersPage() {
                                     <Button
                                       size="sm"
                                       variant="ghost"
-                                      onClick={() =>
-                                        toast.notify(
-                                          "Password sementara dibuat (demo).",
-                                          "warning",
-                                        )
-                                      }
+                                      aria-label={`Reset password ${user.name}`}
+                                      onClick={async () => {
+                                        try {
+                                          const password =
+                                            await repository.resetUserPassword(
+                                              user.id,
+                                            );
+                                          setTemporaryPassword(password);
+                                        } catch (caught) {
+                                          toast.notify(
+                                            caught instanceof Error
+                                              ? caught.message
+                                              : "Password gagal direset.",
+                                            "danger",
+                                          );
+                                        }
+                                      }}
                                     >
                                       <KeyRound size={14} />
                                     </Button>
@@ -414,6 +434,49 @@ export function UsersPage() {
               </Field>
             </div>
           </Modal>
+        </Show>
+
+        <Show when={temporaryPassword()}>
+          {(password) => (
+            <Modal
+              open
+              onOpenChange={(open) => !open && setTemporaryPassword(null)}
+              title="Password sementara"
+              description="Tampilkan sekali dan minta pengguna segera menggantinya."
+              footer={
+                <Button size="sm" onClick={() => setTemporaryPassword(null)}>
+                  Tutup
+                </Button>
+              }
+            >
+              <p class="text-sm text-ink-secondary">
+                Password ini hanya ditampilkan sekali. Salin dan kirimkan lewat
+                kanal aman.
+              </p>
+              <div class="mt-3 flex gap-2">
+                <Input
+                  readOnly
+                  aria-label="Password sementara"
+                  value={password()}
+                  class="font-mono"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard?.writeText(password());
+                      toast.notify("Password sementara disalin.", "success");
+                    } catch {
+                      toast.notify("Gagal menyalin password.", "danger");
+                    }
+                  }}
+                >
+                  Salin
+                </Button>
+              </div>
+            </Modal>
+          )}
         </Show>
       </div>
     </>

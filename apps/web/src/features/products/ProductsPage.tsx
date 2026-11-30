@@ -33,7 +33,13 @@ import { useAuth } from "../../app/auth";
 import { canViewCost } from "../../app/rbac";
 import { repository } from "../../data/repository";
 import type { Product } from "../../data/types";
-import { baseUnit, productUnits, stockStatus } from "../../lib/calc";
+import {
+  baseUnit,
+  baseUnitCost,
+  baseUnitPrice,
+  productUnits,
+  stockStatus,
+} from "../../lib/calc";
 import { formatRupiah } from "../../lib/format";
 import { downloadCsv, productsToCsv } from "./productCsv";
 import { ProductFormModal } from "./ProductFormModal";
@@ -372,14 +378,14 @@ export function ProductsPage() {
                               }
                             />
                           </Td>
-                          <Td class="font-mono text-[11px] whitespace-nowrap">
+                          <Td class="font-mono text-xs whitespace-nowrap">
                             {product.sku}
                           </Td>
                           <Td>
                             <b class="block max-w-[260px] truncate text-ink">
                               {product.name}
                             </b>
-                            <span class="font-mono text-[11px] text-ink-muted">
+                            <span class="font-mono text-xs text-ink-muted">
                               {product.barcode}
                             </span>
                           </Td>
@@ -394,13 +400,13 @@ export function ProductsPage() {
                           </Td>
                           <Show when={canSeeCost()}>
                             <Td align="right">
-                              {product.cost === null
+                              {baseUnitCost(product) === null
                                 ? "—"
-                                : formatRupiah(product.cost)}
+                                : formatRupiah(baseUnitCost(product)!)}
                             </Td>
                           </Show>
                           <Td align="right">
-                            <b>{formatRupiah(product.price)}</b>
+                            <b>{formatRupiah(baseUnitPrice(product))}</b>
                           </Td>
                           <Td align="right">{product.warehouseStock}</Td>
                           <Td align="right">{product.storeStock}</Td>
@@ -491,6 +497,7 @@ export function ProductsPage() {
           <ProductFormModal
             product={entry().product}
             canEdit={canEdit()}
+            canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
             onSaved={() => {
               void queryClient.invalidateQueries({ queryKey: ["products"] });

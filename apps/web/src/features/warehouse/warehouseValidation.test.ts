@@ -30,6 +30,7 @@ describe("validateTransferDraft", () => {
     from: "WH-BACK" as const,
     to: "STORE-FRONT" as const,
     productId: "PRD-001",
+    unitId: "PU-PRD-001",
     quantity: 2,
     products: [product()],
   };
@@ -53,6 +54,37 @@ describe("validateTransferDraft", () => {
     );
     expect(validateTransferDraft({ ...valid, quantity: 1.5 })).toBe(
       "Jumlah harus berupa angka bulat lebih dari nol.",
+    );
+  });
+
+  it("converts a non-base unit before checking stock", () => {
+    const withUnits = product({
+      units: [
+        {
+          id: "PU-KG",
+          name: "Kilogram",
+          conversionQty: 1,
+          sellingPrice: 12000,
+          barcode: "899000000001",
+        },
+        {
+          id: "PU-KARUNG",
+          name: "Karung",
+          conversionQty: 5,
+          sellingPrice: 60000,
+          barcode: "899000000002",
+        },
+      ],
+    });
+    const nonBase = {
+      ...valid,
+      unitId: "PU-KARUNG",
+      products: [withUnits],
+    };
+
+    expect(validateTransferDraft({ ...nonBase, quantity: 2 })).toBeNull();
+    expect(validateTransferDraft({ ...nonBase, quantity: 3 })).toBe(
+      "Stok gudang tidak cukup.",
     );
   });
 

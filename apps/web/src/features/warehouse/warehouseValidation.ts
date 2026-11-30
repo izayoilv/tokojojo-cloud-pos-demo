@@ -1,9 +1,11 @@
 import type { LocationCode, Product } from "../../data/types";
+import { productUnits } from "../../lib/calc";
 
 export function validateTransferDraft(draft: {
   from: LocationCode;
   to: LocationCode;
   productId: string;
+  unitId: string;
   quantity: number;
   products: Product[];
 }): string | null {
@@ -13,6 +15,10 @@ export function validateTransferDraft(draft: {
 
   if (draft.from === draft.to) {
     return "Lokasi asal dan tujuan harus berbeda.";
+  }
+
+  if (!draft.unitId) {
+    return "Pilih satuan terlebih dahulu.";
   }
 
   if (!Number.isInteger(draft.quantity) || draft.quantity <= 0) {
@@ -25,10 +31,15 @@ export function validateTransferDraft(draft: {
     return "Produk tidak ditemukan.";
   }
 
+  const unit = productUnits(product).find((item) => item.id === draft.unitId);
+  if (!unit) {
+    return "Satuan tidak ditemukan.";
+  }
+
   const available =
     draft.from === "WH-BACK" ? product.warehouseStock : product.storeStock;
 
-  if (draft.quantity > available) {
+  if (draft.quantity * unit.conversionQty > available) {
     return draft.from === "WH-BACK"
       ? "Stok gudang tidak cukup."
       : "Stok toko tidak cukup.";

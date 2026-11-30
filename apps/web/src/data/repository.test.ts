@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { baseUnit } from "../lib/calc";
 import { repository } from "./repository";
 
 describe("repository.login", () => {
@@ -12,6 +13,47 @@ describe("repository.login", () => {
   it("rejects a wrong password", async () => {
     await expect(repository.login("owner", "salah")).rejects.toThrow(
       "Nama pengguna atau kata sandi salah",
+    );
+  });
+});
+
+describe("repository users", () => {
+  it("normalizes usernames, rejects duplicates, and logs in case-insensitively", async () => {
+    const users = await repository.listUsers();
+    const target = users.find((user) => user.role === "CASHIER")!;
+    const original = target.username;
+
+    try {
+      const saved = await repository.saveUser({
+        ...target,
+        username: "Kasir2",
+      });
+      expect(saved.username).toBe("kasir2");
+
+      const other = users.find((user) => user.id !== target.id)!;
+      await expect(
+        repository.saveUser({ ...other, username: "KASIR2" }),
+      ).rejects.toThrow("Username sudah digunakan");
+
+      const loggedIn = await repository.login("Kasir2", "tokojojo123");
+      expect(loggedIn.id).toBe(target.id);
+    } finally {
+      await repository.saveUser({ ...target, username: original });
+    }
+  });
+
+  it("returns a one-time temporary password for an existing user", async () => {
+    const [first] = await repository.listUsers();
+    const password = await repository.resetUserPassword(first!.id);
+
+    expect(password).toMatch(/^tj-/);
+    const loggedIn = await repository.login(first!.username, password);
+    expect(loggedIn.id).toBe(first!.id);
+    await expect(repository.login(first!.username, password)).rejects.toThrow(
+      "Nama pengguna atau kata sandi salah",
+    );
+    await expect(repository.resetUserPassword("USR-TIDAK-ADA")).rejects.toThrow(
+      "Pengguna tidak ditemukan",
     );
   });
 });
@@ -75,7 +117,8 @@ describe("repository.mock data", () => {
       {
         productId: "PRD-001",
         productName: "Beras",
-        unit: "Karung",
+        productUnitId: "PU-002",
+        unit: "Kilogram",
         quantity: 1,
       },
     ]);
@@ -90,6 +133,8 @@ describe("repository purchases", () => {
     {
       productId: "PRD-001",
       productName: "Beras Setra Ramos Cap Topi Koki 5kg",
+      productUnitId: "PU-002",
+      unitName: "Kilogram",
       quantity: 2,
       unitCost: 50000,
     },
@@ -148,6 +193,35 @@ describe("repository purchases", () => {
       (supplier) => supplier.name === "CV Sumber Rejeki",
     )!.payable;
     expect(afterCancel).toBe(before);
+  });
+
+  it("converts a non-base purchase unit to base stock", async () => {
+    const before = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    const purchase = await repository.createPurchase({
+      supplierName: "PT Uji",
+      invoice: "INV-TEST-KARUNG",
+      due: "2026-12-10",
+      items: [
+        {
+          productId: "PRD-001",
+          productName: before.name,
+          productUnitId: "PU-001",
+          unitName: "Karung",
+          quantity: 2,
+          unitCost: 64200,
+        },
+      ],
+    });
+
+    expect(purchase.total).toBe(128400);
+    const after = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    expect(after.warehouseStock).toBe(before.warehouseStock + 10);
+    const movement = (await repository.listMovements())[0];
+    expect(movement?.quantity).toBe(10);
   });
 
   it("rejects duplicate product lines in a purchase", async () => {
@@ -249,6 +323,8 @@ describe("repository purchases", () => {
         {
           productId: product.id,
           productName: product.name,
+          productUnitId: baseUnit(product).id,
+          unitName: baseUnit(product).name,
           quantity: 2,
           unitCost: 50000,
         },
@@ -296,7 +372,8 @@ describe("repository transfers", () => {
         {
           productId: "PRD-001",
           productName: "Beras",
-          unit: "Karung",
+          productUnitId: "PU-002",
+          unit: "Kilogram",
           quantity: 999999,
         },
       ]),
@@ -333,7 +410,8 @@ describe("repository transfers", () => {
       {
         productId: "PRD-004",
         productName: product.name,
-        unit: product.unit,
+        productUnitId: baseUnit(product).id,
+        unit: baseUnit(product).name,
         quantity: product.warehouseStock - 1,
       },
     ]);
@@ -343,7 +421,8 @@ describe("repository transfers", () => {
         {
           productId: "PRD-004",
           productName: product.name,
-          unit: product.unit,
+          productUnitId: baseUnit(product).id,
+          unit: baseUnit(product).name,
           quantity: 2,
         },
       ]),
@@ -362,13 +441,15 @@ describe("repository transfers", () => {
         {
           productId: "PRD-005",
           productName: product.name,
-          unit: product.unit,
+          productUnitId: baseUnit(product).id,
+          unit: baseUnit(product).name,
           quantity: 1,
         },
         {
           productId: "PRD-005",
           productName: product.name,
-          unit: product.unit,
+          productUnitId: baseUnit(product).id,
+          unit: baseUnit(product).name,
           quantity: 1,
         },
       ]),
@@ -393,7 +474,8 @@ describe("repository transfers", () => {
       {
         productId: "PRD-001",
         productName: "Beras",
-        unit: "Karung",
+        productUnitId: "PU-002",
+        unit: "Kilogram",
         quantity: 2,
       },
     ]);
@@ -412,6 +494,31 @@ describe("repository transfers", () => {
     expect(movements[1]?.quantity).toBe(2);
   });
 
+  it("moves base stock when completing a non-base transfer", async () => {
+    const before = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    const transfer = await repository.createTransfer("WH-BACK", "STORE-FRONT", [
+      {
+        productId: "PRD-001",
+        productName: before.name,
+        productUnitId: "PU-001",
+        unit: "Karung",
+        quantity: 2,
+      },
+    ]);
+    await repository.completeTransfer(transfer.id);
+
+    const after = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    expect(after.warehouseStock).toBe(before.warehouseStock - 10);
+    expect(after.storeStock).toBe(before.storeStock + 10);
+    const movements = await repository.listMovements();
+    expect(movements[0]?.quantity).toBe(-10);
+    expect(movements[1]?.quantity).toBe(10);
+  });
+
   it("rejects completion when the source stock dropped", async () => {
     const product = (await repository.listProducts()).find(
       (item) => item.id === "PRD-006",
@@ -420,7 +527,8 @@ describe("repository transfers", () => {
       {
         productId: "PRD-006",
         productName: product.name,
-        unit: product.unit,
+        productUnitId: baseUnit(product).id,
+        unit: baseUnit(product).name,
         quantity: 1,
       },
     ]);
@@ -480,7 +588,8 @@ describe("repository opnames", () => {
       {
         productId: "PRD-003",
         productName: before.name,
-        unit: before.unit,
+        productUnitId: "PU-005",
+        unit: "Bungkus",
         quantity: 2,
       },
     ]);
@@ -527,6 +636,13 @@ describe("repository sales", () => {
       (item) => item.status === "COMPLETED",
     )!;
     const item = sale.items[0]!;
+    const productBefore = (await repository.listProducts()).find(
+      (product) => product.id === item.productId,
+    )!;
+    const conversion =
+      productBefore.units?.find(
+        (unit) => unit.id === item.productUnitId || unit.name === item.unit,
+      )?.conversionQty ?? 1;
     const updated = await repository.returnSale(
       sale.id,
       [{ productId: item.productId, quantity: 1 }],
@@ -539,6 +655,12 @@ describe("repository sales", () => {
     const movement = (await repository.listMovements())[0];
     expect(movement?.type).toBe("RETURN");
     expect(movement?.reference).toBe(sale.number);
+    expect(movement?.quantity).toBe(conversion);
+    expect(
+      (await repository.listProducts()).find(
+        (product) => product.id === item.productId,
+      )?.storeStock,
+    ).toBe(productBefore.storeStock + conversion);
 
     const flow = (await repository.listCashFlows())[0];
     expect(flow?.type).toBe("OUT");
@@ -565,6 +687,14 @@ describe("repository sales", () => {
     const sale = (await repository.listSales()).find(
       (item) => item.status === "COMPLETED" && item.paid === 0,
     )!;
+    const item = sale.items[0]!;
+    const productBefore = (await repository.listProducts()).find(
+      (product) => product.id === item.productId,
+    )!;
+    const conversion =
+      productBefore.units?.find(
+        (unit) => unit.id === item.productUnitId || unit.name === item.unit,
+      )?.conversionQty ?? 1;
     const updated = await repository.voidSale(sale.id, "Salah input transaksi");
 
     expect(updated.status).toBe("VOIDED");
@@ -572,6 +702,12 @@ describe("repository sales", () => {
       (movement) => movement.reference === sale.number,
     );
     expect(movements[0]?.type).toBe("SALE_VOID");
+    expect(movements[0]?.quantity).toBe(item.quantity * conversion);
+    expect(
+      (await repository.listProducts()).find(
+        (product) => product.id === item.productId,
+      )?.storeStock,
+    ).toBe(productBefore.storeStock + item.quantity * conversion);
     expect((await repository.listCashFlows())[0]?.type).toBe("OUT");
   });
 
@@ -635,10 +771,22 @@ describe("repository.saveProduct", () => {
 
     expect(saved.id).toBe(first!.id);
     expect(saved.name).toBe("Beras Uji Coba");
+    expect(saved.unit).toBe(baseUnit(first!).name);
+    expect(saved.cost).toBe(Math.round((first!.cost ?? 0) / 5));
+    expect(saved.price).toBe(baseUnit(first!).sellingPrice);
     const products = await repository.listProducts();
     expect(products.find((item) => item.id === first!.id)?.name).toBe(
       "Beras Uji Coba",
     );
+  });
+
+  it("preserves a null cost when saving a product", async () => {
+    const [first] = await repository.listProducts();
+    const saved = await repository.saveProduct({ ...first!, cost: null });
+
+    expect(saved.cost).toBeNull();
+    const products = await repository.listProducts();
+    expect(products.find((item) => item.id === first!.id)?.cost).toBeNull();
   });
 
   it("adds a new product with a generated id", async () => {
@@ -649,6 +797,16 @@ describe("repository.saveProduct", () => {
       name: "Produk Baru Uji",
       sku: "UJI-BARU-001",
       barcode: "2000000000001",
+      unit: "Pcs",
+      units: [
+        {
+          id: "PU-NEW-1",
+          name: "Pcs",
+          conversionQty: 1,
+          sellingPrice: first!.price,
+          barcode: "2000000000001",
+        },
+      ],
     });
 
     expect(saved.id).toMatch(/^PRD-\d{3}$/);

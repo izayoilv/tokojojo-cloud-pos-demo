@@ -140,7 +140,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                 <span class="font-semibold">Toko</span>
                 <span class="font-extrabold">Jojo</span>
               </div>
-              <div class="text-[10px] font-bold tracking-[0.08em] text-ink-muted uppercase">
+              <div class="text-xs font-bold tracking-[0.08em] text-ink-muted uppercase">
                 Admin ERP
               </div>
             </div>
@@ -160,7 +160,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
             {(section) => (
               <div>
                 <Show when={!collapsed()}>
-                  <div class="px-2 pt-3 pb-1 text-[10px] font-extrabold tracking-[0.12em] text-ink-muted uppercase">
+                  <div class="px-2 pt-3 pb-1 text-xs font-extrabold tracking-[0.12em] text-ink-muted uppercase">
                     {section.title}
                   </div>
                 </Show>
@@ -202,7 +202,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
         <div class="shrink-0 border-t border-line p-2">
           <div class="flex items-center gap-2 rounded-[6px] px-2 py-1.5">
             <span
-              class="flex size-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+              class="flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-bold"
               style={{
                 background: `${roleInfo().color}18`,
                 color: roleInfo().color,
@@ -215,7 +215,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                 <div class="truncate text-xs font-bold text-ink">
                   {user()?.name}
                 </div>
-                <div class="truncate text-[10px] font-semibold text-ink-muted">
+                <div class="truncate text-xs font-semibold text-ink-muted">
                   {roleInfo().label}
                 </div>
               </div>
@@ -229,7 +229,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
           <button
             type="button"
             aria-label="Buka menu"
-            class="flex size-9 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
+            class="flex size-11 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
             onClick={() => setMobileOpen(true)}
           >
             <Menu size={18} />
@@ -237,7 +237,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
           <button
             type="button"
             aria-label={collapsed() ? "Perluas sidebar" : "Ciutkan sidebar"}
-            class="hidden size-9 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:flex"
+            class="hidden size-11 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:flex"
             onClick={() => setCollapsed((value) => !value)}
           >
             {collapsed() ? (
@@ -261,8 +261,8 @@ export function AppLayout(props: { children?: JSX.Element }) {
             <Search size={15} class="shrink-0 text-ink-muted" />
             <input
               class="min-w-0 flex-1 border-none bg-transparent text-sm text-ink outline-none placeholder:text-ink-muted"
-              aria-label="Cari produk, SKU, barcode, invoice"
-              placeholder="Cari produk, SKU, barcode, invoice..."
+              aria-label="Cari produk, SKU, atau barcode"
+              placeholder="Cari produk, SKU, atau barcode..."
               value={search()}
               onInput={(event) => setSearch(event.currentTarget.value)}
             />
@@ -272,11 +272,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
             <DropdownMenu>
               <DropdownMenu.Trigger
                 aria-label="Notifikasi"
-                class="relative flex size-9 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted outline-none hover:bg-subtle hover:text-ink"
+                class="relative flex size-11 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted outline-none hover:bg-subtle hover:text-ink"
               >
                 <Bell size={17} />
                 <Show when={notifications().length > 0}>
-                  <span class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-extrabold text-on-danger">
+                  <span class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-xs font-extrabold text-on-danger">
                     {notifications().length}
                   </span>
                 </Show>
@@ -325,7 +325,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
             <DropdownMenu>
               <DropdownMenu.Trigger class="flex h-9 cursor-pointer items-center gap-2 rounded-[6px] px-1.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-subtle md:px-2">
                 <span
-                  class="flex size-7 items-center justify-center rounded-full text-[10px] font-bold"
+                  class="flex size-7 items-center justify-center rounded-full text-xs font-bold"
                   style={{
                     background: `${roleInfo().color}18`,
                     color: roleInfo().color,
@@ -350,7 +350,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                   </div>
                   <div class="space-y-3 border-b border-line px-4 py-3">
                     <div>
-                      <div class="mb-1 text-[11px] font-bold tracking-wide text-ink-muted uppercase">
+                      <div class="mb-1 text-xs font-bold tracking-wide text-ink-muted uppercase">
                         Tema
                       </div>
                       <div class="flex gap-1">
@@ -380,7 +380,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                       </div>
                     </div>
                     <div>
-                      <div class="mb-1 text-[11px] font-bold tracking-wide text-ink-muted uppercase">
+                      <div class="mb-1 text-xs font-bold tracking-wide text-ink-muted uppercase">
                         Ukuran teks
                       </div>
                       <div class="flex gap-1">

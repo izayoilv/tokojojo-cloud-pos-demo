@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Product, Sale } from "../data/types";
 import {
+  baseUnitCost,
+  baseUnitPrice,
   dailySalesSeries,
   inventoryValue,
   lowStockProducts,
@@ -93,6 +95,36 @@ describe("recordsCashRefund", () => {
     expect(recordsCashRefund("QRIS")).toBe(true);
     expect(recordsCashRefund("HUTANG")).toBe(false);
     expect(recordsCashRefund("CAMPURAN")).toBe(false);
+  });
+});
+
+describe("base-unit views", () => {
+  it("derives base price and cost for a multi-unit product", () => {
+    const multi = product({
+      unit: "Karung",
+      cost: 64200,
+      price: 73500,
+      units: [
+        {
+          id: "PU-KG",
+          name: "Kilogram",
+          conversionQty: 1,
+          sellingPrice: 15500,
+          barcode: "8992761110012",
+        },
+        {
+          id: "PU-KARUNG",
+          name: "Karung",
+          conversionQty: 5,
+          sellingPrice: 73500,
+          barcode: "8992761110020",
+        },
+      ],
+    });
+
+    expect(baseUnitPrice(multi)).toBe(15500);
+    expect(baseUnitCost(multi)).toBe(12840);
+    expect(inventoryValue([multi])).toBe(57 * 12840);
   });
 });
 

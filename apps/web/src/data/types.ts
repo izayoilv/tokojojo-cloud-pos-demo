@@ -43,6 +43,7 @@ export type Product = {
 export type SaleItem = {
   productId: string;
   name: string;
+  productUnitId?: string;
   unit: string;
   quantity: number;
   price: number;
@@ -71,6 +72,7 @@ export type Sale = {
 export type TransferItem = {
   productId: string;
   productName: string;
+  productUnitId?: string;
   unit: string;
   quantity: number;
 };
@@ -155,6 +157,8 @@ export type PurchaseStatus = "RECEIVED" | "ORDERED" | "CANCELLED";
 export type PurchaseItem = {
   productId: string;
   productName: string;
+  productUnitId?: string;
+  unitName?: string;
   quantity: number;
   unitCost: number;
 };

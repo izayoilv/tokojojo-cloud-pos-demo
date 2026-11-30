@@ -1,4 +1,5 @@
-import { recordsCashRefund } from "../lib/calc";
+import { validateProductInput } from "../features/products/productValidation";
+import { productUnits, recordsCashRefund } from "../lib/calc";
 import {
   demoPassword,
   payables,
@@ -37,6 +38,7 @@ import type {
   ReceiptSettings,
   Receivable,
   Sale,
+  SaleItem,
   StockMovement,
   StoreSettings,
   Supplier,
@@ -53,6 +55,22 @@ const delay = (milliseconds = 180) =>
 
 const clone = <Value>(value: Value): Value => structuredClone(value);
 
+function transferBaseQty(product: Product, item: TransferItem): number {
+  const unit = item.productUnitId
+    ? productUnits(product).find((entry) => entry.id === item.productUnitId)
+    : null;
+  return item.quantity * (unit?.conversionQty ?? 1);
+}
+
+function saleItemBaseQty(item: SaleItem, quantity = item.quantity): number {
+  const product = localProducts.find((entry) => entry.id === item.productId);
+  if (!product) return quantity;
+  const unit = item.productUnitId
+    ? productUnits(product).find((entry) => entry.id === item.productUnitId)
+    : productUnits(product).find((entry) => entry.name === item.unit);
+  return quantity * (unit?.conversionQty ?? 1);
+}
+
 let localProducts = clone(products);
 let localCustomers = clone(customers);
 let localSuppliers = clone(suppliers);
@@ -62,6 +80,7 @@ let localDevices = clone(devices);
 let localSessions = clone(webSessions);
 let localOpnames = clone(opnames);
 let localUsers = clone(users);
+const temporaryPasswords = new Map<string, string>();
 let localSettings = clone(settings);
 let localReceiptSettings = clone(receiptSettings);
 let localPurchases = clone(purchases);
@@ -115,8 +134,16 @@ export const repository = {
       (candidate) => candidate.username === username.trim().toLowerCase(),
     );
 
-    if (!user || !user.active || password !== demoPassword) {
+    if (!user || !user.active) {
       throw new Error("Nama pengguna atau kata sandi salah");
+    }
+
+    const temporary = temporaryPasswords.get(user.id);
+    if (password !== demoPassword && password !== temporary) {
+      throw new Error("Nama pengguna atau kata sandi salah");
+    }
+    if (temporary && password === temporary) {
+      temporaryPasswords.delete(user.id);
     }
 
     return clone(user);
@@ -129,17 +156,41 @@ export const repository = {
 
   async saveProduct(product: Product): Promise<Product> {
     await delay();
-    const index = localProducts.findIndex((item) => item.id === product.id);
+    const errors = validateProductInput(
+      product,
+      localProducts,
+      product.id || undefined,
+    );
+    const firstError = Object.values(errors)[0];
+    if (firstError) throw new Error(firstError);
+
+    const base = product.units?.find((unit) => unit.conversionQty === 1);
+    const declared = product.units?.find((unit) => unit.name === product.unit);
+    const factor = declared?.conversionQty ?? 1;
+    const normalized: Product = {
+      ...product,
+      sku: product.sku.trim(),
+      barcode: product.barcode.trim(),
+      unit: base?.name ?? product.unit,
+      cost: product.cost === null ? null : Math.round(product.cost / factor),
+      price: base?.sellingPrice ?? product.price,
+      units: product.units?.map((unit) => ({
+        ...unit,
+        name: unit.name.trim(),
+        barcode: unit.barcode.trim(),
+      })),
+    };
+    const index = localProducts.findIndex((item) => item.id === normalized.id);
     let saved: Product;
 
     if (index === -1) {
       saved = {
-        ...product,
+        ...normalized,
         id: `PRD-${String(localProducts.length + 1).padStart(3, "0")}`,
       };
       localProducts = [...localProducts, saved];
     } else {
-      saved = product;
+      saved = normalized;
       localProducts = localProducts.map((item, itemIndex) =>
         itemIndex === index ? saved : item,
       );
@@ -245,7 +296,7 @@ export const repository = {
           productName: item.name,
           location: "STORE-FRONT",
           type: "RETURN",
-          quantity: request.quantity,
+          quantity: saleItemBaseQty(item, request.quantity),
           reference: sale.number,
           note: reason.trim(),
           createdBy: "Ko Jojo Halim",
@@ -256,9 +307,14 @@ export const repository = {
     localProducts = localProducts.map((product) => {
       const request = returns.find((entry) => entry.productId === product.id);
 
-      return request
-        ? { ...product, storeStock: product.storeStock + request.quantity }
-        : product;
+      if (!request) return product;
+      const item = nextItems.find((entry) => entry.productId === product.id);
+      return {
+        ...product,
+        storeStock:
+          product.storeStock +
+          (item ? saleItemBaseQty(item, request.quantity) : request.quantity),
+      };
     });
     if (refund > 0 && recordsCashRefund(sale.method)) {
       localCashFlows = [
@@ -332,7 +388,7 @@ export const repository = {
         productName: entry.item.name,
         location: "STORE-FRONT",
         type: "SALE_VOID",
-        quantity: entry.quantity,
+        quantity: saleItemBaseQty(entry.item, entry.quantity),
         reference: sale.number,
         note: reason.trim(),
         createdBy: "Ko Jojo Halim",
@@ -344,9 +400,12 @@ export const repository = {
         (item) => item.productId === product.id,
       );
 
-      return entry
-        ? { ...product, storeStock: product.storeStock + entry.quantity }
-        : product;
+      if (!entry) return product;
+      return {
+        ...product,
+        storeStock:
+          product.storeStock + saleItemBaseQty(entry.item, entry.quantity),
+      };
     });
 
     if (refund > 0 && recordsCashRefund(sale.method)) {
@@ -376,12 +435,25 @@ export const repository = {
 
   async saveUser(user: User): Promise<User> {
     await delay();
+    const username = user.username.trim().toLowerCase();
+    if (!username) {
+      throw new Error("Username wajib diisi.");
+    }
+    if (
+      localUsers.some(
+        (item) =>
+          item.id !== user.id &&
+          item.username.trim().toLowerCase() === username,
+      )
+    ) {
+      throw new Error("Username sudah digunakan.");
+    }
     const index = localUsers.findIndex((item) => item.id === user.id);
-    let saved = user;
+    let saved = { ...user, username };
 
     if (index === -1) {
       saved = {
-        ...user,
+        ...saved,
         id: `USR-${String(localUsers.length + 1).padStart(2, "0")}`,
       };
       localUsers = [...localUsers, saved];
@@ -392,6 +464,17 @@ export const repository = {
     }
 
     return clone(saved);
+  },
+
+  async resetUserPassword(id: string): Promise<string> {
+    await delay();
+    const user = localUsers.find((item) => item.id === id);
+    if (!user) throw new Error("Pengguna tidak ditemukan.");
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    const password = `tj-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    temporaryPasswords.set(user.id, password);
+    return password;
   },
 
   async setUserActive(id: string, active: boolean): Promise<void> {
@@ -506,10 +589,25 @@ export const repository = {
       throw new Error("Produk tidak boleh duplikat dalam satu pembelian.");
     }
 
+    const baseQuantities = new Map<string, number>();
+
     for (const item of input.items) {
-      if (!localProducts.some((product) => product.id === item.productId)) {
+      const product = localProducts.find(
+        (entry) => entry.id === item.productId,
+      );
+      if (!product) {
         throw new Error("Produk tidak ditemukan.");
       }
+      if (!item.productUnitId) {
+        throw new Error("Satuan setiap barang wajib dipilih.");
+      }
+      const unit = productUnits(product).find(
+        (entry) => entry.id === item.productUnitId,
+      );
+      if (!unit) {
+        throw new Error("Satuan barang tidak ditemukan.");
+      }
+      baseQuantities.set(item.productId, item.quantity * unit.conversionQty);
     }
 
     const total = input.items.reduce(
@@ -542,9 +640,9 @@ export const repository = {
         productName: item.productName,
         location: "WH-BACK",
         type: "PURCHASE",
-        quantity: item.quantity,
+        quantity: baseQuantities.get(item.productId) ?? item.quantity,
         reference: invoice,
-        note: "Pembelian diterima",
+        note: `Pembelian diterima (${item.unitName ?? "satuan"})`,
         createdBy: "Ko Jojo Halim",
       })),
       ...localMovements,
@@ -555,7 +653,9 @@ export const repository = {
       return item
         ? {
             ...product,
-            warehouseStock: product.warehouseStock + item.quantity,
+            warehouseStock:
+              product.warehouseStock +
+              (baseQuantities.get(item.productId) ?? item.quantity),
           }
         : product;
     });
@@ -674,13 +774,23 @@ export const repository = {
       throw new Error("Pembelian yang sudah dibayar tidak dapat dibatalkan.");
     }
 
+    const baseQty = (item: PurchaseItem): number => {
+      const product = localProducts.find(
+        (entry) => entry.id === item.productId,
+      );
+      const unit = product?.units?.find(
+        (entry) => entry.id === item.productUnitId,
+      );
+      return item.quantity * (unit?.conversionQty ?? 1);
+    };
+
     if (purchase.status === "RECEIVED") {
       for (const item of purchase.items ?? []) {
         const product = localProducts.find(
           (entry) => entry.id === item.productId,
         );
 
-        if (!product || product.warehouseStock < item.quantity) {
+        if (!product || product.warehouseStock < baseQty(item)) {
           throw new Error(
             "Stok gudang tidak cukup untuk membatalkan pembelian.",
           );
@@ -695,7 +805,7 @@ export const repository = {
         return item
           ? {
               ...product,
-              warehouseStock: product.warehouseStock - item.quantity,
+              warehouseStock: product.warehouseStock - baseQty(item),
             }
           : product;
       });
@@ -708,7 +818,7 @@ export const repository = {
           productName: item.productName,
           location: "WH-BACK",
           type: "PURCHASE_CANCEL",
-          quantity: -item.quantity,
+          quantity: -baseQty(item),
           reference: purchase.invoice,
           note: "Pembatalan pembelian",
           createdBy: "Ko Jojo Halim",
@@ -774,18 +884,32 @@ export const repository = {
         throw new Error("Produk tidak ditemukan.");
       }
 
+      const unit = item.productUnitId
+        ? productUnits(product).find((entry) => entry.id === item.productUnitId)
+        : null;
+      if (!unit) {
+        throw new Error("Satuan mutasi wajib dipilih.");
+      }
+
       const reserved = localTransfers
         .filter(
           (transfer) => transfer.status === "PENDING" && transfer.from === from,
         )
         .flatMap((transfer) => transfer.items ?? [])
         .filter((entry) => entry.productId === item.productId)
-        .reduce((sum, entry) => sum + entry.quantity, 0);
+        .reduce((sum, entry) => {
+          const reservedUnit = entry.productUnitId
+            ? productUnits(product).find(
+                (candidate) => candidate.id === entry.productUnitId,
+              )
+            : null;
+          return sum + entry.quantity * (reservedUnit?.conversionQty ?? 1);
+        }, 0);
       const available =
         (from === "WH-BACK" ? product.warehouseStock : product.storeStock) -
         reserved;
 
-      if (item.quantity > available) {
+      if (item.quantity * unit.conversionQty > available) {
         throw new Error(
           from === "WH-BACK"
             ? "Stok gudang tidak cukup."
@@ -840,12 +964,19 @@ export const repository = {
         throw new Error("Produk tidak ditemukan.");
       }
 
+      const unit = item.productUnitId
+        ? productUnits(product).find((entry) => entry.id === item.productUnitId)
+        : null;
+      if (!unit) {
+        throw new Error("Satuan mutasi tidak ditemukan.");
+      }
+
       const available =
         transfer.from === "WH-BACK"
           ? product.warehouseStock
           : product.storeStock;
 
-      if (item.quantity > available) {
+      if (item.quantity * unit.conversionQty > available) {
         throw new Error(
           transfer.from === "WH-BACK"
             ? "Stok gudang tidak cukup."
@@ -863,11 +994,11 @@ export const repository = {
         ...product,
         warehouseStock:
           transfer.from === "WH-BACK"
-            ? product.warehouseStock - item.quantity
+            ? product.warehouseStock - transferBaseQty(product, item)
             : product.warehouseStock,
         storeStock:
           transfer.from === "STORE-FRONT"
-            ? product.storeStock - item.quantity
+            ? product.storeStock - transferBaseQty(product, item)
             : product.storeStock,
       };
     });
@@ -880,41 +1011,48 @@ export const repository = {
         ...product,
         warehouseStock:
           transfer.to === "WH-BACK"
-            ? product.warehouseStock + item.quantity
+            ? product.warehouseStock + transferBaseQty(product, item)
             : product.warehouseStock,
         storeStock:
           transfer.to === "STORE-FRONT"
-            ? product.storeStock + item.quantity
+            ? product.storeStock + transferBaseQty(product, item)
             : product.storeStock,
       };
     });
 
-    const movements: StockMovement[] = items.flatMap((item, index) => [
-      {
-        id: `MOV-${String(movementStart + index * 2 + 1).padStart(3, "0")}`,
-        time: now,
-        productId: item.productId,
-        productName: item.productName,
-        location: transfer.from,
-        type: "TRANSFER_OUT",
-        quantity: -item.quantity,
-        reference: transfer.number,
-        note: "Mutasi keluar",
-        createdBy: "Ko Jojo Halim",
-      },
-      {
-        id: `MOV-${String(movementStart + index * 2 + 2).padStart(3, "0")}`,
-        time: now,
-        productId: item.productId,
-        productName: item.productName,
-        location: transfer.to,
-        type: "TRANSFER_IN",
-        quantity: item.quantity,
-        reference: transfer.number,
-        note: "Mutasi masuk",
-        createdBy: "Ko Jojo Halim",
-      },
-    ]);
+    const movements: StockMovement[] = items.flatMap((item, index) => {
+      const product = localProducts.find(
+        (entry) => entry.id === item.productId,
+      );
+      const baseQty = product ? transferBaseQty(product, item) : item.quantity;
+
+      return [
+        {
+          id: `MOV-${String(movementStart + index * 2 + 1).padStart(3, "0")}`,
+          time: now,
+          productId: item.productId,
+          productName: item.productName,
+          location: transfer.from,
+          type: "TRANSFER_OUT",
+          quantity: -baseQty,
+          reference: transfer.number,
+          note: "Mutasi keluar",
+          createdBy: "Ko Jojo Halim",
+        },
+        {
+          id: `MOV-${String(movementStart + index * 2 + 2).padStart(3, "0")}`,
+          time: now,
+          productId: item.productId,
+          productName: item.productName,
+          location: transfer.to,
+          type: "TRANSFER_IN",
+          quantity: baseQty,
+          reference: transfer.number,
+          note: "Mutasi masuk",
+          createdBy: "Ko Jojo Halim",
+        },
+      ];
+    });
 
     localMovements = [...movements, ...localMovements];
     localTransfers = localTransfers.map((item) =>

@@ -22,6 +22,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { useAuth } from "../../app/auth";
 import { repository } from "../../data/repository";
 import {
+  baseUnitCost,
   type DateRange,
   recordsInRange,
   salesInRange,
@@ -192,9 +193,9 @@ export function ReportsPage() {
           product.warehouseStock,
           product.storeStock,
           totalStock(product),
-          product.cost === null
+          baseUnitCost(product) === null
             ? "—"
-            : formatRupiah(totalStock(product) * product.cost),
+            : formatRupiah(totalStock(product) * baseUnitCost(product)!),
         ]),
       };
     }

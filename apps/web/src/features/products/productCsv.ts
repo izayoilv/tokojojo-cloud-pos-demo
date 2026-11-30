@@ -1,5 +1,5 @@
 import type { Product } from "../../data/types";
-import { baseUnit } from "../../lib/calc";
+import { baseUnit, baseUnitCost, baseUnitPrice } from "../../lib/calc";
 import { escapeCsvCell } from "../../lib/csv";
 
 const baseHeaders = ["Nama", "SKU", "Barcode", "Kategori", "Merek", "Satuan"];
@@ -19,14 +19,14 @@ export function productsToCsv(
     const identity = [
       product.name,
       product.sku,
-      product.barcode,
+      baseUnit(product).barcode,
       product.category,
       product.brand,
       baseUnit(product).name,
     ];
-    const cost = includeCost ? [product.cost ?? ""] : [];
+    const cost = includeCost ? [baseUnitCost(product) ?? ""] : [];
     const pricing = [
-      product.price,
+      baseUnitPrice(product),
       product.warehouseStock,
       product.storeStock,
       product.minStock,

@@ -284,7 +284,7 @@ export function SalesPage() {
                     <For each={sales()}>
                       {(sale) => (
                         <tr class="hover:bg-hover">
-                          <Td class="font-mono text-[11px]">{sale.number}</Td>
+                          <Td class="font-mono text-xs">{sale.number}</Td>
                           <Td>{formatDateTime(sale.time)}</Td>
                           <Td>{sale.cashier}</Td>
                           <Td>

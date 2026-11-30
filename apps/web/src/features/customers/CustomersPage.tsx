@@ -181,9 +181,7 @@ export function CustomersPage() {
                               {customer.notes}
                             </div>
                           </Td>
-                          <Td class="font-mono text-[11px]">
-                            {customer.phone}
-                          </Td>
+                          <Td class="font-mono text-xs">{customer.phone}</Td>
                           <Td>{customer.address}</Td>
                           <Td align="right">
                             <b

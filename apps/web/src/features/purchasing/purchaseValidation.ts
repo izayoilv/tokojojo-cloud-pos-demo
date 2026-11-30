@@ -36,13 +36,14 @@ export function validatePurchaseDraft(draft: PurchaseDraft): string | null {
     draft.items.some(
       (item) =>
         !item.productId ||
+        !item.productUnitId ||
         !Number.isInteger(item.quantity) ||
         item.quantity <= 0 ||
         !Number.isInteger(item.unitCost) ||
         item.unitCost <= 0,
     )
   ) {
-    return "Lengkapi produk, jumlah, dan harga.";
+    return "Lengkapi produk, satuan, jumlah, dan harga.";
   }
 
   return null;

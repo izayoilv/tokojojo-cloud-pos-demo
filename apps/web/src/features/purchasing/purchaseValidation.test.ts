@@ -10,6 +10,8 @@ const valid = {
     {
       productId: "PRD-001",
       productName: "Beras",
+      productUnitId: "PU-KG",
+      unitName: "Kilogram",
       quantity: 2,
       unitCost: 50000,
     },
@@ -42,13 +44,13 @@ describe("validatePurchaseDraft", () => {
         ...valid,
         items: [{ ...valid.items[0]!, productId: "" }],
       }),
-    ).toBe("Lengkapi produk, jumlah, dan harga.");
+    ).toBe("Lengkapi produk, satuan, jumlah, dan harga.");
     expect(
       validatePurchaseDraft({
         ...valid,
         items: [{ ...valid.items[0]!, quantity: 0 }],
       }),
-    ).toBe("Lengkapi produk, jumlah, dan harga.");
+    ).toBe("Lengkapi produk, satuan, jumlah, dan harga.");
   });
 
   it("rejects the same product on more than one line", () => {
@@ -67,7 +69,7 @@ describe("validatePurchaseDraft", () => {
           ...valid,
           items: [{ ...valid.items[0]!, quantity }],
         }),
-      ).toBe("Lengkapi produk, jumlah, dan harga.");
+      ).toBe("Lengkapi produk, satuan, jumlah, dan harga.");
     }
 
     for (const unitCost of [1.5, Number.NaN, -1]) {
@@ -76,7 +78,7 @@ describe("validatePurchaseDraft", () => {
           ...valid,
           items: [{ ...valid.items[0]!, unitCost }],
         }),
-      ).toBe("Lengkapi produk, jumlah, dan harga.");
+      ).toBe("Lengkapi produk, satuan, jumlah, dan harga.");
     }
   });
 });

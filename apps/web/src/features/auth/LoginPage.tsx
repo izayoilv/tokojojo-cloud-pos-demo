@@ -141,7 +141,7 @@ export function LoginPage() {
 
           <Show when={import.meta.env.DEV && showDemo()}>
             <div class="mt-3 rounded-[6px] border border-line bg-subtle p-3">
-              <p class="mb-2 text-[11px] font-bold tracking-wide text-ink-muted uppercase">
+              <p class="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">
                 Hanya untuk demo · pilih peran
               </p>
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -155,7 +155,7 @@ export function LoginPage() {
                       <span class="flex items-center justify-between gap-2 text-xs font-bold text-ink">
                         {user.username}
                         <span
-                          class="rounded-full px-1.5 py-px text-[10px] font-extrabold"
+                          class="rounded-full px-1.5 py-px text-xs font-extrabold"
                           style={{
                             background: `${roleMeta[user.role].color}18`,
                             color: roleMeta[user.role].color,
@@ -164,14 +164,14 @@ export function LoginPage() {
                           {user.role}
                         </span>
                       </span>
-                      <span class="mt-0.5 block text-[11px] text-ink-muted">
+                      <span class="mt-0.5 block text-xs text-ink-muted">
                         {user.name}
                       </span>
                     </button>
                   )}
                 </For>
               </div>
-              <p class="mt-2 text-[11px] text-ink-muted">
+              <p class="mt-2 text-xs text-ink-muted">
                 Password demo: <b>{demoPassword}</b>
               </p>
             </div>

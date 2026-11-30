@@ -612,6 +612,16 @@ describe("app smoke", () => {
 
     expect(root.textContent).not.toContain("Tambah Produk");
 
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Lihat",
+      )!,
+    );
+    await wait(100);
+
+    expect(document.body.textContent).toContain("Detail Produk");
+    expect(document.body.textContent).not.toContain("HPP dasar");
+
     window.history.pushState(null, "", "/pembelian");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await wait(300);
