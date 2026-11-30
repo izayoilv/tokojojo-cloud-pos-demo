@@ -388,6 +388,7 @@ function makeOrder(input: {
   productUnitId: string;
   clientCreatedAt?: Date;
   clientOrderId?: string;
+  clientSeq?: string;
   qty?: string;
   unitPrice?: string;
 }): Record<string, unknown> {
@@ -395,7 +396,7 @@ function makeOrder(input: {
   const unitPrice = Number(input.unitPrice ?? "10000");
   const base: Record<string, unknown> = {
     clientOrderId: input.clientOrderId ?? crypto.randomUUID(),
-    clientSeq: "1",
+    clientSeq: input.clientSeq ?? "1",
     clientCreatedAt: (input.clientCreatedAt ?? new Date())
       .toISOString()
       .replace(/\.\d{3}Z$/, "Z"),
@@ -688,7 +689,7 @@ test("sync processes shifts before orders and is idempotent per batch", async ()
   try {
     const session = await enrollAndLogin(server, owner, "TAURI");
     const product = await productFixture();
-    const shiftId = crypto.randomUUID();
+    const shiftId = crypto.randomUUID().toUpperCase();
     const openedAt = new Date();
     const shift = shiftInput({
       id: shiftId,
@@ -777,11 +778,15 @@ test("sync processes shifts before orders and is idempotent per batch", async ()
     const duplicate = await syncBatch(server, session, duplicateOrderBatch);
     const duplicatePayload = duplicate.body.data?.syncOfflineBatch as {
       batchId: string;
-      orders: Array<{ status: string; code: string | null }>;
+      orders: Array<{ status: string; code: string | null; serverId: string }>;
     };
     assert.notEqual(duplicatePayload.batchId, firstPayload.batchId);
     assert.equal(duplicatePayload.orders[0]?.status, "DUPLICATE");
     assert.equal(duplicatePayload.orders[0]?.code, "DUPLICATE_ORDER");
+    assert.equal(
+      duplicatePayload.orders[0]?.serverId,
+      firstPayload.orders[0]?.serverId,
+    );
 
     const status = await graphql(
       server,
@@ -818,6 +823,133 @@ test("sync processes shifts before orders and is idempotent per batch", async ()
     assert.equal(syncStatus.deviceStatus, "ACTIVE");
     assert.ok(syncStatus.offlineExpiresAt);
     assert.equal(syncStatus.lastBatch.id, duplicatePayload.batchId);
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync rejects a client order bound to another cashier's sale", async () => {
+  const owner = await createUser("OWNER");
+  const cashierA = await createUser("CASHIER");
+  const cashierB = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    const openedAt = new Date();
+    const clientOrderId = crypto.randomUUID();
+
+    const shiftAId = crypto.randomUUID();
+    const orderA = makeOrder({
+      session,
+      shiftId: shiftAId,
+      cashierId: cashierA.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId,
+      clientSeq: "1",
+    });
+    const first = await syncBatch(
+      server,
+      session,
+      makeBatch({
+        shifts: [
+          shiftInput({
+            id: shiftAId,
+            userId: cashierA.id,
+            openedAtClient: openedAt,
+          }),
+        ],
+        orders: [orderA],
+      }),
+    );
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstPayload = first.body.data?.syncOfflineBatch as {
+      orders: Array<{ status: string; serverId: string }>;
+    };
+    assert.equal(firstPayload.orders[0]?.status, "ACCEPTED");
+    const saleAId = firstPayload.orders[0]?.serverId;
+    assert.ok(saleAId);
+
+    const shiftBId = crypto.randomUUID().toUpperCase();
+    const orderB = makeOrder({
+      session,
+      shiftId: shiftBId,
+      cashierId: cashierB.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId,
+      clientSeq: "2",
+    });
+    const crossBatch = makeBatch({
+      shifts: [
+        shiftInput({
+          id: shiftBId,
+          userId: cashierB.id,
+          openedAtClient: openedAt,
+        }),
+      ],
+      orders: [orderB],
+    });
+    const cross = await syncBatch(server, session, crossBatch);
+    assert.equal(cross.body.errors, undefined, JSON.stringify(cross.body));
+    const crossPayload = cross.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        serverId: string | null;
+        code: string | null;
+      }>;
+    };
+    assert.equal(crossPayload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(crossPayload.orders[0]?.status, "REJECTED");
+    assert.equal(crossPayload.orders[0]?.code, "CONFLICT");
+    assert.equal(crossPayload.orders[0]?.serverId, null);
+
+    const crossRetry = await syncBatch(server, session, crossBatch);
+    assert.equal(
+      crossRetry.body.errors,
+      undefined,
+      JSON.stringify(crossRetry.body),
+    );
+    const retryPayload = crossRetry.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string; serverId: string | null }>;
+      orders: Array<{
+        status: string;
+        serverId: string | null;
+        code: string | null;
+      }>;
+    };
+    assert.equal(retryPayload.shifts[0]?.status, "DUPLICATE");
+    assert.equal(retryPayload.shifts[0]?.serverId, shiftBId.toLowerCase());
+    assert.equal(retryPayload.orders[0]?.status, "REJECTED");
+    assert.equal(retryPayload.orders[0]?.code, "CONFLICT");
+    assert.equal(retryPayload.orders[0]?.serverId, null);
+
+    const [count] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${session.deviceId}
+        and client_order_id = ${clientOrderId}`;
+    assert.equal(count.total, 1);
+    const [movements] = await testSql`
+      select count(*)::int as total from stock_movements
+      where reference_type = 'SALE' and reference_id = ${saleAId}`;
+    assert.equal(movements.total, 1);
+    const [rejections] = await testSql`
+      select count(*)::int as total from audit_events
+      where device_id = ${session.deviceId}
+        and event_type = 'SYNC_ORDER_REJECTED'
+        and metadata->>'clientOrderId' = ${clientOrderId}
+        and metadata->>'code' = 'CONFLICT'`;
+    assert.equal(rejections.total, 1);
+    const [quarantines] = await testSql`
+      select count(*)::int as total from device_events
+      where device_id = ${session.deviceId}
+        and type = 'SYNC_QUARANTINE'
+        and metadata->>'clientOrderId' = ${clientOrderId}
+        and metadata->>'code' = 'CONFLICT'`;
+    assert.equal(quarantines.total, 1);
   } finally {
     await server.close();
   }

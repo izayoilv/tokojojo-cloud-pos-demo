@@ -4,7 +4,7 @@ import {
 } from "../auth/device-signature.ts";
 import { hasPermission } from "../auth/permissions.ts";
 import {
-  findSaleIdByDeviceClientOrder,
+  findSaleRefByDeviceClientOrder,
   findSyncBatch,
   findUserById,
   getSqlClient,
@@ -39,6 +39,10 @@ const BATCH_HASH_PATTERN = /^[0-9a-f]{64}$/i;
 
 function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
+}
+
+function sameUuid(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
 }
 
 export interface SyncShiftInputView {
@@ -200,31 +204,47 @@ async function duplicateBatchResults(
   const saleRows =
     orderIds.length > 0
       ? ((await client`
-          select id, client_order_id from sales
+          select id, client_order_id, shift_id from sales
           where device_id = ${existing.deviceId}
             and client_order_id = any(${orderIds}::uuid[])`) as Array<{
           id: string;
           client_order_id: string;
+          shift_id: string;
         }>)
       : [];
   const salesByClientOrder = new Map(
-    saleRows.map((sale) => [sale.client_order_id, sale.id]),
+    saleRows.map((sale) => [sale.client_order_id.toLowerCase(), sale]),
   );
 
-  const shifts: SyncItemResultView[] = input.shifts.map((shift) => ({
-    clientId: shift.id,
-    status: "DUPLICATE",
-    serverId: shiftRows.some((row) => row.id === shift.id) ? shift.id : null,
-    code: null,
-    message: "Batch sudah pernah diproses.",
-  }));
-  const orders: SyncItemResultView[] = input.orders.map((order) => ({
-    clientId: order.clientOrderId,
-    status: "DUPLICATE",
-    serverId: salesByClientOrder.get(order.clientOrderId) ?? null,
-    code: "DUPLICATE_ORDER",
-    message: "Batch sudah pernah diproses.",
-  }));
+  const shifts: SyncItemResultView[] = input.shifts.map((shift) => {
+    const row = shiftRows.find((value) => sameUuid(value.id, shift.id));
+    return {
+      clientId: shift.id,
+      status: "DUPLICATE",
+      serverId: row?.id ?? null,
+      code: null,
+      message: "Batch sudah pernah diproses.",
+    };
+  });
+  const orders: SyncItemResultView[] = input.orders.map((order) => {
+    const sale = salesByClientOrder.get(order.clientOrderId.toLowerCase());
+    if (sale && !sameUuid(sale.shift_id, order.shiftId)) {
+      return {
+        clientId: order.clientOrderId,
+        status: "REJECTED",
+        serverId: null,
+        code: "CONFLICT",
+        message: "Client order sudah dipakai.",
+      };
+    }
+    return {
+      clientId: order.clientOrderId,
+      status: "DUPLICATE",
+      serverId: sale?.id ?? null,
+      code: "DUPLICATE_ORDER",
+      message: "Batch sudah pernah diproses.",
+    };
+  });
   return { batchId: existing.id, shifts, orders };
 }
 
@@ -639,15 +659,26 @@ async function processOrder(
   }
 
   const client = await getSqlClient();
-  const existingSale = await findSaleIdByDeviceClientOrder(
+  const existingSale = await findSaleRefByDeviceClientOrder(
     proof.device.id,
     order.clientOrderId,
   );
   if (existingSale) {
+    // Idempotency is scoped to the order's shift; never expose a foreign sale.
+    if (!sameUuid(existingSale.shiftId, order.shiftId)) {
+      await rejectOrder(context, proof, order, batchId, "CONFLICT");
+      return {
+        clientId: order.clientOrderId,
+        status: "REJECTED",
+        serverId: null,
+        code: "CONFLICT",
+        message: "Client order sudah dipakai.",
+      };
+    }
     return {
       clientId: order.clientOrderId,
       status: "DUPLICATE",
-      serverId: existingSale,
+      serverId: existingSale.id,
       code: "DUPLICATE_ORDER",
       message: null,
     };
