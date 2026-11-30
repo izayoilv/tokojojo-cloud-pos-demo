@@ -53,7 +53,7 @@ export function ProductFormModal(props: {
     barcode: props.product?.barcode ?? "",
     category: props.product?.category ?? categories[0]!,
     brand: props.product?.brand ?? "",
-    cost: String(props.product?.cost ?? 0),
+    cost: String(props.product?.cost ?? ""),
     price: String(props.product?.price ?? ""),
     minStock: String(props.product?.minStock ?? 20),
     minStoreStock: String(props.product?.minStoreStock ?? 8),

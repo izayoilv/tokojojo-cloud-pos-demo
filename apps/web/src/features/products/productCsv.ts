@@ -2,38 +2,38 @@ import type { Product } from "../../data/types";
 import { baseUnit } from "../../lib/calc";
 import { escapeCsvCell } from "../../lib/csv";
 
-const headers = [
-  "Nama",
-  "SKU",
-  "Barcode",
-  "Kategori",
-  "Merek",
-  "Satuan",
-  "HPP",
-  "Harga Jual",
-  "Stok Gudang",
-  "Stok Toko",
-  "Stok Minimum",
-];
+const baseHeaders = ["Nama", "SKU", "Barcode", "Kategori", "Merek", "Satuan"];
 
-export function productsToCsv(products: Product[]): string {
-  const rows = products.map((product) =>
-    [
+const priceHeaders = ["Harga Jual", "Stok Gudang", "Stok Toko", "Stok Minimum"];
+
+export function productsToCsv(
+  products: Product[],
+  options: { includeCost?: boolean } = {},
+): string {
+  const includeCost = options.includeCost ?? true;
+  const headers = includeCost
+    ? [...baseHeaders, "HPP", ...priceHeaders]
+    : [...baseHeaders, ...priceHeaders];
+
+  const rows = products.map((product) => {
+    const identity = [
       product.name,
       product.sku,
       product.barcode,
       product.category,
       product.brand,
       baseUnit(product).name,
-      product.cost,
+    ];
+    const cost = includeCost ? [product.cost ?? ""] : [];
+    const pricing = [
       product.price,
       product.warehouseStock,
       product.storeStock,
       product.minStock,
-    ]
-      .map(escapeCsvCell)
-      .join(","),
-  );
+    ];
+
+    return [...identity, ...cost, ...pricing].map(escapeCsvCell).join(",");
+  });
 
   return [headers.join(","), ...rows].join("\r\n");
 }

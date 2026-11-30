@@ -192,7 +192,9 @@ export function ReportsPage() {
           product.warehouseStock,
           product.storeStock,
           totalStock(product),
-          formatRupiah(totalStock(product) * product.cost),
+          product.cost === null
+            ? "—"
+            : formatRupiah(totalStock(product) * product.cost),
         ]),
       };
     }
@@ -243,9 +245,12 @@ export function ReportsPage() {
         header: ["Komponen", "Nilai"],
         rows: [
           ["Penjualan Bersih", formatRupiah(kpis.revenue)],
-          ["HPP", formatRupiah(kpis.cogs)],
-          ["Laba Kotor", formatRupiah(kpis.grossProfit)],
-          ["Margin", formatPercent(kpis.margin)],
+          ["HPP", kpis.cogs === null ? "—" : formatRupiah(kpis.cogs)],
+          [
+            "Laba Kotor",
+            kpis.grossProfit === null ? "—" : formatRupiah(kpis.grossProfit),
+          ],
+          ["Margin", kpis.margin === null ? "—" : formatPercent(kpis.margin)],
         ],
       };
     }

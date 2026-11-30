@@ -57,6 +57,7 @@ lands in #12.
 - Money is displayed with `Intl.NumberFormat` from decimal strings.
 - Do not calculate prices or stock on the client as the source of truth.
 - Role-aware navigation and actions are implemented in the UI; the backend remains authoritative for authorization.
+- Cost visibility is role-gated: CASHIER never sees HPP, stock value, COGS, profit, margin, or cost CSV columns; WAREHOUSE sees stock/purchase cost but not dashboard profit; null cost renders `—`, never `0`.
 
 ## Before PR
 

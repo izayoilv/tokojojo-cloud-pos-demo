@@ -34,6 +34,24 @@ describe("productsToCsv", () => {
     );
   });
 
+  it("omits the HPP column for roles without cost access", () => {
+    const csv = productsToCsv([product()], { includeCost: false });
+    const [header, row] = csv.split("\r\n");
+
+    expect(header).toBe(
+      "Nama,SKU,Barcode,Kategori,Merek,Satuan,Harga Jual,Stok Gudang,Stok Toko,Stok Minimum",
+    );
+    expect(row).not.toContain("64200");
+    expect(row).toContain(",73500,");
+  });
+
+  it("renders an empty cost cell when cost is unavailable", () => {
+    const csv = productsToCsv([product({ cost: null })]);
+    const row = csv.split("\r\n")[1]!;
+
+    expect(row).toContain(",Karung,,73500,");
+  });
+
   it("escapes commas and quotes in text fields", () => {
     const csv = productsToCsv([
       product({ name: 'Beras "Premium", 5kg', category: "Sembako, Utama" }),

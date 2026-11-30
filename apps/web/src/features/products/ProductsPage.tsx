@@ -30,6 +30,7 @@ import {
 } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { canViewCost } from "../../app/rbac";
 import { repository } from "../../data/repository";
 import type { Product } from "../../data/types";
 import { baseUnit, productUnits, stockStatus } from "../../lib/calc";
@@ -86,6 +87,10 @@ export function ProductsPage() {
   ]);
   const canEdit = () =>
     auth.user()?.role === "OWNER" || auth.user()?.role === "ADMIN";
+  const canSeeCost = () => {
+    const role = auth.user()?.role;
+    return role ? canViewCost(role) : false;
+  };
 
   const filtered = createMemo(() => {
     const needle = search().trim().toLowerCase();
@@ -151,7 +156,7 @@ export function ProductsPage() {
   const exportCsv = () => {
     downloadCsv(
       `produk-tokojojo-${new Date().toISOString().slice(0, 10)}.csv`,
-      productsToCsv(filtered()),
+      productsToCsv(filtered(), { includeCost: canSeeCost() }),
     );
     toast.notify(`Ekspor CSV: ${filtered().length} produk diunduh.`);
   };
@@ -176,7 +181,7 @@ export function ProductsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Katalog barang — multi-satuan, HPP, harga jual"
+        eyebrow="Katalog barang — multi-satuan dan harga jual"
         title={`Master Produk (${activeCount()} aktif${
           archivedCount() > 0 ? ` · ${archivedCount()} arsip` : ""
         })`}
@@ -338,7 +343,9 @@ export function ProductsPage() {
                       <Th>Produk</Th>
                       <Th>Kategori</Th>
                       <Th>Satuan</Th>
-                      <Th align="right">HPP</Th>
+                      <Show when={canSeeCost()}>
+                        <Th align="right">HPP</Th>
+                      </Show>
                       <Th align="right">Harga</Th>
                       <Th align="right">Gudang</Th>
                       <Th align="right">Toko</Th>
@@ -385,7 +392,13 @@ export function ProductsPage() {
                               </Badge>
                             </Show>
                           </Td>
-                          <Td align="right">{formatRupiah(product.cost)}</Td>
+                          <Show when={canSeeCost()}>
+                            <Td align="right">
+                              {product.cost === null
+                                ? "—"
+                                : formatRupiah(product.cost)}
+                            </Td>
+                          </Show>
                           <Td align="right">
                             <b>{formatRupiah(product.price)}</b>
                           </Td>

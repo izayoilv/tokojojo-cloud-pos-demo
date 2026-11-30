@@ -22,7 +22,7 @@ export type DailySalesPoint = {
 export type StockValuationSlice = {
   location: LocationCode;
   label: string;
-  value: number;
+  value: number | null;
   color: string;
 };
 
@@ -95,9 +95,11 @@ export function stockStatus(product: Product): StockStatus {
   return "AMAN";
 }
 
-export function inventoryValue(products: Product[]): number {
+export function inventoryValue(products: Product[]): number | null {
+  if (products.some((product) => product.cost === null)) return null;
+
   return products.reduce(
-    (total, product) => total + totalStock(product) * product.cost,
+    (total, product) => total + totalStock(product) * (product.cost ?? 0),
     0,
   );
 }
@@ -216,12 +218,29 @@ export function dailySalesSeries(
 export function stockValuationByLocation(
   products: Product[],
 ): StockValuationSlice[] {
+  if (products.some((product) => product.cost === null)) {
+    return [
+      {
+        location: "WH-BACK",
+        label: "Gudang Belakang",
+        value: null,
+        color: "#0F2447",
+      },
+      {
+        location: "STORE-FRONT",
+        label: "Area Toko",
+        value: null,
+        color: "#2563EB",
+      },
+    ];
+  }
+
   const warehouse = products.reduce(
-    (total, product) => total + product.warehouseStock * product.cost,
+    (total, product) => total + product.warehouseStock * (product.cost ?? 0),
     0,
   );
   const store = products.reduce(
-    (total, product) => total + product.storeStock * product.cost,
+    (total, product) => total + product.storeStock * (product.cost ?? 0),
     0,
   );
 

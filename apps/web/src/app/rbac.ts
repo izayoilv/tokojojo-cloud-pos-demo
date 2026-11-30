@@ -236,6 +236,14 @@ export function canViewSales(role: Role): boolean {
   return canAccess(role, "PENJUALAN");
 }
 
+export function canViewCost(role: Role): boolean {
+  return role !== "CASHIER";
+}
+
+export function canViewProfit(role: Role): boolean {
+  return role === "OWNER" || role === "ADMIN";
+}
+
 export function canReverseSales(role: Role): boolean {
   return role === "OWNER" || role === "ADMIN";
 }

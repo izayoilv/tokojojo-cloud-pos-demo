@@ -26,7 +26,7 @@ import {
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
-import { canAccess, canViewSales } from "../../app/rbac";
+import { canAccess, canViewProfit, canViewSales } from "../../app/rbac";
 import { SalesChart } from "../../components/charts/SalesChart";
 import { StockDonut } from "../../components/charts/StockDonut";
 import { repository } from "../../data/repository";
@@ -195,6 +195,7 @@ export function DashboardPage() {
   const canWarehouse = () => (role() ? canAccess(role()!, "GUDANG") : false);
   const canReports = () => (role() ? canAccess(role()!, "LAPORAN") : false);
   const canSales = () => (role() ? canViewSales(role()!) : false);
+  const canSeeProfit = () => (role() ? canViewProfit(role()!) : false);
   const canEditProducts = () => role() === "OWNER" || role() === "ADMIN";
 
   const refresh = () => {
@@ -281,26 +282,42 @@ export function DashboardPage() {
                   value={formatCompactRupiah(kpis().revenue)}
                   foot={`${rangeSales().length} transaksi`}
                 />
-                <KpiCard
-                  label="HPP"
-                  value={formatCompactRupiah(kpis().cogs)}
-                  foot={
-                    kpis().revenue === 0
-                      ? "Belum ada penjualan"
-                      : `${formatPercent((kpis().cogs / kpis().revenue) * 100)} dari penjualan`
-                  }
-                />
-                <KpiCard
-                  label="Laba kotor"
-                  value={formatCompactRupiah(kpis().grossProfit)}
-                  foot="Penjualan − HPP"
-                  tone="success"
-                />
-                <KpiCard
-                  label="Margin"
-                  value={formatPercent(kpis().margin)}
-                  foot="Target 30%"
-                />
+                <Show when={canSeeProfit()}>
+                  <KpiCard
+                    label="HPP"
+                    value={
+                      kpis().cogs === null
+                        ? "—"
+                        : formatCompactRupiah(kpis().cogs!)
+                    }
+                    foot={
+                      kpis().cogs === null
+                        ? "Tidak tersedia"
+                        : kpis().revenue === 0
+                          ? "Belum ada penjualan"
+                          : `${formatPercent((kpis().cogs! / kpis().revenue) * 100)} dari penjualan`
+                    }
+                  />
+                  <KpiCard
+                    label="Laba kotor"
+                    value={
+                      kpis().grossProfit === null
+                        ? "—"
+                        : formatCompactRupiah(kpis().grossProfit!)
+                    }
+                    foot="Penjualan − HPP"
+                    tone="success"
+                  />
+                  <KpiCard
+                    label="Margin"
+                    value={
+                      kpis().margin === null
+                        ? "—"
+                        : formatPercent(kpis().margin!)
+                    }
+                    foot="Target 30%"
+                  />
+                </Show>
               </div>
             </Show>
 
@@ -333,9 +350,15 @@ export function DashboardPage() {
                     title="Tren penjualan"
                     description={ranges.find((r) => r.value === range())?.label}
                     actions={
-                      <Badge tone={kpis().margin >= 30 ? "success" : "warning"}>
-                        Margin {formatPercent(kpis().margin)}
-                      </Badge>
+                      <Show when={canSeeProfit() && kpis().margin !== null}>
+                        <Badge
+                          tone={
+                            (kpis().margin ?? 0) >= 30 ? "success" : "warning"
+                          }
+                        >
+                          Margin {formatPercent(kpis().margin!)}
+                        </Badge>
+                      </Show>
                     }
                   />
                   <PanelBody>

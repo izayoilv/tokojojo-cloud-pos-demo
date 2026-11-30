@@ -29,7 +29,7 @@ export type Product = {
   category: string;
   brand: string;
   unit: string;
-  cost: number;
+  cost: number | null;
   price: number;
   warehouseStock: number;
   storeStock: number;
@@ -123,9 +123,9 @@ export type StockStatus = "AMAN" | "MENIPIS" | "HABIS";
 
 export type SalesKpis = {
   revenue: number;
-  cogs: number;
-  grossProfit: number;
-  margin: number;
+  cogs: number | null;
+  grossProfit: number | null;
+  margin: number | null;
 };
 
 export type Supplier = {

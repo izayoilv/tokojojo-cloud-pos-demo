@@ -469,7 +469,7 @@ function toSaleItem([
     unit: product.unit,
     quantity,
     price: product.price,
-    cost: product.cost,
+    cost: product.cost ?? 0,
     discount,
     returned,
   };

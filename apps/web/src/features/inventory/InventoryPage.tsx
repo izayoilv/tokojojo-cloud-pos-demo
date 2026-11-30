@@ -16,6 +16,8 @@ import {
 } from "@tokojojo/ui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
+import { useAuth } from "../../app/auth";
+import { canViewCost } from "../../app/rbac";
 import { repository } from "../../data/repository";
 import { stockStatus, totalStock } from "../../lib/calc";
 import { formatDate, formatRupiah } from "../../lib/format";
@@ -35,6 +37,11 @@ const movementLabels: Record<string, string> = {
 };
 
 export function InventoryPage() {
+  const auth = useAuth();
+  const canSeeCost = () => {
+    const role = auth.user()?.role;
+    return role ? canViewCost(role) : false;
+  };
   const [tab, setTab] = createSignal<InventoryTab>("STOK");
   const [search, setSearch] = createSignal("");
   const [location, setLocation] = createSignal("SEMUA");
@@ -261,7 +268,9 @@ export function InventoryPage() {
                           <Th align="right">Total</Th>
                           <Th align="right">Minimum</Th>
                           <Th>Status</Th>
-                          <Th align="right">Nilai HPP</Th>
+                          <Show when={canSeeCost()}>
+                            <Th align="right">Nilai HPP</Th>
+                          </Show>
                         </tr>
                       </thead>
                       <tbody>
@@ -300,11 +309,15 @@ export function InventoryPage() {
                                       : "Aman"}
                                 </Badge>
                               </Td>
-                              <Td align="right">
-                                {formatRupiah(
-                                  totalStock(product) * product.cost,
-                                )}
-                              </Td>
+                              <Show when={canSeeCost()}>
+                                <Td align="right">
+                                  {product.cost === null
+                                    ? "—"
+                                    : formatRupiah(
+                                        totalStock(product) * product.cost,
+                                      )}
+                                </Td>
+                              </Show>
                             </tr>
                           )}
                         </For>
