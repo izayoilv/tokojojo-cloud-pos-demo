@@ -801,9 +801,14 @@ export async function createSale(
   if (clientOrderId && !deviceId) {
     throw validationFailed("Client order memerlukan perangkat.");
   }
+  const viewer: ShiftViewer = { role: context.role, user: context.user };
 
   if (clientOrderId && deviceId) {
-    const existing = await findSaleByClientOrder(deviceId, clientOrderId);
+    const existing = await duplicateSaleForViewer(
+      deviceId,
+      clientOrderId,
+      viewer,
+    );
     if (existing) return { sale: existing, duplicate: true };
   }
 
@@ -977,7 +982,11 @@ export async function createSale(
       clientOrderId &&
       deviceId
     ) {
-      const existing = await findSaleByClientOrder(deviceId, clientOrderId);
+      const existing = await duplicateSaleForViewer(
+        deviceId,
+        clientOrderId,
+        viewer,
+      );
       if (existing) return { sale: existing, duplicate: true };
     }
     throw error;
@@ -988,16 +997,22 @@ export async function createSale(
   return { sale, duplicate: false };
 }
 
-async function findSaleByClientOrder(
+async function duplicateSaleForViewer(
   deviceId: string,
   clientOrderId: string,
+  viewer: ShiftViewer,
 ): Promise<SaleView | null> {
   const client = await getSqlClient();
   const [row] = await client`
     select id from sales
     where device_id = ${deviceId} and client_order_id = ${clientOrderId}
     limit 1`;
-  return row ? getSale(row.id) : null;
+  if (!row) return null;
+
+  const sale = await getSale(row.id, viewer);
+  // Never disclose another viewer's sale through the idempotency key.
+  if (!sale) throw conflict("Client order sudah dipakai.");
+  return sale;
 }
 
 export async function getSale(
