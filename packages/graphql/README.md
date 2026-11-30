@@ -16,7 +16,7 @@ pnpm --filter @tokojojo/graphql check
 ```
 
 The checker parses and validates the SDL with `graphql@16.14.2`, rejects any
-`tenant` name, requires both roots, every operation in the matrix, the Phase 2
+`tenant` name, requires both roots, every operation in the contract, the Phase 2
 types/enums/fields, `{ items, pageInfo }` list payloads, and bans `Float`. It
 does not compare the SDL to Pothos; `schema:check` owns that gate.
 
@@ -76,7 +76,7 @@ totalPages }`; every list payload is `{ items, pageInfo }`.
 
 ## Operations
 
-The SDL covers every group in the UI matrix:
+The SDL covers these operation groups:
 
 - Auth/devices: `login`, `logout`, `me`, `refresh`, `enrollDevice`,
   `approveDevice`, `revokeDevice`, `rotateDeviceKey`, `upgradeOfflineSession`,
@@ -105,7 +105,7 @@ The SDL covers every group in the UI matrix:
 
 ### Contract notes and additions
 
-Decisions made while writing the SDL, beyond the literal matrix:
+Decisions made while writing the SDL, beyond the explicit contract fields:
 
 - `voidSale(id, reason)` takes a `reason` argument: the core schema requires
   `void_reason` on every voided sale, and the UI void modal collects it.

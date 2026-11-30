@@ -197,7 +197,7 @@ Conventions:
   movements per product and location. Negative stock is allowed and visible.
 - `v_sale_balances` exposes `total_amount`, `total_refund`, `paid`,
   `cash_refunded`, `outstanding`, `refund_due`, and `payment_status`
-  (`PAID` / `PARTIAL` / `UNPAID`). It applies design §14.2:
+  (`PAID` / `PARTIAL` / `UNPAID`). It applies these formulas:
 
   ```text
   net_total   = total_amount - total_refund

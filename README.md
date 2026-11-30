@@ -63,6 +63,10 @@ The API listens on `http://localhost:3000` by default (`PORT` overrides it);
 `pnpm dev:web` proxies `/graphql` to that address. The web dashboard still uses its
 local mock repository until API wiring lands in #12.
 
+Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
+development/test, and GraphiQL is at `/graphql`. See
+[`apps/api/README.md`](apps/api/README.md#manual-graphql-testing).
+
 ## Structure
 
 | Path                | Description                                          |
@@ -87,6 +91,13 @@ local mock repository until API wiring lands in #12.
 | POS              | [`apps/pos/README.md`](apps/pos/README.md)                 |
 | Android          | [`apps/android/README.md`](apps/android/README.md)         |
 | GraphQL contract | [`packages/graphql/README.md`](packages/graphql/README.md) |
+
+## Documentation policy
+
+Repository docs describe the product and how to run it. Do not commit planning
+or design specs, UI/screen notes, session or AI workflow notes, worktree
+artifacts, or private/local paths; keep those outside the repository. Use
+relative links for repository-internal references and keep commands current.
 
 ## Checks
 
@@ -160,7 +171,8 @@ Closes #2
 ### CI expectations
 
 - Required check: `ci-gate`.
-- `web`, `rust`, `android`, and `api` run only when their paths change.
+- `web`, `rust`, `android`, `api`, and `graphql` run only when their paths
+  change.
 - The `api` job starts PostgreSQL 18, applies migrations, seeds twice, and runs
   the API test suite.
 - Docs-only PRs skip the build jobs, but `ci-gate` still runs.
@@ -184,6 +196,7 @@ Project: <https://github.com/users/izayoilv/projects/1>
 - [ ] The relevant local checks pass
 - [ ] `ci-gate` is green
 - [ ] No secrets, tokens, or local database files
+- [ ] No internal plans/specs, private paths, or worktree artifacts
 - [ ] UI changes include a screenshot or short recording
 
 ## Shared contract
