@@ -1198,16 +1198,16 @@ export async function updateSyncBatchCounts(
     where id = ${id}`;
 }
 
-export async function findSaleIdByDeviceClientOrder(
+export async function findSaleRefByDeviceClientOrder(
   deviceId: string,
   clientOrderId: string,
-): Promise<string | null> {
+): Promise<{ id: string; shiftId: string } | null> {
   const sql = await getSqlClient();
   const [row] = await sql`
-    select id from sales
+    select id, shift_id from sales
     where device_id = ${deviceId} and client_order_id = ${clientOrderId}
     limit 1`;
-  return row?.id ?? null;
+  return row ? { id: row.id, shiftId: row.shift_id } : null;
 }
 
 export async function insertDeviceEvent(
