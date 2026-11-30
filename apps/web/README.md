@@ -26,22 +26,24 @@ pnpm --filter @tokojojo/web typecheck
 pnpm --filter @tokojojo/web lint
 ```
 
-The Vite dev server proxies `/graphql` to `http://localhost:3000`. The API is not
-scaffolded yet, so data calls will fail until it exists.
+The Vite dev server proxies `/graphql` to `http://localhost:3000`. The API is
+implemented; this dashboard still uses its local mock repository until API wiring
+lands in #12.
 
 ## Auth flow
 
 - Login uses the API's HttpOnly session cookie.
 - The browser never stores access tokens in JavaScript or `localStorage`.
 - Mutations send the CSRF token required by the API.
-- On 401, clear local query state and route to login.
+- GraphQL auth failures stay HTTP 200 and carry `extensions.code`, not an HTTP 401. On `UNAUTHENTICATED` or `USER_DISABLED`, clear local query state and route
+  to login; show `FORBIDDEN` as an access error instead.
 - The dashboard and API share an origin through Caddy; do not call the native API
   hostname from the browser.
 
 ## Feature flow
 
 1. Add or update the operation in `packages/graphql/operations`.
-2. Run GraphQL Code Generator (wired when the API schema exists).
+2. Run GraphQL Code Generator (wired during client integration in #12).
 3. Use the generated document with `graphql-request`.
 4. Wrap reads/mutations with TanStack Query and invalidate affected keys.
 5. Keep ACL checks server-side; UI hiding is convenience only.

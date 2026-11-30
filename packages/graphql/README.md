@@ -4,11 +4,10 @@ One schema and one set of operations for every client.
 
 ## Status
 
-**Contract defined; API implementation is in PR #29 review.** `schema.graphql`
-is the written contract for the whole screen-to-API matrix plus the Phase 2
-auth/device/offline/sync surface. `main` still has no GraphQL server or Pothos
-implementation; PR #29 must adapt to this contract. Pothos in `apps/api` must
-match this SDL exactly, and CI verifies the exported schema against this file.
+**Contract defined; API implemented.** `schema.graphql` is the reviewed
+contract for the whole screen-to-API matrix plus the Phase 2
+auth/device/offline/sync surface. The Pothos implementation in `apps/api`
+matches this SDL, and CI verifies the exported schema against it.
 
 Validate the contract with:
 
@@ -24,7 +23,7 @@ types/enums/fields, `{ items, pageInfo }` list payloads, and bans `Float`.
 
 ```
 packages/graphql/
-  schema.graphql          # the contract (hand-written until the API exists)
+  schema.graphql          # reviewed contract (Pothos must match)
   scripts/check-schema.mjs
   operations/             # client operation documents, added by client integration
 ```
@@ -35,10 +34,9 @@ owns only the schema and its validation.
 
 ## Schema authorship
 
-Until the Pothos server in #7 is stable, `schema.graphql` is the reviewed contract:
-change it first, then make Pothos match. After #7, Pothos becomes the authoring
-source and CI exports the SDL and fails on drift against this file. Do not maintain
-two hand-edited schemas.
+`schema.graphql` is the reviewed contract: change it first, then make Pothos
+match. CI exports the Pothos SDL and fails on drift against this file. Do not
+maintain two hand-edited schemas.
 
 ## Conventions
 
@@ -67,7 +65,7 @@ totalPages }`; every list payload is `{ items, pageInfo }`.
 
 ## Operations
 
-The SDL covers every group in the UI matrix (`ui/screens.md`):
+The SDL covers every group in the UI matrix:
 
 - Auth/devices: `login`, `logout`, `me`, `refresh`, `enrollDevice`,
   `approveDevice`, `revokeDevice`, `rotateDeviceKey`, `upgradeOfflineSession`,
@@ -146,9 +144,9 @@ movements }`. Receiving creates a purchase + `PURCHASE` movements in one
   service must not issue tokens or accept writes until the device is ACTIVE.
 - `stock_opnames.submitted_at` is exposed as `StockOpname.submittedAt`; it is
   set by `submitOpname` and locks item updates while non-null.
-- `StoreSettings`/`ReceiptSettings` persistence is not in the Phase 2
-  migration; storage lands with the API implementation (#7). The contract
-  shape is fixed here.
+- `StoreSettings`/`ReceiptSettings` persistence ships in
+  `0006_store_settings_auth_nonces.sql`, with the settings service implemented in
+  `apps/api`.
 - Prettier formats `.graphql` natively, so the schema is checked by
   `pnpm format:check` like every other file (no `.prettierignore` entry).
 

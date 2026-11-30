@@ -5,8 +5,14 @@ Express GraphQL API for TokoJojo.
 ## Status
 
 The core PostgreSQL schema, Phase 2 auth/device/offline schema, migrations, seed,
-and schema tests are implemented. The GraphQL server, auth middleware, and offline
-sync flows are **not implemented yet**.
+and schema tests are implemented. The Express/Yoga/Pothos foundation, `/healthz`,
+request context, error mapping, schema export guard, web auth, native PASETO
+auth/refresh, device enrollment/approval/revocation, nonce proof, key rotation,
+device/session management, auth audit, catalog, stock receiving/adjustment/
+transfer/opname, purchasing/payables, POS shifts, sales, returns, voids, cash flow,
+offline tokens/grace, `upgradeOfflineSession`, `syncOfflineBatch`, `syncStatus`,
+reports, audit, user administration, settings, audit retention, and the Pothos
+schema contract gate are implemented. All SDL operations now have a resolver.
 
 | Area                                 | State                                            |
 | ------------------------------------ | ------------------------------------------------ |
@@ -16,20 +22,25 @@ sync flows are **not implemented yet**.
 | GraphQL contract                     | Implemented in `packages/graphql/schema.graphql` |
 | Views + append-only ledger guard     | Implemented                                      |
 | Development seed                     | Implemented                                      |
-| GraphQL / Pothos server              | Next step                                        |
-| Auth, sessions, device/offline flows | Pending — service/API work                       |
+| GraphQL / Pothos server              | Implemented (full SDL contract)                  |
+| Web auth: login/logout/me            | Implemented                                      |
+| Native auth, devices, key rotation   | Implemented                                      |
+| Catalog, stock, purchasing           | Implemented                                      |
+| Sales, shifts, returns, voids        | Implemented                                      |
+| Reports, users, audit, settings      | Implemented                                      |
+| Offline token/upgrade/sync           | Implemented                                      |
 
 ## Stack
 
-| Layer     | Choice                                         |
-| --------- | ---------------------------------------------- |
-| Runtime   | Node 26 + pnpm                                 |
-| HTTP      | Express 5 (planned)                            |
-| GraphQL   | GraphQL Yoga 6 (planned)                       |
-| Schema    | Pothos 4.x (planned)                           |
-| ORM       | Drizzle 0.45.x                                 |
-| Database  | PostgreSQL 18+                                 |
-| Passwords | Argon2id (seed accounts only; auth is Phase 2) |
+| Layer     | Choice                                        |
+| --------- | --------------------------------------------- |
+| Runtime   | Node 26 + pnpm                                |
+| HTTP      | Express 5                                     |
+| GraphQL   | GraphQL Yoga 6                                |
+| Schema    | Pothos 4.x                                    |
+| ORM       | Drizzle 0.45.x                                |
+| Database  | PostgreSQL 18+                                |
+| Passwords | Argon2id + versioned server pepper (web auth) |
 
 PostgreSQL is the only service in `compose.dev.yaml` right now.
 
@@ -49,15 +60,49 @@ Defaults come from `.env.example`: database `tokojojo`, user `tokojojo`,
 password `tokojojo_dev`, exposed only on `127.0.0.1:5432`. Every command reads
 `DATABASE_URL`; export it if you do not use the repo-root `.env`.
 
-| Command                                 | Purpose                                 |
-| --------------------------------------- | --------------------------------------- |
-| `pnpm db:generate`                      | Generate a Drizzle migration            |
-| `pnpm db:check`                         | Check migration consistency             |
-| `pnpm db:migrate`                       | Apply pending migrations                |
-| `pnpm db:seed`                          | Seed the development store (idempotent) |
-| `pnpm db:studio`                        | Open Drizzle Studio                     |
-| `pnpm --filter @tokojojo/api test`      | Run schema tests against `DATABASE_URL` |
-| `pnpm --filter @tokojojo/graphql check` | Validate the shared GraphQL contract    |
+### Runtime and deployment
+
+`APP_ENV` is required and must be exactly `development`, `test`, or `production`
+(`NODE_ENV` is accepted as a fallback). The API refuses to start when it is unset
+or unknown. Introspection and GraphiQL are enabled only for explicit
+`development`/`test`; production disables both.
+
+Web and native auth read the versioned server pepper from `PASSWORD_PEPPER` and
+`PASSWORD_PEPPER_VERSION`; keep old values as `PASSWORD_PEPPER_V<n>` during a
+rotation. Outside `development`, a missing current pepper refuses startup. The
+development fallback in `.env.example` is not a production secret.
+
+PASETO v4.public access tokens use `PASETO_ACTIVE_PRIVATE_KEY` (base64url raw
+32-byte Ed25519 seed), `PASETO_ACTIVE_PUBLIC_KEY`, and `PASETO_ACTIVE_KID`.
+Keep a previous public key as `PASETO_PREVIOUS_PUBLIC_KEY` /
+`PASETO_PREVIOUS_KID` during signing-key rotation. Signing keys stay in
+podman secrets/environment, never PostgreSQL. Only explicit `development` may
+generate an ephemeral key; `test`/`production` refuse startup without configured
+keys.
+
+`TRUSTED_PROXIES` is an optional comma-separated list of trusted proxy addresses.
+It is empty by default, so `CF-Connecting-IP` and `X-Forwarded-For` are ignored and
+the socket address is authoritative. Only configure proxies you control, and only
+if each proxy overwrites or strips both headers on every request; otherwise a
+client can spoof its rate-limit IP. When the direct peer is trusted,
+`CF-Connecting-IP` wins, then the first valid `X-Forwarded-For` entry. The resolver
+feeds GraphQL context, `/auth/nonce`, and every rate limiter.
+
+Trusted entries can be exact addresses, IPv4 CIDRs, or the literal `loopback`.
+IPv6 CIDRs are not implemented and never match (they fail closed to the direct
+peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
+
+| Command                                     | Purpose                                          |
+| ------------------------------------------- | ------------------------------------------------ |
+| `pnpm db:generate`                          | Generate a Drizzle migration                     |
+| `pnpm db:check`                             | Check migration consistency                      |
+| `pnpm db:migrate`                           | Apply pending migrations                         |
+| `pnpm db:seed`                              | Seed the development store (idempotent)          |
+| `pnpm db:studio`                            | Open Drizzle Studio                              |
+| `pnpm --filter @tokojojo/api test`          | Run the API test suite against `DATABASE_URL`    |
+| `pnpm --filter @tokojojo/api schema:check`  | Fail if Pothos drifts from the contract          |
+| `pnpm --filter @tokojojo/api schema:export` | Print the Pothos schema (or pass `--out <file>`) |
+| `pnpm --filter @tokojojo/graphql check`     | Validate the shared GraphQL contract             |
 
 The API package exposes the same scripts through
 `pnpm --filter @tokojojo/api <command>`.
@@ -65,7 +110,8 @@ The API package exposes the same scripts through
 Schema reference:
 [`SCHEMA.md`](SCHEMA.md) contains generated tables, columns, enums, and a Mermaid
 ER diagram; [`schema.dbml`](schema.dbml) is the DBML version for dbdiagram.io or
-VS Code DBML. Regenerate both with `pnpm db:docs`. Views and the append-only
+VS Code DBML. Regenerate both with
+`pnpm --filter @tokojojo/api db:docs`. Views and the append-only
 guard are documented below.
 
 ### Seed
@@ -79,11 +125,14 @@ The seed creates one store's development data:
 - opening stock at `WAREHOUSE` and `STORE` via `ADJUSTMENT` movements
 
 It uses fixed UUIDs and upserts, so running it twice does not duplicate rows.
-Seeding is refused when `NODE_ENV=production` unless `SEED_ALLOW=1` is set.
+Seeding is refused when `APP_ENV=production` (with `NODE_ENV` as a fallback)
+unless `SEED_ALLOW=1` is set.
 
 ### Fresh database
 
-The core schema ships as five logical migrations, `0000`–`0004`. They are
+The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
+adds `0005`, store/receipt settings and auth nonces add `0006`, and
+credential-version token columns add `0007_credential_version_tokens`. They are
 intended for a new database. A pre-merge dev database that applied the earlier
 incremental chain must be reset with the compose `down -v` flow before
 `pnpm db:migrate`.
@@ -159,39 +208,71 @@ fields, offline shift/sale fields, and `stock_opnames.submitted_at`.
 `0006_store_settings_auth_nonces.sql` adds store/receipt settings and the
 single-use auth nonce table.
 
-Still pending:
-
-- GraphQL resolvers and the Pothos schema matching `packages/graphql/schema.graphql`
-- Login/refresh/enrollment/approval/offline-token issuance flows
-- Session rotation/reuse detection, CSRF/cookie middleware, pepper rotation
-- Native nonce endpoint and device-signature verification
-- Store/receipt settings resolvers and audit events
-- Offline sync engine, conflict/retry handling, and batch signature enforcement
-- Audit event writers and retention jobs
-- ACL UI beyond the role enum
+Issue #7 API slices are complete. Client integration is tracked separately
+(#8 POS, #12 Web, #13 Android); ACL UI beyond the server role enum is also client
+work.
 
 ## Contract implementation notes
 
-The API server is not implemented yet. These rules are fixed for the server and
-client implementations.
+The API foundation and web auth are implemented. These rules apply to every
+server and client implementation.
 
 ### Roles and permissions
 
 The static matrix is `apps/api/src/auth/permissions.ts`. A test asserts that every
 SDL operation has exactly one policy. Summary:
 
-| Role        | Access                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `OWNER`     | All operations                                                                                                                       |
-| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                     |
-| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                   |
-| `WAREHOUSE` | Catalog read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
+| Role        | Access                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`     | All operations                                                                                                                            |
+| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                          |
+| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                        |
+| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
 
 OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
 
-Android write scope is receive/adjust plus transfer/opname. Android never receives
-`sales:create` or an offline token.
+Android is restricted by a separate server-side allowlist:
+`ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
+auth/session operations, product/category catalog reads, supplier reads for the
+receive picker, stock reads, receive/adjust/transfer/opname writes
+(createOpname/submitOpname only; update/review are web-only), store and receipt
+settings reads, and `dashboardSummary`. It does not allow supplier or customer
+writes, customer reads, opname update/approval/rejection, shifts,
+sales/returns/voids, purchases/payables, finance or report queries,
+administration, settings writes, offline sync, or `upgradeOfflineSession`. Every
+operation outside the allowlist returns `FORBIDDEN` even for an Android
+OWNER/ADMIN token. Android never receives an offline token.
+
+`catalogSync.suppliers` is filtered by `suppliers:read` on the effective
+principal. CASHIER and TAURI terminal reads without an acting user receive an
+empty supplier list; products, categories, and tombstones are unchanged.
+
+### Cost visibility
+
+`cost:read` is granted to OWNER, ADMIN, and WAREHOUSE; CASHIER does not have it.
+Cost/profit fields are nullable and return `null` when the effective principal
+lacks access, never `0` or the real value.
+
+- `Product.avgCost`, `StockSummary.totalValue`, and
+  `StockLocationSummary.value` require `cost:read`.
+- `DashboardSummary.cogsTotal`, `grossProfit`, and `marginPercent` require
+  `finance:read` (OWNER/ADMIN). CASHIER, WAREHOUSE, and every Android role receive
+  `null`.
+- `Product.avgCost` sorting requires `cost:read`; otherwise the sort returns
+  `FORBIDDEN`. There is no cost filter in the current SDL.
+- Sales/inventory report cost fields stay behind `reports:read`.
+  `PurchaseItem.unitCost` stays non-null behind `purchases:read`.
+- `SaleItem.unitCost` is not exposed. The sale still snapshots the real cost in
+  `sale_items.unit_cost`, so stored COGS and report totals are unchanged.
+- Web and TAURI user-scoped reads evaluate the effective acting user. TAURI
+  terminal reads (`catalogSync`, `products`, `product`, `categories`,
+  `storeSettings`, `receiptSettings`, and own `device`) run as the token subject
+  without an acting user, so their cost fields stay `null` even for an
+  OWNER-enrolled token.
+- Android uses the effective role for `cost:read` (WAREHOUSE sees `avgCost`), but
+  Android `dashboardSummary` remains stock-only and its cost/profit fields are
+  always `null`.
 
 ### Web authentication
 
@@ -201,7 +282,8 @@ Android write scope is receive/adjust plus transfer/opname. Android never receiv
   `sessions.csrf_token_hash` and checks the request origin.
 - Web login sends `X-Client-Platform: WEB`.
 - GraphQL auth failures return HTTP 200 with `extensions.code`:
-  `UNAUTHENTICATED`, `FORBIDDEN`, `DEVICE_PENDING`, or `DEVICE_REVOKED`.
+  `UNAUTHENTICATED`, `USER_DISABLED`, `FORBIDDEN`, `RATE_LIMITED`, or
+  `VALIDATION_FAILED`; device codes arrive with the native/device slice.
 
 ### Native authentication
 
@@ -218,8 +300,40 @@ X-Acting-User-Id: <uuid>                      # TAURI user-scoped operations
 ```
 
 `X-Device-Signature` is required for native `login`, `refresh`,
-`upgradeOfflineSession`, `syncOfflineBatch`, and `rotateDeviceKey`. A PENDING
-device receives null tokens and no writes until an admin approves it.
+`upgradeOfflineSession`, `syncOfflineBatch`, and `rotateDeviceKey`.
+
+Device enrollment is limited by platform and enrolling role:
+
+| Platform  | Allowed enrolling roles       |
+| --------- | ----------------------------- |
+| `TAURI`   | `OWNER`, `ADMIN`              |
+| `ANDROID` | `OWNER`, `ADMIN`, `WAREHOUSE` |
+
+`CASHIER` cannot enroll a device on either platform. A PENDING device receives
+null tokens and no writes until an admin approves it.
+
+Android native login rejects CASHIER with `FORBIDDEN` even if a legacy device
+already exists. The error message is generic, an `AUTH_LOGIN_FAILED` audit event
+is written with reason `PLATFORM_ROLE_FORBIDDEN`, and no tokens are issued.
+TAURI CASHIER login is unaffected by this rule.
+
+Android refresh applies the same CASHIER rejection after device proof, revokes
+the refresh family, writes `AUTH_REFRESH_REJECTED`, and issues no tokens. TAURI
+CASHIER refresh is unaffected.
+
+Native access tokens carry the user's `credential_version`; offline PASETO tokens
+carry it in claims and stored metadata, and opaque refresh tokens encode it.
+Request context, refresh, offline upgrade, and sync compare it to the current
+user row. Mismatches fail with `UNAUTHENTICATED` on access/refresh/upgrade, while a
+revoked offline row reports `OFFLINE_TOKEN_EXPIRED`; sync order rejection reports
+the same codes in the item result. Access, refresh, and offline tokens issued
+before this change lack the version and are rejected, forcing one re-login. The
+default native access-token TTL is 20 minutes (`PASETO_ACCESS_TTL_MS`).
+
+The effective platform is the authenticated device platform. `X-Client-Platform`
+is only a fallback when there is no device (web login), so an Android token
+sending `WEB` or no platform header still gets the Android allowlist and Android
+dashboard behavior.
 
 ### Nonce endpoint
 
@@ -270,6 +384,21 @@ a bad signature returns `INVALID_SIGNATURE`. Retired keys are accepted only unti
 Ed25519 public keys are base64url-encoded raw 32 bytes, no padding. Per-order
 signatures use `v1:<keyId>:<base64url signature>`.
 
+### Offline tokens, grace, and sync
+
+Only an ACTIVE TAURI device receives an offline token; Android and web never do.
+The token is PASETO v4.public with `typ=offline`, `sub`, `device_id`,
+`device_key_id`, `scope`, `iat`, `exp`, `grace_until`, `jti`, and `kid`. Validity is
+7 days plus a 7-day grace window. Only the `jti` and metadata are stored; the raw
+token is never persisted or logged.
+
+`login` and `upgradeOfflineSession` issue a new token and mark the previous active
+one `rotated_at`. An expired token inside grace upgrades to an access/refresh
+session without issuing another offline token; past `grace_until`, the user must
+log in again. Sync resolves the offline token that covered each order's
+`clientCreatedAt`, so orders made during grace stay `source=GRACE` even if they sync
+after a re-auth. Grace orders are flagged and audited.
+
 ### Batch integrity
 
 The batch canonical object is `SyncOfflineBatchInput` without `batchHash`. It uses
@@ -287,10 +416,41 @@ order; keep money, quantity, and sequence values as strings.
 - Web uses the session user.
 - Android uses the native token subject.
 - TAURI uses the device token for the terminal and `X-Acting-User-Id` from the Rust
-  core for user-scoped operations. The enrolling user's role is not inherited.
-- Shift-scoped operations use the shift user: `openShift` accepts `userId`,
-  `currentShift` accepts `userId`, and `createSale`/`closeShift` derive the cashier
-  from `shiftId`.
+  core for user-scoped operations. Acting identity is validated once in request
+  context for every operation, including terminal reads and the first-shift
+  bootstrap. A different acting user is allowed only when the token subject is the
+  device's enrolling user and currently has role OWNER or ADMIN; the decision is
+  never made from the acting role. An ADMIN-enrolled terminal cannot act as OWNER.
+  A failing TAURI header returns `FORBIDDEN`; WEB and ANDROID ignore the header.
+  Acting as the token subject counts as device-bound without a shift. Acting as a
+  different user additionally requires an open shift on that device, except the
+  first-shift bootstrap where the acting user opens or reads their own shift.
+  Every user-scoped operation requires the acting header. Device-level `login`,
+  `logout`, `refresh`, `rotateDeviceKey`, `upgradeOfflineSession`,
+  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads
+  (`catalogSync`, `products`, `product`, `categories`, `storeSettings`,
+  `receiptSettings`, and own `device`) may omit the header and run as the token
+  subject with no acting user: cost stays `null` and `catalogSync.suppliers` is
+  empty. `suppliers`/`supplier` and `stockSummary` are not terminal-scoped.
+  The `openShift` bootstrap applies only when the target equals the validated
+  acting user. Cross-user `openShift`/`currentShift` require the effective
+  principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER shift
+  lists contain only their own shifts; `shift(id)` returns `NOT_FOUND` for
+  another user's shift. WAREHOUSE has no `shifts:read`, so it cannot call
+  `shifts`, `shift`, or `currentShift`. OWNER/ADMIN have full shift read access.
+  Cross-user shift close is terminal-only: a web OWNER/ADMIN session cannot
+  close another user's shift, while an OWNER/ADMIN TAURI device principal can.
+  That device principal may also close a stranded open shift when the shift
+  user is inactive or no longer has `shifts:write`; `SHIFT_CLOSED` metadata
+  records `override: "DEVICE_ADMIN"`, `shiftUserInactive`,
+  `shiftUserRoleChanged`, `shiftUserRole`, and `previousRole` when available.
+  `Sale.shift` is non-null, so sale visibility is scoped at the parent query:
+  CASHIER `sales`, `sale(id)`, `receivables`, and
+  `dashboardSummary.recentSales` only include sales on their own shifts, and
+  `sale(id)` returns `NOT_FOUND` for another user's sale. WAREHOUSE lacks
+  `sales:read`. OWNER/ADMIN see all sales. Hidden sales do not load their nested
+  shift user or device, and list pageInfo totals use the scoped count with
+  `createdAt` plus `id` as the stable order.
 - `syncOfflineBatch` verifies each shift user is active and authorized; it does not
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
@@ -304,7 +464,99 @@ the defaults; POS may override `paperSize` and `autoPrint` locally. `showPrice` 
 scanner feedback, biometrics, printer selection) are device-only.
 
 `storeSettings` and `receiptSettings` are readable by authenticated roles;
-`updateStoreSettings` and `updateReceiptSettings` require OWNER/ADMIN.
+`updateStoreSettings` and `updateReceiptSettings` require OWNER/ADMIN. Receipt
+`showPrice` and `footerText` are persisted server-side and are not client
+preferences.
+
+### Reports
+
+Report ranges accept `YYYY-MM-DD` dates or ISO-8601 timestamps. Date-only `from`
+is inclusive from 00:00:00Z and date-only `to` is inclusive through 23:59:59.999Z.
+Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
+
+- `dashboardSummary` is available to every role with `dashboard:read`
+  (OWNER/ADMIN/CASHIER/WAREHOUSE). It aggregates completed sales only and uses
+  `v_stock_balances` for stock counts.
+- Android always receives stock-only sections: `stockStatus`, `lowStock`,
+  `pendingTransfers`, and `pendingOpnames`. `salesTotal`, `salesSeries`,
+  `recentSales`, and `payablesDue` are zero/empty regardless of role;
+  `cogsTotal`, `grossProfit`, and `marginPercent` are `null`; and their queries
+  are skipped.
+- Web and TAURI sales sections (`salesTotal`, `salesSeries`, `recentSales`)
+  require `sales:read`. CASHIER receives them; WAREHOUSE receives zero values and
+  empty arrays. `cogsTotal`, `grossProfit`, and `marginPercent` additionally
+  require `finance:read` (OWNER/ADMIN). Restricted queries are not executed.
+- For web/TAURI OWNER/ADMIN, `payablesDue` includes every open purchase with
+  `outstanding > 0` and `due_date <= today`; it is not capped at one page and
+  pages use `due_date ASC, id ASC` as a total order. Today is evaluated in
+  `Asia/Jakarta`; purchases without a due date are excluded. CASHIER/WAREHOUSE
+  and every Android role receive an empty list.
+- `salesReport`, `inventoryReport`, and `financeReport` require `reports:read`
+  (OWNER/ADMIN). Sales reports exclude `VOIDED` sales; finance uses
+  `v_sale_balances` and `v_purchase_balances`, which exclude `VOIDED` sales and
+  `CANCELLED` purchases.
+- Inventory reconciles opening stock plus received, sold, and adjusted movements
+  from the append-only `stock_movements` ledger.
+
+### Administration, audit, and retention
+
+- `users`, `user`, `createUser`, `updateUser`, `setUserActive`, and
+  `resetUserPassword` require a web session with `users:manage`.
+- ADMIN cannot create, modify, deactivate, or reset an OWNER, and cannot grant the
+  OWNER role. OWNER can manage every account.
+- `resetUserPassword` returns a one-time temporary password, bumps the credential
+  version, and in one transaction revokes active web sessions, refresh-token
+  families, and offline tokens. The audit event `AUTH_TOKENS_REVOKED` records
+  counts only. Deactivation performs the same native-token revocation and bumps
+  the credential version, so reactivation does not revive old tokens. A role
+  change also bumps the version and revokes refresh/offline tokens with reason
+  `ROLE_CHANGED`.
+- `auditEvents` requires `audit:read` and supports event, actor, device, entity,
+  and date filters plus pagination/sort. `metadata` is JSON text and never contains
+  password, token, nonce, or signature material.
+- Audit rows carry `retention_until = created_at + 180 days`. The server runs an
+  audit retention job daily and exports `purgeExpiredAuditEvents()` for tests.
+- The auth cleanup job runs daily. It removes used/expired nonces (1h retention),
+  expired/revoked sessions (7d), expired refresh tokens (7d) and offline tokens
+  after grace (7d). Refresh-token families are left intact while any member is
+  still inside the reuse-detection window. Configure with
+  `AUTH_CLEANUP_INTERVAL_MS`, `AUTH_CLEANUP_NONCE_RETENTION_MS`,
+  `AUTH_CLEANUP_SESSION_RETENTION_MS`, `AUTH_CLEANUP_REFRESH_RETENTION_MS`, and
+  `AUTH_CLEANUP_OFFLINE_RETENTION_MS`.
+
+### Hardening and contract gate
+
+- Login uses a fixed-window attempt budget: both budgets are checked before
+  credentials are verified, only failures consume them, and a successful login
+  clears both. Buckets are keyed by client IP and lowercased username.
+- Login limiter settings:
+
+  | Variable                         | Default  | Meaning                                                |
+  | -------------------------------- | -------- | ------------------------------------------------------ |
+  | `AUTH_LOGIN_RATE_LIMIT_IP`       | `20`     | Failed attempts allowed per client IP per window       |
+  | `AUTH_LOGIN_RATE_LIMIT_USERNAME` | `5`      | Failed attempts allowed per username per window        |
+  | `AUTH_LOGIN_RATE_WINDOW_MS`      | `900000` | Fixed window in milliseconds (15 minutes)              |
+  | `AUTH_RATE_LIMIT_MAX_KEYS`       | `10000`  | Maximum live bucket keys; least-recently-used eviction |
+  | `AUTH_RATE_LIMIT_SWEEP_MS`       | `60000`  | Expired-bucket sweep interval in milliseconds          |
+
+  Values must be positive integers; otherwise the defaults apply.
+
+- GraphQL requests are limited by depth (default 15) and complexity (default
+  1000), configurable with `GRAPHQL_MAX_DEPTH` / `GRAPHQL_MAX_COMPLEXITY`.
+- Introspection and GraphiQL are disabled in production; unknown/internal errors
+  are masked, while documented `extensions.code` errors pass through.
+- Request/error logs contain request metadata only, never bodies, headers, tokens,
+  passwords, nonces, or signatures.
+- Login, refresh, nonce, upgrade, and sync use in-process rate limiters with a
+  bounded LRU bucket store.
+- Refresh uses a **failure-only** budget: the device proof is verified first,
+  failed refreshes count against IP and device limits, and a successful refresh
+  resets both buckets. Defaults are 60 failures/IP and 30/device per 15 minutes.
+- Nonce and sync use **attempt** budgets (every verified attempt counts): nonce
+  and sync default to 60 attempts/IP and 30/device per minute; upgrade defaults
+  to 30/IP and 10/device per 15 minutes.
+- `pending-operations.ts` is empty. `schema:check` compares Pothos and the contract
+  structurally and by normalized `printSchema`, so CI fails on any SDL drift.
 
 ## Rules
 

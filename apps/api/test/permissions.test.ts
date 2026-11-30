@@ -5,12 +5,17 @@ import { test } from "node:test";
 import { buildSchema } from "graphql";
 
 import {
+  ANDROID_ALLOWED_OPERATIONS,
   canManageUser,
   hasPermission,
+  isOperationAllowedOnPlatform,
   isWebSessionOnly,
   OPERATION_POLICIES,
   policyForOperation,
   ROLE_PERMISSIONS,
+  TAURI_DEVICE_LEVEL_OPERATIONS,
+  TAURI_TERMINAL_OPERATIONS,
+  tauriScopeForOperation,
   WEB_SESSION_ONLY_OPERATIONS,
 } from "../src/auth/permissions.ts";
 
@@ -30,6 +35,93 @@ test("every SDL operation has exactly one RBAC policy", () => {
   assert.equal(mutationFields.length, 46);
   assert.equal(operations.length, 86);
   assert.deepEqual(policies, operations);
+
+  for (const operation of ANDROID_ALLOWED_OPERATIONS) {
+    assert.ok(operations.includes(operation), operation);
+  }
+  for (const operation of operations) {
+    assert.equal(
+      isOperationAllowedOnPlatform("ANDROID", operation),
+      ANDROID_ALLOWED_OPERATIONS.has(operation),
+      operation,
+    );
+    assert.equal(isOperationAllowedOnPlatform("TAURI", operation), true);
+    assert.equal(isOperationAllowedOnPlatform("WEB", operation), true);
+  }
+  for (const operation of [
+    "createSale",
+    "voidSale",
+    "createSaleReturn",
+    "createPurchase",
+    "openShift",
+    "purchases",
+    "sales",
+    "cashFlows",
+    "syncOfflineBatch",
+    "upgradeOfflineSession",
+    "updateOpname",
+    "approveOpname",
+    "rejectOpname",
+  ]) {
+    assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), false);
+  }
+  for (const operation of [
+    "receiveStock",
+    "adjustStock",
+    "createTransfer",
+    "createOpname",
+    "submitOpname",
+    "stockBalances",
+    "products",
+    "suppliers",
+    "supplier",
+    "storeSettings",
+    "dashboardSummary",
+  ]) {
+    assert.equal(isOperationAllowedOnPlatform("ANDROID", operation), true);
+  }
+
+  assert.deepEqual([...TAURI_TERMINAL_OPERATIONS].sort(), [
+    "catalogSync",
+    "categories",
+    "device",
+    "product",
+    "products",
+    "receiptSettings",
+    "storeSettings",
+  ]);
+  assert.equal(tauriScopeForOperation("suppliers"), "acting-user");
+  assert.equal(tauriScopeForOperation("supplier"), "acting-user");
+  assert.equal(tauriScopeForOperation("stockSummary"), "acting-user");
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("suppliers"), false);
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("supplier"), false);
+  assert.equal(TAURI_TERMINAL_OPERATIONS.has("stockSummary"), false);
+  assert.deepEqual([...TAURI_DEVICE_LEVEL_OPERATIONS].sort(), [
+    "enrollDevice",
+    "login",
+    "logout",
+    "refresh",
+    "rotateDeviceKey",
+    "syncOfflineBatch",
+    "syncStatus",
+    "upgradeOfflineSession",
+  ]);
+  for (const operation of operations) {
+    const scope = tauriScopeForOperation(operation);
+    assert.ok(
+      scope === "terminal" ||
+        scope === "acting-user" ||
+        scope === "device-level",
+      operation,
+    );
+    if (TAURI_TERMINAL_OPERATIONS.has(operation)) {
+      assert.equal(scope, "terminal", operation);
+    } else if (TAURI_DEVICE_LEVEL_OPERATIONS.has(operation)) {
+      assert.equal(scope, "device-level", operation);
+    } else {
+      assert.equal(scope, "acting-user", operation);
+    }
+  }
 });
 
 test("device and admin-only operations use the intended policy shape", () => {
@@ -56,8 +148,10 @@ test("role matrix matches the approved UI access", () => {
   assert.equal(hasPermission("CASHIER", "sales:return"), false);
   assert.equal(hasPermission("CASHIER", "customers:write"), true);
   assert.equal(hasPermission("CASHIER", "dashboard:read"), true);
+  assert.equal(hasPermission("CASHIER", "cost:read"), false);
 
   assert.equal(hasPermission("WAREHOUSE", "stock:receive"), true);
+  assert.equal(hasPermission("WAREHOUSE", "cost:read"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:adjust"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:transfer"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:opname"), true);
@@ -68,7 +162,9 @@ test("role matrix matches the approved UI access", () => {
 
   assert.equal(hasPermission("ADMIN", "settings:write"), true);
   assert.equal(hasPermission("ADMIN", "sales:discount"), true);
+  assert.equal(hasPermission("ADMIN", "cost:read"), true);
   assert.equal(hasPermission("OWNER", "settings:write"), true);
+  assert.equal(hasPermission("OWNER", "cost:read"), true);
   assert.equal(ROLE_PERMISSIONS.OWNER.size, ROLE_PERMISSIONS.ADMIN.size);
 });
 

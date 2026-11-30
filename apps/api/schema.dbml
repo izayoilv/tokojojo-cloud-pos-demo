@@ -175,6 +175,7 @@ Table "offline_tokens" {
   "jti" uuid [primary key, not null]
   "device_id" uuid [not null]
   "issued_to_user_id" uuid [not null]
+  "credential_version" integer [not null]
   "scope" text[] [not null]
   "issued_at" timestamptz [not null, default: `now()`]
   "expires_at" timestamptz [not null]
@@ -192,6 +193,7 @@ Table "offline_tokens" {
 Table "refresh_tokens" {
   "id" uuid [primary key, not null, default: `uuidv7()`]
   "device_id" uuid [not null]
+  "user_id" uuid [not null]
   "token_hash" text [not null, unique]
   "family_id" uuid [not null]
   "expires_at" timestamptz [not null]
@@ -201,6 +203,7 @@ Table "refresh_tokens" {
 
   indexes {
     ("device_id") [name: 'refresh_tokens_device_id_idx']
+    ("user_id") [name: 'refresh_tokens_user_id_idx']
     ("family_id") [name: 'refresh_tokens_family_id_idx']
     ("expires_at") [name: 'refresh_tokens_expires_at_idx']
   }
@@ -719,6 +722,7 @@ Ref: "auth_nonces"."device_id" > "devices"."id" [delete: restrict]
 Ref: "offline_tokens"."device_id" > "devices"."id" [delete: restrict]
 Ref: "offline_tokens"."issued_to_user_id" > "users"."id" [delete: restrict]
 Ref: "refresh_tokens"."device_id" > "devices"."id" [delete: restrict]
+Ref: "refresh_tokens"."user_id" > "users"."id" [delete: restrict]
 Ref: "sessions"."user_id" > "users"."id" [delete: restrict]
 Ref: "product_stock_thresholds"."product_id" > "products"."id" [delete: restrict]
 Ref: "product_units"."product_id" > "products"."id" [delete: restrict]

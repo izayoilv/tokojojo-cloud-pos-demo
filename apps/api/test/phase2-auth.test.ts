@@ -373,8 +373,10 @@ test("refresh_tokens store unique hashes with rotation metadata", async () => {
   const expiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
 
   const [token] = await testSql`
-    insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
-    values (${device.id}, ${tokenHash}, ${familyId}, ${expiresAt})
+    insert into refresh_tokens (
+      device_id, user_id, token_hash, family_id, expires_at
+    )
+    values (${device.id}, ${userId}, ${tokenHash}, ${familyId}, ${expiresAt})
     returning id, family_id, rotated_at, revoked_at, created_at`;
   assert.equal(token.family_id, familyId);
   assert.equal(token.rotated_at, null);
@@ -383,10 +385,27 @@ test("refresh_tokens store unique hashes with rotation metadata", async () => {
 
   await expectPgError(
     testSql`
-      insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
-      values (${device.id}, ${tokenHash}, ${crypto.randomUUID()}, ${expiresAt})`,
+      insert into refresh_tokens (
+        device_id, user_id, token_hash, family_id, expires_at
+      )
+      values (
+        ${device.id}, ${userId}, ${tokenHash},
+        ${crypto.randomUUID()}, ${expiresAt}
+      )`,
     "23505",
     "refresh_tokens_token_hash_unique",
+  );
+
+  await expectPgError(
+    testSql`
+      insert into refresh_tokens (device_id, token_hash, family_id, expires_at)
+      values (
+        ${device.id}, ${`missing-user-${randomSuffix()}`},
+        ${crypto.randomUUID()}, ${expiresAt}
+      )`,
+    "23502",
+    undefined,
+    "user_id",
   );
 });
 
@@ -400,9 +419,9 @@ test("offline_tokens enforce scope and the grace window", async () => {
 
   const [token] = await testSql`
     insert into offline_tokens (
-      jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+      jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
     )
-    values (${jti}, ${device.id}, ${userId}, ${scope}, ${expiresAt}, ${graceUntil})
+    values (${jti}, ${device.id}, ${userId}, 1, ${scope}, ${expiresAt}, ${graceUntil})
     returning jti, scope, issued_at, rotated_at, revoked_at`;
   assert.equal(token.jti, jti);
   assert.deepEqual(token.scope, scope);
@@ -413,10 +432,10 @@ test("offline_tokens enforce scope and the grace window", async () => {
   await expectPgError(
     testSql`
       insert into offline_tokens (
-        jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+        jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
       )
       values (
-        ${crypto.randomUUID()}, ${device.id}, ${userId}, ${scope},
+        ${crypto.randomUUID()}, ${device.id}, ${userId}, 1, ${scope},
         ${expiresAt}, ${expiresAt}
       )`,
     "23514",
@@ -426,10 +445,10 @@ test("offline_tokens enforce scope and the grace window", async () => {
   await expectPgError(
     testSql`
       insert into offline_tokens (
-        jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+        jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
       )
       values (
-        ${crypto.randomUUID()}, ${device.id}, ${userId}, ${scope},
+        ${crypto.randomUUID()}, ${device.id}, ${userId}, 1, ${scope},
         ${expiresAt}, ${new Date(expiresAt.getTime() - 1000)}
       )`,
     "23514",
@@ -439,10 +458,10 @@ test("offline_tokens enforce scope and the grace window", async () => {
   await expectPgError(
     testSql`
       insert into offline_tokens (
-        jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+        jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
       )
       values (
-        ${crypto.randomUUID()}, ${device.id}, ${userId}, '{}'::text[],
+        ${crypto.randomUUID()}, ${device.id}, ${userId}, 1, '{}'::text[],
         ${expiresAt}, ${graceUntil}
       )`,
     "23514",
@@ -452,11 +471,25 @@ test("offline_tokens enforce scope and the grace window", async () => {
   await expectPgError(
     testSql`
       insert into offline_tokens (
-        jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+        jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
       )
-      values (${jti}, ${device.id}, ${userId}, ${scope}, ${expiresAt}, ${graceUntil})`,
+      values (${jti}, ${device.id}, ${userId}, 1, ${scope}, ${expiresAt}, ${graceUntil})`,
     "23505",
     "offline_tokens_pkey",
+  );
+
+  await expectPgError(
+    testSql`
+      insert into offline_tokens (
+        jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+      )
+      values (
+        ${crypto.randomUUID()}, ${device.id}, ${userId}, ${scope},
+        ${expiresAt}, ${graceUntil}
+      )`,
+    "23502",
+    undefined,
+    "credential_version",
   );
 });
 
@@ -811,10 +844,10 @@ test("phase2 foreign keys restrict deletes of referenced rows", async () => {
   const tokenDevice = await createDevice(userId);
   await testSql`
     insert into offline_tokens (
-      jti, device_id, issued_to_user_id, scope, expires_at, grace_until
+      jti, device_id, issued_to_user_id, credential_version, scope, expires_at, grace_until
     )
     values (
-      ${crypto.randomUUID()}, ${tokenDevice.id}, ${tokenUserId},
+      ${crypto.randomUUID()}, ${tokenDevice.id}, ${tokenUserId}, 1,
       ${["sales:create"]}, ${expiresAt},
       ${new Date(expiresAt.getTime() + 7 * 24 * 60 * 60 * 1000)}
     )`;

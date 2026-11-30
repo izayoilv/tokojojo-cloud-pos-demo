@@ -1,6 +1,7 @@
 export const PERMISSIONS = [
   "catalog:read",
   "catalog:write",
+  "cost:read",
   "customers:read",
   "customers:write",
   "suppliers:read",
@@ -61,6 +62,7 @@ const CASHIER_PERMISSIONS = new Set<Permission>([
 
 const WAREHOUSE_PERMISSIONS = new Set<Permission>([
   "catalog:read",
+  "cost:read",
   "suppliers:read",
   "suppliers:write",
   "stock:read",
@@ -177,6 +179,103 @@ export const OPERATION_POLICIES = {
   syncOfflineBatch: { kind: "device" },
 } satisfies Record<string, Policy>;
 
+/**
+ * Android is a stock application. Keep its server-side scope in one table:
+ * auth/session, catalog read, stock read/receive/adjust/transfer/opname,
+ * settings read, and dashboard. Role checks still apply on top.
+ */
+export const ANDROID_ALLOWED_OPERATIONS = new Set([
+  "me",
+  "device",
+  "syncStatus",
+  "login",
+  "refresh",
+  "logout",
+  "enrollDevice",
+  "rotateDeviceKey",
+  "products",
+  "product",
+  "categories",
+  "suppliers",
+  "supplier",
+  "catalogSync",
+  "stockBalances",
+  "stockMovements",
+  "lowStockProducts",
+  "stockSummary",
+  "transfers",
+  "transfer",
+  "opnames",
+  "opname",
+  "receiveStock",
+  "adjustStock",
+  "createTransfer",
+  "completeTransfer",
+  "cancelTransfer",
+  "createOpname",
+  "submitOpname",
+  "storeSettings",
+  "receiptSettings",
+  "dashboardSummary",
+]);
+
+export function resolveRequestPlatform(
+  devicePlatform: string | null | undefined,
+  headerPlatform: string | null | undefined,
+): string | null {
+  if (devicePlatform) return devicePlatform.toUpperCase();
+  return headerPlatform?.toUpperCase() ?? null;
+}
+
+export function isOperationAllowedOnPlatform(
+  platform: string | null | undefined,
+  operation: string,
+): boolean {
+  if (platform?.toUpperCase() !== "ANDROID") return true;
+  return ANDROID_ALLOWED_OPERATIONS.has(operation);
+}
+
+/**
+ * Device-level TAURI operations authenticate the terminal itself and never
+ * need a local acting principal.
+ */
+export const TAURI_DEVICE_LEVEL_OPERATIONS = new Set([
+  "login",
+  "logout",
+  "enrollDevice",
+  "refresh",
+  "rotateDeviceKey",
+  "upgradeOfflineSession",
+  "syncOfflineBatch",
+  "syncStatus",
+]);
+
+/**
+ * Terminal-scoped reads the POS needs before clock-in. They still require a
+ * valid device token and the underlying catalog/settings permission, but not
+ * X-Acting-User-Id or an open shift. `device` is further limited to this
+ * device's own id by the operation guard.
+ */
+export const TAURI_TERMINAL_OPERATIONS = new Set([
+  "catalogSync",
+  "products",
+  "product",
+  "categories",
+  "storeSettings",
+  "receiptSettings",
+  "device",
+]);
+// Not terminal: suppliers/supplier; the POS does not need a supplier picker before clock-in.
+// Not terminal: stockSummary; it is a stock report, not a pre-clock-in catalog/settings read.
+
+export type TauriOperationScope = "terminal" | "acting-user" | "device-level";
+
+export function tauriScopeForOperation(operation: string): TauriOperationScope {
+  if (TAURI_DEVICE_LEVEL_OPERATIONS.has(operation)) return "device-level";
+  if (TAURI_TERMINAL_OPERATIONS.has(operation)) return "terminal";
+  return "acting-user";
+}
+
 export const WEB_SESSION_ONLY_OPERATIONS = new Set([
   "users",
   "user",
@@ -219,8 +318,8 @@ export function canManageUser(
   targetRole: Role,
   action: UserManagementAction,
 ): boolean {
+  void action;
   if (actorRole === "OWNER") return true;
   if (actorRole !== "ADMIN") return false;
-  if (targetRole === "OWNER" && action !== "create") return false;
-  return action !== "create" || targetRole !== "OWNER";
+  return targetRole !== "OWNER";
 }
