@@ -1855,6 +1855,129 @@ test("sale shift cash is scoped to the effective shift owner", async () => {
   }
 });
 
+test("createSale duplicate replay is scoped to the viewer", async () => {
+  const owner = await createUser("OWNER");
+  const cashierA = await createUser("CASHIER");
+  const cashierB = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const fixture = await createStockFixture(server, ownerWeb);
+    const ownerDevice = await realNativeSession(
+      server,
+      owner,
+      "TAURI",
+      ownerWeb,
+    );
+
+    const [shiftA] = await testSql`
+      insert into cashier_shifts (
+        user_id, device_id, status, opening_cash
+      )
+      values (${cashierA.id}, ${ownerDevice.deviceId}, 'OPEN', 0)
+      returning id`;
+    const [shiftB] = await testSql`
+      insert into cashier_shifts (
+        user_id, device_id, status, opening_cash
+      )
+      values (${cashierB.id}, ${ownerDevice.deviceId}, 'OPEN', 0)
+      returning id`;
+
+    const aHeaders = nativeHeaders(ownerDevice, "TAURI", cashierA.id);
+    const bHeaders = nativeHeaders(ownerDevice, "TAURI", cashierB.id);
+    const create = (
+      headers: Record<string, string>,
+      input: Record<string, unknown>,
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateSaleInput!) {
+            createSale(input: $input) {
+              duplicate
+              sale {
+                id
+                invoiceNo
+                clientOrderId
+                totalAmount
+              }
+            }
+          }
+        `,
+        { variables: { input }, headers },
+      );
+    const saleInput = (
+      shiftId: string,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      shiftId,
+      items: [
+        {
+          productId: fixture.productId,
+          productUnitId: fixture.productUnitId,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+      ...extra,
+    });
+
+    const clientOrderId = randomUUID();
+    const first = await create(
+      aHeaders,
+      saleInput(shiftA.id, { clientOrderId }),
+    );
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstPayload = first.body.data!.createSale as {
+      duplicate: boolean;
+      sale: {
+        id: string;
+        invoiceNo: string;
+        clientOrderId: string;
+        totalAmount: string;
+      };
+    };
+    assert.equal(firstPayload.duplicate, false);
+    assert.equal(firstPayload.sale.clientOrderId, clientOrderId);
+    assert.equal(firstPayload.sale.totalAmount, "10000");
+
+    const replay = await create(
+      aHeaders,
+      saleInput(shiftA.id, { clientOrderId }),
+    );
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    const replayPayload = replay.body.data!.createSale as {
+      duplicate: boolean;
+      sale: { id: string; invoiceNo: string; totalAmount: string };
+    };
+    assert.equal(replayPayload.duplicate, true);
+    assert.equal(replayPayload.sale.id, firstPayload.sale.id);
+    assert.equal(replayPayload.sale.invoiceNo, firstPayload.sale.invoiceNo);
+    assert.equal(replayPayload.sale.totalAmount, "10000");
+
+    const crossCashier = await create(
+      bHeaders,
+      saleInput(shiftB.id, { clientOrderId }),
+    );
+    assert.equal(errorCode(crossCashier.body), "CONFLICT");
+    assert.equal(crossCashier.body.data, null);
+    assert.equal(
+      crossCashier.body.errors?.[0]?.message,
+      "Client order sudah dipakai.",
+    );
+
+    const [count] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${ownerDevice.deviceId}
+        and client_order_id = ${clientOrderId}`;
+    assert.equal(count.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
 test("device admin can close a disabled or demoted user's shift", async () => {
   const owner = await createUser("OWNER");
   const admin = await createUser("ADMIN");
