@@ -67,7 +67,7 @@ fun AdjustScreen(
 ) {
     val colors = LocalTokoColors.current
     var productId by remember { mutableStateOf(initialProductId) }
-    var location by remember { mutableStateOf(Location.STORE) }
+    var location by remember { mutableStateOf(state.defaultLocation) }
     var physicalText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     var scannerOpen by remember { mutableStateOf(false) }
@@ -87,9 +87,11 @@ fun AdjustScreen(
             products = state.products,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
-                productId = it.id
+                productId = it.product.id
                 scannerOpen = false
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -253,7 +255,10 @@ fun AdjustScreen(
                                 },
                         )
                         dev.hasino.tokojojo.stock.ui.components.TextBadge(
-                            label = "Nilai ${formatRupiah(adjustmentValue(variance, product.cost))}",
+                            label =
+                                "Nilai ${
+                                    product.cost?.let { formatRupiah(adjustmentValue(variance, it)) } ?: "—"
+                                }",
                             foreground = colors.inkSecondary,
                             background = colors.subtle,
                         )

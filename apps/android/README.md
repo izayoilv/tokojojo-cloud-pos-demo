@@ -4,8 +4,9 @@ Kotlin/JVM Android app for monitoring and barcode stock receiving.
 
 ## Scope
 
-- Dashboard monitoring: stock status, low stock, stock value, and pending stock
-  work. The server returns no sales or payables data to Android.
+- Dashboard monitoring, stock-only for every role: low stock, stock status,
+  stock value (cost-gated), and pending stock work. No sales totals, payables,
+  recent sales, COGS, profit, or margin.
 - Stock list/search and product detail.
 - Barcode scanning for receiving/adding stock.
 - Supplier picker reads the direct GraphQL `suppliers` query (`supplier` for one
@@ -14,6 +15,10 @@ Kotlin/JVM Android app for monitoring and barcode stock receiving.
 - Transfer and opname mutations: `createTransfer`/`completeTransfer`/
   `cancelTransfer` and `createOpname`/`submitOpname`. `updateOpname`, approval,
   and rejection are web-only.
+
+Cost visibility: WAREHOUSE/ADMIN/OWNER may see product and receive cost; the
+dashboard never exposes COGS, profit, or margin. Nullable cost fields render a
+permission/empty state, never `0` as if it were real cost.
 
 This app does **not** sell, does not create offline sales, and does not receive an
 offline token. It is online-only. A stock draft may be kept locally and retried, but
@@ -34,10 +39,24 @@ that is not an authorization to sell offline. Android cannot call
 | Barcode     | ML Kit 17.3 bundled + CameraX                               |
 | Auth        | PASETO v4.public + opaque refresh                           |
 
-The version catalog already contains Apollo, Metro, Room, ML Kit, and CameraX. The
-current app module uses Compose, Navigation 3, and local mock data; Apollo, Metro,
-Room, ML Kit, and CameraX are not wired into the build yet. #13 and #21 own the
+The current app module uses Compose, Navigation 3, Metro, ML Kit, and CameraX
+with local mock data. Apollo and Room remain for #13; #13 and #21 own the
 integration and platform work.
+
+## Full-UI #21
+
+- CameraX preview with bundled ML Kit barcode scanning, runtime CAMERA
+  permission, torch, duplicate-scan latching, and manual entry fallback. A unit
+  barcode selects that unit for the receive line.
+- Scanner sound and vibration honor the persisted settings.
+- BiometricPrompt unlock with password fallback; the toggle and last user are
+  persisted in local preferences.
+- Metro dependency graph provides preferences and the stock ViewModel.
+- Local preferences persist theme, text size, scanner feedback, default
+  location, and biometric opt-in. Biometric availability is checked before
+  enabling.
+- Dashboard is stock-only; nullable cost renders `—`, and receiving requires an
+  explicit unit cost before submit.
 
 ## Commands
 

@@ -7,7 +7,7 @@ import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceInfo
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
-import dev.hasino.tokojojo.stock.data.MockData
+import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.NoOpStockPreferences
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.Product
@@ -15,6 +15,7 @@ import dev.hasino.tokojojo.stock.data.Receipt
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockMovement
 import dev.hasino.tokojojo.stock.data.StockPreferences
+import dev.hasino.tokojojo.stock.data.StockRepository
 import dev.hasino.tokojojo.stock.data.Supplier
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
@@ -50,16 +51,17 @@ data class StockUiState(
     val scannerSound: Boolean = true,
     val scannerVibrate: Boolean = true,
     val defaultLocation: Location = Location.WAREHOUSE,
+    val biometricEnabled: Boolean = false,
+    val lastUsername: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
     val lastSync: String = "24 Nov 2026, 14:30 WIB",
     val message: String? = null,
-    val todaySales: Long = 3_200_000,
-    val todayTransactions: Int = 38,
 )
 
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
+    private val repository: StockRepository = MockStockRepository(),
     private val scope: CoroutineScope? = null,
     private val delayMillis: Long = 300,
 ) : ViewModel() {
@@ -71,6 +73,11 @@ class StockViewModel(
             StockUiState(
                 themeMode = preferences.themeMode() ?: ThemeMode.SYSTEM,
                 textSize = preferences.textSize() ?: TextSize.NORMAL,
+                scannerSound = preferences.scannerSound() ?: true,
+                scannerVibrate = preferences.scannerVibrate() ?: true,
+                defaultLocation = preferences.defaultLocation() ?: Location.WAREHOUSE,
+                biometricEnabled = preferences.biometricEnabled() ?: false,
+                lastUsername = preferences.lastUsername(),
             ),
         )
     val uiState: StateFlow<StockUiState> = _uiState.asStateFlow()
@@ -79,6 +86,12 @@ class StockViewModel(
         username: String,
         password: String,
     ) {
+        if (!dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+            _uiState.update {
+                it.copy(loginError = "Login memerlukan integrasi API (#13).")
+            }
+            return
+        }
         if (_uiState.value.connection != ConnectionState.ONLINE) {
             _uiState.update {
                 it.copy(
@@ -103,21 +116,53 @@ class StockViewModel(
                 return@launch
             }
 
+            preferences.setLastUsername(user.username)
+            applyLogin(user)
+        }
+    }
+
+    fun loginWithBiometric() {
+        if (!dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
             _uiState.update {
-                it.copy(
-                    session = user,
-                    loginLoading = false,
-                    loginError = null,
-                    products = MockData.products,
-                    movements = MockData.movements,
-                    suppliers = MockData.suppliers,
-                    receipts = MockData.receipts,
-                    adjustments = MockData.adjustments,
-                    transfers = MockData.transfers,
-                    opnames = MockData.opnames,
-                    defaultLocation = user.location,
-                )
+                it.copy(loginError = "Login memerlukan integrasi API (#13).")
             }
+            return
+        }
+        if (!_uiState.value.biometricEnabled) {
+            _uiState.update { it.copy(loginError = "Biometrik belum diaktifkan di Pengaturan.") }
+            return
+        }
+        if (_uiState.value.connection != ConnectionState.ONLINE) {
+            _uiState.update { it.copy(loginError = "Koneksi terputus. Coba lagi.") }
+            return
+        }
+
+        val username = _uiState.value.lastUsername
+        val user = username?.let(::demoUser)
+        if (user == null) {
+            _uiState.update { it.copy(loginError = "Belum ada akun untuk dibuka dengan biometrik.") }
+            return
+        }
+
+        applyLogin(user)
+    }
+
+    private fun applyLogin(user: UserSession) {
+        _uiState.update {
+            it.copy(
+                session = user,
+                loginLoading = false,
+                loginError = null,
+                products = repository.products,
+                movements = repository.movements,
+                suppliers = repository.suppliers,
+                receipts = repository.receipts,
+                adjustments = repository.adjustments,
+                transfers = repository.transfers,
+                opnames = repository.opnames,
+                lastUsername = user.username,
+                message = null,
+            )
         }
     }
 
@@ -207,15 +252,23 @@ class StockViewModel(
     }
 
     fun setScannerSound(enabled: Boolean) {
+        preferences.setScannerSound(enabled)
         _uiState.update { it.copy(scannerSound = enabled) }
     }
 
     fun setScannerVibrate(enabled: Boolean) {
+        preferences.setScannerVibrate(enabled)
         _uiState.update { it.copy(scannerVibrate = enabled) }
     }
 
     fun setDefaultLocation(location: Location) {
+        preferences.setDefaultLocation(location)
         _uiState.update { it.copy(defaultLocation = location) }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        preferences.setBiometricEnabled(enabled)
+        _uiState.update { it.copy(biometricEnabled = enabled) }
     }
 
     fun setDeviceStatus(status: DeviceStatus) {
@@ -238,7 +291,7 @@ class StockViewModel(
         notes: String,
         lines: List<ReceiveLine>,
     ) {
-        val supplier = MockData.suppliers.firstOrNull { it.id == supplierId }
+        val supplier = repository.suppliers.firstOrNull { it.id == supplierId }
         if (supplier == null) {
             _uiState.update { it.copy(message = "Supplier wajib dipilih.") }
             return
@@ -249,6 +302,10 @@ class StockViewModel(
         }
         if (lines.any { it.quantity <= 0 }) {
             _uiState.update { it.copy(message = "Jumlah setiap baris harus lebih dari nol.") }
+            return
+        }
+        if (lines.any { it.unitCost <= 0 }) {
+            _uiState.update { it.copy(message = "Harga satuan wajib diisi.") }
             return
         }
 

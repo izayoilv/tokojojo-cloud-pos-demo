@@ -78,6 +78,26 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `receipt rejects a missing unit cost`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val receiptsBefore = vm.uiState.value.receipts.size
+
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-003",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 0)),
+            )
+            advanceUntilIdle()
+
+            assertEquals("Harga satuan wajib diisi.", vm.uiState.value.message)
+            assertEquals(receiptsBefore, vm.uiState.value.receipts.size)
+        }
+
+    @Test
     fun `offline receipt is queued`() =
         runTest {
             val vm = viewModel(this)
@@ -162,6 +182,60 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `scanner and location preferences persist across view model recreation`() =
+        runTest {
+            val preferences = FakeStockPreferences()
+            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            first.setScannerSound(false)
+            first.setScannerVibrate(false)
+            first.setDefaultLocation(Location.STORE)
+
+            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+
+            assertEquals(false, second.uiState.value.scannerSound)
+            assertEquals(false, second.uiState.value.scannerVibrate)
+            assertEquals(Location.STORE, second.uiState.value.defaultLocation)
+
+            second.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertEquals(Location.STORE, second.uiState.value.defaultLocation)
+        }
+
+    @Test
+    fun `biometric login reopens the last user when enabled`() =
+        runTest {
+            val preferences = FakeStockPreferences()
+            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            first.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            first.setBiometricEnabled(true)
+            first.logout()
+
+            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            second.loginWithBiometric()
+
+            assertEquals(
+                "Hendra Saputra",
+                second.uiState.value.session
+                    ?.name,
+            )
+        }
+
+    @Test
+    fun `biometric login fails without enabling or a prior user`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.loginWithBiometric()
+            assertEquals("Biometrik belum diaktifkan di Pengaturan.", vm.uiState.value.loginError)
+
+            val preferences = FakeStockPreferences()
+            val enabled = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            enabled.setBiometricEnabled(true)
+            enabled.loginWithBiometric()
+            assertEquals("Belum ada akun untuk dibuka dengan biometrik.", enabled.uiState.value.loginError)
+        }
+
+    @Test
     fun `pending device status is exposed to the app`() =
         runTest {
             val vm = viewModel(this)
@@ -177,10 +251,25 @@ class StockViewModelTest {
 private class FakeStockPreferences(
     private var theme: ThemeMode? = null,
     private var textSize: TextSize? = null,
+    private var scannerSound: Boolean? = null,
+    private var scannerVibrate: Boolean? = null,
+    private var location: Location? = null,
+    private var biometric: Boolean? = null,
+    private var username: String? = null,
 ) : StockPreferences {
     override fun themeMode(): ThemeMode? = theme
 
     override fun textSize(): TextSize? = textSize
+
+    override fun scannerSound(): Boolean? = scannerSound
+
+    override fun scannerVibrate(): Boolean? = scannerVibrate
+
+    override fun defaultLocation(): Location? = location
+
+    override fun biometricEnabled(): Boolean? = biometric
+
+    override fun lastUsername(): String? = username
 
     override fun setThemeMode(mode: ThemeMode) {
         theme = mode
@@ -188,5 +277,25 @@ private class FakeStockPreferences(
 
     override fun setTextSize(size: TextSize) {
         textSize = size
+    }
+
+    override fun setScannerSound(enabled: Boolean) {
+        scannerSound = enabled
+    }
+
+    override fun setScannerVibrate(enabled: Boolean) {
+        scannerVibrate = enabled
+    }
+
+    override fun setDefaultLocation(location: Location) {
+        this.location = location
+    }
+
+    override fun setBiometricEnabled(enabled: Boolean) {
+        biometric = enabled
+    }
+
+    override fun setLastUsername(username: String) {
+        this.username = username
     }
 }

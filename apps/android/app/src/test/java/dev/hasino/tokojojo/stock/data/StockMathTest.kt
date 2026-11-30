@@ -1,6 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StockMathTest {
@@ -51,6 +52,27 @@ class StockMathTest {
     fun `inventory and retail value use base stock`() {
         assertEquals(1_101_600L, inventoryValue(listOf(indomie)))
         assertEquals(1_296_000L, retailValue(listOf(indomie)))
+    }
+
+    @Test
+    fun `inventory value is null when any cost is missing`() {
+        assertNull(inventoryValue(listOf(indomie, indomie.copy(id = "PRD-999", cost = null))))
+    }
+
+    @Test
+    fun `scan resolves a unit barcode to that unit`() {
+        val match = resolveScan(listOf(indomie), dus.barcode)
+
+        assertEquals(indomie, match?.product)
+        assertEquals(dus, match?.unit)
+        assertEquals(80, baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2, 0)))
+    }
+
+    @Test
+    fun `scan falls back from product barcode to base unit`() {
+        val match = resolveScan(listOf(indomie), indomie.barcode)
+
+        assertEquals(bungkus, match?.unit)
     }
 
     @Test

@@ -51,7 +51,7 @@ data class Product(
     val name: String,
     val category: String,
     val units: List<ProductUnit>,
-    val cost: Long,
+    val cost: Long?,
     val price: Long,
     val warehouseStock: Int,
     val storeStock: Int,

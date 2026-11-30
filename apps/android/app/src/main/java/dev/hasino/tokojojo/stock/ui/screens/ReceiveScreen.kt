@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.ProductUnit
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
@@ -96,13 +97,21 @@ fun ReceiveScreen(
         }
     }
 
-    fun addProduct(product: Product) {
-        val existing = lines.indexOfFirst { it.productId == product.id }
+    fun addProduct(match: ScanMatch) {
+        val product = match.product
+        val unit = match.unit
+        val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
         lines =
             if (existing >= 0) {
                 lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + 1) }
             } else {
-                lines + ReceiveLine(product.id, product.baseUnit.id, 1, product.cost)
+                lines +
+                    ReceiveLine(
+                        product.id,
+                        unit.id,
+                        1,
+                        (product.cost ?: 0) * unit.conversionQty,
+                    )
             }
         validation = null
     }
@@ -115,6 +124,8 @@ fun ReceiveScreen(
                 addProduct(it)
                 scannerOpen = false
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -353,7 +364,7 @@ private fun ReceiveLineCard(
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = product.cost * option.conversionQty,
+                                            unitCost = (product.cost ?: 0) * option.conversionQty,
                                         ),
                                     )
                                     onUnitMenuChange(false)

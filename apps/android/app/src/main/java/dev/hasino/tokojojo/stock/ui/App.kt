@@ -20,12 +20,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -60,12 +58,7 @@ import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.TokoJojoTheme
 
 @Composable
-fun TokoJojoApp(
-    viewModel: StockViewModel =
-        viewModel(
-            factory = StockViewModelFactory(LocalContext.current.applicationContext),
-        ),
-) {
+fun TokoJojoApp(viewModel: StockViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     TokoJojoTheme(mode = state.themeMode, textSize = state.textSize) {
@@ -74,6 +67,7 @@ fun TokoJojoApp(
                 LoginScreen(
                     state = state,
                     onLogin = viewModel::login,
+                    onBiometricLogin = viewModel::loginWithBiometric,
                     onRetryConnection = { viewModel.setConnection(ConnectionState.ONLINE) },
                 )
             }
@@ -134,10 +128,12 @@ private fun MainShell(
         ScannerDialog(
             products = state.products,
             onDismiss = { scannerOpen = false },
-            onProductPicked = { product ->
+            onProductPicked = { match ->
                 scannerOpen = false
-                backStack.add(StockDetailKey(product.id))
+                backStack.add(StockDetailKey(match.product.id))
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -149,7 +145,12 @@ private fun MainShell(
                 subtitle = titleSubtitle.second,
                 connection = state.connection,
                 onScan = { scannerOpen = true },
-                onConnectionClick = ::cycleConnection,
+                onConnectionClick =
+                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+                        ::cycleConnection
+                    } else {
+                        viewModel::refresh
+                    },
                 onBack =
                     if (topLevel) {
                         null
@@ -222,6 +223,7 @@ private fun MainShell(
                                 onScannerSound = viewModel::setScannerSound,
                                 onScannerVibrate = viewModel::setScannerVibrate,
                                 onDefaultLocation = viewModel::setDefaultLocation,
+                                onBiometric = viewModel::setBiometricEnabled,
                                 onConnection = viewModel::setConnection,
                                 onDeviceStatus = viewModel::setDeviceStatus,
                                 onRefresh = viewModel::refresh,

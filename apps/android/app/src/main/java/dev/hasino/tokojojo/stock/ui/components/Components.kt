@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -35,12 +37,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -151,6 +155,7 @@ fun ConnectionChip(
     Row(
         modifier =
             Modifier
+                .minimumInteractiveComponentSize()
                 .clickable(onClick = onClick)
                 .background(background, CircleShape)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -766,7 +771,8 @@ fun <T> SegmentedControl(
                 .fillMaxWidth()
                 .background(colors.subtle, RoundedCornerShape(Dimens.radiusSm))
                 .border(1.dp, colors.line, RoundedCornerShape(Dimens.radiusSm))
-                .padding(3.dp),
+                .padding(3.dp)
+                .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { (value, label) ->
@@ -775,9 +781,13 @@ fun <T> SegmentedControl(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .height(48.dp)
                         .background(if (active) colors.surface else Color.Transparent, RoundedCornerShape(Dimens.radiusXs))
-                        .clickable { onSelect(value) },
+                        .selectable(
+                            selected = active,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(value) },
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

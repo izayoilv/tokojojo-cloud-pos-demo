@@ -116,7 +116,12 @@ fun StockDetailScreen(
                     fontSize = 10.sp,
                 )
                 Row(modifier = Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("HPP ${formatRupiah(product.cost)}", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp)
+                    Text(
+                        "HPP ${product.cost?.let(::formatRupiah) ?: "—"}",
+                        color = colors.inkMuted,
+                        fontFamily = PlusJakarta,
+                        fontSize = 11.sp,
+                    )
                     Text("Jual ${formatRupiah(product.price)}", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp)
                 }
             }
@@ -160,7 +165,7 @@ fun StockDetailScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        formatRupiah(totalStock(product).toLong() * product.cost),
+                        product.cost?.let { formatRupiah(totalStock(product).toLong() * it) } ?: "—",
                         color = colors.primary,
                         fontFamily = PlusJakarta,
                         fontSize = 17.sp,

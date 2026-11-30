@@ -146,7 +146,7 @@ private fun OpnameCreateDialog(
     onCreate: (Location, List<OpnameItem>) -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    var location by remember { mutableStateOf(Location.STORE) }
+    var location by remember { mutableStateOf(state.defaultLocation) }
     var productId by remember {
         mutableStateOf(
             state.products
