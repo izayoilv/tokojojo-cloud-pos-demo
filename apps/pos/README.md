@@ -6,7 +6,7 @@ The only client that sells. Tauri shell, SolidJS UI, Rust core.
 
 | Layer          | Choice                                         |
 | -------------- | ---------------------------------------------- |
-| Shell          | Tauri 2.12.x                                   |
+| Shell          | Tauri 2.13.x                                   |
 | UI             | SolidJS 1.9.x + Vite 8                         |
 | Core           | Rust 1.100.1                                   |
 | Local database | SQLite + SQLCipher                             |
@@ -25,7 +25,6 @@ glib2-devel
 gtk3-devel
 openssl-devel
 libappindicator-gtk3-devel
-libxdo-devel
 patchelf
 rpm-build
 ```

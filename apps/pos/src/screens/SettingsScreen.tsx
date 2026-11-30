@@ -311,7 +311,7 @@ export function SettingsScreen() {
           >
             <div class="space-y-1 text-sm text-ink-secondary">
               <p class="font-bold text-ink">TokoJoJo POS · UI mock v0.1.0</p>
-              <p>Tauri 2.12 · SolidJS · Vite · Tailwind CSS</p>
+              <p>Tauri 2.13 · SolidJS · Vite · Tailwind CSS</p>
               <p>
                 Design system Pandan/Kunyit · Plus Jakarta Sans + IBM Plex Mono.
               </p>

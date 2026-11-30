@@ -8,12 +8,26 @@ plugins {
 
 android {
     namespace = "dev.hasino.tokojojo.stock"
-    compileSdk = 37
+    compileSdk =
+        libs.versions.androidCompileSdk
+            .get()
+            .toInt()
+    compileSdkMinor =
+        libs.versions.androidCompileSdkMinor
+            .get()
+            .toInt()
+    buildToolsVersion = libs.versions.androidBuildTools.get()
 
     defaultConfig {
         applicationId = "dev.hasino.tokojojo.stock"
-        minSdk = 26
-        targetSdk = 37
+        minSdk =
+            libs.versions.androidMinSdk
+                .get()
+                .toInt()
+        targetSdk =
+            libs.versions.androidTargetSdk
+                .get()
+                .toInt()
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

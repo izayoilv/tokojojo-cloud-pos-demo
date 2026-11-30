@@ -25,13 +25,13 @@ GraphQL contract are implemented. Client integration is tracked separately (#8 P
 - **API:** Node 26, pnpm, Express 5, GraphQL Yoga 6, Pothos, Drizzle, PostgreSQL 19
 - **Web:** SolidJS 1.9, Vite 8, TanStack Query, `graphql-request`, Kobalte, Tailwind CSS 4
 - **Android:** Kotlin 2.4, Compose, Apollo Kotlin, Metro, Room, ML Kit
-- **POS:** Tauri 2.12, Rust 1.100, SolidJS, SQLCipher SQLite
+- **POS:** Tauri 2.13, Rust 1.100, SolidJS, SQLCipher SQLite
 - **Tooling:** Proto, pre-commit, GitHub Actions
 
 ## Prerequisites
 
 - Node.js 26.13.1 and pnpm 12.23 (pinned through Proto)
-- JDK 25 and Android SDK 37 for the Android app
+- JDK 25 and Android SDK 37.2 for the Android app
 - Rust 1.100.1 (pinned in `rust-toolchain.toml`)
 - Tauri Linux dependencies: `webkit2gtk4.1` and `librsvg2` development packages
 - Podman and `podman-compose`
