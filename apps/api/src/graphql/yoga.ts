@@ -55,10 +55,10 @@ export function createGraphQLServer(
       createRequestContext(request, {
         auth,
         allowedOrigins,
-        response: res,
+        response: res ?? null,
         ip: resolveClientIp({
-          peerAddress: req.socket.remoteAddress,
-          headers: req.headers,
+          peerAddress: req?.socket?.remoteAddress ?? null,
+          headers: req?.headers ?? request.headers,
           trustedProxies: options.trustedProxies,
         }),
       }),

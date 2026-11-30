@@ -217,6 +217,9 @@ importers:
       '@pothos/core':
         specifier: 4.18.1
         version: 4.18.1(graphql@16.14.2)
+      altair-static:
+        specifier: 8.5.11
+        version: 8.5.11
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(postgres@4.1.1)
@@ -1847,6 +1850,10 @@ packages:
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
 
+  altair-static@8.5.11:
+    resolution: {integrity: sha512-AdFTqoa5uUYhkDYftRpp05OviEv1017ikPwXcOjCE6Y5Z+HzFC3bydT5kr5+IxJ5E3iW+murAdvvNZwLIE/XTA==}
+    engines: {node: '>= 6.9.1'}
+
   ansi-regex@6.6.0:
     resolution: {integrity: sha512-XZ5apbzreCbXSKwPjJstu8R0zOi247w3XYwWxtwBXgpZrCyc1Ka7p9/xY0A9/diMewmHbEKz+FIraWaEWjlN5g==}
     engines: {node: '>=12'}
@@ -3115,6 +3122,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.1.13:
+    resolution: {integrity: sha512-AvvthqfqrAhNH9dnfmrfKzX5upOdjUVJYFqNSlkmGf64gRaTzlPwz99IHYnVs28qYAybvAlBV+H7pn0saFY4Ig==}
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -4374,6 +4384,10 @@ snapshots:
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
 
+  altair-static@8.5.11:
+    dependencies:
+      zod: 4.1.13
+
   ansi-regex@6.6.0: {}
 
   ansi-styles@6.2.3: {}
@@ -5525,3 +5539,5 @@ snapshots:
       yargs-parser: 22.0.0
 
   yocto-queue@0.1.0: {}
+
+  zod@4.1.13: {}
