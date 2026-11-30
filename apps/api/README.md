@@ -11,24 +11,24 @@ auth/refresh, device enrollment/approval/revocation, nonce proof, key rotation,
 device/session management, auth audit, catalog, stock receiving/adjustment/
 transfer/opname, purchasing/payables, POS shifts, sales, returns, voids, cash flow,
 offline tokens/grace, `upgradeOfflineSession`, `syncOfflineBatch`, `syncStatus`,
-reports, audit, user administration, settings, audit retention, and the Pothos
-schema contract gate are implemented. All SDL operations now have a resolver.
+reports, audit, user administration, settings, audit retention, and the
+generated-SDL gate are implemented. All SDL operations now have a resolver.
 
-| Area                                 | State                                            |
-| ------------------------------------ | ------------------------------------------------ |
-| Core schema + migrations             | Implemented                                      |
-| Phase 2 auth/device/offline schema   | Implemented (`0005`)                             |
-| Store/receipt settings + auth nonces | Implemented (`0006`)                             |
-| GraphQL contract                     | Implemented in `packages/graphql/schema.graphql` |
-| Views + append-only ledger guard     | Implemented                                      |
-| Development seed                     | Implemented                                      |
-| GraphQL / Pothos server              | Implemented (full SDL contract)                  |
-| Web auth: login/logout/me            | Implemented                                      |
-| Native auth, devices, key rotation   | Implemented                                      |
-| Catalog, stock, purchasing           | Implemented                                      |
-| Sales, shifts, returns, voids        | Implemented                                      |
-| Reports, users, audit, settings      | Implemented                                      |
-| Offline token/upgrade/sync           | Implemented                                      |
+| Area                                 | State                                                      |
+| ------------------------------------ | ---------------------------------------------------------- |
+| Core schema + migrations             | Implemented                                                |
+| Phase 2 auth/device/offline schema   | Implemented (`0005`)                                       |
+| Store/receipt settings + auth nonces | Implemented (`0006`)                                       |
+| GraphQL contract                     | Generated from Pothos in `packages/graphql/schema.graphql` |
+| Views + append-only ledger guard     | Implemented                                                |
+| Development seed                     | Implemented                                                |
+| GraphQL / Pothos server              | Implemented (Pothos is the authoring source)               |
+| Web auth: login/logout/me            | Implemented                                                |
+| Native auth, devices, key rotation   | Implemented                                                |
+| Catalog, stock, purchasing           | Implemented                                                |
+| Sales, shifts, returns, voids        | Implemented                                                |
+| Reports, users, audit, settings      | Implemented                                                |
+| Offline token/upgrade/sync           | Implemented                                                |
 
 ## Stack
 
@@ -92,17 +92,17 @@ Trusted entries can be exact addresses, IPv4 CIDRs, or the literal `loopback`.
 IPv6 CIDRs are not implemented and never match (they fail closed to the direct
 peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 
-| Command                                     | Purpose                                          |
-| ------------------------------------------- | ------------------------------------------------ |
-| `pnpm db:generate`                          | Generate a Drizzle migration                     |
-| `pnpm db:check`                             | Check migration consistency                      |
-| `pnpm db:migrate`                           | Apply pending migrations                         |
-| `pnpm db:seed`                              | Seed the development store (idempotent)          |
-| `pnpm db:studio`                            | Open Drizzle Studio                              |
-| `pnpm --filter @tokojojo/api test`          | Run the API test suite against `DATABASE_URL`    |
-| `pnpm --filter @tokojojo/api schema:check`  | Fail if Pothos drifts from the contract          |
-| `pnpm --filter @tokojojo/api schema:export` | Print the Pothos schema (or pass `--out <file>`) |
-| `pnpm --filter @tokojojo/graphql check`     | Validate the shared GraphQL contract             |
+| Command                                     | Purpose                                       |
+| ------------------------------------------- | --------------------------------------------- |
+| `pnpm db:generate`                          | Generate a Drizzle migration                  |
+| `pnpm db:check`                             | Check migration consistency                   |
+| `pnpm db:migrate`                           | Apply pending migrations                      |
+| `pnpm db:seed`                              | Seed the development store (idempotent)       |
+| `pnpm db:studio`                            | Open Drizzle Studio                           |
+| `pnpm --filter @tokojojo/api test`          | Run the API test suite against `DATABASE_URL` |
+| `pnpm --filter @tokojojo/api schema:check`  | Fail if the committed SDL is stale            |
+| `pnpm --filter @tokojojo/api schema:export` | Regenerate `packages/graphql/schema.graphql`  |
+| `pnpm --filter @tokojojo/graphql check`     | Validate the shared GraphQL contract          |
 
 The API package exposes the same scripts through
 `pnpm --filter @tokojojo/api <command>`.
@@ -524,7 +524,7 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   `AUTH_CLEANUP_SESSION_RETENTION_MS`, `AUTH_CLEANUP_REFRESH_RETENTION_MS`, and
   `AUTH_CLEANUP_OFFLINE_RETENTION_MS`.
 
-### Hardening and contract gate
+### Hardening and generated-SDL gate
 
 - Login uses a fixed-window attempt budget: both budgets are checked before
   credentials are verified, only failures consume them, and a successful login
@@ -555,14 +555,17 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
 - Nonce and sync use **attempt** budgets (every verified attempt counts): nonce
   and sync default to 60 attempts/IP and 30/device per minute; upgrade defaults
   to 30/IP and 10/device per 15 minutes.
-- `pending-operations.ts` is empty. `schema:check` compares Pothos and the contract
-  structurally and by normalized `printSchema`, so CI fails on any SDL drift.
+- `schema:check` renders the SDL from Pothos in memory and compares it
+  byte-for-byte with `packages/graphql/schema.graphql`, so CI fails if the
+  committed artifact is stale. Regenerate it with `schema:export`; never
+  hand-edit it.
 
 ## Rules
 
 - Single store: do not add `tenant_id` or multi-store columns.
 - Never update or delete `stock_movements`; insert a new movement.
 - Money is `bigint`; quantities are `numeric(12,3)`.
-- Keep `packages/graphql/schema.graphql` and the API schema in sync.
+- Pothos is authoritative; keep the generated `packages/graphql/schema.graphql`
+  in sync after schema changes.
 - Do not commit `.env`, secrets, peppers, or local database files.
 - Add integration tests against PostgreSQL for every schema change.

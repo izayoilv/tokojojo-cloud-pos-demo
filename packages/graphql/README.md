@@ -4,12 +4,12 @@ One schema and one set of operations for every client.
 
 ## Status
 
-**Contract defined; API implemented.** `schema.graphql` is the reviewed
-contract for the whole screen-to-API matrix plus the Phase 2
-auth/device/offline/sync surface. The Pothos implementation in `apps/api`
-matches this SDL, and CI verifies the exported schema against it.
+**Pothos is the source; the SDL is generated.** `schema.graphql` is generated
+from the Pothos schema in `apps/api` and committed for clients and codegen. Do
+not edit it by hand. CI runs `pnpm --filter @tokojojo/api schema:check` and fails
+if the committed file is stale.
 
-Validate the contract with:
+Validate the committed SDL with:
 
 ```bash
 pnpm --filter @tokojojo/graphql check
@@ -17,26 +17,37 @@ pnpm --filter @tokojojo/graphql check
 
 The checker parses and validates the SDL with `graphql@16.14.2`, rejects any
 `tenant` name, requires both roots, every operation in the matrix, the Phase 2
-types/enums/fields, `{ items, pageInfo }` list payloads, and bans `Float`.
+types/enums/fields, `{ items, pageInfo }` list payloads, and bans `Float`. It
+does not compare the SDL to Pothos; `schema:check` owns that gate.
 
 ## Layout
 
 ```
 packages/graphql/
-  schema.graphql          # reviewed contract (Pothos must match)
+  schema.graphql          # generated from Pothos; do not edit by hand
   scripts/check-schema.mjs
   operations/             # client operation documents, added by client integration
 ```
 
 Operation documents (`.graphql` queries/mutations per client) are added by the
 client integration work (web #12, Android #13, POS #8), not here. This package
-owns only the schema and its validation.
+owns only the generated SDL and its validation.
 
 ## Schema authorship
 
-`schema.graphql` is the reviewed contract: change it first, then make Pothos
-match. CI exports the Pothos SDL and fails on drift against this file. Do not
+Pothos (`apps/api/src/graphql`) is the authoring source. To change the schema:
+
+1. Add or change the Pothos type/resolver in `apps/api`.
+2. Run `pnpm --filter @tokojojo/api schema:export`.
+3. Commit the regenerated `packages/graphql/schema.graphql`.
+4. Update operations and run client codegen.
+
+CI renders the SDL in memory and fails if the committed file differs. Do not
 maintain two hand-edited schemas.
+
+Inline SDL documentation comes from Pothos `.description()`; the generator does
+not carry `#` comments. Add descriptions for non-obvious fields instead of
+editing the generated file.
 
 ## Conventions
 
@@ -209,13 +220,13 @@ maps each code to plain Indonesian copy and a next action:
 
 ## Change flow
 
-1. Change `schema.graphql` here first (contract first) and run `check`.
-2. Implement the matching Pothos type/resolver in `apps/api`; the exported
-   schema must match this SDL.
+1. Add or change the Pothos type/resolver in `apps/api`.
+2. Run `pnpm --filter @tokojojo/api schema:export` and commit the generated
+   `schema.graphql`.
 3. Update the affected `.graphql` operations in `operations/`.
 4. Run codegen for web, Android, and POS.
 5. Typecheck each client.
-6. Open one PR containing the API, schema, operations, and client changes.
+6. Open one PR containing the API, generated SDL, operations, and client changes.
 
 Do not split a schema change and its client updates across unrelated PRs
 unless the change is backward-compatible. Do not hand-edit generated models

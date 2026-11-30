@@ -1,11 +1,497 @@
+# Generated from Pothos; do not edit by hand.
+# Regenerate: pnpm --filter @tokojojo/api schema:export
 # TokoJojo shared GraphQL contract — single store, no tenant scoping.
 # Money and quantities are decimal strings; IDs are UUIDv7 strings.
 
+input AddPurchasePaymentInput {
+  amount: String!
+  paidAt: DateTime
+  paymentMethod: PaymentMethod!
+  purchaseId: ID!
+  reference: String
+}
+
+input AdjustStockInput {
+  location: StockLocation!
+  physicalQty: String!
+  productId: ID!
+  reason: String!
+  systemQty: String
+}
+
+type AuditEvent {
+  actor: User
+  createdAt: DateTime!
+  device: Device
+  deviceId: ID
+  entityId: ID
+  entityType: String
+  eventType: String!
+  id: ID!
+  metadata: String!
+  retentionUntil: DateTime!
+}
+
+input AuditEventFilter {
+  actorUserId: ID
+  deviceId: ID
+  entityId: ID
+  entityType: String
+  eventType: String
+  range: DateRangeInput
+}
+
+type AuditEventPage {
+  items: [AuditEvent!]!
+  pageInfo: PageInfo!
+}
+
+type AuthPayload {
+  accessExpiresAt: DateTime!
+  accessToken: String
+  device: Device
+  graceUntil: DateTime
+  keySet: [PasetoKey!]!
+  offlineExpiresAt: DateTime
+  offlineToken: String
+  refreshExpiresAt: DateTime
+  refreshToken: String
+  serverTime: DateTime!
+  user: User!
+}
+
+type CashFlow {
+  amount: String!
+  category: CashFlowCategory!
+  createdAt: DateTime!
+  createdBy: User!
+  id: ID!
+  notes: String
+  paymentMethod: PaymentMethod!
+  referenceId: ID
+  referenceType: CashFlowReferenceType!
+  shiftId: ID
+  source: CashFlowSource!
+  type: CashFlowType!
+}
+
+enum CashFlowCategory {
+  CAPITAL
+  DEBT_PAYMENT
+  EXPENSE
+  OTHER
+  PURCHASE
+  REFUND
+  SALES
+}
+
+input CashFlowFilter {
+  category: CashFlowCategory
+  paymentMethod: PaymentMethod
+  range: DateRangeInput
+  source: CashFlowSource
+  type: CashFlowType
+}
+
+type CashFlowPage {
+  items: [CashFlow!]!
+  pageInfo: PageInfo!
+}
+
+enum CashFlowReferenceType {
+  MANUAL
+  PURCHASE_CANCEL
+  PURCHASE_PAYMENT
+  SALE_PAYMENT
+  SALE_RETURN
+}
+
+enum CashFlowSource {
+  AUTO
+  MANUAL
+}
+
+enum CashFlowType {
+  IN
+  OUT
+}
+
+type CashierShift {
+  actualCash: String
+  closedAt: DateTime
+  closedAtClient: DateTime
+  createdAt: DateTime!
+  device: Device
+  deviceId: ID
+  expectedCash: String
+  id: ID!
+  openedAt: DateTime!
+  openedAtClient: DateTime
+  openingCash: String!
+  receivedAt: DateTime!
+  source: ShiftSource!
+  status: ShiftStatus!
+  updatedAt: DateTime!
+  user: User!
+  userId: ID!
+}
+
+enum CatalogEntityType {
+  CATEGORY
+  PRODUCT
+  SUPPLIER
+}
+
+type CatalogSyncPayload {
+  categories: [Category!]!
+  products: [Product!]!
+  serverTime: DateTime!
+  suppliers: [Supplier!]!
+  tombstones: [CatalogTombstone!]!
+}
+
+type CatalogTombstone {
+  deletedAt: DateTime!
+  entityId: ID!
+  entityType: CatalogEntityType!
+}
+
+type Category {
+  createdAt: DateTime!
+  id: ID!
+  name: String!
+  updatedAt: DateTime!
+}
+
+input CategoryInput {
+  name: String!
+}
+
+input CloseShiftInput {
+  actualCash: String!
+  closedAtClient: DateTime
+  shiftId: ID!
+}
+
+input CreateCashFlowInput {
+  amount: String!
+  category: CashFlowCategory!
+  notes: String
+  paymentMethod: PaymentMethod!
+  type: CashFlowType!
+}
+
+input CreateOpnameInput {
+  items: [OpnameItemInput!]!
+  location: StockLocation!
+}
+
+input CreateProductInput {
+  baseUnit: String!
+  categoryId: ID!
+  name: String!
+  sku: String!
+  thresholds: [StockThresholdInput!]
+  units: [ProductUnitInput!]!
+}
+
+input CreatePurchaseInput {
+  dueDate: String
+  items: [PurchaseItemInput!]!
+  supplierId: ID!
+  supplierInvoiceNo: String
+}
+
+input CreateSaleInput {
+  clientCreatedAt: DateTime
+  clientOrderId: ID
+  clientSeq: String
+  customerId: ID
+  items: [CreateSaleItemInput!]!
+  payments: [SalePaymentInput!]!
+  shiftId: ID!
+  signature: String
+}
+
+input CreateSaleItemInput {
+  discount: String
+  productId: ID!
+  productUnitId: ID!
+  qty: String!
+  unitPrice: String!
+}
+
+input CreateSaleReturnInput {
+  items: [CreateSaleReturnItemInput!]!
+  reason: String!
+  refundMethod: PaymentMethod
+  saleId: ID!
+}
+
+input CreateSaleReturnItemInput {
+  qty: String!
+  saleItemId: ID!
+}
+
+input CreateTransferInput {
+  fromLocation: StockLocation!
+  items: [TransferItemInput!]!
+  toLocation: StockLocation!
+}
+
+input CreateUserInput {
+  name: String!
+  password: String!
+  role: UserRole!
+  username: String!
+}
+
+type Customer {
+  address: String
+  createdAt: DateTime!
+  id: ID!
+  isActive: Boolean!
+  name: String!
+  notes: String
+  outstandingReceivable: String!
+  phone: String
+  updatedAt: DateTime!
+}
+
+input CustomerFilter {
+  isActive: Boolean
+  search: String
+}
+
+input CustomerInput {
+  address: String
+  name: String!
+  notes: String
+  phone: String
+}
+
+type CustomerPage {
+  items: [Customer!]!
+  pageInfo: PageInfo!
+}
+
+type DashboardSummary {
+  asOf: DateTime!
+  cogsTotal: String
+  grossProfit: String
+  lowStock: [StockBalance!]!
+  marginPercent: String
+  payablesDue: [Payable!]!
+  pendingOpnames: [StockOpname!]!
+  pendingTransfers: [StockTransfer!]!
+  recentSales: [Sale!]!
+  salesSeries: [SalesSeriesPoint!]!
+  salesTotal: String!
+  stockStatus: StockStatusCounts!
+}
+
+input DateRangeInput {
+  from: DateTime
+  to: DateTime
+}
+
 scalar DateTime
 
-input PageInput {
-  page: Int = 1
-  pageSize: Int = 20
+type Device {
+  createdAt: DateTime!
+  enrolledAt: DateTime
+  enrolledBy: User!
+  id: ID!
+  keys: [DeviceKey!]!
+  lastSeenAt: DateTime
+  name: String!
+  platform: DevicePlatform!
+  revokedAt: DateTime
+  status: DeviceStatus!
+  updatedAt: DateTime!
+}
+
+input DeviceFilter {
+  platform: DevicePlatform
+  search: String
+  status: DeviceStatus
+}
+
+type DeviceKey {
+  acceptedUntil: DateTime
+  activatedAt: DateTime
+  createdAt: DateTime!
+  deviceId: ID!
+  id: ID!
+  keyAlg: String!
+  keyId: String!
+  publicKey: String!
+  retiredAt: DateTime
+  revokedAt: DateTime
+  status: DeviceKeyStatus!
+}
+
+enum DeviceKeyStatus {
+  ACTIVE
+  RETIRED
+  REVOKED
+}
+
+type DevicePage {
+  items: [Device!]!
+  pageInfo: PageInfo!
+}
+
+enum DevicePlatform {
+  ANDROID
+  TAURI
+}
+
+enum DeviceStatus {
+  ACTIVE
+  PENDING
+  REVOKED
+}
+
+input EnrollDeviceInput {
+  keyId: String!
+  name: String!
+  password: String!
+  platform: DevicePlatform!
+  publicKey: String!
+  username: String!
+}
+
+type FinanceCategoryRow {
+  amount: String!
+  category: CashFlowCategory!
+  count: Int!
+  type: CashFlowType!
+}
+
+type FinanceReport {
+  byCategory: [FinanceCategoryRow!]!
+  cashIn: String!
+  cashOut: String!
+  generatedAt: DateTime!
+  netCash: String!
+  payablesOutstanding: String!
+  receivablesOutstanding: String!
+}
+
+type InventoryReport {
+  generatedAt: DateTime!
+  lowCount: Int!
+  outCount: Int!
+  rows: [InventoryReportRow!]!
+  totalValue: String!
+}
+
+type InventoryReportRow {
+  adjustedQty: String!
+  avgCost: String!
+  closingQty: String!
+  location: StockLocation!
+  minQty: String
+  openingQty: String!
+  product: Product!
+  receivedQty: String!
+  soldQty: String!
+  status: StockStatus!
+  value: String!
+}
+
+input LoginInput {
+  password: String!
+  username: String!
+}
+
+enum MovementReferenceType {
+  MANUAL
+  OPNAME
+  PURCHASE
+  RETURN
+  SALE
+  TRANSFER
+}
+
+type Mutation {
+  addPurchasePayment(input: AddPurchasePaymentInput!): Purchase!
+  adjustStock(input: AdjustStockInput!): StockPayload!
+  approveDevice(deviceId: ID!): Device!
+  approveOpname(id: ID!): StockOpname!
+  cancelPurchase(id: ID!): Purchase!
+  cancelTransfer(id: ID!): StockTransfer!
+  closeShift(input: CloseShiftInput!): CashierShift!
+  completeTransfer(id: ID!): StockTransfer!
+  createCashFlow(input: CreateCashFlowInput!): CashFlow!
+  createCategory(input: CategoryInput!): Category!
+  createCustomer(input: CustomerInput!): Customer!
+  createOpname(input: CreateOpnameInput!): StockOpname!
+  createProduct(input: CreateProductInput!): Product!
+  createPurchase(input: CreatePurchaseInput!): Purchase!
+  createSale(input: CreateSaleInput!): SalePayload!
+  createSaleReturn(input: CreateSaleReturnInput!): SaleReturn!
+  createSupplier(input: SupplierInput!): Supplier!
+  createTransfer(input: CreateTransferInput!): StockTransfer!
+  createUser(input: CreateUserInput!): User!
+  enrollDevice(input: EnrollDeviceInput!): AuthPayload!
+  login(input: LoginInput!): AuthPayload!
+  logout: Boolean!
+  openShift(input: OpenShiftInput!): CashierShift!
+  receiveStock(input: ReceiveStockInput!): StockPayload!
+  refresh(input: RefreshInput!): AuthPayload!
+  rejectOpname(id: ID!): StockOpname!
+  resetUserPassword(id: ID!): ResetUserPasswordPayload!
+  revokeDevice(deviceId: ID!): Device!
+  revokeSession(sessionId: ID!): Boolean!
+  rotateDeviceKey(input: RotateDeviceKeyInput!): Device!
+  setCustomerActive(active: Boolean!, id: ID!): Customer!
+  setProductActive(active: Boolean!, id: ID!): Product!
+  setSupplierActive(active: Boolean!, id: ID!): Supplier!
+  setUserActive(active: Boolean!, id: ID!): User!
+  submitOpname(id: ID!): StockOpname!
+  syncOfflineBatch(input: SyncOfflineBatchInput!): SyncOfflineBatchPayload!
+  updateCategory(id: ID!, input: CategoryInput!): Category!
+  updateCustomer(id: ID!, input: CustomerInput!): Customer!
+  updateOpname(id: ID!, input: UpdateOpnameInput!): StockOpname!
+  updateProduct(id: ID!, input: UpdateProductInput!): Product!
+  updateReceiptSettings(input: UpdateReceiptSettingsInput!): ReceiptSettings!
+  updateStoreSettings(input: UpdateStoreSettingsInput!): StoreSettings!
+  updateSupplier(id: ID!, input: SupplierInput!): Supplier!
+  updateUser(id: ID!, input: UpdateUserInput!): User!
+  upgradeOfflineSession(input: UpgradeOfflineSessionInput!): AuthPayload!
+  voidSale(id: ID!, reason: String!): Sale!
+}
+
+input OpenShiftInput {
+  id: ID
+  openedAtClient: DateTime
+  openingCash: String!
+  userId: ID
+}
+
+input OpnameFilter {
+  location: StockLocation
+  range: DateRangeInput
+  search: String
+  status: OpnameStatus
+}
+
+input OpnameItemInput {
+  physicalQty: String!
+  productId: ID!
+}
+
+type OpnamePage {
+  items: [StockOpname!]!
+  pageInfo: PageInfo!
+}
+
+enum OpnameStatus {
+  APPROVED
+  PENDING
+  REJECTED
 }
 
 type PageInfo {
@@ -15,49 +501,46 @@ type PageInfo {
   totalPages: Int!
 }
 
-enum SortDirection {
-  ASC
-  DESC
+input PageInput {
+  page: Int = 1
+  pageSize: Int = 20
 }
 
-input SortInput {
-  field: String!
-  direction: SortDirection!
+type PasetoKey {
+  alg: String!
+  kid: String!
+  publicKey: String!
 }
 
-# Null bounds are open-ended; the "Semua" preset sends no bounds.
-input DateRangeInput {
-  from: DateTime
-  to: DateTime
+type Payable {
+  dueDate: String
+  outstanding: String!
+  paid: String!
+  paymentStatus: PaymentStatus!
+  purchase: Purchase!
+  purchaseNo: String!
+  supplier: Supplier!
+  supplierInvoiceNo: String
+  totalAmount: String!
 }
 
-enum UserRole {
-  OWNER
-  ADMIN
-  CASHIER
-  WAREHOUSE
+input PayableFilter {
+  dueBefore: String
+  paymentStatus: PaymentStatus
+  search: String
+  supplierId: ID
 }
 
-enum StockLocation {
-  WAREHOUSE
-  STORE
+type PayablePage {
+  items: [Payable!]!
+  pageInfo: PageInfo!
 }
 
 enum PaymentMethod {
   CASH
+  DEBIT
   QRIS
   TRANSFER
-  DEBIT
-}
-
-# Reporting label derived by the server; sale payments stay authoritative.
-enum SaleSettlement {
-  CASH
-  QRIS
-  TRANSFER
-  DEBIT
-  MIXED
-  DEBT
 }
 
 enum PaymentStatus {
@@ -66,899 +549,100 @@ enum PaymentStatus {
   UNPAID
 }
 
-enum PurchaseStatus {
-  OPEN
-  CANCELLED
-}
-
-enum StockMovementType {
-  PURCHASE
-  PURCHASE_CANCEL
-  SALE
-  TRANSFER_OUT
-  TRANSFER_IN
-  OPNAME
-  RETURN
-  SALE_VOID
-  ADJUSTMENT
-}
-
-enum MovementReferenceType {
-  PURCHASE
-  SALE
-  TRANSFER
-  OPNAME
-  RETURN
-  MANUAL
-}
-
-enum TransferStatus {
-  PENDING
-  COMPLETED
-  CANCELLED
-}
-
-enum OpnameStatus {
-  PENDING
-  APPROVED
-  REJECTED
-}
-
-enum ShiftStatus {
-  OPEN
-  CLOSED
-}
-
-enum SaleStatus {
-  COMPLETED
-  VOIDED
-}
-
-enum CashFlowType {
-  IN
-  OUT
-}
-
-enum CashFlowCategory {
-  SALES
-  DEBT_PAYMENT
-  REFUND
-  PURCHASE
-  EXPENSE
-  CAPITAL
-  OTHER
-}
-
-enum CashFlowSource {
-  AUTO
-  MANUAL
-}
-
-enum CashFlowReferenceType {
-  SALE_PAYMENT
-  PURCHASE_PAYMENT
-  SALE_RETURN
-  PURCHASE_CANCEL
-  MANUAL
-}
-
-enum DevicePlatform {
-  ANDROID
-  TAURI
-}
-
-enum DeviceStatus {
-  PENDING
-  ACTIVE
-  REVOKED
-}
-
-enum DeviceKeyStatus {
-  ACTIVE
-  RETIRED
-  REVOKED
-}
-
-enum ShiftSource {
-  ONLINE
-  OFFLINE
-}
-
-enum SaleSource {
-  ONLINE
-  OFFLINE
-  GRACE
-}
-
-enum SyncItemStatus {
-  ACCEPTED
-  DUPLICATE
-  FLAGGED
-  REJECTED
-}
-
-# OK/LOW/OUT map to the UI labels Aman/Menipis/Habis.
-enum StockStatus {
-  OK
-  LOW
-  OUT
-}
-
-enum ReceiptPaperSize {
-  MM58
-  MM80
-}
-
-enum CatalogEntityType {
-  PRODUCT
-  CATEGORY
-  SUPPLIER
-}
-
-enum SalesReportGroupBy {
-  DAY
-  PRODUCT
-  CASHIER
-}
-
-type User {
-  id: ID!
-  name: String!
-  username: String!
-  role: UserRole!
-  isActive: Boolean!
-  # Derived from the latest session; never a stored column.
-  lastLoginAt: DateTime
-  passwordChangedAt: DateTime!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-type Customer {
-  id: ID!
-  name: String!
-  phone: String
-  address: String
-  notes: String
-  isActive: Boolean!
-  # Derived from v_sale_balances across this customer's sales.
-  outstandingReceivable: String!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-# Public verification keys only; signing keys never leave the server.
-type PasetoKey {
-  kid: String!
-  publicKey: String!
-  alg: String!
-}
-
-# Web login sets an HttpOnly cookie and leaves token fields null; native
-# login returns PASETO access/refresh tokens; only Tauri gets offlineToken.
-type AuthPayload {
-  accessToken: String
-  accessExpiresAt: DateTime!
-  refreshToken: String
-  refreshExpiresAt: DateTime
-  offlineToken: String
-  offlineExpiresAt: DateTime
-  graceUntil: DateTime
-  device: Device
-  serverTime: DateTime!
-  keySet: [PasetoKey!]!
-  user: User!
-}
-
-# Token and CSRF hashes are never exposed.
-type Session {
-  id: ID!
-  user: User!
-  createdAt: DateTime!
-  expiresAt: DateTime!
-  lastSeenAt: DateTime
-  revokedAt: DateTime
-  userAgent: String
-  ip: String
-}
-
-type Device {
-  id: ID!
-  name: String!
-  platform: DevicePlatform!
-  status: DeviceStatus!
-  enrolledBy: User!
-  enrolledAt: DateTime
-  lastSeenAt: DateTime
-  revokedAt: DateTime
-  createdAt: DateTime!
-  updatedAt: DateTime!
-  keys: [DeviceKey!]!
-}
-
-type DeviceKey {
-  id: ID!
-  deviceId: ID!
-  keyId: String!
-  publicKey: String!
-  keyAlg: String!
-  status: DeviceKeyStatus!
-  createdAt: DateTime!
-  activatedAt: DateTime
-  retiredAt: DateTime
-  # Old signatures stay verifiable until this instant (retiredAt + 14 days).
-  acceptedUntil: DateTime
-  revokedAt: DateTime
-}
-
-type SyncBatch {
-  id: ID!
-  deviceId: ID!
-  clientBatchId: ID!
-  batchHash: String!
-  receivedAt: DateTime!
-  acceptedCount: Int!
-  flaggedCount: Int!
-  rejectedCount: Int!
-}
-
-type SyncStatus {
-  serverTime: DateTime!
-  deviceStatus: DeviceStatus
-  offlineExpiresAt: DateTime
-  graceUntil: DateTime
-  lastSyncAt: DateTime
-  lastBatch: SyncBatch
-}
-
-type Category {
-  id: ID!
-  name: String!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-# No stock fields here: balances come from stockBalances (ledger-derived).
 type Product {
-  id: ID!
-  sku: String!
-  name: String!
-  categoryId: ID!
-  category: Category!
-  baseUnit: String!
-  # Null when the caller lacks cost:read; cost is not public catalog data.
   avgCost: String
-  isActive: Boolean!
-  units: [ProductUnit!]!
-  thresholds: [ProductStockThreshold!]!
+  baseUnit: String!
+  category: Category!
+  categoryId: ID!
   createdAt: DateTime!
+  id: ID!
+  isActive: Boolean!
+  name: String!
+  sku: String!
+  thresholds: [ProductStockThreshold!]!
+  units: [ProductUnit!]!
   updatedAt: DateTime!
 }
 
-type ProductUnit {
-  id: ID!
-  productId: ID!
-  unitName: String!
-  conversionQty: String!
-  sellingPrice: String!
+input ProductFilter {
   barcode: String
-  createdAt: DateTime!
-  updatedAt: DateTime!
+  categoryId: ID
+  isActive: Boolean
+  location: StockLocation
+  search: String
+}
+
+type ProductPage {
+  items: [Product!]!
+  pageInfo: PageInfo!
 }
 
 type ProductStockThreshold {
-  productId: ID!
   location: StockLocation!
   minQty: String!
+  productId: ID!
 }
 
-type Supplier {
-  id: ID!
-  name: String!
-  phone: String
-  address: String
-  notes: String
-  isActive: Boolean!
+type ProductUnit {
+  barcode: String
+  conversionQty: String!
   createdAt: DateTime!
+  id: ID!
+  productId: ID!
+  sellingPrice: String!
+  unitName: String!
   updatedAt: DateTime!
 }
 
-# Delta since `since`; every entry carries updatedAt. Archived masters arrive
-# with isActive = false; tombstones cover rows removed from the catalog.
-type CatalogSyncPayload {
-  serverTime: DateTime!
-  products: [Product!]!
-  categories: [Category!]!
-  suppliers: [Supplier!]!
-  tombstones: [CatalogTombstone!]!
-}
-
-type CatalogTombstone {
-  entityType: CatalogEntityType!
-  entityId: ID!
-  deletedAt: DateTime!
-}
-
-type StockBalance {
-  productId: ID!
-  product: Product!
-  location: StockLocation!
-  qty: String!
-  minQty: String
-  status: StockStatus!
-  isNegative: Boolean!
-}
-
-type StockMovement {
-  id: ID!
-  productId: ID!
-  product: Product!
-  location: StockLocation!
-  qtyChange: String!
-  movementType: StockMovementType!
-  referenceType: MovementReferenceType!
-  referenceId: ID
-  notes: String
-  flagged: Boolean!
-  flagReason: String
-  createdBy: User!
-  createdAt: DateTime!
-}
-
-type StockSummary {
-  asOf: DateTime!
-  okCount: Int!
-  lowCount: Int!
-  outCount: Int!
-  negativeCount: Int!
-  # Null when the caller lacks cost:read.
-  totalValue: String
-  byLocation: [StockLocationSummary!]!
-}
-
-type StockLocationSummary {
-  location: StockLocation!
-  totalQty: String!
-  # Null when the caller lacks cost:read.
-  value: String
-}
-
-type StockTransfer {
-  id: ID!
-  transferNo: String!
-  fromLocation: StockLocation!
-  toLocation: StockLocation!
-  status: TransferStatus!
-  createdBy: User!
-  reviewedBy: User
-  reviewedAt: DateTime
-  completedAt: DateTime
-  cancelledBy: User
-  cancelledAt: DateTime
-  items: [StockTransferItem!]!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-type StockTransferItem {
-  id: ID!
-  productId: ID!
-  productUnitId: ID!
-  product: Product!
-  unit: ProductUnit!
-  qty: String!
-  qtyBase: String!
-}
-
-type StockOpname {
-  id: ID!
-  opnameNo: String!
-  location: StockLocation!
-  status: OpnameStatus!
-  createdBy: User!
-  reviewedBy: User
-  reviewedAt: DateTime
-  # Set by submitOpname; while non-null the service locks item updates.
-  submittedAt: DateTime
-  items: [StockOpnameItem!]!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-type StockOpnameItem {
-  id: ID!
-  productId: ID!
-  product: Product!
-  # May be negative when the ledger balance is negative; never clamped.
-  systemQty: String!
-  physicalQty: String!
-  diffQty: String!
-}
-
-# receiveStock returns purchase + movements; adjustStock returns a PENDING
-# opname and no movements until approval appends them.
-type StockPayload {
-  purchase: Purchase
-  opname: StockOpname
-  movements: [StockMovement!]!
+input ProductUnitInput {
+  barcode: String
+  conversionQty: String!
+  productUnitId: ID
+  sellingPrice: String!
+  unitName: String!
 }
 
 type Purchase {
-  id: ID!
-  purchaseNo: String!
-  supplierId: ID!
-  supplier: Supplier!
-  supplierName: String!
+  createdAt: DateTime!
   createdBy: User!
-  supplierInvoiceNo: String
-  # Calendar date YYYY-MM-DD (DB column is date, not timestamptz).
   dueDate: String
-  totalAmount: String!
-  paid: String!
+  id: ID!
+  items: [PurchaseItem!]!
   outstanding: String!
+  paid: String!
   paymentStatus: PaymentStatus!
+  payments: [PurchasePayment!]!
+  purchaseNo: String!
   receivedAt: DateTime!
   status: PurchaseStatus!
-  items: [PurchaseItem!]!
-  payments: [PurchasePayment!]!
-  createdAt: DateTime!
+  supplier: Supplier!
+  supplierId: ID!
+  supplierInvoiceNo: String
+  supplierName: String!
+  totalAmount: String!
   updatedAt: DateTime!
+}
+
+input PurchaseFilter {
+  paymentStatus: PaymentStatus
+  range: DateRangeInput
+  search: String
+  status: PurchaseStatus
+  supplierId: ID
 }
 
 type PurchaseItem {
   id: ID!
-  productId: ID!
-  productUnitId: ID!
   product: Product!
-  unit: ProductUnit!
+  productId: ID!
   productName: String!
-  unitName: String!
+  productUnitId: ID!
   qty: String!
   qtyBase: String!
-  unitCost: String!
   subtotal: String!
-}
-
-type PurchasePayment {
-  id: ID!
-  amount: String!
-  paymentMethod: PaymentMethod!
-  reference: String
-  paidAt: DateTime!
-  createdBy: User!
-}
-
-type Payable {
-  purchase: Purchase!
-  purchaseNo: String!
-  supplier: Supplier!
-  supplierInvoiceNo: String
-  dueDate: String
-  totalAmount: String!
-  paid: String!
-  outstanding: String!
-  paymentStatus: PaymentStatus!
-}
-
-type CashierShift {
-  id: ID!
-  userId: ID!
-  user: User!
-  status: ShiftStatus!
-  openedAt: DateTime!
-  closedAt: DateTime
-  openingCash: String!
-  expectedCash: String
-  actualCash: String
-  deviceId: ID
-  device: Device
-  source: ShiftSource!
-  openedAtClient: DateTime
-  closedAtClient: DateTime
-  receivedAt: DateTime!
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-type Sale {
-  id: ID!
-  invoiceNo: String!
-  shiftId: ID!
-  shift: CashierShift!
-  user: User!
-  customer: Customer
-  items: [SaleItem!]!
-  payments: [SalePayment!]!
-  returns: [SaleReturn!]!
-  subtotal: String!
-  discount: String!
-  totalAmount: String!
-  # Derived from v_sale_balances; null for VOIDED sales.
-  paid: String
-  outstanding: String
-  paymentStatus: PaymentStatus
-  settlementMethod: SaleSettlement!
-  status: SaleStatus!
-  voidedAt: DateTime
-  voidedBy: User
-  voidReason: String
-  source: SaleSource!
-  deviceId: ID
-  device: Device
-  # Client fields are required when source is OFFLINE or GRACE.
-  clientOrderId: ID
-  # Per-device monotonic counter; DB is bigint, so the wire uses a string.
-  clientSeq: String
-  clientCreatedAt: DateTime
-  receivedAt: DateTime!
-  signatureVerified: Boolean!
-  # Rupiah variance between client prices and the server catalog at sync.
-  priceVariance: String!
-  syncBatchId: ID
-  createdAt: DateTime!
-  updatedAt: DateTime!
-}
-
-type SaleItem {
-  id: ID!
-  productId: ID!
-  productUnitId: ID!
-  product: Product!
   unit: ProductUnit!
-  productName: String!
-  unitName: String!
-  qty: String!
-  qtyBase: String!
-  unitPrice: String!
-  discount: String!
-  subtotal: String!
-}
-
-type SalePayment {
-  id: ID!
-  method: PaymentMethod!
-  amount: String!
-  cashReceived: String!
-  change: String!
-  paymentRef: String
-  receivedBy: User!
-  shiftId: ID
-  paidAt: DateTime!
-}
-
-type SaleReturn {
-  id: ID!
-  returnNo: String!
-  saleId: ID!
-  createdBy: User!
-  reason: String!
-  totalRefund: String!
-  cashRefund: String!
-  refundMethod: PaymentMethod
-  refundedAt: DateTime
-  shiftId: ID
-  items: [SaleReturnItem!]!
-  createdAt: DateTime!
-}
-
-type SaleReturnItem {
-  id: ID!
-  saleItemId: ID!
-  saleItem: SaleItem!
-  qty: String!
-  qtyBase: String!
-  refundAmount: String!
-}
-
-# duplicate = true marks an idempotent replay of the same client order;
-# stock is never double-decremented.
-type SalePayload {
-  sale: Sale!
-  duplicate: Boolean!
-}
-
-type Receivable {
-  sale: Sale!
-  invoiceNo: String!
-  customer: Customer!
-  totalAmount: String!
-  paid: String!
-  outstanding: String!
-  paymentStatus: PaymentStatus!
-}
-
-type CashFlow {
-  id: ID!
-  type: CashFlowType!
-  paymentMethod: PaymentMethod!
-  category: CashFlowCategory!
-  amount: String!
-  shiftId: ID
-  referenceType: CashFlowReferenceType!
-  referenceId: ID
-  source: CashFlowSource!
-  notes: String
-  createdBy: User!
-  createdAt: DateTime!
-}
-
-type DashboardSummary {
-  asOf: DateTime!
-  salesTotal: String!
-  # Null when the caller lacks finance:read.
-  cogsTotal: String
-  grossProfit: String
-  marginPercent: String
-  salesSeries: [SalesSeriesPoint!]!
-  stockStatus: StockStatusCounts!
-  lowStock: [StockBalance!]!
-  payablesDue: [Payable!]!
-  recentSales: [Sale!]!
-  pendingTransfers: [StockTransfer!]!
-  pendingOpnames: [StockOpname!]!
-}
-
-type SalesSeriesPoint {
-  # Day bucket YYYY-MM-DD in Asia/Jakarta.
-  date: String!
-  saleCount: Int!
-  total: String!
-}
-
-type StockStatusCounts {
-  ok: Int!
-  low: Int!
-  out: Int!
-}
-
-type SalesReport {
-  generatedAt: DateTime!
-  rows: [SalesReportRow!]!
-  saleCount: Int!
-  salesTotal: String!
-  discountTotal: String!
-  returnsTotal: String!
-  cogsTotal: String!
-  grossProfitTotal: String!
-}
-
-type SalesReportRow {
-  groupKey: String!
-  groupLabel: String!
-  saleCount: Int!
-  qtyBase: String!
-  sales: String!
-  discount: String!
-  returns: String!
-  cogs: String!
-  grossProfit: String!
-}
-
-type InventoryReport {
-  generatedAt: DateTime!
-  rows: [InventoryReportRow!]!
-  totalValue: String!
-  lowCount: Int!
-  outCount: Int!
-}
-
-type InventoryReportRow {
-  product: Product!
-  location: StockLocation!
-  openingQty: String!
-  receivedQty: String!
-  soldQty: String!
-  adjustedQty: String!
-  closingQty: String!
-  avgCost: String!
-  value: String!
-  minQty: String
-  status: StockStatus!
-}
-
-type FinanceReport {
-  generatedAt: DateTime!
-  cashIn: String!
-  cashOut: String!
-  netCash: String!
-  byCategory: [FinanceCategoryRow!]!
-  receivablesOutstanding: String!
-  payablesOutstanding: String!
-}
-
-type FinanceCategoryRow {
-  category: CashFlowCategory!
-  type: CashFlowType!
-  amount: String!
-  count: Int!
-}
-
-type AuditEvent {
-  id: ID!
-  eventType: String!
-  actor: User
-  deviceId: ID
-  device: Device
-  entityType: String
-  entityId: ID
-  # JSON-encoded object; clients render a summary, never token material.
-  metadata: String!
-  createdAt: DateTime!
-  retentionUntil: DateTime!
-}
-
-type StoreSettings {
-  storeName: String!
-  tagline: String
-  address: String
-  city: String
-  phone: String
-  npwp: String
-  defaultLocation: StockLocation!
-  lowStockGuidance: String
-  updatedAt: DateTime!
-}
-
-# Server defaults; POS may override paperSize/autoPrint locally.
-type ReceiptSettings {
-  paperSize: ReceiptPaperSize!
-  showPrice: Boolean!
-  footerText: String
-  autoPrint: Boolean!
-  updatedAt: DateTime!
-}
-
-# Temporary password is shown once; there is no email service.
-type ResetUserPasswordPayload {
-  user: User!
-  temporaryPassword: String!
-}
-
-type SyncItemResult {
-  clientId: ID!
-  status: SyncItemStatus!
-  serverId: ID
-  # Error code from the README table when status is FLAGGED or REJECTED.
-  code: String
-  message: String
-}
-
-type SyncOfflineBatchPayload {
-  batchId: ID!
-  shifts: [SyncItemResult!]!
-  orders: [SyncItemResult!]!
-}
-
-input LoginInput {
-  username: String!
-  password: String!
-}
-
-input RefreshInput {
-  refreshToken: String!
-}
-
-input EnrollDeviceInput {
-  username: String!
-  password: String!
-  name: String!
-  platform: DevicePlatform!
-  keyId: String!
-  publicKey: String!
-}
-
-input RotateDeviceKeyInput {
-  deviceId: ID!
-  keyId: String!
-  publicKey: String!
-}
-
-input UpgradeOfflineSessionInput {
-  username: String!
-  password: String!
-}
-
-# productUnitId identifies an existing unit on update; null creates a new one.
-input ProductUnitInput {
-  productUnitId: ID
-  unitName: String!
-  conversionQty: String!
-  sellingPrice: String!
-  barcode: String
-}
-
-input StockThresholdInput {
-  location: StockLocation!
-  minQty: String!
-}
-
-input CreateProductInput {
-  sku: String!
-  name: String!
-  categoryId: ID!
-  baseUnit: String!
-  units: [ProductUnitInput!]!
-  thresholds: [StockThresholdInput!]
-}
-
-input UpdateProductInput {
-  name: String
-  categoryId: ID
-  baseUnit: String
-  units: [ProductUnitInput!]
-  thresholds: [StockThresholdInput!]
-}
-
-input CategoryInput {
-  name: String!
-}
-
-input SupplierInput {
-  name: String!
-  phone: String
-  address: String
-  notes: String
-}
-
-input CustomerInput {
-  name: String!
-  phone: String
-  address: String
-  notes: String
-}
-
-input ReceiveStockItemInput {
-  productId: ID!
-  productUnitId: ID!
-  qty: String!
   unitCost: String!
-}
-
-# Supplier is required in v1; the server derives qtyBase and the purchase
-# number, and appends PURCHASE movements in the same transaction.
-input ReceiveStockInput {
-  supplierId: ID!
-  supplierInvoiceNo: String
-  dueDate: String
-  location: StockLocation
-  notes: String
-  items: [ReceiveStockItemInput!]!
-}
-
-# systemQty is the client-observed balance; the server re-derives it and
-# rejects drift with CONFLICT. Approval happens in web Gudang.
-input AdjustStockInput {
-  location: StockLocation!
-  productId: ID!
-  physicalQty: String!
-  systemQty: String
-  reason: String!
-}
-
-input TransferItemInput {
-  productId: ID!
-  productUnitId: ID!
-  qty: String!
-}
-
-input CreateTransferInput {
-  fromLocation: StockLocation!
-  toLocation: StockLocation!
-  items: [TransferItemInput!]!
-}
-
-input OpnameItemInput {
-  productId: ID!
-  physicalQty: String!
-}
-
-input CreateOpnameInput {
-  location: StockLocation!
-  items: [OpnameItemInput!]!
-}
-
-input UpdateOpnameInput {
-  items: [OpnameItemInput!]!
+  unitName: String!
 }
 
 input PurchaseItemInput {
@@ -968,329 +652,95 @@ input PurchaseItemInput {
   unitCost: String!
 }
 
-input CreatePurchaseInput {
-  supplierId: ID!
-  supplierInvoiceNo: String
-  dueDate: String
-  items: [PurchaseItemInput!]!
-}
-
-input AddPurchasePaymentInput {
-  purchaseId: ID!
-  amount: String!
-  paymentMethod: PaymentMethod!
-  reference: String
-  paidAt: DateTime
-}
-
-input CreateSaleItemInput {
-  productId: ID!
-  productUnitId: ID!
-  qty: String!
-  unitPrice: String!
-  # Per-unit rupiah discount; online only.
-  discount: String
-}
-
-input SalePaymentInput {
-  method: PaymentMethod!
-  amount: String!
-  cashReceived: String
-  paymentRef: String
-}
-
-# Client order fields and signature are required for OFFLINE/GRACE replay;
-# settlementMethod is derived by the server, never sent by the client.
-input CreateSaleInput {
-  # The sale cashier is derived from this shift.
-  shiftId: ID!
-  customerId: ID
-  items: [CreateSaleItemInput!]!
-  payments: [SalePaymentInput!]!
-  clientOrderId: ID
-  clientSeq: String
-  clientCreatedAt: DateTime
-  signature: String
-}
-
-input CreateSaleReturnItemInput {
-  saleItemId: ID!
-  qty: String!
-}
-
-# Refund amounts are derived by the server at net unit price; refundMethod
-# null means no cash moves (for example an unpaid kasbon return).
-input CreateSaleReturnInput {
-  saleId: ID!
-  reason: String!
-  items: [CreateSaleReturnItemInput!]!
-  refundMethod: PaymentMethod
-}
-
-# id is a client-generated UUIDv7 accepted idempotently; openedAtClient is
-# required when the shift is opened offline.
-input OpenShiftInput {
-  id: ID
-  # Local cashier for POS; defaults to the authenticated user.
-  userId: ID
-  openingCash: String!
-  openedAtClient: DateTime
-}
-
-input CloseShiftInput {
-  shiftId: ID!
-  actualCash: String!
-  closedAtClient: DateTime
-}
-
-# Manual entries only; the server sets source = MANUAL and reference MANUAL.
-input CreateCashFlowInput {
-  type: CashFlowType!
-  paymentMethod: PaymentMethod!
-  category: CashFlowCategory!
-  amount: String!
-  notes: String
-}
-
-input CreateUserInput {
-  name: String!
-  username: String!
-  password: String!
-  role: UserRole!
-}
-
-input UpdateUserInput {
-  name: String
-  role: UserRole
-}
-
-input UpdateStoreSettingsInput {
-  storeName: String
-  tagline: String
-  address: String
-  city: String
-  phone: String
-  npwp: String
-  defaultLocation: StockLocation
-  lowStockGuidance: String
-}
-
-input UpdateReceiptSettingsInput {
-  paperSize: ReceiptPaperSize
-  showPrice: Boolean
-  footerText: String
-  autoPrint: Boolean
-}
-
-# Offline shift open/close; the server accepts the client id idempotently.
-input SyncShiftInput {
-  id: ID!
-  # Server verifies this user is active and authorized; it need not equal the token subject.
-  userId: ID!
-  openingCash: String!
-  openedAtClient: DateTime!
-  closedAtClient: DateTime
-  expectedCash: String
-  actualCash: String
-}
-
-# Offline lines carry no discounts; payments are cash only.
-input SyncOrderItemInput {
-  productId: ID!
-  productUnitId: ID!
-  qty: String!
-  unitPrice: String!
-}
-
-input SyncOrderInput {
-  clientOrderId: ID!
-  clientSeq: String!
-  clientCreatedAt: DateTime!
-  # The user is derived from this shift and included in the order signature.
-  shiftId: ID!
-  customerId: ID
-  items: [SyncOrderItemInput!]!
-  payments: [SalePaymentInput!]!
-  signature: String!
-}
-
-# Shifts are processed before orders; idempotency is (device, clientBatchId)
-# and (device, clientOrderId).
-input SyncOfflineBatchInput {
-  clientBatchId: ID!
-  batchHash: String!
-  shifts: [SyncShiftInput!]!
-  orders: [SyncOrderInput!]!
-}
-
-input ProductFilter {
-  search: String
-  barcode: String
-  categoryId: ID
-  isActive: Boolean
-  location: StockLocation
-}
-
-input CustomerFilter {
-  search: String
-  isActive: Boolean
-}
-
-input SupplierFilter {
-  search: String
-  isActive: Boolean
-}
-
-input StockBalanceFilter {
-  productId: ID
-  search: String
-  location: StockLocation
-  status: StockStatus
-  belowMinimum: Boolean
-}
-
-input StockMovementFilter {
-  productId: ID
-  location: StockLocation
-  movementType: StockMovementType
-  referenceType: MovementReferenceType
-  flagged: Boolean
-  range: DateRangeInput
-}
-
-input TransferFilter {
-  search: String
-  status: TransferStatus
-  location: StockLocation
-  range: DateRangeInput
-}
-
-input OpnameFilter {
-  search: String
-  status: OpnameStatus
-  location: StockLocation
-  range: DateRangeInput
-}
-
-input PurchaseFilter {
-  search: String
-  supplierId: ID
-  status: PurchaseStatus
-  paymentStatus: PaymentStatus
-  range: DateRangeInput
-}
-
-input PayableFilter {
-  search: String
-  supplierId: ID
-  paymentStatus: PaymentStatus
-  dueBefore: String
-}
-
-input SaleFilter {
-  search: String
-  customerId: ID
-  userId: ID
-  shiftId: ID
-  settlementMethod: SaleSettlement
-  status: SaleStatus
-  paymentStatus: PaymentStatus
-  source: SaleSource
-  deviceId: ID
-  range: DateRangeInput
-}
-
-input ReceivableFilter {
-  search: String
-  customerId: ID
-  paymentStatus: PaymentStatus
-}
-
-input ShiftFilter {
-  userId: ID
-  status: ShiftStatus
-  source: ShiftSource
-  deviceId: ID
-  range: DateRangeInput
-}
-
-input CashFlowFilter {
-  type: CashFlowType
-  category: CashFlowCategory
-  paymentMethod: PaymentMethod
-  source: CashFlowSource
-  range: DateRangeInput
-}
-
-input UserFilter {
-  search: String
-  role: UserRole
-  isActive: Boolean
-}
-
-input AuditEventFilter {
-  eventType: String
-  actorUserId: ID
-  deviceId: ID
-  entityType: String
-  entityId: ID
-  range: DateRangeInput
-}
-
-input DeviceFilter {
-  search: String
-  platform: DevicePlatform
-  status: DeviceStatus
-}
-
-type ProductPage {
-  items: [Product!]!
-  pageInfo: PageInfo!
-}
-
-type CustomerPage {
-  items: [Customer!]!
-  pageInfo: PageInfo!
-}
-
-type SupplierPage {
-  items: [Supplier!]!
-  pageInfo: PageInfo!
-}
-
-type StockBalancePage {
-  items: [StockBalance!]!
-  pageInfo: PageInfo!
-}
-
-type StockMovementPage {
-  items: [StockMovement!]!
-  pageInfo: PageInfo!
-}
-
-type TransferPage {
-  items: [StockTransfer!]!
-  pageInfo: PageInfo!
-}
-
-type OpnamePage {
-  items: [StockOpname!]!
-  pageInfo: PageInfo!
-}
-
 type PurchasePage {
   items: [Purchase!]!
   pageInfo: PageInfo!
 }
 
-type PayablePage {
-  items: [Payable!]!
-  pageInfo: PageInfo!
+type PurchasePayment {
+  amount: String!
+  createdBy: User!
+  id: ID!
+  paidAt: DateTime!
+  paymentMethod: PaymentMethod!
+  reference: String
 }
 
-type SalePage {
-  items: [Sale!]!
-  pageInfo: PageInfo!
+enum PurchaseStatus {
+  CANCELLED
+  OPEN
+}
+
+type Query {
+  auditEvents(filter: AuditEventFilter, page: PageInput, sort: SortInput): AuditEventPage!
+  cashFlows(filter: CashFlowFilter, page: PageInput, sort: SortInput): CashFlowPage!
+  catalogSync(since: DateTime): CatalogSyncPayload!
+  categories: [Category!]!
+  currentShift(userId: ID): CashierShift
+  customer(id: ID!): Customer
+  customers(filter: CustomerFilter, page: PageInput, sort: SortInput): CustomerPage!
+  dashboardSummary(location: StockLocation, range: DateRangeInput): DashboardSummary!
+  device(deviceId: ID!): Device
+  devices(filter: DeviceFilter, page: PageInput): DevicePage!
+  financeReport(range: DateRangeInput): FinanceReport!
+  inventoryReport(location: StockLocation, range: DateRangeInput): InventoryReport!
+  lowStockProducts(location: StockLocation): [StockBalance!]!
+  me: User!
+  opname(id: ID!): StockOpname
+  opnames(filter: OpnameFilter, page: PageInput, sort: SortInput): OpnamePage!
+  payables(filter: PayableFilter, page: PageInput, sort: SortInput): PayablePage!
+  product(id: ID!): Product
+  products(filter: ProductFilter, page: PageInput, sort: SortInput): ProductPage!
+  purchase(id: ID!): Purchase
+  purchases(filter: PurchaseFilter, page: PageInput, sort: SortInput): PurchasePage!
+  receiptSettings: ReceiptSettings!
+  receivables(filter: ReceivableFilter, page: PageInput, sort: SortInput): ReceivablePage!
+  sale(id: ID!): Sale
+  sales(filter: SaleFilter, page: PageInput, sort: SortInput): SalePage!
+  salesReport(groupBy: SalesReportGroupBy!, range: DateRangeInput): SalesReport!
+  sessions: [Session!]!
+  shift(id: ID!): CashierShift
+  shifts(filter: ShiftFilter, page: PageInput, sort: SortInput): ShiftPage!
+  stockBalances(filter: StockBalanceFilter, page: PageInput, sort: SortInput): StockBalancePage!
+  stockMovements(filter: StockMovementFilter, page: PageInput, sort: SortInput): StockMovementPage!
+  stockSummary(location: StockLocation): StockSummary!
+  storeSettings: StoreSettings!
+  supplier(id: ID!): Supplier
+  suppliers(filter: SupplierFilter, page: PageInput, sort: SortInput): SupplierPage!
+  syncStatus: SyncStatus!
+  transfer(id: ID!): StockTransfer
+  transfers(filter: TransferFilter, page: PageInput, sort: SortInput): TransferPage!
+  user(id: ID!): User
+  users(filter: UserFilter, page: PageInput, sort: SortInput): UserPage!
+}
+
+enum ReceiptPaperSize {
+  MM58
+  MM80
+}
+
+type ReceiptSettings {
+  autoPrint: Boolean!
+  footerText: String
+  paperSize: ReceiptPaperSize!
+  showPrice: Boolean!
+  updatedAt: DateTime!
+}
+
+type Receivable {
+  customer: Customer!
+  invoiceNo: String!
+  outstanding: String!
+  paid: String!
+  paymentStatus: PaymentStatus!
+  sale: Sale!
+  totalAmount: String!
+}
+
+input ReceivableFilter {
+  customerId: ID
+  paymentStatus: PaymentStatus
+  search: String
 }
 
 type ReceivablePage {
@@ -1298,14 +748,607 @@ type ReceivablePage {
   pageInfo: PageInfo!
 }
 
+input ReceiveStockInput {
+  dueDate: String
+  items: [ReceiveStockItemInput!]!
+  location: StockLocation
+  notes: String
+  supplierId: ID!
+  supplierInvoiceNo: String
+}
+
+input ReceiveStockItemInput {
+  productId: ID!
+  productUnitId: ID!
+  qty: String!
+  unitCost: String!
+}
+
+input RefreshInput {
+  refreshToken: String!
+}
+
+type ResetUserPasswordPayload {
+  temporaryPassword: String!
+  user: User!
+}
+
+input RotateDeviceKeyInput {
+  deviceId: ID!
+  keyId: String!
+  publicKey: String!
+}
+
+type Sale {
+  clientCreatedAt: DateTime
+  clientOrderId: ID
+  clientSeq: String
+  createdAt: DateTime!
+  customer: Customer
+  device: Device
+  deviceId: ID
+  discount: String!
+  id: ID!
+  invoiceNo: String!
+  items: [SaleItem!]!
+  outstanding: String
+  paid: String
+  paymentStatus: PaymentStatus
+  payments: [SalePayment!]!
+  priceVariance: String!
+  receivedAt: DateTime!
+  returns: [SaleReturn!]!
+  settlementMethod: SaleSettlement!
+  shift: CashierShift!
+  shiftId: ID!
+  signatureVerified: Boolean!
+  source: SaleSource!
+  status: SaleStatus!
+  subtotal: String!
+  syncBatchId: ID
+  totalAmount: String!
+  updatedAt: DateTime!
+  user: User!
+  voidReason: String
+  voidedAt: DateTime
+  voidedBy: User
+}
+
+input SaleFilter {
+  customerId: ID
+  deviceId: ID
+  paymentStatus: PaymentStatus
+  range: DateRangeInput
+  search: String
+  settlementMethod: SaleSettlement
+  shiftId: ID
+  source: SaleSource
+  status: SaleStatus
+  userId: ID
+}
+
+type SaleItem {
+  discount: String!
+  id: ID!
+  product: Product!
+  productId: ID!
+  productName: String!
+  productUnitId: ID!
+  qty: String!
+  qtyBase: String!
+  subtotal: String!
+  unit: ProductUnit!
+  unitName: String!
+  unitPrice: String!
+}
+
+type SalePage {
+  items: [Sale!]!
+  pageInfo: PageInfo!
+}
+
+type SalePayload {
+  duplicate: Boolean!
+  sale: Sale!
+}
+
+type SalePayment {
+  amount: String!
+  cashReceived: String!
+  change: String!
+  id: ID!
+  method: PaymentMethod!
+  paidAt: DateTime!
+  paymentRef: String
+  receivedBy: User!
+  shiftId: ID
+}
+
+input SalePaymentInput {
+  amount: String!
+  cashReceived: String
+  method: PaymentMethod!
+  paymentRef: String
+}
+
+type SaleReturn {
+  cashRefund: String!
+  createdAt: DateTime!
+  createdBy: User!
+  id: ID!
+  items: [SaleReturnItem!]!
+  reason: String!
+  refundMethod: PaymentMethod
+  refundedAt: DateTime
+  returnNo: String!
+  saleId: ID!
+  shiftId: ID
+  totalRefund: String!
+}
+
+type SaleReturnItem {
+  id: ID!
+  qty: String!
+  qtyBase: String!
+  refundAmount: String!
+  saleItem: SaleItem!
+  saleItemId: ID!
+}
+
+enum SaleSettlement {
+  CASH
+  DEBIT
+  DEBT
+  MIXED
+  QRIS
+  TRANSFER
+}
+
+enum SaleSource {
+  GRACE
+  OFFLINE
+  ONLINE
+}
+
+enum SaleStatus {
+  COMPLETED
+  VOIDED
+}
+
+type SalesReport {
+  cogsTotal: String!
+  discountTotal: String!
+  generatedAt: DateTime!
+  grossProfitTotal: String!
+  returnsTotal: String!
+  rows: [SalesReportRow!]!
+  saleCount: Int!
+  salesTotal: String!
+}
+
+enum SalesReportGroupBy {
+  CASHIER
+  DAY
+  PRODUCT
+}
+
+type SalesReportRow {
+  cogs: String!
+  discount: String!
+  grossProfit: String!
+  groupKey: String!
+  groupLabel: String!
+  qtyBase: String!
+  returns: String!
+  saleCount: Int!
+  sales: String!
+}
+
+type SalesSeriesPoint {
+  date: String!
+  saleCount: Int!
+  total: String!
+}
+
+type Session {
+  createdAt: DateTime!
+  expiresAt: DateTime!
+  id: ID!
+  ip: String
+  lastSeenAt: DateTime
+  revokedAt: DateTime
+  user: User!
+  userAgent: String
+}
+
+input ShiftFilter {
+  deviceId: ID
+  range: DateRangeInput
+  source: ShiftSource
+  status: ShiftStatus
+  userId: ID
+}
+
 type ShiftPage {
   items: [CashierShift!]!
   pageInfo: PageInfo!
 }
 
-type CashFlowPage {
-  items: [CashFlow!]!
+enum ShiftSource {
+  OFFLINE
+  ONLINE
+}
+
+enum ShiftStatus {
+  CLOSED
+  OPEN
+}
+
+enum SortDirection {
+  ASC
+  DESC
+}
+
+input SortInput {
+  direction: SortDirection!
+  field: String!
+}
+
+type StockBalance {
+  isNegative: Boolean!
+  location: StockLocation!
+  minQty: String
+  product: Product!
+  productId: ID!
+  qty: String!
+  status: StockStatus!
+}
+
+input StockBalanceFilter {
+  belowMinimum: Boolean
+  location: StockLocation
+  productId: ID
+  search: String
+  status: StockStatus
+}
+
+type StockBalancePage {
+  items: [StockBalance!]!
   pageInfo: PageInfo!
+}
+
+enum StockLocation {
+  STORE
+  WAREHOUSE
+}
+
+type StockLocationSummary {
+  location: StockLocation!
+  totalQty: String!
+  value: String
+}
+
+type StockMovement {
+  createdAt: DateTime!
+  createdBy: User!
+  flagReason: String
+  flagged: Boolean!
+  id: ID!
+  location: StockLocation!
+  movementType: StockMovementType!
+  notes: String
+  product: Product!
+  productId: ID!
+  qtyChange: String!
+  referenceId: ID
+  referenceType: MovementReferenceType!
+}
+
+input StockMovementFilter {
+  flagged: Boolean
+  location: StockLocation
+  movementType: StockMovementType
+  productId: ID
+  range: DateRangeInput
+  referenceType: MovementReferenceType
+}
+
+type StockMovementPage {
+  items: [StockMovement!]!
+  pageInfo: PageInfo!
+}
+
+enum StockMovementType {
+  ADJUSTMENT
+  OPNAME
+  PURCHASE
+  PURCHASE_CANCEL
+  RETURN
+  SALE
+  SALE_VOID
+  TRANSFER_IN
+  TRANSFER_OUT
+}
+
+type StockOpname {
+  createdAt: DateTime!
+  createdBy: User!
+  id: ID!
+  items: [StockOpnameItem!]!
+  location: StockLocation!
+  opnameNo: String!
+  reviewedAt: DateTime
+  reviewedBy: User
+  status: OpnameStatus!
+  submittedAt: DateTime
+  updatedAt: DateTime!
+}
+
+type StockOpnameItem {
+  diffQty: String!
+  id: ID!
+  physicalQty: String!
+  product: Product!
+  productId: ID!
+  systemQty: String!
+}
+
+type StockPayload {
+  movements: [StockMovement!]!
+  opname: StockOpname
+  purchase: Purchase
+}
+
+enum StockStatus {
+  LOW
+  OK
+  OUT
+}
+
+type StockStatusCounts {
+  low: Int!
+  ok: Int!
+  out: Int!
+}
+
+type StockSummary {
+  asOf: DateTime!
+  byLocation: [StockLocationSummary!]!
+  lowCount: Int!
+  negativeCount: Int!
+  okCount: Int!
+  outCount: Int!
+  totalValue: String
+}
+
+input StockThresholdInput {
+  location: StockLocation!
+  minQty: String!
+}
+
+type StockTransfer {
+  cancelledAt: DateTime
+  cancelledBy: User
+  completedAt: DateTime
+  createdAt: DateTime!
+  createdBy: User!
+  fromLocation: StockLocation!
+  id: ID!
+  items: [StockTransferItem!]!
+  reviewedAt: DateTime
+  reviewedBy: User
+  status: TransferStatus!
+  toLocation: StockLocation!
+  transferNo: String!
+  updatedAt: DateTime!
+}
+
+type StockTransferItem {
+  id: ID!
+  product: Product!
+  productId: ID!
+  productUnitId: ID!
+  qty: String!
+  qtyBase: String!
+  unit: ProductUnit!
+}
+
+type StoreSettings {
+  address: String
+  city: String
+  defaultLocation: StockLocation!
+  lowStockGuidance: String
+  npwp: String
+  phone: String
+  storeName: String!
+  tagline: String
+  updatedAt: DateTime!
+}
+
+type Supplier {
+  address: String
+  createdAt: DateTime!
+  id: ID!
+  isActive: Boolean!
+  name: String!
+  notes: String
+  phone: String
+  updatedAt: DateTime!
+}
+
+input SupplierFilter {
+  isActive: Boolean
+  search: String
+}
+
+input SupplierInput {
+  address: String
+  name: String!
+  notes: String
+  phone: String
+}
+
+type SupplierPage {
+  items: [Supplier!]!
+  pageInfo: PageInfo!
+}
+
+type SyncBatch {
+  acceptedCount: Int!
+  batchHash: String!
+  clientBatchId: ID!
+  deviceId: ID!
+  flaggedCount: Int!
+  id: ID!
+  receivedAt: DateTime!
+  rejectedCount: Int!
+}
+
+type SyncItemResult {
+  clientId: ID!
+  code: String
+  message: String
+  serverId: ID
+  status: SyncItemStatus!
+}
+
+enum SyncItemStatus {
+  ACCEPTED
+  DUPLICATE
+  FLAGGED
+  REJECTED
+}
+
+input SyncOfflineBatchInput {
+  batchHash: String!
+  clientBatchId: ID!
+  orders: [SyncOrderInput!]!
+  shifts: [SyncShiftInput!]!
+}
+
+type SyncOfflineBatchPayload {
+  batchId: ID!
+  orders: [SyncItemResult!]!
+  shifts: [SyncItemResult!]!
+}
+
+input SyncOrderInput {
+  clientCreatedAt: DateTime!
+  clientOrderId: ID!
+  clientSeq: String!
+  customerId: ID
+  items: [SyncOrderItemInput!]!
+  payments: [SalePaymentInput!]!
+  shiftId: ID!
+  signature: String!
+}
+
+input SyncOrderItemInput {
+  productId: ID!
+  productUnitId: ID!
+  qty: String!
+  unitPrice: String!
+}
+
+input SyncShiftInput {
+  actualCash: String
+  closedAtClient: DateTime
+  expectedCash: String
+  id: ID!
+  openedAtClient: DateTime!
+  openingCash: String!
+  userId: ID!
+}
+
+type SyncStatus {
+  deviceStatus: DeviceStatus
+  graceUntil: DateTime
+  lastBatch: SyncBatch
+  lastSyncAt: DateTime
+  offlineExpiresAt: DateTime
+  serverTime: DateTime!
+}
+
+input TransferFilter {
+  location: StockLocation
+  range: DateRangeInput
+  search: String
+  status: TransferStatus
+}
+
+input TransferItemInput {
+  productId: ID!
+  productUnitId: ID!
+  qty: String!
+}
+
+type TransferPage {
+  items: [StockTransfer!]!
+  pageInfo: PageInfo!
+}
+
+enum TransferStatus {
+  CANCELLED
+  COMPLETED
+  PENDING
+}
+
+input UpdateOpnameInput {
+  items: [OpnameItemInput!]!
+}
+
+input UpdateProductInput {
+  baseUnit: String
+  categoryId: ID
+  name: String
+  thresholds: [StockThresholdInput!]
+  units: [ProductUnitInput!]
+}
+
+input UpdateReceiptSettingsInput {
+  autoPrint: Boolean
+  footerText: String
+  paperSize: ReceiptPaperSize
+  showPrice: Boolean
+}
+
+input UpdateStoreSettingsInput {
+  address: String
+  city: String
+  defaultLocation: StockLocation
+  lowStockGuidance: String
+  npwp: String
+  phone: String
+  storeName: String
+  tagline: String
+}
+
+input UpdateUserInput {
+  name: String
+  role: UserRole
+}
+
+input UpgradeOfflineSessionInput {
+  password: String!
+  username: String!
+}
+
+type User {
+  createdAt: DateTime!
+  id: ID!
+  isActive: Boolean!
+  lastLoginAt: DateTime
+  name: String!
+  passwordChangedAt: DateTime!
+  role: UserRole!
+  updatedAt: DateTime!
+  username: String!
+}
+
+input UserFilter {
+  isActive: Boolean
+  role: UserRole
+  search: String
 }
 
 type UserPage {
@@ -1313,167 +1356,9 @@ type UserPage {
   pageInfo: PageInfo!
 }
 
-type AuditEventPage {
-  items: [AuditEvent!]!
-  pageInfo: PageInfo!
-}
-
-type DevicePage {
-  items: [Device!]!
-  pageInfo: PageInfo!
-}
-
-type Query {
-  me: User!
-  device(deviceId: ID!): Device
-  devices(filter: DeviceFilter, page: PageInput): DevicePage!
-  sessions: [Session!]!
-  syncStatus: SyncStatus!
-
-  products(
-    filter: ProductFilter
-    page: PageInput
-    sort: SortInput
-  ): ProductPage!
-  product(id: ID!): Product
-  categories: [Category!]!
-  suppliers(
-    filter: SupplierFilter
-    page: PageInput
-    sort: SortInput
-  ): SupplierPage!
-  supplier(id: ID!): Supplier
-  customers(
-    filter: CustomerFilter
-    page: PageInput
-    sort: SortInput
-  ): CustomerPage!
-  customer(id: ID!): Customer
-  catalogSync(since: DateTime): CatalogSyncPayload!
-
-  stockBalances(
-    filter: StockBalanceFilter
-    page: PageInput
-    sort: SortInput
-  ): StockBalancePage!
-  stockMovements(
-    filter: StockMovementFilter
-    page: PageInput
-    sort: SortInput
-  ): StockMovementPage!
-  lowStockProducts(location: StockLocation): [StockBalance!]!
-  stockSummary(location: StockLocation): StockSummary!
-  transfers(
-    filter: TransferFilter
-    page: PageInput
-    sort: SortInput
-  ): TransferPage!
-  transfer(id: ID!): StockTransfer
-  opnames(filter: OpnameFilter, page: PageInput, sort: SortInput): OpnamePage!
-  opname(id: ID!): StockOpname
-
-  purchases(
-    filter: PurchaseFilter
-    page: PageInput
-    sort: SortInput
-  ): PurchasePage!
-  purchase(id: ID!): Purchase
-  payables(
-    filter: PayableFilter
-    page: PageInput
-    sort: SortInput
-  ): PayablePage!
-
-  sales(filter: SaleFilter, page: PageInput, sort: SortInput): SalePage!
-  sale(id: ID!): Sale
-  receivables(
-    filter: ReceivableFilter
-    page: PageInput
-    sort: SortInput
-  ): ReceivablePage!
-  shifts(filter: ShiftFilter, page: PageInput, sort: SortInput): ShiftPage!
-  shift(id: ID!): CashierShift
-  # userId defaults to the authenticated user; POS sends the local cashier.
-  currentShift(userId: ID): CashierShift
-  cashFlows(
-    filter: CashFlowFilter
-    page: PageInput
-    sort: SortInput
-  ): CashFlowPage!
-
-  dashboardSummary(
-    range: DateRangeInput
-    location: StockLocation
-  ): DashboardSummary!
-  salesReport(range: DateRangeInput, groupBy: SalesReportGroupBy!): SalesReport!
-  inventoryReport(
-    range: DateRangeInput
-    location: StockLocation
-  ): InventoryReport!
-  financeReport(range: DateRangeInput): FinanceReport!
-
-  users(filter: UserFilter, page: PageInput, sort: SortInput): UserPage!
-  user(id: ID!): User
-  auditEvents(
-    filter: AuditEventFilter
-    page: PageInput
-    sort: SortInput
-  ): AuditEventPage!
-  storeSettings: StoreSettings!
-  receiptSettings: ReceiptSettings!
-}
-
-type Mutation {
-  login(input: LoginInput!): AuthPayload!
-  refresh(input: RefreshInput!): AuthPayload!
-  logout: Boolean!
-  enrollDevice(input: EnrollDeviceInput!): AuthPayload!
-  approveDevice(deviceId: ID!): Device!
-  revokeDevice(deviceId: ID!): Device!
-  rotateDeviceKey(input: RotateDeviceKeyInput!): Device!
-  upgradeOfflineSession(input: UpgradeOfflineSessionInput!): AuthPayload!
-  revokeSession(sessionId: ID!): Boolean!
-
-  createProduct(input: CreateProductInput!): Product!
-  updateProduct(id: ID!, input: UpdateProductInput!): Product!
-  setProductActive(id: ID!, active: Boolean!): Product!
-  createCategory(input: CategoryInput!): Category!
-  updateCategory(id: ID!, input: CategoryInput!): Category!
-  createSupplier(input: SupplierInput!): Supplier!
-  updateSupplier(id: ID!, input: SupplierInput!): Supplier!
-  setSupplierActive(id: ID!, active: Boolean!): Supplier!
-  createCustomer(input: CustomerInput!): Customer!
-  updateCustomer(id: ID!, input: CustomerInput!): Customer!
-  setCustomerActive(id: ID!, active: Boolean!): Customer!
-
-  receiveStock(input: ReceiveStockInput!): StockPayload!
-  adjustStock(input: AdjustStockInput!): StockPayload!
-  createTransfer(input: CreateTransferInput!): StockTransfer!
-  completeTransfer(id: ID!): StockTransfer!
-  cancelTransfer(id: ID!): StockTransfer!
-  createOpname(input: CreateOpnameInput!): StockOpname!
-  updateOpname(id: ID!, input: UpdateOpnameInput!): StockOpname!
-  submitOpname(id: ID!): StockOpname!
-  approveOpname(id: ID!): StockOpname!
-  rejectOpname(id: ID!): StockOpname!
-
-  createPurchase(input: CreatePurchaseInput!): Purchase!
-  cancelPurchase(id: ID!): Purchase!
-  addPurchasePayment(input: AddPurchasePaymentInput!): Purchase!
-
-  createSale(input: CreateSaleInput!): SalePayload!
-  createSaleReturn(input: CreateSaleReturnInput!): SaleReturn!
-  voidSale(id: ID!, reason: String!): Sale!
-  openShift(input: OpenShiftInput!): CashierShift!
-  closeShift(input: CloseShiftInput!): CashierShift!
-  createCashFlow(input: CreateCashFlowInput!): CashFlow!
-
-  createUser(input: CreateUserInput!): User!
-  updateUser(id: ID!, input: UpdateUserInput!): User!
-  setUserActive(id: ID!, active: Boolean!): User!
-  resetUserPassword(id: ID!): ResetUserPasswordPayload!
-  updateStoreSettings(input: UpdateStoreSettingsInput!): StoreSettings!
-  updateReceiptSettings(input: UpdateReceiptSettingsInput!): ReceiptSettings!
-
-  syncOfflineBatch(input: SyncOfflineBatchInput!): SyncOfflineBatchPayload!
+enum UserRole {
+  ADMIN
+  CASHIER
+  OWNER
+  WAREHOUSE
 }
