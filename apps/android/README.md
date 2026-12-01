@@ -58,6 +58,13 @@ integration and platform work.
   enabling.
 - Dashboard is stock-only; nullable cost renders `—`, and receiving requires an
   explicit unit cost before submit.
+- Receipt and transfer stock changes apply only online; offline receipts queue
+  until sync and transfer completion waits for connectivity. Stock movements
+  are recorded with the stock change.
+- Receive drafts persist in the session, and transfer/opname creation supports
+  multiple lines with stock/physical validation.
+- Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
+  demo credentials/UI strings.
 
 ## Commands
 

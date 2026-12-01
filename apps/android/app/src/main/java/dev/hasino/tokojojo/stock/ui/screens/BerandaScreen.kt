@@ -111,7 +111,7 @@ fun BerandaScreen(
                             text = "Diperbarui ${state.lastSync}",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                         )
                         IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
                             Icon(
@@ -229,7 +229,7 @@ fun BerandaScreen(
                                         text = "${receipt.supplierName} · ${receipt.time}",
                                         color = colors.inkMuted,
                                         fontFamily = PlusJakarta,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                     )
                                 }
                                 Text(
@@ -304,7 +304,7 @@ private fun PriorityRow(
                 product.name,
                 color = colors.ink,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -312,7 +312,7 @@ private fun PriorityRow(
                 "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
             )
         }
         StatusBadge(stockStatus(product))

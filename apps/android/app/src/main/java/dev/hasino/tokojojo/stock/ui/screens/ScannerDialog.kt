@@ -167,7 +167,7 @@ fun ScannerDialog(
                             .padding(top = 12.dp)
                             .focusRequester(focusRequester),
                     label = { Text("Barcode / SKU", fontSize = 12.sp) },
-                    placeholder = { Text("Ketik barcode atau SKU...", fontSize = 13.sp) },
+                    placeholder = { Text("Ketik barcode atau SKU...", fontSize = 14.sp) },
                     singleLine = true,
                     leadingIcon = { Icon(TokoIcons.Rounded.Keyboard, contentDescription = null) },
                     shape = RoundedCornerShape(Dimens.radiusSm),
@@ -229,7 +229,7 @@ fun ScannerDialog(
                                         "${product.sku} · ${picked.unit.name}",
                                         color = colors.inkMuted,
                                         fontFamily = IbmPlexMono,
-                                        fontSize = 10.sp,
+                                        fontSize = 12.sp,
                                     )
                                 }
                             }

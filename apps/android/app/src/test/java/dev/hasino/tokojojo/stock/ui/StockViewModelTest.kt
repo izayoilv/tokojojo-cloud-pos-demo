@@ -103,6 +103,13 @@ class StockViewModelTest {
             val vm = viewModel(this)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
+            val before =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock
+            val movementsBefore =
+                vm.uiState.value.movements["PRD-001"]
+                    ?.size ?: 0
             vm.setConnection(ConnectionState.OFFLINE)
 
             vm.submitReceipt(
@@ -114,6 +121,40 @@ class StockViewModelTest {
             advanceUntilIdle()
 
             assertTrue(
+                vm.uiState.value.receipts
+                    .first()
+                    .queued,
+            )
+            assertEquals(1, vm.uiState.value.pendingReceipts.size)
+            assertEquals(
+                before,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertEquals(
+                movementsBefore,
+                vm.uiState.value.movements["PRD-001"]
+                    ?.size ?: 0,
+            )
+
+            vm.setConnection(ConnectionState.ONLINE)
+
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(
+                before + 1,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertEquals(
+                "PURCHASE",
+                vm.uiState.value.movements["PRD-001"]
+                    ?.first()
+                    ?.type,
+            )
+            assertEquals(
+                false,
                 vm.uiState.value.receipts
                     .first()
                     .queued,
@@ -165,6 +206,48 @@ class StockViewModelTest {
                     .first { it.id == "PRD-001" }
             assertEquals(40, product.warehouseStock)
             assertEquals(17, product.storeStock)
+            assertEquals(
+                "TRANSFER_OUT",
+                vm.uiState.value.movements["PRD-001"]
+                    ?.first()
+                    ?.type,
+            )
+        }
+
+    @Test
+    fun `offline transfer completion leaves stock unchanged`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.createTransfer(
+                from = Location.WAREHOUSE,
+                to = Location.STORE,
+                lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2)),
+            )
+            advanceUntilIdle()
+            val before =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+            val transfer =
+                vm.uiState.value.transfers
+                    .first()
+
+            vm.completeTransfer(transfer.id)
+
+            assertEquals("PENDING", transfer.status)
+            assertEquals(
+                before.warehouseStock,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("online"),
+            )
         }
 
     @Test

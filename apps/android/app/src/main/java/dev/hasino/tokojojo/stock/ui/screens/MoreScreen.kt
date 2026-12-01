@@ -219,7 +219,7 @@ fun MoreScreen(
                 Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
-                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp)
+                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
             }
         }
 
@@ -231,7 +231,7 @@ fun MoreScreen(
             )
             SettingsSection("Mode demo") {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     SegmentedControl(
                         options =
                             listOf(
@@ -246,7 +246,7 @@ fun MoreScreen(
                         "Status perangkat",
                         color = colors.ink,
                         fontFamily = PlusJakarta,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     SegmentedControl(
@@ -263,7 +263,7 @@ fun MoreScreen(
                         "Pending/dicabut akan menampilkan layar Perangkat Pending.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                     )
                 }
             }
@@ -274,7 +274,7 @@ fun MoreScreen(
             text = "TokoJoJo Stock · UI mock v0.1.0",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -292,7 +292,7 @@ private fun SettingsSection(
             title,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.7.sp,
             modifier = Modifier.padding(start = 4.dp),

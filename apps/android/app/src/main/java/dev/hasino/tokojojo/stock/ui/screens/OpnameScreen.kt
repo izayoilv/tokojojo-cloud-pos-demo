@@ -134,7 +134,7 @@ private fun OpnameRow(opname: Opname) {
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Text(opname.time, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp)
+            Text(opname.time, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
         }
     }
 }
@@ -157,8 +157,37 @@ private fun OpnameCreateDialog(
     }
     var productMenu by remember { mutableStateOf(false) }
     var physicalText by remember { mutableStateOf("") }
+    var items by remember { mutableStateOf(emptyList<OpnameItem>()) }
+    var error by remember { mutableStateOf<String?>(null) }
     val product = state.products.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: 0
+
+    fun addItem() {
+        val selected =
+            product ?: run {
+                error = "Pilih produk terlebih dahulu."
+                return
+            }
+        val physical = physicalText.toIntOrNull()
+        if (physical == null || physical < 0) {
+            error = "Jumlah fisik harus angka bulat nol atau lebih."
+            return
+        }
+        items =
+            if (items.any { it.productId == selected.id }) {
+                items.map {
+                    if (it.productId == selected.id) {
+                        it.copy(systemQty = systemQty, physicalQty = physical)
+                    } else {
+                        it
+                    }
+                }
+            } else {
+                items + OpnameItem(selected.id, systemQty, physical)
+            }
+        physicalText = ""
+        error = null
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         TokoCard {
@@ -184,9 +213,14 @@ private fun OpnameCreateDialog(
                             Location.WAREHOUSE to "Gudang",
                         ),
                     selected = location,
-                    onSelect = {
-                        location =
-                            it
+                    onSelect = { next ->
+                        location = next
+                        items =
+                            items.map { item ->
+                                val itemProduct = state.products.firstOrNull { it.id == item.productId }
+                                item.copy(systemQty = itemProduct?.let { stockAt(it, next) } ?: item.systemQty)
+                            }
+                        error = null
                     },
                 )
                 FieldLabel("Produk")
@@ -201,17 +235,18 @@ private fun OpnameCreateDialog(
                         product?.name ?: "Pilih produk",
                         modifier = Modifier.weight(1f),
                         fontFamily = PlusJakarta,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                     )
                 }
                 DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
                     state.products.forEach { item ->
                         DropdownMenuItem(
-                            text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 13.sp) },
+                            text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
                             onClick = {
                                 productId = item.id
                                 productMenu = false
+                                error = null
                             },
                         )
                     }
@@ -221,26 +256,72 @@ private fun OpnameCreateDialog(
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 8.dp),
+                    modifier = Modifier.padding(top = 6.dp),
                 )
                 FieldLabel("Stok fisik")
                 OutlinedTextField(
                     value = physicalText,
-                    onValueChange = { physicalText = it.filter(Char::isDigit) },
+                    onValueChange = {
+                        physicalText = it.filter(Char::isDigit)
+                        error = null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    placeholder = { Text("0", fontSize = 14.sp) },
                     shape = RoundedCornerShape(Dimens.radiusSm),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = tokoFieldColors(),
                 )
+                SecondaryButton(
+                    text = "Tambah hitungan",
+                    onClick = ::addItem,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                if (items.isNotEmpty()) {
+                    Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items.forEach { item ->
+                            val itemProduct = state.products.firstOrNull { it.id == item.productId }
+                            val diff = item.physicalQty - item.systemQty
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${itemProduct?.name ?: item.productId} · sistem ${item.systemQty} · fisik ${item.physicalQty} ($diff)",
+                                    color = colors.inkSecondary,
+                                    fontFamily = PlusJakarta,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { items = items.filter { it !== item } },
+                                ) {
+                                    Icon(
+                                        TokoIcons.Rounded.Delete,
+                                        contentDescription = "Hapus ${itemProduct?.name ?: "baris"}",
+                                        tint = colors.danger,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        color = colors.danger,
+                        fontFamily = PlusJakarta,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton(text = "Batal", onClick = onDismiss, modifier = Modifier.weight(1f))
                     PrimaryButton(
                         text = "Kirim",
                         onClick = {
-                            val physical = physicalText.toIntOrNull()
-                            if (product != null && physical != null) {
-                                onCreate(location, listOf(OpnameItem(product.id, systemQty, physical)))
+                            if (items.isEmpty()) {
+                                error = "Tambahkan minimal satu produk."
+                            } else {
+                                onCreate(location, items)
                             }
                         },
                         modifier = Modifier.weight(1f),

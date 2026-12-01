@@ -213,6 +213,8 @@ private fun MainShell(
                             ReceiveScreen(
                                 state = state,
                                 onSubmit = viewModel::submitReceipt,
+                                onSaveDraft = viewModel::saveReceiveDraft,
+                                onClearDraft = viewModel::clearReceiveDraft,
                             )
                         }
                         entry<MoreKey> {

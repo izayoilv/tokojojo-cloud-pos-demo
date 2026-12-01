@@ -83,6 +83,22 @@ data class ReceiveLine(
     val unitCost: Long,
 )
 
+data class ReceiveDraft(
+    val supplierId: String,
+    val reference: String,
+    val notes: String,
+    val lines: List<ReceiveLine>,
+)
+
+data class PendingReceipt(
+    val receiptId: String,
+    val supplierName: String,
+    val reference: String,
+    val notes: String,
+    val lines: List<ReceiveLine>,
+    val time: String,
+)
+
 data class Receipt(
     val id: String,
     val number: String,

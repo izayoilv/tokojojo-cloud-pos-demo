@@ -159,7 +159,7 @@ fun LoginScreen(
                     text = "Aplikasi Stok Gudang",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                 )
             }
 
@@ -273,7 +273,7 @@ fun LoginScreen(
                         text = "Perangkat akan diverifikasi setelah login.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     )
@@ -289,7 +289,7 @@ fun LoginScreen(
                             text = "Akun demo",
                             color = colors.ink,
                             fontFamily = PlusJakarta,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(

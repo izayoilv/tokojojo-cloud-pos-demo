@@ -131,7 +131,7 @@ fun StockListScreen(
                 text = "Terakhir ${state.lastSync}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
             )
         }
 

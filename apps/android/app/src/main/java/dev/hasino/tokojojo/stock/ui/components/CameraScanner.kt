@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -376,7 +379,7 @@ fun CameraScanner(
 
             Box(Modifier.fillMaxSize()) {
                 val frameWidthFraction = 0.78f
-                val frameHeightFraction = 0.58f
+                val frameHeightFraction = 0.50f
 
                 Canvas(Modifier.fillMaxSize()) {
                     val frameWidth = size.width * frameWidthFraction
@@ -410,7 +413,7 @@ fun CameraScanner(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 4.dp),
+                            .padding(bottom = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (preset in listOf(1f, 2f, 3f)) {
@@ -418,25 +421,38 @@ fun CameraScanner(
                         Box(
                             modifier =
                                 Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (active) {
-                                            colors.accent
-                                        } else {
-                                            Color.Black.copy(alpha = 0.55f)
-                                        },
-                                    ).clickable { setZoom(preset) }
-                                    .padding(horizontal = 8.dp),
+                                    .minimumInteractiveComponentSize()
+                                    .selectable(
+                                        selected = active,
+                                        role = Role.RadioButton,
+                                        onClick = { setZoom(preset) },
+                                    ).semantics {
+                                        contentDescription = "Zoom ${preset.toInt()} kali"
+                                    },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = "${preset.toInt()}×",
-                                color = if (active) Color.Black else Color.White,
-                                fontFamily = PlusJakarta,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (active) {
+                                                colors.accent
+                                            } else {
+                                                Color.Black.copy(alpha = 0.55f)
+                                            },
+                                        ).padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${preset.toInt()}×",
+                                    color = if (active) Color.Black else Color.White,
+                                    fontFamily = PlusJakarta,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }
@@ -483,7 +499,7 @@ fun CameraScanner(
                         },
                     color = colors.onCamera,
                     fontFamily = PlusJakarta,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (availability == CameraAvailability.DENIED) {

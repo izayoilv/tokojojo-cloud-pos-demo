@@ -10,8 +10,10 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.NoOpStockPreferences
 import dev.hasino.tokojojo.stock.data.Opname
+import dev.hasino.tokojojo.stock.data.PendingReceipt
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.Receipt
+import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockMovement
 import dev.hasino.tokojojo.stock.data.StockPreferences
@@ -43,6 +45,8 @@ data class StockUiState(
     val movements: Map<String, List<StockMovement>> = emptyMap(),
     val suppliers: List<Supplier> = emptyList(),
     val receipts: List<Receipt> = emptyList(),
+    val pendingReceipts: List<PendingReceipt> = emptyList(),
+    val receiveDraft: ReceiveDraft? = null,
     val adjustments: List<Adjustment> = emptyList(),
     val transfers: List<Transfer> = emptyList(),
     val opnames: List<Opname> = emptyList(),
@@ -208,13 +212,19 @@ class StockViewModel(
                 }
 
                 ConnectionState.ONLINE -> {
-                    _uiState.update {
-                        it.copy(
-                            loading = false,
-                            error = null,
-                            lastSync = "25 Nov 2026, 08:30 WIB",
-                            message = "Data diperbarui.",
-                        )
+                    _uiState.update { current ->
+                        if (current.pendingReceipts.isNotEmpty()) {
+                            flushPendingReceipts(
+                                current.copy(loading = false, error = null),
+                            )
+                        } else {
+                            current.copy(
+                                loading = false,
+                                error = null,
+                                lastSync = "25 Nov 2026, 08:30 WIB",
+                                message = "Data diperbarui.",
+                            )
+                        }
                     }
                 }
             }
@@ -222,22 +232,28 @@ class StockViewModel(
     }
 
     fun setConnection(state: ConnectionState) {
-        _uiState.update {
-            it.copy(
-                connection = state,
-                error =
-                    if (state == ConnectionState.ERROR) {
-                        "Koneksi terputus. Data mungkin tertinggal."
-                    } else {
-                        null
-                    },
-                message =
-                    when (state) {
-                        ConnectionState.ONLINE -> "Koneksi pulih."
-                        ConnectionState.OFFLINE -> "Mode offline — draft disimpan di perangkat."
-                        ConnectionState.ERROR -> "Mode error — coba lagi untuk memulihkan."
-                    },
-            )
+        _uiState.update { current ->
+            val next =
+                current.copy(
+                    connection = state,
+                    error =
+                        if (state == ConnectionState.ERROR) {
+                            "Koneksi terputus. Data mungkin tertinggal."
+                        } else {
+                            null
+                        },
+                    message =
+                        when (state) {
+                            ConnectionState.ONLINE -> "Koneksi pulih."
+                            ConnectionState.OFFLINE -> "Mode offline — draft disimpan di perangkat."
+                            ConnectionState.ERROR -> "Mode error — coba lagi untuk memulihkan."
+                        },
+                )
+            if (state == ConnectionState.ONLINE) {
+                flushPendingReceipts(next)
+            } else {
+                next
+            }
         }
     }
 
@@ -311,46 +327,108 @@ class StockViewModel(
 
         workScope.launch {
             delay(delayMillis)
-            val total = receiptTotal(lines)
+            val queued = _uiState.value.connection != ConnectionState.ONLINE
             val receipt =
                 Receipt(
                     id = "RCV-${_uiState.value.receipts.size + 1}",
                     number = "PB/2026/11/${String.format("%03d", _uiState.value.receipts.size + 17)}",
                     supplierName = supplier.name,
                     time = "25 Nov 2026, 08:42 WIB",
-                    total = total,
-                    status = if (_uiState.value.connection == ConnectionState.OFFLINE) "Draft lokal" else "Tersinkron",
-                    queued = _uiState.value.connection != ConnectionState.ONLINE,
+                    total = receiptTotal(lines),
+                    status = if (queued) "Draft lokal" else "Tersinkron",
+                    queued = queued,
+                )
+            val pending =
+                PendingReceipt(
+                    receiptId = receipt.id,
+                    supplierName = supplier.name,
+                    reference = reference.ifBlank { receipt.number },
+                    notes = notes,
+                    lines = lines,
+                    time = receipt.time,
                 )
 
-            val updatedProducts =
-                _uiState.value.products.map { product ->
-                    val received =
-                        lines
-                            .filter { it.productId == product.id }
-                            .sumOf { baseQuantity(product, it) }
-                    if (received == 0) {
-                        product
-                    } else {
-                        product.copy(warehouseStock = product.warehouseStock + received)
-                    }
+            _uiState.update { state ->
+                if (queued) {
+                    state.copy(
+                        receipts = listOf(receipt) + state.receipts,
+                        pendingReceipts = state.pendingReceipts + pending,
+                        receiveDraft = null,
+                        message = "Draft penerimaan tersimpan. Stok berubah setelah sinkronisasi.",
+                    )
+                } else {
+                    val applied = applyReceipt(state, pending)
+                    applied.copy(
+                        receipts = listOf(receipt) + applied.receipts,
+                        receiveDraft = null,
+                        message = "Penerimaan ${receipt.number} tersimpan.",
+                    )
                 }
-
-            _uiState.update {
-                it.copy(
-                    products = updatedProducts,
-                    receipts = listOf(receipt) + it.receipts,
-                    loading = false,
-                    error = null,
-                    message =
-                        if (receipt.queued) {
-                            "Draft penerimaan tersimpan. Akan dikirim saat online."
-                        } else {
-                            "Penerimaan ${receipt.number} tersimpan."
-                        },
-                )
             }
         }
+    }
+
+    private fun applyReceipt(
+        state: StockUiState,
+        pending: PendingReceipt,
+    ): StockUiState {
+        var products = state.products
+        val movements = state.movements.toMutableMap()
+
+        pending.lines.forEach { line ->
+            val product =
+                products.find { it.id == line.productId } ?: return@forEach
+            val received = baseQuantity(product, line)
+            products =
+                products.map {
+                    if (it.id == product.id) {
+                        it.copy(warehouseStock = it.warehouseStock + received)
+                    } else {
+                        it
+                    }
+                }
+            movements[product.id] =
+                listOf(
+                    StockMovement(
+                        time = pending.time,
+                        type = "PURCHASE",
+                        location = Location.WAREHOUSE,
+                        quantity = received,
+                        reference = pending.reference,
+                    ),
+                ) + (movements[product.id] ?: emptyList())
+        }
+
+        return state.copy(products = products, movements = movements)
+    }
+
+    private fun flushPendingReceipts(state: StockUiState): StockUiState {
+        if (state.pendingReceipts.isEmpty()) return state
+        var next = state
+        state.pendingReceipts.forEach { next = applyReceipt(next, it) }
+        val ids = state.pendingReceipts.map { it.receiptId }.toSet()
+
+        return next.copy(
+            receipts =
+                next.receipts.map { receipt ->
+                    if (receipt.id in ids) {
+                        receipt.copy(status = "Tersinkron", queued = false)
+                    } else {
+                        receipt
+                    }
+                },
+            pendingReceipts = emptyList(),
+            lastSync = "25 Nov 2026, 08:30 WIB",
+            message = "Sinkronisasi selesai. Draft penerimaan diterapkan.",
+        )
+    }
+
+    fun saveReceiveDraft(draft: ReceiveDraft) {
+        _uiState.update { it.copy(receiveDraft = draft, message = "Draft penerimaan disimpan untuk sesi ini.") }
+    }
+
+    fun clearReceiveDraft() {
+        _uiState.update { it.copy(receiveDraft = null) }
     }
 
     fun submitAdjustment(
@@ -405,6 +483,38 @@ class StockViewModel(
             return
         }
 
+        if (lines.map { it.productId }.toSet().size != lines.size) {
+            _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu mutasi.") }
+            return
+        }
+
+        for (line in lines) {
+            val product = _uiState.value.products.find { it.id == line.productId }
+            if (product == null) {
+                _uiState.update { it.copy(message = "Produk tidak ditemukan.") }
+                return
+            }
+            val available =
+                if (from == Location.WAREHOUSE) {
+                    product.warehouseStock
+                } else {
+                    product.storeStock
+                }
+            if (transferBaseQuantity(product, line) > available) {
+                _uiState.update {
+                    it.copy(
+                        message =
+                            if (from == Location.WAREHOUSE) {
+                                "Stok gudang tidak cukup."
+                            } else {
+                                "Stok toko tidak cukup."
+                            },
+                    )
+                }
+                return
+            }
+        }
+
         val transfer =
             Transfer(
                 id = "TRF-${_uiState.value.transfers.size + 1}",
@@ -426,36 +536,86 @@ class StockViewModel(
     }
 
     fun completeTransfer(id: String) {
-        val transfer = _uiState.value.transfers.firstOrNull { it.id == id } ?: return
+        val state = _uiState.value
+        if (state.connection != ConnectionState.ONLINE) {
+            _uiState.update { it.copy(message = "Selesaikan mutasi saat online.") }
+            return
+        }
+        val transfer = state.transfers.firstOrNull { it.id == id } ?: return
         if (transfer.status == "COMPLETED") return
 
-        val updatedProducts =
-            _uiState.value.products.map { product ->
-                val moved =
-                    transfer.lines
-                        .filter { it.productId == product.id }
-                        .sumOf { transferBaseQuantity(product, it) }
-                if (moved == 0) {
-                    product
+        for (line in transfer.lines) {
+            val product = state.products.find { it.id == line.productId } ?: return
+            val available =
+                if (transfer.from == Location.WAREHOUSE) {
+                    product.warehouseStock
                 } else {
-                    val fromWarehouse = transfer.from == Location.WAREHOUSE
-                    product.copy(
-                        warehouseStock =
-                            if (fromWarehouse) product.warehouseStock - moved else product.warehouseStock + moved,
-                        storeStock =
-                            if (fromWarehouse) product.storeStock + moved else product.storeStock - moved,
+                    product.storeStock
+                }
+            if (transferBaseQuantity(product, line) > available) {
+                _uiState.update {
+                    it.copy(
+                        message =
+                            if (transfer.from == Location.WAREHOUSE) {
+                                "Stok gudang tidak cukup."
+                            } else {
+                                "Stok toko tidak cukup."
+                            },
                     )
                 }
+                return
             }
+        }
+
+        var products = state.products
+        val movements = state.movements.toMutableMap()
+        transfer.lines.forEach { line ->
+            val product = products.find { it.id == line.productId } ?: return@forEach
+            val moved = transferBaseQuantity(product, line)
+            products =
+                products.map {
+                    if (it.id != product.id) {
+                        it
+                    } else if (transfer.from == Location.WAREHOUSE) {
+                        it.copy(
+                            warehouseStock = it.warehouseStock - moved,
+                            storeStock = it.storeStock + moved,
+                        )
+                    } else {
+                        it.copy(
+                            warehouseStock = it.warehouseStock + moved,
+                            storeStock = it.storeStock - moved,
+                        )
+                    }
+                }
+            movements[product.id] =
+                listOf(
+                    StockMovement(
+                        time = transfer.time,
+                        type = "TRANSFER_OUT",
+                        location = transfer.from,
+                        quantity = -moved,
+                        reference = transfer.number,
+                    ),
+                    StockMovement(
+                        time = transfer.time,
+                        type = "TRANSFER_IN",
+                        location = transfer.to,
+                        quantity = moved,
+                        reference = transfer.number,
+                    ),
+                ) + (movements[product.id] ?: emptyList())
+        }
 
         _uiState.update {
             it.copy(
-                products = updatedProducts,
+                products = products,
+                movements = movements,
                 transfers =
                     it.transfers.map { item ->
                         if (item.id == id) item.copy(status = "COMPLETED") else item
                     },
-                message = "Mutasi selesai. Stok sudah dipindahkan.",
+                message = "Mutasi selesai. Stok dan pergerakan tercatat.",
             )
         }
     }
@@ -466,6 +626,18 @@ class StockViewModel(
     ) {
         if (items.isEmpty()) {
             _uiState.update { it.copy(message = "Tambahkan minimal satu produk.") }
+            return
+        }
+        if (items.map { it.productId }.toSet().size != items.size) {
+            _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu opname.") }
+            return
+        }
+        if (items.any { it.physicalQty < 0 }) {
+            _uiState.update { it.copy(message = "Jumlah fisik harus nol atau lebih.") }
+            return
+        }
+        if (items.any { item -> _uiState.value.products.none { it.id == item.productId } }) {
+            _uiState.update { it.copy(message = "Produk opname tidak ditemukan.") }
             return
         }
 

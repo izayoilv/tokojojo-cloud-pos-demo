@@ -310,7 +310,7 @@ fun InfoBanner(
                 text = title,
                 color = foreground,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
@@ -454,7 +454,7 @@ fun SecondaryButton(
         border = BorderStroke(1.dp, colors.lineControl),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink),
     ) {
-        Text(text, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -476,7 +476,7 @@ fun SoftDangerButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
         }
-        Text(text, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -547,7 +547,7 @@ fun EmptyState(
             text = body,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             textAlign = TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
@@ -584,7 +584,7 @@ fun ErrorState(
             text = message,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             textAlign = TextAlign.Center,
         )
         SecondaryButton(text = "Coba lagi", onClick = onRetry, modifier = Modifier.width(180.dp))
@@ -664,7 +664,7 @@ fun StockRow(
                 text = "${product.sku} · ${product.baseUnit.name}",
                 color = colors.inkMuted,
                 fontFamily = IbmPlexMono,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 modifier = Modifier.padding(top = 1.dp),
             )
             Row(
@@ -729,14 +729,14 @@ fun MovementRow(
                 text = type,
                 color = colors.ink,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = "$time · ${location.label}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
             )
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -751,7 +751,7 @@ fun MovementRow(
                 text = reference,
                 color = colors.inkMuted,
                 fontFamily = IbmPlexMono,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
             )
         }
     }

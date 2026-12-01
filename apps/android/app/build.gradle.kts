@@ -36,7 +36,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+            )
         }
     }
 
@@ -94,4 +98,35 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.paseto)
     androidTestImplementation(libs.bouncycastle)
+}
+
+tasks.register("verifyReleaseDemoStrings") {
+    dependsOn("assembleRelease")
+    notCompatibleWithConfigurationCache("Reads the generated release APK")
+    doLast {
+        val apk =
+            layout.buildDirectory
+                .file("outputs/apk/release/app-release-unsigned.apk")
+                .get()
+                .asFile
+        check(apk.exists()) { "Release APK not found: ${apk.path}" }
+
+        val bytes =
+            zipTree(apk)
+                .matching { include("classes*.dex") }
+                .files
+                .fold(ByteArray(0)) { acc, file -> acc + file.readBytes() }
+        val text = bytes.toString(Charsets.ISO_8859_1)
+        val forbidden =
+            listOf(
+                "tokojojo123",
+                "Akun demo",
+                "Isi demo",
+                "Setujui perangkat",
+                "Simulasi",
+                "gudang / tokojojo123",
+            )
+        val found = forbidden.filter { text.contains(it) }
+        check(found.isEmpty()) { "Demo strings found in release APK: $found" }
+    }
 }
