@@ -406,63 +406,11 @@ fun CameraScanner(
                     )
                 }
 
-                Text(
-                    text = "Arahkan barcode memenuhi kotak",
-                    color = Color.White,
-                    fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp)
-                            .background(
-                                Color.Black.copy(alpha = 0.55f),
-                                RoundedCornerShape(999.dp),
-                            ).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-
-                if (zoomRatio > 1.05f) {
-                    Text(
-                        text = String.format("%.1f×", zoomRatio),
-                        color = Color.White,
-                        fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(10.dp)
-                                .background(
-                                    Color.Black.copy(alpha = 0.55f),
-                                    RoundedCornerShape(999.dp),
-                                ).padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-
-                if (!hasAutoFocus) {
-                    Text(
-                        text = "Fokus tetap — atur jarak barcode",
-                        color = Color.White,
-                        fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .padding(10.dp)
-                                .background(
-                                    Color.Black.copy(alpha = 0.55f),
-                                    RoundedCornerShape(999.dp),
-                                ).padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-
                 Row(
                     modifier =
                         Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 10.dp, bottom = 48.dp),
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (preset in listOf(1f, 2f, 3f)) {
