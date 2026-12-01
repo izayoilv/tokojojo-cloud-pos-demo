@@ -23,3 +23,4 @@ Closes #
 - [ ] No secrets, tokens, or local database files
 - [ ] Generated SDL regenerated and committed if the API schema changed
 - [ ] Platform README updated if setup or commands changed
+- [ ] No internal plans/specs, private paths, or worktree artifacts committed

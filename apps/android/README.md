@@ -35,7 +35,8 @@ that is not an authorization to sell offline. Android cannot call
 
 The version catalog already contains Apollo, Metro, Room, ML Kit, and CameraX. The
 current app module uses Compose, Navigation 3, and local mock data; Apollo, Metro,
-Room, ML Kit, and CameraX are not wired into the build yet.
+Room, ML Kit, and CameraX are not wired into the build yet. #13 and #21 own the
+integration and platform work.
 
 ## Commands
 

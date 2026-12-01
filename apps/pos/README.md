@@ -64,7 +64,7 @@ Planned commands include `login`, `unlock_pin`, `search_products`, `create_sale`
 
 The current POS UI is a UI mock backed by the in-memory store in
 `apps/pos/src/app/store.ts`. UI PRs do not add Tauri commands, Rust core, auth,
-SQLite, or sync; integration remains #8 and #7.
+SQLite, or sync; integration remains #8, and the API (#7) is complete.
 
 Demo users, demo PIN/password copy, the connection/device state switcher, and
 role escalation are development-only. Full-UI work (#26) must move them behind
