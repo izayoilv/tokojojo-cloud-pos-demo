@@ -25,7 +25,8 @@ that is not an authorization to sell offline. Android cannot call
 | Layer       | Choice                                                      |
 | ----------- | ----------------------------------------------------------- |
 | Language    | Kotlin 2.4.x                                                |
-| Build       | AGP 9.5.1, Gradle 9.9.1, JDK 25 toolchain, Java 17 bytecode |
+| Build       | AGP 9.5.3, Gradle 9.9.3, JDK 25 toolchain, Java 17 bytecode |
+| SDK         | compileSdk 37.2, targetSdk 37, minSdk 26                    |
 | UI          | Compose + Material 3 + Navigation 3                         |
 | HTTP        | Apollo Kotlin 5.2 (GraphQL)                                 |
 | DI          | Metro 1.6                                                   |
@@ -47,8 +48,9 @@ cd apps/android
 ./gradlew :app:testDebugUnitTest
 ```
 
-SDK 37 and JDK 25 are required. The app targets Java 17 bytecode. CI uses the same
-combination.
+SDK 37.2 and JDK 25 are required. The app targets Java 17 bytecode. CI uses the same
+combination. SDK versions live in `gradle/libs.versions.toml`;
+`android.builder.sdkDownload=true` lets AGP resolve missing platform/build-tools.
 
 ## Feature flow
 

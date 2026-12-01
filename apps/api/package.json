@@ -30,9 +30,9 @@
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "altair-static": "8.5.11",
-    "drizzle-docs-generator": "0.8.2",
+    "drizzle-docs-generator": "0.8.3",
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
