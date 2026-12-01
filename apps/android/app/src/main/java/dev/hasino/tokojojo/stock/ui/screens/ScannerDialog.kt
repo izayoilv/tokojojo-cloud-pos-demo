@@ -134,6 +134,7 @@ fun ScannerDialog(
                         code = value
                         lookup(value)
                     },
+                    paused = result != null,
                     modifier = Modifier.padding(top = 14.dp),
                 )
 

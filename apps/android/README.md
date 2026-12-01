@@ -46,8 +46,9 @@ integration and platform work.
 ## Full-UI #21
 
 - CameraX preview with bundled ML Kit barcode scanning, runtime CAMERA
-  permission, torch, duplicate-scan latching, and manual entry fallback. A unit
-  barcode selects that unit for the receive line.
+  permission, torch, tap-to-focus, pinch zoom, a centered scan frame with
+  dimmed surroundings, duplicate-scan latching, pause-on-success, and manual
+  entry fallback. A unit barcode selects that unit for the receive line.
 - Scanner sound and vibration honor the persisted settings.
 - BiometricPrompt unlock with password fallback; the toggle and last user are
   persisted in local preferences.
