@@ -39,7 +39,7 @@ generated-SDL gate are implemented. All SDL operations now have a resolver.
 | GraphQL   | GraphQL Yoga 6                                |
 | Schema    | Pothos 4.x                                    |
 | ORM       | Drizzle 0.45.x                                |
-| Database  | PostgreSQL 18+                                |
+| Database  | PostgreSQL 19                                 |
 | Passwords | Argon2id + versioned server pepper (web auth) |
 
 PostgreSQL is the only service in `compose.dev.yaml` right now.
@@ -59,6 +59,10 @@ pnpm db:seed
 Defaults come from `.env.example`: database `tokojojo`, user `tokojojo`,
 password `tokojojo_dev`, exposed only on `127.0.0.1:5432`. Every command reads
 `DATABASE_URL`; export it if you do not use the repo-root `.env`.
+
+PostgreSQL 19 does not upgrade an existing 18 cluster; it initializes a fresh
+cluster in the same volume. Dump/restore the old data, or delete the
+`postgres-data` volume if it is disposable.
 
 ### Runtime and deployment
 
@@ -185,7 +189,7 @@ is a separate database/deployment.
 
 Conventions:
 
-- `uuid` primary keys default to PostgreSQL 18 `uuidv7()`.
+- `uuid` primary keys default to PostgreSQL `uuidv7()`.
 - Money is `bigint` rupiah; quantities are `numeric(12,3)`.
 - Stock has no mutable quantity columns. `stock_movements` is the source of
   truth; corrections are new movements, never edits.

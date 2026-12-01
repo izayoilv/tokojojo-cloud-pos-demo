@@ -6,7 +6,7 @@
 [![pnpm](https://img.shields.io/badge/pnpm-12-f69220.svg)](https://pnpm.io/)
 [![Express](https://img.shields.io/badge/express-5-000000.svg)](https://expressjs.com/)
 [![GraphQL Yoga](https://img.shields.io/badge/graphql%20yoga-6-e10098.svg)](https://the-guild.dev/graphql/yoga-server)
-[![PostgreSQL](https://img.shields.io/badge/postgresql-18-4169e1.svg)](https://www.postgresql.org/)
+[![PostgreSQL](https://img.shields.io/badge/postgresql-19-4169e1.svg)](https://www.postgresql.org/)
 [![SolidJS](https://img.shields.io/badge/solidjs-1.9-2c4f7c.svg)](https://www.solidjs.com/)
 [![Kotlin](https://img.shields.io/badge/kotlin-2.4-7f52ff.svg)](https://kotlinlang.org/)
 [![Tauri](https://img.shields.io/badge/tauri-2-24c8db.svg)](https://tauri.app/)
@@ -22,8 +22,7 @@ GraphQL contract are implemented. Client integration is tracked separately (#8 P
 
 ## Stack
 
-- **API:** Node 26, pnpm, Express 5, GraphQL Yoga 6, Pothos, Drizzle, PostgreSQL 18
-  (CI pin; PostgreSQL 19 is current stable but not adopted yet)
+- **API:** Node 26, pnpm, Express 5, GraphQL Yoga 6, Pothos, Drizzle, PostgreSQL 19
 - **Web:** SolidJS 1.9, Vite 8, TanStack Query, `graphql-request`, Kobalte, Tailwind CSS 4
 - **Android:** Kotlin 2.4, Compose, Apollo Kotlin, Metro, Room, ML Kit
 - **POS:** Tauri 2.12, Rust 1.100, SolidJS, SQLCipher SQLite
@@ -31,9 +30,9 @@ GraphQL contract are implemented. Client integration is tracked separately (#8 P
 
 ## Prerequisites
 
-- Node.js 26.13.1 and pnpm 12.21 (pinned through Proto)
+- Node.js 26.13.1 and pnpm 12.23 (pinned through Proto)
 - JDK 25 and Android SDK 37 for the Android app
-- Rust 1.100.0 (pinned in `rust-toolchain.toml`)
+- Rust 1.100.1 (pinned in `rust-toolchain.toml`)
 - Tauri Linux dependencies: `webkit2gtk4.1` and `librsvg2` development packages
 - Podman and `podman-compose`
 
@@ -173,7 +172,7 @@ Closes #2
 - Required check: `ci-gate`.
 - `web`, `rust`, `android`, `api`, and `graphql` run only when their paths
   change.
-- The `api` job starts PostgreSQL 18, applies migrations, seeds twice, and runs
+- The `api` job starts PostgreSQL 19, applies migrations, seeds twice, and runs
   the API test suite.
 - Docs-only PRs skip the build jobs, but `ci-gate` still runs.
 - A failed check is fixed on the same branch; push again and CI reruns.
