@@ -232,6 +232,13 @@ Do not split a schema change and its client updates across unrelated PRs
 unless the change is backward-compatible. Do not hand-edit generated models
 in the clients.
 
+## Testing
+
+- Automated: Yoga `fetch` exercises the API in-process without a live port; see
+  `apps/api/test/yoga-fetch.test.ts`.
+- Manual: Altair is served at `/altair/` in development/test, and GraphiQL is
+  available at `/graphql`.
+
 ## Codegen targets
 
 | Client  | Tool                   | Output                             |

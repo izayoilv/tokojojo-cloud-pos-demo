@@ -107,6 +107,24 @@ peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 The API package exposes the same scripts through
 `pnpm --filter @tokojojo/api <command>`.
 
+### Manual GraphQL testing
+
+Development and test builds serve the bundled Altair client at
+`http://localhost:3000/altair/` (mounted from `altair-static`). It targets
+`/graphql` on the same origin; production does not mount it. `altair-static` is
+a devDependency and is imported lazily, so production installs do not need it.
+
+- Use Altair to run login, catalog, and dashboard queries with the same cookies
+  the web app uses. Altair is preconfigured with `X-Client-Platform: WEB`; in
+  GraphiQL, add that header manually before `login` or it returns
+  `VALIDATION_FAILED`.
+- Mutations need the CSRF token: read the CSRF cookie set by login and send it as
+  `X-CSRF-Token`.
+- GraphiQL remains available at `/graphql` in development for a zero-setup
+  explorer.
+- Automated tests use `yoga.fetch` for in-process HTTP injection; see
+  `test/yoga-fetch.test.ts`.
+
 Schema reference:
 [`SCHEMA.md`](SCHEMA.md) contains generated tables, columns, enums, and a Mermaid
 ER diagram; [`schema.dbml`](schema.dbml) is the DBML version for dbdiagram.io or

@@ -7,6 +7,7 @@ import {
 } from "./auth/services.ts";
 import { loadRuntimeEnv } from "./config/env.ts";
 import { createGraphQLServer } from "./graphql/yoga.ts";
+import { mountAltair } from "./http/altair.ts";
 import { createNonceHandler } from "./http/auth-nonce.ts";
 import { parseTrustedProxies } from "./http/client-ip.ts";
 import { corsMiddleware, resolveAllowedOrigins } from "./http/cors.ts";
@@ -126,6 +127,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
     trustedProxies,
   });
   app.use("/graphql", yoga as unknown as RequestHandler);
+
+  if (!isProduction) {
+    mountAltair(app);
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);
