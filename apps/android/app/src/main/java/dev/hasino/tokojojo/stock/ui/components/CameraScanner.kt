@@ -376,7 +376,7 @@ fun CameraScanner(
 
             Box(Modifier.fillMaxSize()) {
                 val frameWidthFraction = 0.78f
-                val frameHeightFraction = 0.62f
+                val frameHeightFraction = 0.58f
 
                 Canvas(Modifier.fillMaxSize()) {
                     val frameWidth = size.width * frameWidthFraction
@@ -410,7 +410,7 @@ fun CameraScanner(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 10.dp),
+                            .padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (preset in listOf(1f, 2f, 3f)) {
@@ -418,7 +418,7 @@ fun CameraScanner(
                         Box(
                             modifier =
                                 Modifier
-                                    .height(40.dp)
+                                    .height(36.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         if (active) {
@@ -427,7 +427,7 @@ fun CameraScanner(
                                             Color.Black.copy(alpha = 0.55f)
                                         },
                                     ).clickable { setZoom(preset) }
-                                    .padding(horizontal = 10.dp),
+                                    .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
