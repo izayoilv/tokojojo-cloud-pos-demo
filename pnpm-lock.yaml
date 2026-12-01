@@ -217,9 +217,6 @@ importers:
       '@pothos/core':
         specifier: 4.18.1
         version: 4.18.1(graphql@16.14.2)
-      altair-static:
-        specifier: 8.5.11
-        version: 8.5.11
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(postgres@4.1.1)
@@ -242,6 +239,9 @@ importers:
       '@types/node':
         specifier: 26.6.6
         version: 26.6.6
+      altair-static:
+        specifier: 8.5.11
+        version: 8.5.11
       drizzle-docs-generator:
         specifier: 0.8.2
         version: 0.8.2(drizzle-orm@0.45.4(postgres@4.1.1))

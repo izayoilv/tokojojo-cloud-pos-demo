@@ -111,7 +111,8 @@ The API package exposes the same scripts through
 
 Development and test builds serve the bundled Altair client at
 `http://localhost:3000/altair/` (mounted from `altair-static`). It targets
-`/graphql` on the same origin; production does not mount it.
+`/graphql` on the same origin; production does not mount it. `altair-static` is
+a devDependency and is imported lazily, so production installs do not need it.
 
 - Use Altair to run login, catalog, and dashboard queries with the same cookies
   the web app uses. Altair is preconfigured with `X-Client-Platform: WEB`; in
