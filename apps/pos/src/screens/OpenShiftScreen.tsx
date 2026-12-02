@@ -29,7 +29,7 @@ export function OpenShiftScreen() {
           </span>
           <div class="min-w-0">
             <h1 class="text-lg font-extrabold text-ink">Buka Shift</h1>
-            <p class="text-xs font-semibold text-ink-muted">
+            <p class="text-sm font-semibold text-ink-muted">
               {pos.state.session()?.name ?? "Kasir"} · {pos.state.device().name}
             </p>
           </div>
@@ -42,7 +42,7 @@ export function OpenShiftScreen() {
           <div>
             <label
               for="opening-cash"
-              class="text-xs font-bold text-ink-secondary"
+              class="text-sm font-bold text-ink-secondary"
             >
               Modal awal kas
             </label>
@@ -68,7 +68,7 @@ export function OpenShiftScreen() {
                 class="h-14 pl-10 font-mono text-2xl font-bold tabular-nums"
               />
             </div>
-            <p class="mt-1 text-xs text-ink-muted">
+            <p class="mt-1 text-sm text-ink-muted">
               Hitung uang fisik di drawer sebelum transaksi pertama.
             </p>
           </div>
@@ -90,7 +90,7 @@ export function OpenShiftScreen() {
           </div>
 
           <div class="mt-4 flex items-end justify-between gap-3 rounded-[8px] border border-line bg-subtle px-4 py-3">
-            <div class="flex items-center gap-2 text-xs font-bold text-ink-secondary">
+            <div class="flex items-center gap-2 text-sm font-bold text-ink-secondary">
               <Banknote size={16} class="text-primary" />
               Modal awal tercatat
             </div>
@@ -106,7 +106,7 @@ export function OpenShiftScreen() {
             >
               <CloudOff size={15} class="mt-0.5 shrink-0 text-warning" />
             </Show>
-            <div class="text-xs leading-relaxed">
+            <div class="text-sm leading-relaxed">
               <p class="font-bold text-ink">
                 {offline()
                   ? "Shift offline akan disinkronkan saat online."
@@ -123,7 +123,7 @@ export function OpenShiftScreen() {
           <Show when={pos.state.error()}>
             <p
               role="alert"
-              class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-xs font-bold text-danger"
+              class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
             >
               {pos.state.error()}
             </p>

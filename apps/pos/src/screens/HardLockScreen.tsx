@@ -20,7 +20,7 @@ export function HardLockScreen() {
           perangkat terhubung dan pengguna masuk kembali.
         </p>
 
-        <dl class="mt-5 space-y-1.5 rounded-[8px] border border-line bg-subtle px-3 py-2.5 text-left text-xs">
+        <dl class="mt-5 space-y-1.5 rounded-[8px] border border-line bg-subtle px-3 py-2.5 text-left text-sm">
           <div class="flex justify-between gap-3">
             <dt class="text-ink-muted">Sinkronisasi terakhir</dt>
             <dd class="font-semibold text-ink">{queue().lastSync}</dd>
