@@ -322,9 +322,11 @@ fun CameraScanner(
                                     override fun onScale(detector: ScaleGestureDetector): Boolean {
                                         val camera = cameraHandle.camera ?: return false
                                         val state = camera.cameraInfo.zoomState.value ?: return false
+                                        // Use the locally tracked zoom: CameraX's
+                                        // zoomState can lag behind rapid pinch frames.
                                         val next =
                                             clampZoom(
-                                                state.zoomRatio,
+                                                zoomRatio,
                                                 detector.scaleFactor,
                                                 state.minZoomRatio,
                                                 state.maxZoomRatio,
