@@ -1,14 +1,12 @@
+import { demoMode, demoPassword } from "../app/demoAuth";
 import { validateProductInput } from "../features/products/productValidation";
-import { productUnits, recordsCashRefund } from "../lib/calc";
 import {
-  demoPassword,
-  payables,
-  products,
-  sales,
-  settings,
-  transfers,
-  users,
-} from "./mock";
+  baseUnit,
+  baseUnitCost,
+  productUnits,
+  recordsCashRefund,
+} from "../lib/calc";
+import { payables, products, sales, settings, transfers, users } from "./mock";
 import {
   auditEvents,
   cashFlows,
@@ -130,6 +128,10 @@ function syncSupplierPayable(supplierName: string): void {
 export const repository = {
   async login(username: string, password: string): Promise<User> {
     await delay();
+    if (!demoMode) {
+      throw new Error("Login produksi memerlukan integrasi API (#12).");
+    }
+
     const user = localUsers.find(
       (candidate) => candidate.username === username.trim().toLowerCase(),
     );
@@ -156,37 +158,57 @@ export const repository = {
 
   async saveProduct(product: Product): Promise<Product> {
     await delay();
+    const index = localProducts.findIndex((item) => item.id === product.id);
+    const isNew = index === -1;
+    const usedUnitIds = new Set(
+      localProducts
+        .filter((item) => item.id !== product.id)
+        .flatMap((item) => productUnits(item).map((unit) => unit.id)),
+    );
+    let unitIdCounter = 1;
+    const nextUnitId = () => {
+      let id = `PU-${String(unitIdCounter++).padStart(3, "0")}`;
+      while (usedUnitIds.has(id)) {
+        id = `PU-${String(unitIdCounter++).padStart(3, "0")}`;
+      }
+      usedUnitIds.add(id);
+      return id;
+    };
+    const units = product.units?.map((unit) => {
+      const id = isNew || !unit.id.trim() ? nextUnitId() : unit.id;
+      usedUnitIds.add(id);
+      return {
+        ...unit,
+        id,
+        name: unit.name.trim(),
+        barcode: unit.barcode.trim(),
+      };
+    });
+    const base = units?.find((unit) => unit.conversionQty === 1);
+    const declared = units?.find((unit) => unit.name === product.unit);
+    const factor = declared?.conversionQty ?? 1;
+    const normalized: Product = {
+      ...product,
+      sku: product.sku.trim(),
+      barcode: base?.barcode ?? product.barcode.trim(),
+      unit: base?.name ?? product.unit,
+      cost: product.cost === null ? null : Math.round(product.cost / factor),
+      price: base?.sellingPrice ?? product.price,
+      units,
+    };
     const errors = validateProductInput(
-      product,
+      normalized,
       localProducts,
       product.id || undefined,
     );
     const firstError = Object.values(errors)[0];
     if (firstError) throw new Error(firstError);
 
-    const base = product.units?.find((unit) => unit.conversionQty === 1);
-    const declared = product.units?.find((unit) => unit.name === product.unit);
-    const factor = declared?.conversionQty ?? 1;
-    const normalized: Product = {
-      ...product,
-      sku: product.sku.trim(),
-      barcode: product.barcode.trim(),
-      unit: base?.name ?? product.unit,
-      cost: product.cost === null ? null : Math.round(product.cost / factor),
-      price: base?.sellingPrice ?? product.price,
-      units: product.units?.map((unit) => ({
-        ...unit,
-        name: unit.name.trim(),
-        barcode: unit.barcode.trim(),
-      })),
-    };
-    const index = localProducts.findIndex((item) => item.id === normalized.id);
     let saved: Product;
-
-    if (index === -1) {
+    if (isNew) {
       saved = {
         ...normalized,
-        id: `PRD-${String(localProducts.length + 1).padStart(3, "0")}`,
+        id: nextId("PRD", localProducts),
       };
       localProducts = [...localProducts, saved];
     } else {
@@ -649,15 +671,28 @@ export const repository = {
     ];
     localProducts = localProducts.map((product) => {
       const item = input.items.find((entry) => entry.productId === product.id);
+      if (!item) return product;
 
-      return item
-        ? {
-            ...product,
-            warehouseStock:
-              product.warehouseStock +
-              (baseQuantities.get(item.productId) ?? item.quantity),
-          }
-        : product;
+      const receivedBase = baseQuantities.get(item.productId) ?? item.quantity;
+      const nextStock = product.warehouseStock + receivedBase;
+      const oldBaseCost = baseUnitCost(product);
+      if (oldBaseCost === null || nextStock <= 0) {
+        return { ...product, warehouseStock: nextStock };
+      }
+
+      const receivedValue = item.quantity * item.unitCost;
+      const nextBaseCost = Math.round(
+        (product.warehouseStock * oldBaseCost + receivedValue) / nextStock,
+      );
+      const declaredUnit =
+        productUnits(product).find((unit) => unit.name === product.unit) ??
+        baseUnit(product);
+
+      return {
+        ...product,
+        warehouseStock: nextStock,
+        cost: nextBaseCost * declaredUnit.conversionQty,
+      };
     });
     localPayables = [
       {

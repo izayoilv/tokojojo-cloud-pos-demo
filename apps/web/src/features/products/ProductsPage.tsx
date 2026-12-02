@@ -386,7 +386,7 @@ export function ProductsPage() {
                               {product.name}
                             </b>
                             <span class="font-mono text-xs text-ink-muted">
-                              {product.barcode}
+                              {baseUnit(product).barcode}
                             </span>
                           </Td>
                           <Td>{product.category}</Td>

@@ -132,6 +132,22 @@ describe("validateProductInput", () => {
     expect(validateProductInput(crossBarcode, [existing()]).barcode).toContain(
       "Barcode",
     );
+
+    const crossId = draft({
+      barcode: "999000000004",
+      units: [
+        {
+          id: "PU-001",
+          name: "Kilogram",
+          conversionQty: 1,
+          sellingPrice: 15500,
+          barcode: "999000000004",
+        },
+      ],
+    });
+    expect(validateProductInput(crossId, [existing()]).units).toContain(
+      "ID satuan",
+    );
   });
 
   it("rejects invalid money, conversion, and thresholds", () => {

@@ -67,6 +67,11 @@ export function validateProductInput(
       const names = new Set<string>();
       const unitIds = new Set<string>();
       const unitBarcodes = new Set<string>();
+      const otherUnitIds = new Set(
+        others.flatMap((product) =>
+          (product.units ?? []).map((unit) => unit.id),
+        ),
+      );
 
       for (const unit of units) {
         const name = normalized(unit.name);
@@ -76,7 +81,7 @@ export function validateProductInput(
           errors.units = "ID satuan wajib diisi.";
           break;
         }
-        if (unitIds.has(unit.id)) {
+        if (unitIds.has(unit.id) || otherUnitIds.has(unit.id)) {
           errors.units = "ID satuan tidak boleh duplikat.";
           break;
         }

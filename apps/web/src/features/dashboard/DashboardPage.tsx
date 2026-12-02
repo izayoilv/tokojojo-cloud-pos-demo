@@ -77,7 +77,7 @@ function LinkButton(props: {
   return (
     <A
       href={props.href}
-      class={`inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[6px] px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${style()}`}
+      class={`inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-[6px] px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${style()}`}
     >
       {props.children}
     </A>

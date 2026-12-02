@@ -148,7 +148,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
           <button
             type="button"
             aria-label="Tutup menu"
-            class="ml-auto flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
+            class="ml-auto flex size-11 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink lg:hidden"
             onClick={() => setMobileOpen(false)}
           >
             <X size={18} />
@@ -172,7 +172,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                         href={item.path}
                         title={item.label}
                         aria-current={active() ? "page" : undefined}
-                        class={`mb-0.5 flex min-h-9 items-center gap-2.5 rounded-[6px] px-2 text-sm transition-colors ${
+                        class={`mb-0.5 flex min-h-11 items-center gap-2.5 rounded-[6px] px-2 text-sm transition-colors ${
                           active()
                             ? "bg-primary-soft font-bold text-primary"
                             : "font-semibold text-ink-secondary hover:bg-subtle hover:text-ink"
@@ -255,7 +255,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
           </div>
 
           <form
-            class="order-last flex h-10 w-full items-center gap-2 rounded-[6px] border border-line-control bg-surface px-3 md:order-none md:max-w-[360px] md:flex-1"
+            class="order-last flex h-11 w-full items-center gap-2 rounded-[6px] border border-line-control bg-surface px-3 md:order-none md:max-w-[360px] md:flex-1"
             onSubmit={submitSearch}
           >
             <Search size={15} class="shrink-0 text-ink-muted" />
@@ -323,7 +323,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
             </DropdownMenu>
 
             <DropdownMenu>
-              <DropdownMenu.Trigger class="flex h-9 cursor-pointer items-center gap-2 rounded-[6px] px-1.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-subtle md:px-2">
+              <DropdownMenu.Trigger class="flex h-11 cursor-pointer items-center gap-2 rounded-[6px] px-1.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-subtle md:px-2">
                 <span
                   class="flex size-7 items-center justify-center rounded-full text-xs font-bold"
                   style={{
@@ -367,7 +367,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                             <button
                               type="button"
                               onClick={() => preferences.setTheme(value)}
-                              class={`h-7 flex-1 cursor-pointer rounded-[4px] text-xs font-semibold ${
+                              class={`h-11 flex-1 cursor-pointer rounded-[4px] text-xs font-semibold ${
                                 preferences.theme() === value
                                   ? "bg-primary-soft text-primary"
                                   : "text-ink-muted hover:bg-subtle"
@@ -396,7 +396,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                             <button
                               type="button"
                               onClick={() => preferences.setTextSize(value)}
-                              class={`h-7 flex-1 cursor-pointer rounded-[4px] text-xs font-semibold ${
+                              class={`h-11 flex-1 cursor-pointer rounded-[4px] text-xs font-semibold ${
                                 preferences.textSize() === value
                                   ? "bg-primary-soft text-primary"
                                   : "text-ink-muted hover:bg-subtle"
@@ -411,13 +411,13 @@ export function AppLayout(props: { children?: JSX.Element }) {
                   </div>
                   <A
                     href="/pengaturan"
-                    class="flex items-center gap-2 border-b border-line px-4 py-2.5 text-sm font-semibold text-ink-secondary hover:bg-hover"
+                    class="flex min-h-11 items-center gap-2 border-b border-line px-4 py-2.5 text-sm font-semibold text-ink-secondary hover:bg-hover"
                   >
                     <Check size={14} /> Pengaturan tampilan
                   </A>
                   <DropdownMenu.Item
                     onSelect={logout}
-                    class="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-sm font-bold text-danger outline-none hover:bg-danger-soft"
+                    class="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2.5 text-sm font-bold text-danger outline-none hover:bg-danger-soft"
                   >
                     <LogOut size={15} /> Keluar
                   </DropdownMenu.Item>

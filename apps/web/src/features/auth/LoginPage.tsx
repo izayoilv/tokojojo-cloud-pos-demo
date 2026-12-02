@@ -4,8 +4,15 @@ import { Eye, EyeOff, LogIn, ShieldCheck } from "lucide-solid";
 import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import {
+  demoAccountLabel,
+  demoHideAccountLabel,
+  demoPassword,
+  demoPasswordLabel,
+  demoRoleHeading,
+} from "../../app/demoAuth";
 import { roleMeta } from "../../app/rbac";
-import { demoPassword, users } from "../../data/mock";
+import { users } from "../../data/mock";
 
 export function LoginPage() {
   const auth = useAuth();
@@ -72,6 +79,16 @@ export function LoginPage() {
           <h2 class="text-xl font-bold text-ink">Masuk ke TokoJoJo</h2>
           <p class="mt-1 text-sm text-ink-muted">Gunakan akun karyawan toko.</p>
 
+          <Show when={!import.meta.env.DEV}>
+            <div
+              role="status"
+              class="mt-4 rounded-[6px] border border-line bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary"
+            >
+              Build produksi belum terhubung ke API. Login memerlukan integrasi
+              #12; kredensial demo tidak diterima.
+            </div>
+          </Show>
+
           <form class="mt-5 space-y-4" onSubmit={submit} novalidate>
             <Field label="Username" htmlFor="login-username" required>
               <Input
@@ -100,7 +117,7 @@ export function LoginPage() {
                       ? "Sembunyikan password"
                       : "Tampilkan password"
                   }
-                  class="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[4px] text-ink-muted hover:bg-subtle hover:text-ink"
+                  class="absolute top-1/2 right-1 flex size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[4px] text-ink-muted hover:bg-subtle hover:text-ink"
                   onClick={() => setShowPassword((value) => !value)}
                 >
                   {showPassword() ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -135,14 +152,14 @@ export function LoginPage() {
               onClick={() => setShowDemo((value) => !value)}
             >
               <ShieldCheck size={14} />
-              {showDemo() ? "Sembunyikan akun demo" : "Akun demo"}
+              {showDemo() ? demoHideAccountLabel : demoAccountLabel}
             </button>
           </Show>
 
           <Show when={import.meta.env.DEV && showDemo()}>
             <div class="mt-3 rounded-[6px] border border-line bg-subtle p-3">
               <p class="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">
-                Hanya untuk demo · pilih peran
+                {demoRoleHeading}
               </p>
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <For each={users}>
@@ -172,7 +189,7 @@ export function LoginPage() {
                 </For>
               </div>
               <p class="mt-2 text-xs text-ink-muted">
-                Password demo: <b>{demoPassword}</b>
+                {demoPasswordLabel}: <b>{demoPassword}</b>
               </p>
             </div>
           </Show>

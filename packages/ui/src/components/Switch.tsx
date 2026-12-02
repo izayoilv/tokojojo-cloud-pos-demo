@@ -7,7 +7,7 @@ export function Switch(props: {
   disabled?: boolean;
 }) {
   return (
-    <label class="inline-flex cursor-pointer items-center gap-2">
+    <label class="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2">
       <input
         type="checkbox"
         class="peer sr-only"
@@ -32,7 +32,11 @@ export function Checkbox(props: {
   showLabel?: boolean;
 }) {
   return (
-    <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-secondary">
+    <label
+      class={`inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink-secondary ${
+        props.showLabel === false ? "min-w-11 justify-center" : ""
+      }`}
+    >
       <input
         type="checkbox"
         checked={props.checked}

@@ -58,12 +58,18 @@ export function InventoryPage() {
 
   const products = createMemo(() => {
     const needle = search().trim().toLowerCase();
-    return (productsQuery.data ?? []).filter(
-      (product) =>
+    return (productsQuery.data ?? []).filter((product) => {
+      const matchesSearch =
         !needle ||
         product.name.toLowerCase().includes(needle) ||
-        product.sku.toLowerCase().includes(needle),
-    );
+        product.sku.toLowerCase().includes(needle);
+      const matchesLocation =
+        location() === "SEMUA" ||
+        (location() === "WH-BACK"
+          ? product.warehouseStock !== 0
+          : product.storeStock !== 0);
+      return matchesSearch && matchesLocation;
+    });
   });
 
   const movements = createMemo(() => {
@@ -92,27 +98,22 @@ export function InventoryPage() {
         title="Persediaan"
         subtitle="Stok berasal dari ledger; koreksi hanya melalui opname atau penyesuaian."
         actions={
-          <Show when={tab() === "MUTASI"}>
-            <Select
-              value={location()}
-              onChange={(event) => setLocation(event.currentTarget.value)}
-              aria-label="Filter lokasi"
-              class="w-44"
-            >
-              <option value="SEMUA">Semua lokasi</option>
-              <option value="WH-BACK">Gudang belakang</option>
-              <option value="STORE-FRONT">Area toko</option>
-            </Select>
-          </Show>
+          <Select
+            value={location()}
+            onChange={(event) => setLocation(event.currentTarget.value)}
+            aria-label="Filter lokasi"
+            class="w-44"
+          >
+            <option value="SEMUA">Semua lokasi</option>
+            <option value="WH-BACK">Gudang belakang</option>
+            <option value="STORE-FRONT">Area toko</option>
+          </Select>
         }
       />
 
       <Tabs
         value={tab()}
-        onChange={(next) => {
-          setTab(next);
-          if (next !== "MUTASI") setLocation("SEMUA");
-        }}
+        onChange={(next) => setTab(next)}
         items={[
           { value: "STOK", label: "Stok", count: products().length },
           { value: "MUTASI", label: "Mutasi", count: movements().length },

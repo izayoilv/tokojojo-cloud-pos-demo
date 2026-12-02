@@ -9,8 +9,6 @@ import type {
   User,
 } from "./types";
 
-export const demoPassword = "tokojojo123";
-
 export const users: User[] = [
   {
     id: "USR-01",

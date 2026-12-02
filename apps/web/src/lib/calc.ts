@@ -134,13 +134,6 @@ export function inventoryValue(products: Product[]): number | null {
   );
 }
 
-export function retailValue(products: Product[]): number {
-  return products.reduce(
-    (total, product) => total + totalStock(product) * product.price,
-    0,
-  );
-}
-
 export function lowStockProducts(products: Product[]): Product[] {
   return products.filter((product) => stockStatus(product) !== "AMAN");
 }

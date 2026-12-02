@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { baseUnit } from "../lib/calc";
+import { baseUnit, baseUnitCost } from "../lib/calc";
 import { repository } from "./repository";
 
 describe("repository.login", () => {
@@ -222,6 +222,41 @@ describe("repository purchases", () => {
     expect(after.warehouseStock).toBe(before.warehouseStock + 10);
     const movement = (await repository.listMovements())[0];
     expect(movement?.quantity).toBe(10);
+  });
+
+  it("updates the weighted average cost when receiving stock", async () => {
+    const before = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    const beforeBaseCost = baseUnitCost(before)!;
+    const receivedBase = 5;
+    const receivedValue = 70_000;
+    const expected = Math.round(
+      (before.warehouseStock * beforeBaseCost + receivedValue) /
+        (before.warehouseStock + receivedBase),
+    );
+
+    await repository.createPurchase({
+      supplierName: "PT Uji",
+      invoice: "INV-TEST-AVG",
+      due: "2026-12-10",
+      items: [
+        {
+          productId: "PRD-001",
+          productName: before.name,
+          productUnitId: "PU-001",
+          unitName: "Karung",
+          quantity: 1,
+          unitCost: receivedValue,
+        },
+      ],
+    });
+
+    const after = (await repository.listProducts()).find(
+      (product) => product.id === "PRD-001",
+    )!;
+    expect(after.warehouseStock).toBe(before.warehouseStock + receivedBase);
+    expect(baseUnitCost(after)).toBe(expected);
   });
 
   it("rejects duplicate product lines in a purchase", async () => {
@@ -810,7 +845,40 @@ describe("repository.saveProduct", () => {
     });
 
     expect(saved.id).toMatch(/^PRD-\d{3}$/);
+    expect(saved.units?.[0]?.id).not.toBe("PU-NEW-1");
     const products = await repository.listProducts();
     expect(products.some((item) => item.sku === "UJI-BARU-001")).toBe(true);
+  });
+
+  it("assigns globally unique unit ids to two new products", async () => {
+    const [first] = await repository.listProducts();
+    const makeProduct = (suffix: string, barcode: string) => ({
+      ...first!,
+      id: "",
+      name: `Produk Satuan ${suffix}`,
+      sku: `UJI-UNIT-${suffix}`,
+      barcode,
+      unit: "Pcs",
+      units: [
+        {
+          id: "PU-NEW-1",
+          name: "Pcs",
+          conversionQty: 1,
+          sellingPrice: 1_000,
+          barcode,
+        },
+      ],
+    });
+
+    const firstSaved = await repository.saveProduct(
+      makeProduct("A", "2000000000101"),
+    );
+    const secondSaved = await repository.saveProduct(
+      makeProduct("B", "2000000000102"),
+    );
+
+    expect(firstSaved.units?.[0]?.id).toMatch(/^PU-/);
+    expect(secondSaved.units?.[0]?.id).toMatch(/^PU-/);
+    expect(firstSaved.units?.[0]?.id).not.toBe(secondSaved.units?.[0]?.id);
   });
 });

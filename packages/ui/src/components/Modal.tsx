@@ -45,7 +45,7 @@ export function Modal(props: {
               </div>
               <Dialog.CloseButton
                 aria-label="Tutup"
-                class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink"
+                class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink"
               >
                 <X size={18} />
               </Dialog.CloseButton>
@@ -98,7 +98,7 @@ export function Drawer(props: {
               </div>
               <Dialog.CloseButton
                 aria-label="Tutup"
-                class="flex size-8 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink"
+                class="flex size-11 cursor-pointer items-center justify-center rounded-[6px] text-ink-muted hover:bg-subtle hover:text-ink"
               >
                 <X size={18} />
               </Dialog.CloseButton>

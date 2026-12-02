@@ -92,6 +92,11 @@ describe("app smoke", () => {
 
     expect(root.textContent).toContain("Master Produk (12 aktif)");
     expect(root.textContent).toContain("Beras Setra Ramos");
+    const riceRow = [...root.querySelectorAll("tr")].find((row) =>
+      row.textContent?.includes("Beras Setra Ramos"),
+    );
+    expect(riceRow?.textContent).toContain("2001000000112");
+    expect(riceRow?.textContent).not.toContain("8992761110012");
     expect(root.textContent).toContain("Tambah Produk");
 
     const reportLink = [...root.querySelectorAll("a")].find((link) =>
@@ -840,6 +845,7 @@ describe("app smoke", () => {
     await login(root, "owner");
 
     const routes = [
+      ["/", "Ringkasan"],
       ["/produk", "Master Produk"],
       ["/pelanggan", "Pelanggan"],
       ["/persediaan", "Persediaan"],
@@ -850,6 +856,7 @@ describe("app smoke", () => {
       ["/laporan", "Laporan"],
       ["/pengguna", "Pengguna & Audit"],
       ["/pengaturan", "Pengaturan"],
+      ["/404", "Halaman tidak ditemukan"],
     ] as const;
 
     for (const [path, heading] of routes) {
@@ -858,5 +865,10 @@ describe("app smoke", () => {
       await wait(350);
       expect(root.textContent).toContain(heading);
     }
-  });
+
+    window.history.pushState(null, "", "/halaman-tidak-ada");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await wait(350);
+    expect(root.textContent).toContain("Halaman tidak ditemukan");
+  }, 15_000);
 });

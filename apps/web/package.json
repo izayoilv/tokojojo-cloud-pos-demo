@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "vitest --run"
+    "test": "vitest --run",
+    "check:demo-bundle": "node scripts/check-demo-bundle.mjs"
   },
   "dependencies": {
     "@tokojojo/ui": "workspace:*",

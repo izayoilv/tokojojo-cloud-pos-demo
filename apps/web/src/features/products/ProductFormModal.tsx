@@ -14,7 +14,7 @@ import { createSignal, For, Show } from "solid-js";
 
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
-import { baseUnitCost, baseUnitPrice } from "../../lib/calc";
+import { baseUnit, baseUnitCost, baseUnitPrice } from "../../lib/calc";
 import { validateProductInput } from "./productValidation";
 
 let unitSequence = 1;
@@ -55,7 +55,7 @@ export function ProductFormModal(props: {
   const [form, setForm] = createSignal<FormState>({
     name: props.product?.name ?? "",
     sku: props.product?.sku ?? "",
-    barcode: props.product?.barcode ?? "",
+    barcode: props.product ? baseUnit(props.product).barcode : "",
     category: props.product?.category ?? categories[0]!,
     brand: props.product?.brand ?? "",
     cost: props.product ? String(baseUnitCost(props.product) ?? "") : "",
@@ -69,11 +69,11 @@ export function ProductFormModal(props: {
       ? props.product.units.map((unit) => ({ ...unit }))
       : [
           {
-            id: "PU-NEW-1",
+            id: `PU-NEW-${Date.now()}-${unitSequence++}`,
             name: props.product?.unit ?? "Pcs",
             conversionQty: 1,
             sellingPrice: props.product?.price ?? 0,
-            barcode: props.product?.barcode ?? "",
+            barcode: props.product ? baseUnit(props.product).barcode : "",
           },
         ],
   );
@@ -82,14 +82,11 @@ export function ProductFormModal(props: {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: "" }));
 
-    if (
-      key === "barcode" &&
-      !props.product &&
-      productUnits().length === 1 &&
-      typeof value === "string"
-    ) {
+    if (key === "barcode" && typeof value === "string") {
       setProductUnits((current) =>
-        current.map((unit) => ({ ...unit, barcode: value })),
+        current.map((unit) =>
+          unit.conversionQty === 1 ? { ...unit, barcode: value } : unit,
+        ),
       );
     }
   };
@@ -112,13 +109,19 @@ export function ProductFormModal(props: {
     const cost =
       values.cost.trim() === "" ? null : Math.round(Number(values.cost));
     const units = productUnits().map((unit) =>
-      unit.conversionQty === 1 ? { ...unit, sellingPrice: price } : unit,
+      unit.conversionQty === 1
+        ? {
+            ...unit,
+            sellingPrice: price,
+            barcode: values.barcode.trim(),
+          }
+        : unit,
     );
     const base = units.find((unit) => unit.conversionQty === 1);
     const input = {
       id: props.product?.id ?? "",
       sku: values.sku.trim(),
-      barcode: values.barcode.trim(),
+      barcode: base?.barcode ?? values.barcode.trim(),
       name: values.name.trim(),
       category: values.category,
       brand: values.brand.trim() || "Umum",
@@ -252,7 +255,7 @@ export function ProductFormModal(props: {
             />
           </Field>
           <Field label="Produk aktif">
-            <div class="flex h-10 items-center">
+            <div class="flex h-11 items-center">
               <Switch
                 label="Produk aktif"
                 checked={form().active}
@@ -322,8 +325,12 @@ export function ProductFormModal(props: {
                   <Input
                     aria-label="Harga jual satuan"
                     type="number"
-                    value={unit.sellingPrice}
-                    disabled={readOnly}
+                    value={
+                      unit.conversionQty === 1
+                        ? Number(form().price) || 0
+                        : unit.sellingPrice
+                    }
+                    disabled={readOnly || unit.conversionQty === 1}
                     onInput={(event) =>
                       updateUnit(
                         index(),
@@ -335,8 +342,10 @@ export function ProductFormModal(props: {
                   <Input
                     aria-label="Barcode satuan"
                     class="font-mono"
-                    value={unit.barcode}
-                    disabled={readOnly}
+                    value={
+                      unit.conversionQty === 1 ? form().barcode : unit.barcode
+                    }
+                    disabled={readOnly || unit.conversionQty === 1}
                     onInput={(event) =>
                       updateUnit(index(), "barcode", event.currentTarget.value)
                     }
