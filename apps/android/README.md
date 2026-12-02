@@ -97,18 +97,21 @@ Device evidence so far:
   loading the private key and certificate separately, extracting the raw public
   key by Ed25519 OID, signing with `Signature("Ed25519")`, and verifying with
   BouncyCastle.
-- Ed25519 KeyInfo is unreadable on this device through the `Ed25519` KeyFactory,
-  so the key is reported as stored in AndroidKeyStore with hardware level not
-  verified (`KEYSTORE_UNVERIFIED`) unless the `EC`/private-key algorithm probe
-  reads it. AES wrapping KeyInfo reads through `SecretKeyFactory`: TEE,
-  `isInsideSecureHardware=true`, StrongBox=false.
+- Ed25519 KeyInfo is readable through `KeyFactory("EC")` and reports
+  `securityLevel=SOFTWARE`, `secure=false`, `strongBox=false`. The probe labels
+  this `KEYSTORE_SOFTWARE`; `KEYSTORE_UNVERIFIED` is reserved for KeyInfo read
+  failures. The policy choice between accepting software-level Keystore and
+  requiring `secure=true` plus the software-wrapped fallback is pending owner
+  confirmation.
+- The AES wrapping key for `SOFTWARE_WRAPPED` is in the TEE, not StrongBox:
+  `isInsideSecureHardware=true`, `securityLevel=TEE`, `strongBox=false`.
+- StrongBox does not support EC `ed25519` on this device.
 - I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
   It did not exercise this app's device-key probe or signer selection.
-- Four pre-existing fallback instrumented tests passed on the Infinix. The
-  key-loss test now injects an always-failing hardware probe and exercises the
-  wrapped path independently of the device.
-- Still unverified: Ed25519 hardware security level, the new key-loss/alias
-  instrumented assertions, and anything on hardware other than the Infinix.
+- All seven instrumented tests in `dev.hasino.tokojojo.stock.auth` pass on the
+  Infinix; the forced-failure alias cleanup test is now device-independent.
+- Still unverified: policy decision on software-level Keystore, and anything on
+  hardware other than the Infinix.
 
 ## Local API testing
 
