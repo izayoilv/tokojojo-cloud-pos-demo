@@ -361,8 +361,7 @@ class KeystoreEd25519Signer private constructor(
     private val strongBoxFlag: Boolean?,
     private val signatureAlgorithm: String,
 ) : DeviceKeySigner {
-    override val kind: SignerKind =
-        if (secureHardwareFlag == true) SignerKind.HARDWARE else SignerKind.KEYSTORE_UNVERIFIED
+    override val kind: SignerKind = signerKindFor(secureHardwareFlag)
 
     override fun publicKeyRaw(): ByteArray = publicKeyRaw.copyOf()
 
@@ -699,7 +698,8 @@ class KeystoreEd25519Signer private constructor(
                     secureHardware = keyInfo.first,
                     kind = signer.kind,
                     strongBox = keyInfo.second,
-                    variant = "$variant/${if (strongBox == true) "strongbox" else "tee"}/$algorithm",
+                    variant =
+                        "$variant/${if (strongBox == true) "strongbox" else "non-strongbox"}/$algorithm",
                     signer = signer,
                 )
             }

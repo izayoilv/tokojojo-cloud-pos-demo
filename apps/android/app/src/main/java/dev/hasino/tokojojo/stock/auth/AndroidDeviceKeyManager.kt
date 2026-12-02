@@ -103,6 +103,7 @@ class AndroidDeviceKeyManager(
         try {
             when (identity.kind) {
                 SignerKind.HARDWARE,
+                SignerKind.KEYSTORE_SOFTWARE,
                 SignerKind.KEYSTORE_UNVERIFIED,
                 -> {
                     val expected = Ed25519Keys.base64UrlDecode(identity.publicKey)
@@ -184,6 +185,7 @@ class AndroidDeviceKeyManager(
     private fun deleteKeyMaterial(identity: StoredIdentity) {
         when (identity.kind) {
             SignerKind.HARDWARE,
+            SignerKind.KEYSTORE_SOFTWARE,
             SignerKind.KEYSTORE_UNVERIFIED,
             -> {
                 KeystoreEd25519Signer.delete(context, identity.keyId)

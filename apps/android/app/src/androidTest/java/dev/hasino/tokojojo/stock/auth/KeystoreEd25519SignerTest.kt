@@ -5,29 +5,28 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.security.KeyStore
+import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreEd25519SignerTest {
     @Test
     fun failedProbeLeavesNoAlias() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val keyId = "instrumented-fail-${UUID.randomUUID()}"
-        val before = aliases()
-        val result = KeystoreEd25519Signer.probe(context, keyId)
-        try {
-            if (!result.supported) {
-                assertEquals(before, aliases())
-            }
-        } finally {
-            KeystoreEd25519Signer.delete(context, keyId)
-        }
+        assumeTrue("Ed25519 requires API 33+", Build.VERSION.SDK_INT >= 33)
+        val backend = ForcedVerifyFailureBackend()
+        val result = KeystoreEd25519Signer.probeWithBackend(backend, "forced-failure")
+        assertFalse(result.supported)
+        assertEquals(ProbeStage.VERIFY, result.stage)
+        assertTrue("Expected forced cleanup deletes", backend.deletedAliases.isNotEmpty())
+        assertTrue("Alias leaked after failed probe", backend.aliases.isEmpty())
     }
 
     @Test
@@ -53,10 +52,8 @@ class KeystoreEd25519SignerTest {
             val strongBox = signer.strongBoxBacked()
             when (secureHardware) {
                 true -> assertEquals(SignerKind.HARDWARE, signer.kind)
-
-                false,
-                null,
-                -> assertEquals(SignerKind.KEYSTORE_UNVERIFIED, signer.kind)
+                false -> assertEquals(SignerKind.KEYSTORE_SOFTWARE, signer.kind)
+                null -> assertEquals(SignerKind.KEYSTORE_UNVERIFIED, signer.kind)
             }
             if (strongBox == true) {
                 assertTrue("StrongBox cannot be reported without secure hardware", secureHardware == true)
@@ -86,8 +83,36 @@ class KeystoreEd25519SignerTest {
         }
     }
 
-    private fun aliases(): Set<String> {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return keyStore.aliases().toList().toSet()
+    private class ForcedVerifyFailureBackend : KeystoreProbeBackend {
+        val aliases = mutableSetOf<String>()
+        val deletedAliases = mutableListOf<String>()
+        private val signingKey =
+            KeyPairGenerator
+                .getInstance("Ed25519")
+                .generateKeyPair()
+        private val verificationKey =
+            KeyPairGenerator
+                .getInstance("Ed25519")
+                .generateKeyPair()
+
+        override fun delete(alias: String) {
+            aliases.remove(alias)
+            deletedAliases += alias
+        }
+
+        override fun create(
+            alias: String,
+            algorithm: String,
+            curve: String?,
+            strongBox: Boolean,
+        ) {
+            aliases += alias
+        }
+
+        override fun loadPrivateKey(alias: String): PrivateKey? = signingKey.private
+
+        override fun loadPublicKey(alias: String): PublicKey? = verificationKey.public
+
+        override fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> = false to false
     }
 }
