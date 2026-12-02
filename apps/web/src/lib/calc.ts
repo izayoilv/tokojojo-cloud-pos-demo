@@ -1,5 +1,6 @@
 import type {
   LocationCode,
+  PaymentMethod,
   Product,
   ProductUnit,
   Sale,
@@ -21,18 +22,22 @@ export type DailySalesPoint = {
 export type StockValuationSlice = {
   location: LocationCode;
   label: string;
-  value: number;
+  value: number | null;
   color: string;
 };
 
 export function saleTotals(sale: Sale): SaleTotals {
+  if (sale.status === "VOIDED") {
+    return { subtotal: 0, discount: 0, grandTotal: 0, cogs: 0 };
+  }
+
   let subtotal = 0;
   let discount = 0;
   let cogs = 0;
 
   for (const item of sale.items) {
     const sold = Math.max(0, item.quantity - item.returned);
-    subtotal += item.quantity * item.price;
+    subtotal += sold * item.price;
     discount += sold * item.discount;
     cogs += sold * item.cost;
   }
@@ -43,6 +48,10 @@ export function saleTotals(sale: Sale): SaleTotals {
     grandTotal: subtotal - discount,
     cogs,
   };
+}
+
+export function recordsCashRefund(method: PaymentMethod): boolean {
+  return method !== "HUTANG" && method !== "CAMPURAN";
 }
 
 export function totalStock(product: Product): number {
@@ -69,6 +78,35 @@ export function baseUnit(product: Product): ProductUnit {
   );
 }
 
+export function unitById(product: Product, unitId: string): ProductUnit {
+  return (
+    productUnits(product).find((unit) => unit.id === unitId) ??
+    baseUnit(product)
+  );
+}
+
+export function baseUnitPrice(product: Product): number {
+  return baseUnit(product).sellingPrice;
+}
+
+export function baseUnitCost(product: Product): number | null {
+  if (product.cost === null) return null;
+
+  const declaredUnit =
+    productUnits(product).find((unit) => unit.name === product.unit) ??
+    baseUnit(product);
+
+  return Math.round(product.cost / Math.max(1, declaredUnit.conversionQty));
+}
+
+export function toBaseQuantity(
+  product: Product,
+  unitId: string,
+  quantity: number,
+): number {
+  return quantity * unitById(product, unitId).conversionQty;
+}
+
 export function stockStatus(product: Product): StockStatus {
   const total = totalStock(product);
 
@@ -86,16 +124,12 @@ export function stockStatus(product: Product): StockStatus {
   return "AMAN";
 }
 
-export function inventoryValue(products: Product[]): number {
-  return products.reduce(
-    (total, product) => total + totalStock(product) * product.cost,
-    0,
-  );
-}
+export function inventoryValue(products: Product[]): number | null {
+  if (products.some((product) => baseUnitCost(product) === null)) return null;
 
-export function retailValue(products: Product[]): number {
   return products.reduce(
-    (total, product) => total + totalStock(product) * product.price,
+    (total, product) =>
+      total + totalStock(product) * (baseUnitCost(product) ?? 0),
     0,
   );
 }
@@ -131,11 +165,11 @@ function dayNumber(isoDay: string): number {
   return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1) / 86_400_000;
 }
 
-function referenceDate(sales: Sale[]): string | null {
+function latestDate(times: string[]): string | null {
   let latest: string | null = null;
 
-  for (const sale of sales) {
-    const day = isoDate(sale.time);
+  for (const time of times) {
+    const day = isoDate(time);
     if (!latest || day > latest) {
       latest = day;
     }
@@ -144,18 +178,22 @@ function referenceDate(sales: Sale[]): string | null {
   return latest;
 }
 
-export function salesInRange(sales: Sale[], range: DateRange): Sale[] {
-  const reference = referenceDate(sales);
+export function recordsInRange<T>(
+  records: T[],
+  getTime: (record: T) => string,
+  range: DateRange,
+): T[] {
+  const reference = latestDate(records.map(getTime));
 
   if (!reference || range === "ALL") {
-    return [...sales];
+    return [...records];
   }
 
   const referenceDay = dayNumber(reference);
   const referenceMonth = reference.slice(0, 7);
 
-  return sales.filter((sale) => {
-    const day = isoDate(sale.time);
+  return records.filter((record) => {
+    const day = isoDate(getTime(record));
 
     if (range === "TODAY") {
       return day === reference;
@@ -168,6 +206,10 @@ export function salesInRange(sales: Sale[], range: DateRange): Sale[] {
     const difference = referenceDay - dayNumber(day);
     return difference >= 0 && difference <= 7;
   });
+}
+
+export function salesInRange(sales: Sale[], range: DateRange): Sale[] {
+  return recordsInRange(sales, (sale) => sale.time, range);
 }
 
 export function dailySalesSeries(
@@ -199,12 +241,31 @@ export function dailySalesSeries(
 export function stockValuationByLocation(
   products: Product[],
 ): StockValuationSlice[] {
+  if (products.some((product) => baseUnitCost(product) === null)) {
+    return [
+      {
+        location: "WH-BACK",
+        label: "Gudang Belakang",
+        value: null,
+        color: "#0F2447",
+      },
+      {
+        location: "STORE-FRONT",
+        label: "Area Toko",
+        value: null,
+        color: "#2563EB",
+      },
+    ];
+  }
+
   const warehouse = products.reduce(
-    (total, product) => total + product.warehouseStock * product.cost,
+    (total, product) =>
+      total + product.warehouseStock * (baseUnitCost(product) ?? 0),
     0,
   );
   const store = products.reduce(
-    (total, product) => total + product.storeStock * product.cost,
+    (total, product) =>
+      total + product.storeStock * (baseUnitCost(product) ?? 0),
     0,
   );
 

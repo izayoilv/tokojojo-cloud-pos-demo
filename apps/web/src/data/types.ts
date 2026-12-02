@@ -29,7 +29,7 @@ export type Product = {
   category: string;
   brand: string;
   unit: string;
-  cost: number;
+  cost: number | null;
   price: number;
   warehouseStock: number;
   storeStock: number;
@@ -43,6 +43,7 @@ export type Product = {
 export type SaleItem = {
   productId: string;
   name: string;
+  productUnitId?: string;
   unit: string;
   quantity: number;
   price: number;
@@ -51,7 +52,7 @@ export type SaleItem = {
   returned: number;
 };
 
-export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN";
+export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "RETURNED" | "VOIDED";
 export type PaymentMethod =
   "TUNAI" | "QRIS" | "DEBIT" | "TRANSFER" | "HUTANG" | "CAMPURAN";
 
@@ -64,12 +65,14 @@ export type Sale = {
   method: PaymentMethod;
   status: SaleStatus;
   received: number;
+  paid: number;
   items: SaleItem[];
 };
 
 export type TransferItem = {
   productId: string;
   productName: string;
+  productUnitId?: string;
   unit: string;
   quantity: number;
 };
@@ -95,7 +98,7 @@ export type Payable = {
   due: string;
   total: number;
   paid: number;
-  status: "PARTIAL" | "UNPAID";
+  status: "PARTIAL" | "UNPAID" | "PAID";
 };
 
 export type StoreSettings = {
@@ -122,9 +125,9 @@ export type StockStatus = "AMAN" | "MENIPIS" | "HABIS";
 
 export type SalesKpis = {
   revenue: number;
-  cogs: number;
-  grossProfit: number;
-  margin: number;
+  cogs: number | null;
+  grossProfit: number | null;
+  margin: number | null;
 };
 
 export type Supplier = {
@@ -151,6 +154,15 @@ export type Customer = {
 
 export type PurchaseStatus = "RECEIVED" | "ORDERED" | "CANCELLED";
 
+export type PurchaseItem = {
+  productId: string;
+  productName: string;
+  productUnitId?: string;
+  unitName?: string;
+  quantity: number;
+  unitCost: number;
+};
+
 export type Purchase = {
   id: string;
   number: string;
@@ -163,6 +175,7 @@ export type Purchase = {
   status: PurchaseStatus;
   payStatus: "PAID" | "PARTIAL" | "UNPAID";
   itemCount: number;
+  items?: PurchaseItem[];
 };
 
 export type StockMovementType =

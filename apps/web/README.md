@@ -21,16 +21,31 @@ No SSR. The dashboard is a static build served by Caddy.
 
 ```bash
 pnpm --filter @tokojojo/web dev
-pnpm --filter @tokojojo/web build
 pnpm --filter @tokojojo/web typecheck
 pnpm --filter @tokojojo/web lint
+pnpm --filter @tokojojo/web test
+pnpm --filter @tokojojo/web build
+pnpm --filter @tokojojo/web check:demo-bundle
 ```
 
 The Vite dev server proxies `/graphql` to `http://localhost:3000`. The API is
 implemented; this dashboard still uses its local mock repository until API wiring
 lands in #12.
 
-## Auth flow
+## Current mock boundary
+
+- The dashboard uses the in-memory mock repository; it does not call GraphQL or
+  real auth until #12.
+- Login accepts demo accounts only in dev builds. Production builds fail mock
+  login closed and show the #12 integration notice.
+- The demo account panel is DEV-only; demo credentials and copy are compile-time
+  stripped from production assets. `check:demo-bundle` verifies the built files.
+- Release builds are therefore not production-authenticated yet; do not treat
+  mock login as a security boundary.
+- Finance receivables remain seeded mock data. Sales returns/voids adjust sale
+  and stock state, but receivable balances are refreshed by #12 integration.
+
+## Auth flow (target behavior after #12)
 
 - Login uses the API's HttpOnly session cookie.
 - The browser never stores access tokens in JavaScript or `localStorage`.
@@ -56,7 +71,8 @@ lands in #12.
 - Use Kobalte primitives and Tailwind; avoid a second component system.
 - Money is displayed with `Intl.NumberFormat` from decimal strings.
 - Do not calculate prices or stock on the client as the source of truth.
-- ACL/roles UI is intentionally deferred; the backend remains authoritative.
+- Role-aware navigation and actions are implemented in the UI; the backend remains authoritative for authorization.
+- Cost visibility is role-gated: CASHIER never sees HPP, stock value, COGS, profit, margin, or cost CSV columns; WAREHOUSE sees stock/purchase cost but not dashboard profit; null cost renders `—`, never `0`.
 
 ## Before PR
 

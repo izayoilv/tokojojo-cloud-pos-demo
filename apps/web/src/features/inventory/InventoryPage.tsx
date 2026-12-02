@@ -16,8 +16,10 @@ import {
 } from "@tokojojo/ui";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
+import { useAuth } from "../../app/auth";
+import { canViewCost } from "../../app/rbac";
 import { repository } from "../../data/repository";
-import { stockStatus, totalStock } from "../../lib/calc";
+import { baseUnitCost, stockStatus, totalStock } from "../../lib/calc";
 import { formatDate, formatRupiah } from "../../lib/format";
 
 type InventoryTab = "STOK" | "MUTASI";
@@ -35,6 +37,11 @@ const movementLabels: Record<string, string> = {
 };
 
 export function InventoryPage() {
+  const auth = useAuth();
+  const canSeeCost = () => {
+    const role = auth.user()?.role;
+    return role ? canViewCost(role) : false;
+  };
   const [tab, setTab] = createSignal<InventoryTab>("STOK");
   const [search, setSearch] = createSignal("");
   const [location, setLocation] = createSignal("SEMUA");
@@ -51,12 +58,18 @@ export function InventoryPage() {
 
   const products = createMemo(() => {
     const needle = search().trim().toLowerCase();
-    return (productsQuery.data ?? []).filter(
-      (product) =>
+    return (productsQuery.data ?? []).filter((product) => {
+      const matchesSearch =
         !needle ||
         product.name.toLowerCase().includes(needle) ||
-        product.sku.toLowerCase().includes(needle),
-    );
+        product.sku.toLowerCase().includes(needle);
+      const matchesLocation =
+        location() === "SEMUA" ||
+        (location() === "WH-BACK"
+          ? product.warehouseStock !== 0
+          : product.storeStock !== 0);
+      return matchesSearch && matchesLocation;
+    });
   });
 
   const movements = createMemo(() => {
@@ -100,7 +113,7 @@ export function InventoryPage() {
 
       <Tabs
         value={tab()}
-        onChange={setTab}
+        onChange={(next) => setTab(next)}
         items={[
           { value: "STOK", label: "Stok", count: products().length },
           { value: "MUTASI", label: "Mutasi", count: movements().length },
@@ -223,7 +236,7 @@ export function InventoryPage() {
                                   {movement.quantity > 0 ? "+" : ""}
                                   {movement.quantity}
                                 </Td>
-                                <Td class="font-mono text-[11px]">
+                                <Td class="font-mono text-xs">
                                   {movement.reference}
                                 </Td>
                                 <Td>{movement.createdBy}</Td>
@@ -256,16 +269,16 @@ export function InventoryPage() {
                           <Th align="right">Total</Th>
                           <Th align="right">Minimum</Th>
                           <Th>Status</Th>
-                          <Th align="right">Nilai HPP</Th>
+                          <Show when={canSeeCost()}>
+                            <Th align="right">Nilai HPP</Th>
+                          </Show>
                         </tr>
                       </thead>
                       <tbody>
                         <For each={products()}>
                           {(product) => (
                             <tr class="hover:bg-hover">
-                              <Td class="font-mono text-[11px]">
-                                {product.sku}
-                              </Td>
+                              <Td class="font-mono text-xs">{product.sku}</Td>
                               <Td>
                                 <b class="text-ink">{product.name}</b>
                                 <div class="text-xs text-ink-muted">
@@ -295,11 +308,16 @@ export function InventoryPage() {
                                       : "Aman"}
                                 </Badge>
                               </Td>
-                              <Td align="right">
-                                {formatRupiah(
-                                  totalStock(product) * product.cost,
-                                )}
-                              </Td>
+                              <Show when={canSeeCost()}>
+                                <Td align="right">
+                                  {baseUnitCost(product) === null
+                                    ? "—"
+                                    : formatRupiah(
+                                        totalStock(product) *
+                                          baseUnitCost(product)!,
+                                      )}
+                                </Td>
+                              </Show>
                             </tr>
                           )}
                         </For>

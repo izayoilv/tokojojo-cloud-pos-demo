@@ -54,7 +54,7 @@ export function Tabs<T extends string>(props: {
               tabIndex={active() ? 0 : -1}
               onKeyDown={(event) => onKeyDown(event, index)}
               onClick={() => props.onChange(current().value)}
-              class={`relative -mb-px flex h-10 cursor-pointer items-center gap-2 border-b-2 px-3 text-sm transition-colors ${
+              class={`relative -mb-px flex h-11 cursor-pointer items-center gap-2 border-b-2 px-3 text-sm transition-colors ${
                 active()
                   ? "border-primary font-bold text-primary"
                   : "border-transparent font-semibold text-ink-muted hover:text-ink"
@@ -63,7 +63,7 @@ export function Tabs<T extends string>(props: {
               {current().label}
               {current().count !== undefined ? (
                 <span
-                  class={`rounded-full px-1.5 py-px text-[11px] font-bold ${
+                  class={`rounded-full px-1.5 py-px text-xs font-bold ${
                     active()
                       ? "bg-primary-soft text-primary"
                       : "bg-subtle text-ink-muted"
@@ -101,7 +101,7 @@ export function SegmentedControl<T extends string>(props: {
               type="button"
               aria-pressed={active()}
               onClick={() => props.onChange(item.value)}
-              class={`h-8 cursor-pointer rounded-[4px] px-3 text-xs whitespace-nowrap transition-colors ${
+              class={`h-11 cursor-pointer rounded-[4px] px-3 text-xs whitespace-nowrap transition-colors ${
                 active()
                   ? "bg-surface font-bold text-ink shadow-dropdown"
                   : "font-semibold text-ink-muted hover:text-ink"

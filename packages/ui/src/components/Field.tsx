@@ -10,7 +10,7 @@ import {
 const FieldIdContext = createContext<string>();
 
 export const inputClass =
-  "h-10 w-full rounded-[6px] border border-line-control bg-surface px-3 text-sm text-ink placeholder:text-ink-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-disabled";
+  "h-11 w-full rounded-[6px] border border-line-control bg-surface px-3 text-sm text-ink placeholder:text-ink-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-disabled";
 
 export const selectClass = `${inputClass} cursor-pointer appearance-none bg-[linear-gradient(45deg,transparent_50%,var(--tj-ink-muted)_50%),linear-gradient(135deg,var(--tj-ink-muted)_50%,transparent_50%)] bg-[position:calc(100%-14px)_50%,calc(100%-9px)_50%] bg-[size:5px_5px,5px_5px] bg-no-repeat pr-8`;
 

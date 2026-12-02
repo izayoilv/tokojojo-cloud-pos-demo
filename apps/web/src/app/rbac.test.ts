@@ -4,7 +4,10 @@ import {
   assignableRoles,
   canAccess,
   canAssignRole,
+  canReverseSales,
   canReviewOpname,
+  canViewCost,
+  canViewProfit,
   canViewSales,
 } from "./rbac";
 
@@ -14,6 +17,15 @@ describe("stock opname review", () => {
     expect(canReviewOpname("ADMIN")).toBe(true);
     expect(canReviewOpname("CASHIER")).toBe(false);
     expect(canReviewOpname("WAREHOUSE")).toBe(false);
+  });
+});
+
+describe("sales reversal", () => {
+  it("limits returns and voids to OWNER and ADMIN", () => {
+    expect(canReverseSales("OWNER")).toBe(true);
+    expect(canReverseSales("ADMIN")).toBe(true);
+    expect(canReverseSales("CASHIER")).toBe(false);
+    expect(canReverseSales("WAREHOUSE")).toBe(false);
   });
 });
 
@@ -29,6 +41,22 @@ describe("role assignment", () => {
     expect(assignableRoles("OWNER")).toContain("OWNER");
     expect(assignableRoles("ADMIN")).not.toContain("OWNER");
     expect(assignableRoles("ADMIN")).toEqual(["ADMIN", "CASHIER", "WAREHOUSE"]);
+  });
+});
+
+describe("cost visibility", () => {
+  it("hides cost from cashiers", () => {
+    expect(canViewCost("OWNER")).toBe(true);
+    expect(canViewCost("ADMIN")).toBe(true);
+    expect(canViewCost("WAREHOUSE")).toBe(true);
+    expect(canViewCost("CASHIER")).toBe(false);
+  });
+
+  it("limits profit and margin to owner and admin", () => {
+    expect(canViewProfit("OWNER")).toBe(true);
+    expect(canViewProfit("ADMIN")).toBe(true);
+    expect(canViewProfit("CASHIER")).toBe(false);
+    expect(canViewProfit("WAREHOUSE")).toBe(false);
   });
 });
 

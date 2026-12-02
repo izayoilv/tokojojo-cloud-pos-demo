@@ -26,7 +26,7 @@ import {
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
-import { canAccess, canViewSales } from "../../app/rbac";
+import { canAccess, canViewProfit, canViewSales } from "../../app/rbac";
 import { SalesChart } from "../../components/charts/SalesChart";
 import { StockDonut } from "../../components/charts/StockDonut";
 import { repository } from "../../data/repository";
@@ -43,6 +43,7 @@ import {
 import {
   formatCompactRupiah,
   formatDate,
+  formatDateTime,
   formatPercent,
   formatRupiah,
 } from "../../lib/format";
@@ -76,7 +77,7 @@ function LinkButton(props: {
   return (
     <A
       href={props.href}
-      class={`inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[6px] px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${style()}`}
+      class={`inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-[6px] px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${style()}`}
     >
       {props.children}
     </A>
@@ -146,7 +147,9 @@ export function DashboardPage() {
 
   const rangeSales = createMemo(() => salesInRange(sales(), range()));
   const kpis = createMemo(() => salesKpis(rangeSales()));
-  const lowStock = createMemo(() => lowStockProducts(products()));
+  const lowStock = createMemo(() =>
+    lowStockProducts(products().filter((product) => product.active)),
+  );
   const chart = createMemo(() => dailySalesSeries(sales(), range()));
   const recentSales = createMemo(() =>
     [...rangeSales()].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 4),
@@ -164,8 +167,21 @@ export function DashboardPage() {
     return transfers + opnames;
   });
 
+  const lastUpdated = createMemo(() => {
+    const times = [
+      ...sales().map((sale) => sale.time),
+      ...(transfersQuery.data ?? []).map(
+        (transfer) => transfer.completed ?? transfer.created,
+      ),
+      ...(opnamesQuery.data ?? []).map((opname) => opname.created),
+    ].sort((a, b) => Date.parse(a) - Date.parse(b));
+    const latest = times.at(-1);
+
+    return latest ? formatDateTime(latest) : "Belum ada data";
+  });
+
   const statusCounts = createMemo(() => {
-    const items = products();
+    const items = products().filter((product) => product.active);
     return {
       aman: items.filter((p) => stockStatus(p) === "AMAN").length,
       menipis: items.filter((p) => stockStatus(p) === "MENIPIS").length,
@@ -179,6 +195,7 @@ export function DashboardPage() {
   const canWarehouse = () => (role() ? canAccess(role()!, "GUDANG") : false);
   const canReports = () => (role() ? canAccess(role()!, "LAPORAN") : false);
   const canSales = () => (role() ? canViewSales(role()!) : false);
+  const canSeeProfit = () => (role() ? canViewProfit(role()!) : false);
   const canEditProducts = () => role() === "OWNER" || role() === "ADMIN";
 
   const refresh = () => {
@@ -194,7 +211,7 @@ export function DashboardPage() {
       <PageHeader
         eyebrow="Toko Jojo · Batam Centre"
         title="Ringkasan"
-        subtitle="Terakhir diperbarui 24 Nov 2026, 14:30 WIB"
+        subtitle={`Terakhir diperbarui ${lastUpdated()}`}
         actions={
           <>
             <Show when={canSales()}>
@@ -265,26 +282,42 @@ export function DashboardPage() {
                   value={formatCompactRupiah(kpis().revenue)}
                   foot={`${rangeSales().length} transaksi`}
                 />
-                <KpiCard
-                  label="HPP"
-                  value={formatCompactRupiah(kpis().cogs)}
-                  foot={
-                    kpis().revenue === 0
-                      ? "Belum ada penjualan"
-                      : `${formatPercent((kpis().cogs / kpis().revenue) * 100)} dari penjualan`
-                  }
-                />
-                <KpiCard
-                  label="Laba kotor"
-                  value={formatCompactRupiah(kpis().grossProfit)}
-                  foot="Penjualan − HPP"
-                  tone="success"
-                />
-                <KpiCard
-                  label="Margin"
-                  value={formatPercent(kpis().margin)}
-                  foot="Target 30%"
-                />
+                <Show when={canSeeProfit()}>
+                  <KpiCard
+                    label="HPP"
+                    value={
+                      kpis().cogs === null
+                        ? "—"
+                        : formatCompactRupiah(kpis().cogs!)
+                    }
+                    foot={
+                      kpis().cogs === null
+                        ? "Tidak tersedia"
+                        : kpis().revenue === 0
+                          ? "Belum ada penjualan"
+                          : `${formatPercent((kpis().cogs! / kpis().revenue) * 100)} dari penjualan`
+                    }
+                  />
+                  <KpiCard
+                    label="Laba kotor"
+                    value={
+                      kpis().grossProfit === null
+                        ? "—"
+                        : formatCompactRupiah(kpis().grossProfit!)
+                    }
+                    foot="Penjualan − HPP"
+                    tone="success"
+                  />
+                  <KpiCard
+                    label="Margin"
+                    value={
+                      kpis().margin === null
+                        ? "—"
+                        : formatPercent(kpis().margin!)
+                    }
+                    foot="Target 30%"
+                  />
+                </Show>
               </div>
             </Show>
 
@@ -317,9 +350,15 @@ export function DashboardPage() {
                     title="Tren penjualan"
                     description={ranges.find((r) => r.value === range())?.label}
                     actions={
-                      <Badge tone={kpis().margin >= 30 ? "success" : "warning"}>
-                        Margin {formatPercent(kpis().margin)}
-                      </Badge>
+                      <Show when={canSeeProfit() && kpis().margin !== null}>
+                        <Badge
+                          tone={
+                            (kpis().margin ?? 0) >= 30 ? "success" : "warning"
+                          }
+                        >
+                          Margin {formatPercent(kpis().margin!)}
+                        </Badge>
+                      </Show>
                     }
                   />
                   <PanelBody>
@@ -396,7 +435,7 @@ export function DashboardPage() {
                             <tr class="hover:bg-hover">
                               <Td>
                                 <b class="text-ink">{product.name}</b>
-                                <div class="font-mono text-[11px] text-ink-muted">
+                                <div class="font-mono text-xs text-ink-muted">
                                   {product.sku}
                                 </div>
                               </Td>
@@ -505,9 +544,7 @@ export function DashboardPage() {
                         <For each={recentSales()}>
                           {(sale) => (
                             <tr class="hover:bg-hover">
-                              <Td class="font-mono text-[11px]">
-                                {sale.number}
-                              </Td>
+                              <Td class="font-mono text-xs">{sale.number}</Td>
                               <Td>{sale.cashier.split(" ")[0]}</Td>
                               <Td>
                                 <Badge tone={methodTone(sale.method)}>
@@ -522,12 +559,20 @@ export function DashboardPage() {
                                   tone={
                                     sale.status === "COMPLETED"
                                       ? "success"
-                                      : "warning"
+                                      : sale.status === "VOIDED"
+                                        ? "danger"
+                                        : sale.status === "RETURNED"
+                                          ? "neutral"
+                                          : "warning"
                                   }
                                 >
                                   {sale.status === "COMPLETED"
                                     ? "Selesai"
-                                    : "Sebagian"}
+                                    : sale.status === "PARTIAL_RETURN"
+                                      ? "Retur sebagian"
+                                      : sale.status === "RETURNED"
+                                        ? "Dikembalikan"
+                                        : "Void"}
                                 </Badge>
                               </Td>
                             </tr>
@@ -603,7 +648,7 @@ export function DashboardPage() {
             </div>
 
             <div class="text-right text-xs text-ink-muted">
-              Data terakhir: 24 Nov 2026, 14:30 WIB
+              Data terakhir: {lastUpdated()}
             </div>
           </div>
         </Show>

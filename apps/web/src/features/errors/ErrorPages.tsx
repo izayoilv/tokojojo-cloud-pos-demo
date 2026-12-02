@@ -3,7 +3,7 @@ import { EmptyState, Panel } from "@tokojojo/ui";
 import { ArrowLeft, FileQuestion, ShieldX } from "lucide-solid";
 
 const backLinkClass =
-  "inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[6px] border border-line-control bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-[6px] border border-line-control bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 export function ForbiddenPage() {
   return (

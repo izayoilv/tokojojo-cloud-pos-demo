@@ -138,7 +138,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm --filter @tokojojo/web test
       - run: pnpm --filter @tokojojo/web build
+      - run: pnpm --filter @tokojojo/web check:demo-bundle
       - run: pnpm --filter @tokojojo/pos build
 
   rust:

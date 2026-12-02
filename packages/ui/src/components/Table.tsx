@@ -87,7 +87,7 @@ export function Pagination(props: {
           type="button"
           disabled={props.page <= 1}
           onClick={() => props.onPage(props.page - 1)}
-          class="h-8 cursor-pointer rounded-[6px] border border-line-control bg-surface px-3 font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          class="h-11 cursor-pointer rounded-[6px] border border-line-control bg-surface px-3 font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           Sebelumnya
         </button>
@@ -98,7 +98,7 @@ export function Pagination(props: {
           type="button"
           disabled={props.page >= pages()}
           onClick={() => props.onPage(props.page + 1)}
-          class="h-8 cursor-pointer rounded-[6px] border border-line-control bg-surface px-3 font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          class="h-11 cursor-pointer rounded-[6px] border border-line-control bg-surface px-3 font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           Berikutnya
         </button>
