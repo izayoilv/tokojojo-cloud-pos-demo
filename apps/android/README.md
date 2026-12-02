@@ -91,16 +91,22 @@ This decision is marked **pending owner confirmation**.
 
 Device evidence so far:
 
-- Infinix X6731B (Android 14, SDK 34): the earlier single-variant probe failed
-  without a stage. The staged probe now logs GENERATE/LOAD_ENTRY/
-  EXTRACT_PUBLIC_KEY/SIGN/VERIFY, tries the documented Ed25519 generator and
-  EC/`ed25519` forms, and retries StrongBox failures once without StrongBox. The
-  device result must be rerun; it has not been confirmed in this workspace.
+- Infinix X6731B (Android 14, SDK 34): the `Ed25519` KeyPairGenerator name is
+  absent (`NoSuchAlgorithmException`), StrongBox rejects EC `ed25519`
+  (`Unsupported StrongBox EC: ed25519`), and EC `ed25519` TEE generates a key
+  but the old `KeyStore.getEntry` path fails with an algorithm-name mismatch.
+  The probe now loads the private key and certificate separately, extracts the
+  raw public key by the Ed25519 OID, and verifies with BouncyCastle. The new
+  TEE/signature outcome must be rerun on-device.
+- AES StrongBox generation fails as expected on this device and falls back to
+  TEE. AES KeyInfo is now read with `SecretKeyFactory`; its final security level
+  must be rerun and logged (`isInsideSecureHardware`/`securityLevel`).
 - I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
   It did not exercise this app's device-key probe or signer selection.
-- Still unverified: hardware Ed25519 signing on both devices, the exact fallback
-  signer chosen on each device, AES-GCM StrongBox/TEE selection, and the
-  instrumented fallback/key-loss tests.
+- The four pre-existing fallback instrumented tests passed on the Infinix. New
+  alias-cleanup and existing-identity tests are added but not yet device-run.
+- Still unverified: hardware Ed25519 signing on both devices, the final TEE
+  signature stage, AES security level, and the new instrumented tests.
 
 ## Local API testing
 

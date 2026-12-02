@@ -28,5 +28,7 @@ class ProbeResultTest {
         assertTrue(result.reason!!.contains("IllegalStateException"))
         assertTrue(summary.contains("stage=SIGN"))
         assertTrue(summary.contains("secureHardware=false"))
+        assertTrue(summary.contains("kind=NONE"))
+        assertFalse(summary.contains("kind=HARDWARE"))
     }
 }

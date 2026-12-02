@@ -21,6 +21,7 @@ import java.security.spec.ECGenParameterSpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 class KeystoreAesGcm(
@@ -127,28 +128,47 @@ class KeystoreAesGcm(
         }
     }
 
-    fun secureHardware(): Boolean? = keyInfo()?.let { it.first }
+    fun secureHardware(): Boolean? = keyInfo()?.insideSecureHardware
 
-    fun strongBoxBacked(): Boolean? = keyInfo()?.let { it.second }
+    fun isInsideSecureHardware(): Boolean? = secureHardware()
 
-    private fun keyInfo(): Pair<Boolean, Boolean>? {
-        if (Build.VERSION.SDK_INT < 31) return null
-        return try {
+    fun strongBoxBacked(): Boolean? = keyInfo()?.strongBox
+
+    fun securityLevelLabel(): String? = keyInfo()?.securityLevel
+
+    private fun keyInfo(): AesKeyInfo? =
+        try {
             val secret = keyStore.getKey(alias, null) as SecretKey
             val info =
-                KeyFactory
+                SecretKeyFactory
                     .getInstance(secret.algorithm, ANDROID_KEYSTORE)
-                    .getKeySpec(secret, KeyInfo::class.java)
-            val strongBox = info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
-            val secure =
-                strongBox ||
-                    info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-            secure to strongBox
+                    .getKeySpec(secret, KeyInfo::class.java) as KeyInfo
+            val level =
+                if (Build.VERSION.SDK_INT >= 31) {
+                    when (info.securityLevel) {
+                        KeyProperties.SECURITY_LEVEL_STRONGBOX -> "STRONGBOX"
+                        KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
+                        KeyProperties.SECURITY_LEVEL_SOFTWARE -> "SOFTWARE"
+                        else -> "UNKNOWN"
+                    }
+                } else {
+                    null
+                }
+            AesKeyInfo(
+                insideSecureHardware = info.isInsideSecureHardware(),
+                strongBox = level == "STRONGBOX",
+                securityLevel = level,
+            )
         } catch (error: Throwable) {
             Log.w(TAG, "AES KeyInfo unavailable: ${ProbeResult.sanitize(error)}")
             null
         }
-    }
+
+    private data class AesKeyInfo(
+        val insideSecureHardware: Boolean?,
+        val strongBox: Boolean?,
+        val securityLevel: String?,
+    )
 
     private fun supportsStrongBox(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
 
@@ -263,14 +283,16 @@ data class ProbeResult(
     val stage: ProbeStage,
     val reason: String?,
     val secureHardware: Boolean?,
-    val kind: SignerKind,
+    val kind: SignerKind?,
     val strongBox: Boolean? = null,
     val variant: String? = null,
     val signer: KeystoreEd25519Signer? = null,
 ) {
     fun summary(): String =
         "supported=$supported stage=$stage reason=${reason ?: "-"} " +
-            "secureHardware=$secureHardware kind=$kind strongBox=$strongBox variant=$variant"
+            "secureHardware=${secureHardware ?: "unknown"} " +
+            "kind=${kind ?: "NONE"} strongBox=${strongBox ?: "unknown"} " +
+            "variant=${variant ?: "none"}"
 
     companion object {
         private val SENSITIVE_MESSAGE =
@@ -307,11 +329,28 @@ data class ProbeResult(
                 stage = stage,
                 reason = sanitize(error),
                 secureHardware = secureHardware,
-                kind = SignerKind.HARDWARE,
+                kind = null,
                 strongBox = strongBox,
                 variant = variant,
             )
     }
+}
+
+internal interface KeystoreProbeBackend {
+    fun delete(alias: String)
+
+    fun create(
+        alias: String,
+        algorithm: String,
+        curve: String?,
+        strongBox: Boolean,
+    )
+
+    fun loadPrivateKey(alias: String): PrivateKey?
+
+    fun loadPublicKey(alias: String): java.security.PublicKey?
+
+    fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?>
 }
 
 class KeystoreEd25519Signer private constructor(
@@ -371,21 +410,29 @@ class KeystoreEd25519Signer private constructor(
                 log(result)
                 return result
             }
-            delete(context, keyId)
+            val result = probeWithBackend(AndroidProbeBackend(context), keyId)
+            log(result)
+            return result
+        }
+
+        internal fun probeWithBackend(
+            backend: KeystoreProbeBackend,
+            keyId: String,
+        ): ProbeResult {
+            backend.delete(keyId)
             val attempts = mutableListOf<String>()
             var last = ProbeResult.failure(ProbeStage.GENERATE, IllegalStateException("No variant"))
             for (variant in VARIANTS) {
                 for (strongBox in strongBoxAttempts()) {
-                    delete(context, keyId)
+                    backend.delete(keyId)
                     val result =
                         attemptGenerate(
-                            context = context,
+                            backend = backend,
                             keyId = keyId,
                             variant = variant,
                             strongBox = strongBox,
                         )
                     if (result.supported) {
-                        log(result)
                         return result
                     }
                     attempts +=
@@ -394,13 +441,8 @@ class KeystoreEd25519Signer private constructor(
                     last = result
                 }
             }
-            delete(context, keyId)
-            val finalResult =
-                last.copy(
-                    reason = attempts.joinToString("; "),
-                )
-            log(finalResult)
-            return finalResult
+            backend.delete(keyId)
+            return last.copy(reason = attempts.joinToString("; "))
         }
 
         fun loadProbe(
@@ -418,14 +460,25 @@ class KeystoreEd25519Signer private constructor(
                 return result
             }
             val result =
-                attemptExisting(
-                    context = context,
+                loadProbeWithBackend(
+                    backend = AndroidProbeBackend(context),
                     keyId = keyId,
                     expectedPublicKey = expectedPublicKey,
                 )
             log(result)
             return result
         }
+
+        internal fun loadProbeWithBackend(
+            backend: KeystoreProbeBackend,
+            keyId: String,
+            expectedPublicKey: ByteArray,
+        ): ProbeResult =
+            attemptExisting(
+                backend = backend,
+                keyId = keyId,
+                expectedPublicKey = expectedPublicKey,
+            )
 
         fun create(
             context: android.content.Context,
@@ -451,26 +504,25 @@ class KeystoreEd25519Signer private constructor(
         }
 
         private fun attemptGenerate(
-            context: android.content.Context,
+            backend: KeystoreProbeBackend,
             keyId: String,
             variant: GeneratorVariant,
             strongBox: Boolean,
         ): ProbeResult {
-            val keyPair =
-                try {
-                    generate(keyId, variant, strongBox)
-                } catch (error: Throwable) {
-                    delete(context, keyId)
-                    return ProbeResult.failure(
-                        ProbeStage.GENERATE,
-                        error,
-                        strongBox = strongBox,
-                        variant = variant.label,
-                    )
-                }
+            try {
+                backend.create(keyId, variant.algorithm, variant.curve, strongBox)
+            } catch (error: Throwable) {
+                backend.delete(keyId)
+                return ProbeResult.failure(
+                    ProbeStage.GENERATE,
+                    error,
+                    strongBox = strongBox,
+                    variant = variant.label,
+                )
+            }
             return evaluateEntry(
+                backend = backend,
                 keyId = keyId,
-                keyPair = keyPair,
                 expectedPublicKey = null,
                 strongBox = strongBox,
                 variant = variant.label,
@@ -478,22 +530,31 @@ class KeystoreEd25519Signer private constructor(
         }
 
         private fun attemptExisting(
-            context: android.content.Context,
+            backend: KeystoreProbeBackend,
             keyId: String,
             expectedPublicKey: ByteArray,
         ): ProbeResult {
-            val entry =
+            val privateKey =
                 try {
-                    loadEntry(keyId)
+                    backend.loadPrivateKey(keyId)
                 } catch (error: Throwable) {
                     return ProbeResult.failure(ProbeStage.LOAD_ENTRY, error)
                 } ?: return ProbeResult.failure(
                     ProbeStage.LOAD_ENTRY,
-                    IllegalStateException("PrivateKeyEntry missing"),
+                    IllegalStateException("Private key missing"),
+                )
+            val publicKey =
+                try {
+                    backend.loadPublicKey(keyId)
+                } catch (error: Throwable) {
+                    return ProbeResult.failure(ProbeStage.LOAD_ENTRY, error)
+                } ?: return ProbeResult.failure(
+                    ProbeStage.LOAD_ENTRY,
+                    IllegalStateException("Public key missing"),
                 )
             val raw =
                 try {
-                    SpkiEd25519.extractRawPublicKey(entry.certificate.publicKey.encoded)
+                    extractRawPublicKey(publicKey.encoded)
                 } catch (error: Throwable) {
                     return ProbeResult.failure(ProbeStage.EXTRACT_PUBLIC_KEY, error)
                 }
@@ -503,10 +564,11 @@ class KeystoreEd25519Signer private constructor(
                     IllegalStateException("Public key mismatch"),
                 )
             }
-            val keyInfo = keyInfo(entry.privateKey)
+            val keyInfo = backend.keyInfo(privateKey)
             return evaluateEntry(
+                backend = backend,
                 keyId = keyId,
-                entry = entry,
+                privateKey = privateKey,
                 raw = raw,
                 expectedPublicKey = expectedPublicKey,
                 strongBox = keyInfo.second,
@@ -515,15 +577,15 @@ class KeystoreEd25519Signer private constructor(
         }
 
         private fun evaluateEntry(
+            backend: KeystoreProbeBackend,
             keyId: String,
-            keyPair: java.security.KeyPair,
             expectedPublicKey: ByteArray?,
             strongBox: Boolean?,
             variant: String,
         ): ProbeResult {
-            val entry =
+            val privateKey =
                 try {
-                    loadEntry(keyId)
+                    backend.loadPrivateKey(keyId)
                 } catch (error: Throwable) {
                     return ProbeResult.failure(
                         ProbeStage.LOAD_ENTRY,
@@ -533,24 +595,42 @@ class KeystoreEd25519Signer private constructor(
                     )
                 } ?: return ProbeResult.failure(
                     ProbeStage.LOAD_ENTRY,
-                    IllegalStateException("PrivateKeyEntry missing"),
+                    IllegalStateException("Private key missing"),
                     strongBox = strongBox,
                     variant = variant,
                 )
+            val publicKey =
+                try {
+                    backend.loadPublicKey(keyId)
+                } catch (error: Throwable) {
+                    return ProbeResult.failure(
+                        ProbeStage.LOAD_ENTRY,
+                        error,
+                        strongBox = strongBox,
+                        variant = variant,
+                    )
+                } ?: return ProbeResult.failure(
+                    ProbeStage.LOAD_ENTRY,
+                    IllegalStateException("Public key missing"),
+                    strongBox = strongBox,
+                    variant = variant,
+                )
+            val raw =
+                try {
+                    extractRawPublicKey(publicKey.encoded)
+                } catch (error: Throwable) {
+                    return ProbeResult.failure(
+                        ProbeStage.EXTRACT_PUBLIC_KEY,
+                        error,
+                        strongBox = strongBox,
+                        variant = variant,
+                    )
+                }
             return evaluateEntry(
+                backend = backend,
                 keyId = keyId,
-                entry = entry,
-                raw =
-                    try {
-                        SpkiEd25519.extractRawPublicKey(entry.certificate.publicKey.encoded)
-                    } catch (error: Throwable) {
-                        return ProbeResult.failure(
-                            ProbeStage.EXTRACT_PUBLIC_KEY,
-                            error,
-                            strongBox = strongBox,
-                            variant = variant,
-                        )
-                    },
+                privateKey = privateKey,
+                raw = raw,
                 expectedPublicKey = expectedPublicKey,
                 strongBox = strongBox,
                 variant = variant,
@@ -558,8 +638,9 @@ class KeystoreEd25519Signer private constructor(
         }
 
         private fun evaluateEntry(
+            backend: KeystoreProbeBackend,
             keyId: String,
-            entry: KeyStore.PrivateKeyEntry,
+            privateKey: PrivateKey,
             raw: ByteArray,
             expectedPublicKey: ByteArray?,
             strongBox: Boolean?,
@@ -573,13 +654,13 @@ class KeystoreEd25519Signer private constructor(
                     variant = variant,
                 )
             }
-            val keyInfo = keyInfo(entry.privateKey)
+            val keyInfo = backend.keyInfo(privateKey)
             var last: ProbeResult? = null
             for (algorithm in SIGNATURE_ALGORITHMS) {
                 val signer =
                     KeystoreEd25519Signer(
                         keyId = keyId,
-                        privateKey = entry.privateKey,
+                        privateKey = privateKey,
                         publicKeyRaw = raw,
                         secureHardwareFlag = keyInfo.first,
                         strongBoxFlag = keyInfo.second,
@@ -630,32 +711,7 @@ class KeystoreEd25519Signer private constructor(
             )
         }
 
-        private fun generate(
-            alias: String,
-            variant: GeneratorVariant,
-            strongBox: Boolean,
-        ): java.security.KeyPair {
-            val generator = KeyPairGenerator.getInstance(variant.algorithm, ANDROID_KEYSTORE)
-            val builder =
-                KeyGenParameterSpec
-                    .Builder(
-                        alias,
-                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-                    ).setDigests(KeyProperties.DIGEST_NONE)
-            variant.curve?.let {
-                builder.setAlgorithmParameterSpec(ECGenParameterSpec(it))
-            }
-            if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                builder.setIsStrongBoxBacked(true)
-            }
-            generator.initialize(builder.build())
-            return generator.generateKeyPair()
-        }
-
-        private fun loadEntry(keyId: String): KeyStore.PrivateKeyEntry? {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            return keyStore.getEntry(keyId, null) as? KeyStore.PrivateKeyEntry
-        }
+        private fun extractRawPublicKey(encoded: ByteArray): ByteArray = SpkiEd25519.extractRawPublicKey(encoded)
 
         private fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> {
             if (Build.VERSION.SDK_INT < 31) return null to null
@@ -684,6 +740,47 @@ class KeystoreEd25519Signer private constructor(
 
         private fun log(result: ProbeResult) {
             Log.i(TAG, "Ed25519 probe ${result.summary()}")
+        }
+
+        private class AndroidProbeBackend(
+            private val context: android.content.Context,
+        ) : KeystoreProbeBackend {
+            override fun delete(alias: String) {
+                this@Companion.delete(context, alias)
+            }
+
+            override fun create(
+                alias: String,
+                algorithm: String,
+                curve: String?,
+                strongBox: Boolean,
+            ) {
+                val generator = KeyPairGenerator.getInstance(algorithm, ANDROID_KEYSTORE)
+                val builder =
+                    KeyGenParameterSpec
+                        .Builder(
+                            alias,
+                            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+                        ).setDigests(KeyProperties.DIGEST_NONE)
+                curve?.let { builder.setAlgorithmParameterSpec(ECGenParameterSpec(it)) }
+                if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    builder.setIsStrongBoxBacked(true)
+                }
+                generator.initialize(builder.build())
+                generator.generateKeyPair()
+            }
+
+            override fun loadPrivateKey(alias: String): PrivateKey? {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                return keyStore.getKey(alias, null) as? PrivateKey
+            }
+
+            override fun loadPublicKey(alias: String): java.security.PublicKey? {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                return keyStore.getCertificate(alias)?.publicKey
+            }
+
+            override fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> = this@Companion.keyInfo(privateKey)
         }
 
         private data class GeneratorVariant(

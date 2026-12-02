@@ -43,7 +43,9 @@ class FallbackDeviceKeyManagerTest {
             assertTrue(seed.any { it != 0.toByte() })
             Log.i(
                 "DeviceKey",
-                "wrapped kind=${signer.kind} aesSecureHardware=${aes.secureHardware()} " +
+                "wrapped kind=${signer.kind} " +
+                    "aesInsideSecureHardware=${aes.isInsideSecureHardware()} " +
+                    "aesSecurityLevel=${aes.securityLevelLabel()} " +
                     "aesStrongBox=${aes.strongBoxBacked()}",
             )
 
@@ -91,12 +93,37 @@ class FallbackDeviceKeyManagerTest {
                 Log.i(
                     "DeviceKey",
                     "manager kind=${handle.signer.kind} " +
-                        "aesSecureHardware=${aes.secureHardware()} " +
+                        "aesInsideSecureHardware=${aes.isInsideSecureHardware()} " +
+                        "aesSecurityLevel=${aes.securityLevelLabel()} " +
                         "aesStrongBox=${aes.strongBoxBacked()}",
                 )
             }
         } finally {
             manager.clear()
+        }
+    }
+
+    @Test
+    fun existingKeyIdentityIsNotReplaced() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = AndroidDeviceKeyManager(context)
+        try {
+            try {
+                manager.clear()
+            } catch (_: Exception) {
+                // Start from no identity.
+            }
+            val first = manager.ensureKey()
+            val second = manager.ensureKey()
+            assertEquals(first.keyId, second.keyId)
+            assertEquals(first.signer.kind, second.signer.kind)
+            assertArrayEquals(first.signer.publicKeyRaw(), second.signer.publicKeyRaw())
+        } finally {
+            try {
+                manager.clear()
+            } catch (_: Exception) {
+                // Test cleanup only.
+            }
         }
     }
 

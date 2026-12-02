@@ -10,10 +10,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.security.KeyStore
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class KeystoreEd25519SignerTest {
+    @Test
+    fun failedProbeLeavesNoAlias() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val keyId = "instrumented-fail-${UUID.randomUUID()}"
+        val before = aliases()
+        val result = KeystoreEd25519Signer.probe(context, keyId)
+        try {
+            if (!result.supported) {
+                assertEquals(before, aliases())
+            }
+        } finally {
+            KeystoreEd25519Signer.delete(context, keyId)
+        }
+    }
+
     @Test
     fun probesGeneratesSignsAndVerifies() {
         assumeTrue("Ed25519 Keystore requires API 33+", Build.VERSION.SDK_INT >= 33)
@@ -57,5 +73,10 @@ class KeystoreEd25519SignerTest {
         } finally {
             KeystoreEd25519Signer.delete(context, keyId)
         }
+    }
+
+    private fun aliases(): Set<String> {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return keyStore.aliases().toList().toSet()
     }
 }
