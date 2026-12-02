@@ -67,6 +67,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 @Composable
 fun ReceiveScreen(
     state: StockUiState,
+    onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
     onSubmit: (supplierId: String, reference: String, notes: String, lines: List<ReceiveLine>) -> Unit,
     onSaveDraft: (ReceiveDraft) -> Unit,
     onClearDraft: () -> Unit,
@@ -124,6 +125,7 @@ fun ReceiveScreen(
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
                 addProduct(it)

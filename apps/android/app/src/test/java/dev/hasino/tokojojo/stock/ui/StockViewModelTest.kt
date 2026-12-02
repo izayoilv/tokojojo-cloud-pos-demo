@@ -6,9 +6,11 @@ import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockPreferences
+import dev.hasino.tokojojo.stock.data.StockRepository
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.TransferLine
@@ -585,6 +587,34 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `logout clears the stock cache`() =
+        runTest {
+            val repository = RecordingStockRepository()
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = FakeAuthRepository(), delayMillis = 0)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            vm.logout()
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+        }
+
+    @Test
+    fun `revoked device clears the stock cache`() =
+        runTest {
+            val repository = RecordingStockRepository()
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = auth, delayMillis = 0)
+
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+            assertNull(vm.uiState.value.session)
+        }
+
+    @Test
     fun `pending approval from auth is exposed as a pending device`() =
         runTest {
             val auth =
@@ -692,5 +722,16 @@ private class FakeStockPreferences(
 
     override fun setLastUsername(username: String) {
         this.username = username
+    }
+}
+
+private class RecordingStockRepository(
+    private val delegate: StockRepository = MockStockRepository(),
+) : StockRepository by delegate {
+    var cacheClears: Int = 0
+        private set
+
+    override suspend fun clearCache() {
+        cacheClears += 1
     }
 }

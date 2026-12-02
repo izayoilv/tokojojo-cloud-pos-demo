@@ -39,9 +39,10 @@ that is not an authorization to sell offline. Android cannot call
 | Barcode     | ML Kit 17.3 bundled + CameraX                               |
 | Auth        | PASETO v4.public + opaque refresh                           |
 
-The current app module wires Apollo codegen and native auth/device enrollment.
-Stock data remains mock until slices 2–4; Room remains for later cache/draft
-work. #21 owns platform work.
+The app wires Apollo codegen, native auth/device enrollment, and stock reads
+(list, detail, and dashboard) from the GraphQL API. Room caches stock reads
+only; receive/adjust/transfer/opname mutations and drafts remain slices 3–4.
+#21 owns platform work.
 
 ## Full-UI #21
 

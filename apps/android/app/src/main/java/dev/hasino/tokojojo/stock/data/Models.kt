@@ -57,6 +57,8 @@ data class Product(
     val storeStock: Int,
     val minWarehouse: Int,
     val minStore: Int,
+    val isNegative: Boolean = false,
+    val serverStatus: StockStatus? = null,
 ) {
     val baseUnit: ProductUnit
         get() = units.first { it.conversionQty == 1 }

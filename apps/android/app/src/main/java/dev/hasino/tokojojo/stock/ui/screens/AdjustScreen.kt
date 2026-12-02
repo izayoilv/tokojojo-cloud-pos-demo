@@ -63,6 +63,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun AdjustScreen(
     state: StockUiState,
     initialProductId: String?,
+    onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
     onSubmit: (productId: String, location: Location, physicalQty: Int, reason: String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
@@ -85,6 +86,7 @@ fun AdjustScreen(
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
                 productId = it.product.id

@@ -705,7 +705,7 @@ fun StockRow(
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             StatusBadge(
-                dev.hasino.tokojojo.stock.data
+                product.serverStatus ?: dev.hasino.tokojojo.stock.data
                     .stockStatus(product),
             )
             Icon(TokoIcons.Rounded.ChevronRight, contentDescription = null, tint = colors.inkMuted, modifier = Modifier.size(20.dp))

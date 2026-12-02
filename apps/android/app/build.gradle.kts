@@ -11,6 +11,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.metro)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -98,6 +99,8 @@ kotlin {
 dependencies {
     implementation(libs.core.ktx)
     implementation(libs.apollo.runtime)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
     implementation(libs.bouncycastle)
     implementation(libs.paseto)
     implementation(libs.activity.compose)
@@ -111,6 +114,7 @@ dependencies {
     implementation(libs.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coroutines.android)
+    ksp(libs.room.compiler)
     implementation(libs.metro.runtime)
     implementation(libs.mlkit.barcode)
     implementation(libs.camera.camera2)
@@ -122,6 +126,7 @@ dependencies {
     testImplementation(libs.bouncycastle)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.apollo.mockserver)
 
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)

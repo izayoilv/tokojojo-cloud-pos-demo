@@ -8,21 +8,33 @@ import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthSession
 import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.ConnectionState
+import dev.hasino.tokojojo.stock.data.DashboardData
 import dev.hasino.tokojojo.stock.data.DeviceInfo
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.NoOpStockPreferences
 import dev.hasino.tokojojo.stock.data.Opname
+import dev.hasino.tokojojo.stock.data.Paged
 import dev.hasino.tokojojo.stock.data.PendingReceipt
 import dev.hasino.tokojojo.stock.data.Product
+import dev.hasino.tokojojo.stock.data.ProductQuery
 import dev.hasino.tokojojo.stock.data.Receipt
 import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.ScanMatch
+import dev.hasino.tokojojo.stock.data.StockBalanceData
 import dev.hasino.tokojojo.stock.data.StockMovement
+import dev.hasino.tokojojo.stock.data.StockMovementData
+import dev.hasino.tokojojo.stock.data.StockMovementQuery
 import dev.hasino.tokojojo.stock.data.StockPreferences
 import dev.hasino.tokojojo.stock.data.StockRepository
+import dev.hasino.tokojojo.stock.data.StockResult
+import dev.hasino.tokojojo.stock.data.StockSession
+import dev.hasino.tokojojo.stock.data.StockSummaryData
 import dev.hasino.tokojojo.stock.data.Supplier
+import dev.hasino.tokojojo.stock.data.SupplierData
+import dev.hasino.tokojojo.stock.data.SupplierQuery
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.Transfer
@@ -30,6 +42,8 @@ import dev.hasino.tokojojo.stock.data.TransferLine
 import dev.hasino.tokojojo.stock.data.UserSession
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.receiptTotal
+import dev.hasino.tokojojo.stock.data.toLegacyQuantity
+import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.data.transferBaseQuantity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -38,6 +52,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class StockUiState(
     val session: UserSession? = null,
@@ -65,6 +83,10 @@ data class StockUiState(
     val error: String? = null,
     val lastSync: String = "24 Nov 2026, 14:30 WIB",
     val message: String? = null,
+    val stockSummary: StockSummaryData? = null,
+    val lowStock: List<StockBalanceData> = emptyList(),
+    val dashboard: DashboardData? = null,
+    val staleData: Boolean = false,
 )
 
 class StockViewModel(
@@ -76,6 +98,9 @@ class StockViewModel(
 ) : ViewModel() {
     private val workScope: CoroutineScope
         get() = scope ?: viewModelScope
+
+    @Volatile
+    private var authSession: AuthSession? = null
 
     private val _uiState =
         MutableStateFlow(
@@ -148,17 +173,22 @@ class StockViewModel(
     private fun applyAuthResult(result: AuthResult) {
         when (result) {
             is AuthResult.Authenticated -> {
+                authSession = result.session
                 preferences.setLastUsername(result.session.user.username)
                 applyLogin(result.session.toUserSession(), result.session.toDeviceInfo())
+                loadStockData(result.session)
             }
 
             is AuthResult.PendingApproval -> {
+                authSession = null
                 preferences.setLastUsername(result.user.username)
                 applyPendingApproval(result)
             }
 
             AuthResult.DeviceRevoked -> {
+                authSession = null
                 clearLocalSession()
+                clearStockCache()
                 _uiState.update {
                     it.copy(
                         loginError = "Perangkat ini dicabut. Hubungi admin.",
@@ -168,7 +198,9 @@ class StockViewModel(
             }
 
             AuthResult.DeviceKeyLost -> {
+                authSession = null
                 clearLocalSession()
+                clearStockCache()
                 _uiState.update {
                     it.copy(
                         loginError = "Kunci perangkat hilang. Daftarkan ulang perangkat.",
@@ -178,13 +210,20 @@ class StockViewModel(
             }
 
             AuthResult.LoggedOut -> {
+                authSession = null
                 clearLocalSession()
+                clearStockCache()
                 _uiState.update {
                     it.copy(loginLoading = false, loginError = "Sesi sudah berakhir. Masuk lagi.")
                 }
             }
 
             is AuthResult.Failure -> {
+                if (result.error == AppError.UserDisabled || result.error == AppError.Unauthenticated) {
+                    authSession = null
+                    clearLocalSession()
+                    clearStockCache()
+                }
                 _uiState.update {
                     it.copy(
                         loginLoading = false,
@@ -220,6 +259,10 @@ class StockViewModel(
                 receiveDraft = null,
                 lastUsername = result.user.username,
                 message = "Perangkat menunggu persetujuan admin.",
+                stockSummary = null,
+                lowStock = emptyList(),
+                dashboard = null,
+                staleData = false,
             )
         }
     }
@@ -245,6 +288,10 @@ class StockViewModel(
                 receiveDraft = null,
                 lastUsername = user.username,
                 message = null,
+                stockSummary = null,
+                lowStock = emptyList(),
+                dashboard = null,
+                staleData = false,
             )
         }
     }
@@ -263,12 +310,18 @@ class StockViewModel(
                 pendingReceipts = emptyList(),
                 receiveDraft = null,
                 message = null,
+                stockSummary = null,
+                lowStock = emptyList(),
+                dashboard = null,
+                staleData = false,
             )
         }
     }
 
     fun logout() {
+        authSession = null
         clearLocalSession()
+        clearStockCache()
         _uiState.update {
             it.copy(
                 loginError = null,
@@ -281,6 +334,15 @@ class StockViewModel(
     }
 
     fun refresh() {
+        val session = authSession
+        if (session == null) {
+            refreshWithoutSession()
+            return
+        }
+        loadStockData(session)
+    }
+
+    private fun refreshWithoutSession() {
         _uiState.update { it.copy(loading = true, error = null) }
         workScope.launch {
             delay(delayMillis)
@@ -322,6 +384,359 @@ class StockViewModel(
             }
         }
     }
+
+    private fun loadStockData(session: AuthSession) {
+        val stockSession = StockSession(session.user.id, session.device.id, session.user.role)
+        _uiState.update { it.copy(loading = true, error = null) }
+        workScope.launch {
+            try {
+                if (!applyProducts(repository.loadProducts(stockSession, ProductQuery(page = 1, pageSize = 100)))) {
+                    return@launch
+                }
+                if (authSession !== session) return@launch
+                applySummary(repository.loadStockSummary(stockSession, null))
+                if (authSession !== session) return@launch
+                applyLowStock(repository.loadLowStock(stockSession, null))
+                if (authSession !== session) return@launch
+                applyDashboard(repository.loadDashboard(stockSession, null))
+                if (authSession !== session) return@launch
+                applyMovements(
+                    repository.loadStockMovements(
+                        stockSession,
+                        StockMovementQuery(page = 1, pageSize = 100),
+                    ),
+                )
+                if (authSession !== session) return@launch
+                applySuppliers(
+                    repository.loadSuppliers(
+                        stockSession,
+                        SupplierQuery(page = 1, pageSize = 100),
+                    ),
+                )
+            } catch (error: AppError) {
+                handleStockFailure(error)
+            } catch (error: Throwable) {
+                handleStockFailure(AppError.Unknown(cause = error))
+            } finally {
+                _uiState.update { it.copy(loading = false) }
+            }
+        }
+    }
+
+    fun loadProductDetail(productId: String) {
+        val session = authSession ?: return
+        val stockSession = StockSession(session.user.id, session.device.id, session.user.role)
+        workScope.launch {
+            try {
+                when (val result = repository.loadProduct(stockSession, productId)) {
+                    is StockResult.Success -> {
+                        val product = result.data ?: return@launch
+                        _uiState.update { state ->
+                            val products =
+                                if (state.products.any { it.id == product.id }) {
+                                    state.products.map { if (it.id == product.id) product.toUiProduct() else it }
+                                } else {
+                                    state.products + product.toUiProduct()
+                                }
+                            state.copy(
+                                products = products,
+                                lastSync = result.asOf.asOfLabel() ?: state.lastSync,
+                                staleData = false,
+                            )
+                        }
+                    }
+
+                    is StockResult.Stale -> {
+                        result.data?.let { product ->
+                            _uiState.update { state ->
+                                val products =
+                                    if (state.products.any { it.id == product.id }) {
+                                        state.products.map { if (it.id == product.id) product.toUiProduct() else it }
+                                    } else {
+                                        state.products + product.toUiProduct()
+                                    }
+                                state.copy(products = products)
+                            }
+                        }
+                        _uiState.update {
+                            it.copy(
+                                connection = ConnectionState.OFFLINE,
+                                staleData = true,
+                                lastSync = result.asOf.asOfLabel() ?: it.lastSync,
+                            )
+                        }
+                    }
+
+                    is StockResult.Failure -> {
+                        handleStockFailure(result.error)
+                    }
+                }
+                when (
+                    val movements =
+                        repository.loadStockMovements(
+                            stockSession,
+                            StockMovementQuery(productId = productId, pageSize = 20),
+                        )
+                ) {
+                    is StockResult.Success -> {
+                        _uiState.update {
+                            it.copy(movements = it.movements + (productId to movements.data.items.map(::toUiMovement)))
+                        }
+                    }
+
+                    is StockResult.Stale -> {
+                        Unit
+                    }
+
+                    is StockResult.Failure -> {
+                        Unit
+                    }
+                }
+            } catch (error: AppError) {
+                handleStockFailure(error)
+            } catch (error: Throwable) {
+                handleStockFailure(AppError.Unknown(cause = error))
+            }
+        }
+    }
+
+    suspend fun lookupBarcode(code: String): ScanMatch? {
+        val session = authSession ?: return null
+        val stockSession = StockSession(session.user.id, session.device.id, session.user.role)
+        return try {
+            when (val result = repository.findProductByBarcode(stockSession, code)) {
+                is StockResult.Success -> {
+                    result.data?.toUiProduct()?.toScanMatch(code)
+                }
+
+                is StockResult.Stale -> {
+                    result.data?.toUiProduct()?.toScanMatch(code)
+                }
+
+                is StockResult.Failure -> {
+                    handleStockFailure(result.error)
+                    null
+                }
+            }
+        } catch (error: AppError) {
+            handleStockFailure(error)
+            null
+        } catch (error: Throwable) {
+            handleStockFailure(AppError.Unknown(cause = error))
+            null
+        }
+    }
+
+    private fun applyProducts(result: StockResult<Paged<dev.hasino.tokojojo.stock.data.StockProduct>>): Boolean =
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        products = result.data.items.map { product -> product.toUiProduct() },
+                        connection = ConnectionState.ONLINE,
+                        lastSync = result.asOf.asOfLabel() ?: it.lastSync,
+                        staleData = false,
+                    )
+                }
+                true
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        products = result.data.items.map { product -> product.toUiProduct() },
+                        connection = ConnectionState.OFFLINE,
+                        lastSync = result.asOf.asOfLabel() ?: it.lastSync,
+                        staleData = true,
+                        message = "Data cache per ${result.asOf.asOfLabel() ?: result.asOf}.",
+                    )
+                }
+                true
+            }
+
+            is StockResult.Failure -> {
+                handleStockFailure(result.error)
+                false
+            }
+        }
+
+    private fun applySummary(result: StockResult<StockSummaryData>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        stockSummary = result.data,
+                        connection = ConnectionState.ONLINE,
+                        lastSync = result.data.asOf.asOfLabel() ?: it.lastSync,
+                        staleData = false,
+                    )
+                }
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        stockSummary = result.data,
+                        connection = ConnectionState.OFFLINE,
+                        lastSync = result.asOf.asOfLabel() ?: it.lastSync,
+                        staleData = true,
+                    )
+                }
+            }
+
+            is StockResult.Failure -> {
+                handleStockFailure(result.error)
+            }
+        }
+    }
+
+    private fun applyLowStock(result: StockResult<List<StockBalanceData>>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update { it.copy(lowStock = result.data) }
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        lowStock = result.data,
+                        connection = ConnectionState.OFFLINE,
+                        staleData = true,
+                    )
+                }
+            }
+
+            is StockResult.Failure -> {
+                handleStockFailure(result.error)
+            }
+        }
+    }
+
+    private fun applyDashboard(result: StockResult<DashboardData>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update { it.copy(dashboard = result.data) }
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        dashboard = result.data,
+                        connection = ConnectionState.OFFLINE,
+                        staleData = true,
+                    )
+                }
+            }
+
+            is StockResult.Failure -> {
+                handleStockFailure(result.error)
+            }
+        }
+    }
+
+    private fun applyMovements(result: StockResult<Paged<StockMovementData>>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        movements =
+                            result.data.items
+                                .groupBy { movement ->
+                                    movement.productId
+                                }.mapValues { (_, rows) -> rows.map(::toUiMovement) },
+                    )
+                }
+            }
+
+            is StockResult.Stale -> {
+                Unit
+            }
+
+            is StockResult.Failure -> {
+                handleStockFailure(result.error)
+            }
+        }
+    }
+
+    private fun applySuppliers(result: StockResult<Paged<SupplierData>>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update {
+                    it.copy(
+                        suppliers =
+                            result.data.items.map {
+                                Supplier(id = it.id, name = it.name, phone = it.phone.orEmpty())
+                            },
+                    )
+                }
+            }
+
+            is StockResult.Stale -> {
+                Unit
+            }
+
+            is StockResult.Failure -> {
+                if (result.error != AppError.Forbidden) {
+                    handleStockFailure(result.error)
+                }
+            }
+        }
+    }
+
+    private fun handleStockFailure(error: AppError) {
+        when (error) {
+            AppError.Unauthenticated,
+            AppError.UserDisabled,
+            AppError.DeviceRevoked,
+            AppError.DeviceKeyLost,
+            -> {
+                authSession = null
+                clearLocalSession()
+                clearStockCache()
+                workScope.launch { authRepository?.logout() }
+                _uiState.update {
+                    it.copy(
+                        loginError =
+                            if (error == AppError.Unauthenticated) {
+                                "Sesi sudah berakhir. Masuk lagi."
+                            } else {
+                                error.toLoginMessage()
+                            },
+                        loginLoading = false,
+                    )
+                }
+            }
+
+            else -> {
+                _uiState.update {
+                    it.copy(
+                        error = error.toStockMessage(),
+                        connection = if (error is AppError.Unknown) ConnectionState.OFFLINE else it.connection,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun clearStockCache() {
+        workScope.launch { repository.clearCache() }
+    }
+
+    private fun Product.toScanMatch(code: String): ScanMatch {
+        val unit =
+            units.firstOrNull { it.barcode.equals(code.trim(), ignoreCase = true) }
+                ?: baseUnit
+        return ScanMatch(this, unit)
+    }
+
+    private fun toUiMovement(movement: StockMovementData): StockMovement =
+        StockMovement(
+            time = movement.time,
+            type = movement.type,
+            location = movement.location,
+            quantity = movement.quantity.toLegacyQuantity(),
+            reference = movement.reference,
+        )
 
     fun setConnection(state: ConnectionState) {
         _uiState.update { current ->
@@ -838,4 +1253,48 @@ private fun AppError.toLoginMessage(): String =
         AppError.DeviceKeySigning -> "Tanda tangan perangkat gagal. Coba lagi."
 
         is AppError.Unknown -> "Tidak dapat terhubung ke server."
+    }
+
+private fun AppError.toStockMessage(): String =
+    when (this) {
+        AppError.Unauthenticated -> "Sesi sudah berakhir. Masuk lagi."
+
+        AppError.UserDisabled -> "Akun ini dinonaktifkan."
+
+        AppError.Forbidden -> "Akses stok ditolak."
+
+        is AppError.RateLimited -> "Terlalu banyak permintaan. Coba lagi nanti."
+
+        AppError.DevicePending -> "Perangkat menunggu persetujuan admin."
+
+        AppError.DeviceRevoked -> "Perangkat ini dicabut. Hubungi admin."
+
+        AppError.InvalidNonce,
+        AppError.ClockSkew,
+        AppError.InvalidSignature,
+        -> "Verifikasi perangkat gagal. Coba lagi."
+
+        AppError.ValidationFailed -> "Data tidak valid."
+
+        AppError.Conflict -> "Data sudah berubah."
+
+        AppError.NotFound -> "Data tidak ditemukan."
+
+        AppError.PendingApproval -> "Perangkat menunggu persetujuan admin."
+
+        AppError.DeviceKeyLost -> "Kunci perangkat hilang. Daftarkan ulang perangkat."
+
+        AppError.DeviceKeySigning -> "Tanda tangan perangkat gagal. Coba lagi."
+
+        is AppError.Unknown -> "Data stok tidak dapat dimuat. Periksa koneksi."
+    }
+
+private val STOCK_AS_OF_FORMAT: DateTimeFormatter =
+    DateTimeFormatter
+        .ofPattern("d MMM yyyy, HH:mm 'WIB'", Locale.forLanguageTag("id-ID"))
+        .withZone(ZoneId.of("Asia/Jakarta"))
+
+private fun String?.asOfLabel(): String? =
+    this?.let { value ->
+        runCatching { Instant.parse(value) }.getOrNull()?.let(STOCK_AS_OF_FORMAT::format) ?: value
     }

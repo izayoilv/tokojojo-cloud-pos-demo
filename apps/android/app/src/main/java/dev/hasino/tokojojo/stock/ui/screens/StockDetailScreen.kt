@@ -66,12 +66,13 @@ fun StockDetailScreen(
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (stockStatus(product) != StockStatus.AMAN) {
+        val status = product.serverStatus ?: stockStatus(product)
+        if (status != StockStatus.AMAN) {
             InfoBanner(
-                title = if (stockStatus(product) == StockStatus.HABIS) "Stok habis" else "Stok di bawah minimum",
+                title = if (status == StockStatus.HABIS) "Stok habis" else "Stok di bawah minimum",
                 body = "Dasar: ${product.baseUnit.name}. Periksa area toko dan gudang sebelum melakukan penerimaan.",
                 tone =
-                    if (stockStatus(product) ==
+                    if (status ==
                         StockStatus.HABIS
                     ) {
                         dev.hasino.tokojojo.stock.ui.components.BannerTone.DANGER
@@ -100,7 +101,7 @@ fun StockDetailScreen(
                             fontSize = 14.sp,
                         )
                     }
-                    StatusBadge(stockStatus(product))
+                    StatusBadge(status)
                 }
                 Text(
                     text = product.sku,

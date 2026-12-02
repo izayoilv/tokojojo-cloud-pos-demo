@@ -1,0 +1,167 @@
+fragment StockProductFields on Product {
+  id
+  sku
+  name
+  categoryId
+  baseUnit
+  avgCost
+  isActive
+  category {
+    id
+    name
+  }
+  thresholds {
+    location
+    minQty
+  }
+  units {
+    id
+    unitName
+    conversionQty
+    sellingPrice
+    barcode
+  }
+}
+
+fragment StockBalanceFields on StockBalance {
+  productId
+  location
+  qty
+  minQty
+  isNegative
+  status
+  product {
+    ...StockProductFields
+  }
+}
+
+fragment PageInfoFields on PageInfo {
+  page
+  pageSize
+  total
+  totalPages
+}
+
+query Products($filter: ProductFilter, $page: PageInput, $sort: SortInput) {
+  products(filter: $filter, page: $page, sort: $sort) {
+    items {
+      ...StockProductFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Product($id: ID!) {
+  product(id: $id) {
+    ...StockProductFields
+  }
+}
+
+query StockBalances($filter: StockBalanceFilter, $page: PageInput, $sort: SortInput) {
+  stockBalances(filter: $filter, page: $page, sort: $sort) {
+    items {
+      ...StockBalanceFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query StockMovements($filter: StockMovementFilter, $page: PageInput, $sort: SortInput) {
+  stockMovements(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      productId
+      createdAt
+      movementType
+      location
+      qtyChange
+      referenceType
+      referenceId
+      notes
+      flagged
+      product {
+        ...StockProductFields
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query LowStockProducts($location: StockLocation) {
+  lowStockProducts(location: $location) {
+    ...StockBalanceFields
+  }
+}
+
+query StockSummary($location: StockLocation) {
+  stockSummary(location: $location) {
+    asOf
+    okCount
+    lowCount
+    outCount
+    negativeCount
+    totalValue
+    byLocation {
+      location
+      totalQty
+      value
+    }
+  }
+}
+
+query DashboardSummary($location: StockLocation) {
+  dashboardSummary(location: $location) {
+    asOf
+    salesTotal
+    cogsTotal
+    grossProfit
+    marginPercent
+    salesSeries {
+      date
+      saleCount
+      total
+    }
+    stockStatus {
+      ok
+      low
+      out
+    }
+    lowStock {
+      ...StockBalanceFields
+    }
+    payablesDue {
+      purchaseNo
+    }
+    recentSales {
+      id
+    }
+    pendingTransfers {
+      id
+    }
+    pendingOpnames {
+      id
+    }
+  }
+}
+
+query Suppliers($filter: SupplierFilter, $page: PageInput, $sort: SortInput) {
+  suppliers(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      name
+      phone
+      address
+      notes
+      isActive
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}

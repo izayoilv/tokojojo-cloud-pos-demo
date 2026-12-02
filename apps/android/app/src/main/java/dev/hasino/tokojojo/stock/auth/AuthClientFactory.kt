@@ -11,11 +11,7 @@ object AuthClientFactory {
         context: Context,
         baseUrl: String = BuildConfig.API_BASE_URL,
     ): AuthRepository {
-        val apollo =
-            ApolloClient
-                .Builder()
-                .serverUrl("${baseUrl.trimEnd('/')}/graphql")
-                .build()
+        val apollo = createApollo(baseUrl)
         val nonceClient = HttpNonceClient(baseUrl)
         val requestSigner = NativeRequestSigner(nonceClient, Clock.systemUTC())
         return DefaultAuthRepository(
@@ -33,4 +29,10 @@ object AuthClientFactory {
             },
         )
     }
+
+    fun createApollo(baseUrl: String): ApolloClient =
+        ApolloClient
+            .Builder()
+            .serverUrl("${baseUrl.trimEnd('/')}/graphql")
+            .build()
 }
