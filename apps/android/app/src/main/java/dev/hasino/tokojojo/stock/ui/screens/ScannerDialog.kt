@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -36,7 +37,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.hasino.tokojojo.stock.data.Product
+import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.resolveScan
+import dev.hasino.tokojojo.stock.ui.components.CameraScanner
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.PrimaryButton
 import dev.hasino.tokojojo.stock.ui.components.ProductAvatar
@@ -52,24 +56,42 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun ScannerDialog(
     products: List<Product>,
     onDismiss: () -> Unit,
-    onProductPicked: (Product) -> Unit,
+    onProductPicked: (ScanMatch) -> Unit,
+    soundEnabled: Boolean = true,
+    vibrateEnabled: Boolean = true,
 ) {
     val colors = LocalTokoColors.current
+    val context = LocalContext.current
     var code by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<Product?>(null) }
+    var result by remember { mutableStateOf<ScanMatch?>(null) }
     var notFound by remember { mutableStateOf(false) }
     var torch by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
-    fun lookup(value: String) {
-        val product =
-            products.firstOrNull {
-                it.barcode.equals(value.trim(), ignoreCase = true) ||
-                    it.sku.equals(value.trim(), ignoreCase = true) ||
-                    it.units.any { unit -> unit.barcode.equals(value.trim(), ignoreCase = true) }
+    fun feedback() {
+        if (soundEnabled) {
+            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 80)
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 250)
+        }
+        if (vibrateEnabled) {
+            val vibrator = context.getSystemService(android.os.Vibrator::class.java)
+            if (vibrator?.hasVibrator() == true) {
+                vibrator.vibrate(
+                    android.os.VibrationEffect.createOneShot(
+                        60,
+                        android.os.VibrationEffect.DEFAULT_AMPLITUDE,
+                    ),
+                )
             }
-        result = product
-        notFound = product == null
+        }
+    }
+
+    fun lookup(value: String) {
+        val match = resolveScan(products, value)
+        result = match
+        notFound = match == null
+        if (match != null) feedback()
     }
 
     Dialog(
@@ -95,10 +117,10 @@ fun ScannerDialog(
                             fontWeight = FontWeight.ExtraBold,
                         )
                         Text(
-                            "Kamera belum aktif · gunakan input manual",
+                            "Arahkan kamera ke barcode atau ketik manual",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     }
                     IconButton(onClick = onDismiss) {
@@ -106,43 +128,15 @@ fun ScannerDialog(
                     }
                 }
 
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(250.dp)
-                            .padding(top = 14.dp)
-                            .background(colors.cameraBackdrop, RoundedCornerShape(Dimens.radiusMd)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 28.dp)
-                                .height(150.dp)
-                                .background(colors.cameraFrame, RoundedCornerShape(Dimens.radiusSm)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth(0.72f).height(2.dp).background(colors.accent))
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                TokoIcons.Rounded.CameraAlt,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(40.dp),
-                            )
-                            Text(
-                                "Arahkan kamera ke barcode",
-                                color = colors.onCamera,
-                                fontFamily = PlusJakarta,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                    }
-                }
+                CameraScanner(
+                    torch = torch,
+                    onBarcode = { value ->
+                        code = value
+                        lookup(value)
+                    },
+                    paused = result != null,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -164,6 +158,7 @@ fun ScannerDialog(
                     value = code,
                     onValueChange = {
                         code = it
+                        result = null
                         notFound = false
                     },
                     modifier =
@@ -171,8 +166,8 @@ fun ScannerDialog(
                             .fillMaxWidth()
                             .padding(top = 12.dp)
                             .focusRequester(focusRequester),
-                    label = { Text("Barcode / SKU", fontSize = 12.sp) },
-                    placeholder = { Text("Ketik barcode atau SKU...", fontSize = 13.sp) },
+                    label = { Text("Barcode / SKU", fontSize = 14.sp) },
+                    placeholder = { Text("Ketik barcode atau SKU...", fontSize = 14.sp) },
                     singleLine = true,
                     leadingIcon = { Icon(TokoIcons.Rounded.Keyboard, contentDescription = null) },
                     shape = RoundedCornerShape(Dimens.radiusSm),
@@ -189,17 +184,19 @@ fun ScannerDialog(
                         onClick = { lookup(code) },
                         modifier = Modifier.weight(1f),
                     )
-                    SecondaryButton(
-                        text = "Simulasi",
-                        onClick = {
-                            val random = products.randomOrNull()
-                            if (random != null) {
-                                code = random.barcode
-                                lookup(random.barcode)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+                        SecondaryButton(
+                            text = "Simulasi",
+                            onClick = {
+                                val random = products.randomOrNull()
+                                if (random != null) {
+                                    code = random.barcode
+                                    lookup(random.barcode)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
                 if (notFound) {
@@ -207,7 +204,7 @@ fun ScannerDialog(
                         text = "Barcode tidak ditemukan. Coba kode lain atau pilih produk manual.",
                         color = colors.danger,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp),
                     )
@@ -215,35 +212,38 @@ fun ScannerDialog(
 
                 val picked = result
                 if (picked != null) {
+                    val product = picked.product
                     dev.hasino.tokojojo.stock.ui.components.TokoCard(modifier = Modifier.padding(top = 14.dp)) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ProductAvatar(picked.name)
+                                ProductAvatar(product.name)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        picked.name,
+                                        product.name,
                                         color = colors.ink,
                                         fontFamily = PlusJakarta,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Text(
-                                        "${picked.sku} · ${picked.barcode}",
+                                        "${product.sku} · ${picked.unit.name}",
                                         color = colors.inkMuted,
                                         fontFamily = IbmPlexMono,
-                                        fontSize = 10.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                             }
                             Text(
-                                "Stok gudang ${picked.warehouseStock} ${picked.baseUnit.name} · ${formatRupiah(picked.cost)}",
+                                "Stok gudang ${product.warehouseStock} ${product.baseUnit.name} · ${product.cost?.let(
+                                    ::formatRupiah,
+                                ) ?: "—"}",
                                 color = colors.inkSecondary,
                                 fontFamily = PlusJakarta,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                             PrimaryButton(
-                                text = "Gunakan produk",
+                                text = "Gunakan ${picked.unit.name}",
                                 onClick = { onProductPicked(picked) },
                                 modifier = Modifier.padding(top = 12.dp),
                             )
@@ -252,7 +252,7 @@ fun ScannerDialog(
                 } else if (!notFound) {
                     EmptyState(
                         title = "Belum ada hasil",
-                        body = "Arahkan kamera, masukkan kode, atau gunakan Simulasi.",
+                        body = "Arahkan kamera, masukkan kode, atau pilih produk manual.",
                     )
                 }
             }

@@ -54,6 +54,7 @@ fun MoreScreen(
     onScannerSound: (Boolean) -> Unit,
     onScannerVibrate: (Boolean) -> Unit,
     onDefaultLocation: (Location) -> Unit,
+    onBiometric: (Boolean) -> Unit,
     onConnection: (ConnectionState) -> Unit,
     onDeviceStatus: (DeviceStatus) -> Unit,
     onRefresh: () -> Unit,
@@ -62,7 +63,28 @@ fun MoreScreen(
     onLogout: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    var biometric by remember { mutableStateOf(true) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var biometricError by remember { mutableStateOf<String?>(null) }
+
+    fun biometricAvailable(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val manager =
+                context.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+            manager?.canAuthenticate(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            ) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)
+        }
+
+    fun updateBiometric(enabled: Boolean) {
+        biometricError = null
+        if (enabled && !biometricAvailable()) {
+            biometricError = "Biometrik belum tersedia atau belum terdaftar di perangkat ini."
+            return
+        }
+        onBiometric(enabled)
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -92,7 +114,7 @@ fun MoreScreen(
                         "${state.session?.role ?: "WAREHOUSE"} · ${state.defaultLocation.label}",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
                 }
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
@@ -125,9 +147,19 @@ fun MoreScreen(
             ToggleRow(
                 label = "Buka dengan biometrik",
                 description = "Password tetap menjadi cadangan.",
-                checked = biometric,
-                onCheckedChange = { biometric = it },
+                checked = state.biometricEnabled,
+                onCheckedChange = ::updateBiometric,
             )
+            if (biometricError != null) {
+                Text(
+                    text = biometricError!!,
+                    color = colors.danger,
+                    fontFamily = PlusJakarta,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
             DividerLine()
             ToggleRow(
                 label = "Suara pemindai",
@@ -145,7 +177,7 @@ fun MoreScreen(
             DividerLine()
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Lokasi default", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Untuk penerimaan dan opname.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text("Untuk penerimaan dan opname.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 SegmentedControl(
                     options = listOf(Location.WAREHOUSE to "Gudang", Location.STORE to "Toko"),
                     selected = state.defaultLocation,
@@ -172,7 +204,12 @@ fun MoreScreen(
             SettingsRow(
                 label = "Perangkat & sesi",
                 description = "${state.device.name} · ${state.device.status.name}",
-                onClick = { onDeviceStatus(DeviceStatus.PENDING) },
+                onClick =
+                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+                        { onDeviceStatus(DeviceStatus.PENDING) }
+                    } else {
+                        null
+                    },
                 control = { Icon(TokoIcons.Rounded.Devices, contentDescription = null, tint = colors.inkMuted) },
             )
         }
@@ -180,47 +217,55 @@ fun MoreScreen(
         TokoCard {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
-                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp)
+                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
             }
         }
 
-        InfoBanner(
-            title = "Mode demo",
-            body = "Kontrol state untuk presentasi.",
-            tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
-        )
-        SettingsSection("Mode demo") {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedControl(
-                    options =
-                        listOf(
-                            ConnectionState.ONLINE to "Online",
-                            ConnectionState.OFFLINE to "Offline",
-                            ConnectionState.ERROR to "Error",
-                        ),
-                    selected = state.connection,
-                    onSelect = onConnection,
-                )
-                Text("Status perangkat", color = colors.ink, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                SegmentedControl(
-                    options =
-                        listOf(
-                            DeviceStatus.APPROVED to "Disetujui",
-                            DeviceStatus.PENDING to "Pending",
-                            DeviceStatus.REVOKED to "Dicabut",
-                        ),
-                    selected = state.device.status,
-                    onSelect = onDeviceStatus,
-                )
-                Text(
-                    "Pending/dicabut akan menampilkan layar Perangkat Pending.",
-                    color = colors.inkMuted,
-                    fontFamily = PlusJakarta,
-                    fontSize = 11.sp,
-                )
+        if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+            InfoBanner(
+                title = "Mode demo",
+                body = "Kontrol state untuk presentasi.",
+                tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
+            )
+            SettingsSection("Mode demo") {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    SegmentedControl(
+                        options =
+                            listOf(
+                                ConnectionState.ONLINE to "Online",
+                                ConnectionState.OFFLINE to "Offline",
+                                ConnectionState.ERROR to "Error",
+                            ),
+                        selected = state.connection,
+                        onSelect = onConnection,
+                    )
+                    Text(
+                        "Status perangkat",
+                        color = colors.ink,
+                        fontFamily = PlusJakarta,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    SegmentedControl(
+                        options =
+                            listOf(
+                                DeviceStatus.APPROVED to "Disetujui",
+                                DeviceStatus.PENDING to "Pending",
+                                DeviceStatus.REVOKED to "Dicabut",
+                            ),
+                        selected = state.device.status,
+                        onSelect = onDeviceStatus,
+                    )
+                    Text(
+                        "Pending/dicabut akan menampilkan layar Perangkat Pending.",
+                        color = colors.inkMuted,
+                        fontFamily = PlusJakarta,
+                        fontSize = 14.sp,
+                    )
+                }
             }
         }
 
@@ -229,7 +274,7 @@ fun MoreScreen(
             text = "TokoJoJo Stock · UI mock v0.1.0",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -247,7 +292,7 @@ private fun SettingsSection(
             title,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.7.sp,
             modifier = Modifier.padding(start = 4.dp),

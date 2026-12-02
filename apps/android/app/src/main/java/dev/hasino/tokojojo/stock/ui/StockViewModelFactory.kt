@@ -1,12 +1,10 @@
 package dev.hasino.tokojojo.stock.ui
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import dev.hasino.tokojojo.stock.data.SharedPreferencesStockPreferences
 
 class StockViewModelFactory(
-    private val context: Context,
+    private val graph: AppGraph,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (!modelClass.isAssignableFrom(StockViewModel::class.java)) {
@@ -14,8 +12,6 @@ class StockViewModelFactory(
         }
 
         @Suppress("UNCHECKED_CAST")
-        return StockViewModel(
-            preferences = SharedPreferencesStockPreferences(context),
-        ) as T
+        return graph.viewModel as T
     }
 }

@@ -87,7 +87,7 @@ val TokoJojoTypography =
             TextStyle(
                 fontFamily = PlusJakarta,
                 fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 16.sp,
             ),
         labelLarge =
@@ -101,7 +101,7 @@ val TokoJojoTypography =
             TextStyle(
                 fontFamily = PlusJakarta,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 16.sp,
                 letterSpacing = 0.06.sp,
             ),
@@ -109,7 +109,7 @@ val TokoJojoTypography =
             TextStyle(
                 fontFamily = PlusJakarta,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 16.sp,
             ),
     )

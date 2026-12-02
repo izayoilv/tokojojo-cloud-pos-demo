@@ -1,9 +1,15 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.metro)
 }
 
 android {
@@ -35,7 +41,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+            )
         }
     }
 
@@ -46,6 +56,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -75,6 +86,11 @@ dependencies {
     implementation(libs.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coroutines.android)
+    implementation(libs.metro.runtime)
+    implementation(libs.mlkit.barcode)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
@@ -87,4 +103,54 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.paseto)
     androidTestImplementation(libs.bouncycastle)
+}
+
+abstract class VerifyReleaseDemoStrings : DefaultTask() {
+    @get:InputDirectory
+    abstract val apkDirectory: DirectoryProperty
+
+    @TaskAction
+    fun verify() {
+        val apks =
+            apkDirectory
+                .get()
+                .asFile
+                .listFiles { file -> file.extension == "apk" }
+                .orEmpty()
+        check(apks.isNotEmpty()) { "No release APK found in outputs/apk/release" }
+
+        val forbidden =
+            listOf(
+                "tokojojo123",
+                "Akun demo",
+                "Isi demo",
+                "Setujui perangkat",
+                "Mode demo",
+                "Simulasi",
+                "gudang / tokojojo123",
+                "admin / tokojojo123",
+                "owner / tokojojo123",
+            )
+        val found = mutableListOf<String>()
+        for (apk in apks) {
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                    val bytes = zip.getInputStream(entry).readBytes()
+                    val latin1 = bytes.toString(Charsets.ISO_8859_1)
+                    val utf16 = bytes.toString(Charsets.UTF_16LE)
+                    for (needle in forbidden) {
+                        if (latin1.contains(needle) || utf16.contains(needle)) {
+                            found += "${apk.name}:${entry.name}: $needle"
+                        }
+                    }
+                }
+            }
+        }
+        check(found.isEmpty()) { "Demo strings found in release APK: $found" }
+    }
+}
+
+tasks.register<VerifyReleaseDemoStrings>("verifyReleaseDemoStrings") {
+    dependsOn("assembleRelease")
+    apkDirectory.set(layout.buildDirectory.dir("outputs/apk/release"))
 }

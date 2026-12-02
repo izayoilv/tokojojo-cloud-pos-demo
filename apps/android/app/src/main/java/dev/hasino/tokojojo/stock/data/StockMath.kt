@@ -32,7 +32,10 @@ fun stockStatus(product: Product): StockStatus =
 
 fun lowStockProducts(products: List<Product>): List<Product> = products.filter { stockStatus(it) != StockStatus.AMAN }
 
-fun inventoryValue(products: List<Product>): Long = products.sumOf { totalStock(it).toLong() * it.cost }
+fun inventoryValue(products: List<Product>): Long? {
+    if (products.any { it.cost == null }) return null
+    return products.sumOf { totalStock(it).toLong() * (it.cost ?: 0) }
+}
 
 fun retailValue(products: List<Product>): Long = products.sumOf { totalStock(it).toLong() * it.price }
 
@@ -64,6 +67,31 @@ fun adjustmentValue(
     variance: Int,
     unitCost: Long,
 ): Long = variance.toLong() * unitCost
+
+data class ScanMatch(
+    val product: Product,
+    val unit: ProductUnit,
+)
+
+fun resolveScan(
+    products: List<Product>,
+    code: String,
+): ScanMatch? {
+    val needle = code.trim()
+    if (needle.isEmpty()) return null
+
+    for (product in products) {
+        val unit = product.units.firstOrNull { it.barcode.equals(needle, ignoreCase = true) }
+        if (unit != null) return ScanMatch(product, unit)
+    }
+
+    val byProductBarcode =
+        products.firstOrNull { it.barcode.equals(needle, ignoreCase = true) }
+    if (byProductBarcode != null) return ScanMatch(byProductBarcode, byProductBarcode.baseUnit)
+
+    val bySku = products.firstOrNull { it.sku.equals(needle, ignoreCase = true) }
+    return bySku?.let { ScanMatch(it, it.baseUnit) }
+}
 
 fun searchProducts(
     products: List<Product>,
@@ -106,3 +134,24 @@ fun formatCompactRupiah(value: Long): String {
 }
 
 fun formatPercent(value: Double): String = "${String.format(Locale("id", "ID"), "%.1f", value)}%"
+
+fun filterStockProducts(
+    products: List<Product>,
+    query: String,
+    statusFilter: String,
+    location: Location,
+): List<Product> =
+    searchProducts(products, query).filter { product ->
+        val status = stockStatus(product)
+        val statusMatch =
+            when (statusFilter) {
+                "MENIPIS" -> status == StockStatus.MENIPIS
+                "HABIS" -> status == StockStatus.HABIS
+                else -> true
+            }
+        // Status filters are global, so do not hide low/empty products behind
+        // a location that happens to be at zero. The location filter still
+        // narrows the default list and keeps negative balances visible.
+        val locationMatch = statusFilter != "SEMUA" || stockAt(product, location) != 0
+        statusMatch && locationMatch
+    }

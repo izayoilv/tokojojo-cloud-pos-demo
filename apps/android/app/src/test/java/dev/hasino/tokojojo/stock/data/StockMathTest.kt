@@ -1,6 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StockMathTest {
@@ -54,6 +55,27 @@ class StockMathTest {
     }
 
     @Test
+    fun `inventory value is null when any cost is missing`() {
+        assertNull(inventoryValue(listOf(indomie, indomie.copy(id = "PRD-999", cost = null))))
+    }
+
+    @Test
+    fun `scan resolves a unit barcode to that unit`() {
+        val match = resolveScan(listOf(indomie), dus.barcode)
+
+        assertEquals(indomie, match?.product)
+        assertEquals(dus, match?.unit)
+        assertEquals(80, baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2, 0)))
+    }
+
+    @Test
+    fun `scan falls back from product barcode to base unit`() {
+        val match = resolveScan(listOf(indomie), indomie.barcode)
+
+        assertEquals(bungkus, match?.unit)
+    }
+
+    @Test
     fun `search matches name sku and barcode`() {
         val beras =
             indomie.copy(
@@ -68,6 +90,54 @@ class StockMathTest {
         assertEquals(listOf(beras), searchProducts(products, "smb-brs"))
         assertEquals(listOf(beras), searchProducts(products, "8992761"))
         assertEquals(products, searchProducts(products, ""))
+    }
+
+    @Test
+    fun `HABIS filter returns products with zero total stock`() {
+        val empty = indomie.copy(id = "PRD-EMPTY", warehouseStock = 0, storeStock = 0)
+        assertEquals(
+            listOf(empty),
+            filterStockProducts(
+                listOf(indomie, empty),
+                query = "",
+                statusFilter = "HABIS",
+                location = Location.WAREHOUSE,
+            ),
+        )
+    }
+
+    @Test
+    fun `MENIPIS filter is not hidden by a zero location balance`() {
+        val storeEmpty =
+            indomie.copy(
+                id = "PRD-STORE-EMPTY",
+                warehouseStock = 320,
+                storeStock = 0,
+                minStore = 10,
+            )
+        assertEquals(
+            listOf(storeEmpty),
+            filterStockProducts(
+                listOf(indomie, storeEmpty),
+                query = "",
+                statusFilter = "MENIPIS",
+                location = Location.STORE,
+            ),
+        )
+    }
+
+    @Test
+    fun `location filter keeps negative balances visible`() {
+        val negative = indomie.copy(id = "PRD-NEG", warehouseStock = -2, storeStock = 0)
+        assertEquals(
+            listOf(indomie, negative),
+            filterStockProducts(
+                listOf(indomie, negative),
+                query = "",
+                statusFilter = "SEMUA",
+                location = Location.WAREHOUSE,
+            ),
+        )
     }
 
     @Test

@@ -67,7 +67,7 @@ fun AdjustScreen(
 ) {
     val colors = LocalTokoColors.current
     var productId by remember { mutableStateOf(initialProductId) }
-    var location by remember { mutableStateOf(Location.STORE) }
+    var location by remember { mutableStateOf(state.defaultLocation) }
     var physicalText by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     var scannerOpen by remember { mutableStateOf(false) }
@@ -87,9 +87,11 @@ fun AdjustScreen(
             products = state.products,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
-                productId = it.id
+                productId = it.product.id
                 scannerOpen = false
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -135,7 +137,7 @@ fun AdjustScreen(
                             product.name,
                             color = colors.ink,
                             fontFamily = PlusJakarta,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                         )
@@ -143,7 +145,7 @@ fun AdjustScreen(
                             "${product.sku} · ${product.baseUnit.name}",
                             color = colors.inkMuted,
                             fontFamily = IbmPlexMono,
-                            fontSize = 10.sp,
+                            fontSize = 14.sp,
                         )
                     }
                 }
@@ -157,13 +159,13 @@ fun AdjustScreen(
                 border = BorderStroke(1.dp, colors.lineControl),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface, contentColor = colors.inkSecondary),
             ) {
-                Text("Pilih produk dari daftar", modifier = Modifier.weight(1f), fontFamily = PlusJakarta, fontSize = 13.sp)
+                Text("Pilih produk dari daftar", modifier = Modifier.weight(1f), fontFamily = PlusJakarta, fontSize = 14.sp)
                 Icon(TokoIcons.Rounded.ArrowDropDown, contentDescription = null, tint = colors.inkMuted)
             }
             DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
                 state.products.forEach { item ->
                     DropdownMenuItem(
-                        text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 13.sp) },
+                        text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
                         onClick = {
                             productId = item.id
                             productMenu = false
@@ -182,7 +184,7 @@ fun AdjustScreen(
                             "Stok sistem",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 11.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
@@ -197,12 +199,12 @@ fun AdjustScreen(
                                 "Stok sistem negatif — jangan di-clamp.",
                                 color = colors.danger,
                                 fontFamily = PlusJakarta,
-                                fontSize = 10.sp,
+                                fontSize = 14.sp,
                             )
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text = variance?.let { if (it > 0) "+$it" else it.toString() } ?: "—",
                             color =
@@ -253,7 +255,10 @@ fun AdjustScreen(
                                 },
                         )
                         dev.hasino.tokojojo.stock.ui.components.TextBadge(
-                            label = "Nilai ${formatRupiah(adjustmentValue(variance, product.cost))}",
+                            label =
+                                "Nilai ${
+                                    product.cost?.let { formatRupiah(adjustmentValue(variance, it)) } ?: "—"
+                                }",
                             foreground = colors.inkSecondary,
                             background = colors.subtle,
                         )
@@ -268,7 +273,7 @@ fun AdjustScreen(
             onValueChange = { reason = it },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
-            placeholder = { Text("cth: kemasan sobek, salah hitung, barang rusak...", fontSize = 13.sp) },
+            placeholder = { Text("cth: kemasan sobek, salah hitung, barang rusak...", fontSize = 14.sp) },
             shape = RoundedCornerShape(Dimens.radiusSm),
             colors = tokoFieldColors(),
         )
@@ -282,7 +287,7 @@ fun AdjustScreen(
             text = "Android tidak mengubah stok langsung. Approval dilakukan di Admin Web → Gudang.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
         )
 
@@ -315,7 +320,7 @@ private fun AdjustmentRow(adjustment: Adjustment) {
                     adjustment.productName,
                     color = colors.ink,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -323,7 +328,7 @@ private fun AdjustmentRow(adjustment: Adjustment) {
                     "${adjustment.location.label} · ${adjustment.time}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 10.sp,
+                    fontSize = 14.sp,
                 )
             }
             dev.hasino.tokojojo.stock.ui.components.TextBadge(

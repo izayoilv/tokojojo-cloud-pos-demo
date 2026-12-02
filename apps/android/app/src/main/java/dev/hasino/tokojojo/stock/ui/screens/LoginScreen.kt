@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,11 +54,54 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun LoginScreen(
     state: StockUiState,
     onLogin: (String, String) -> Unit,
+    onBiometricLogin: () -> Unit,
     onRetryConnection: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    var username by remember { mutableStateOf("gudang") }
-    var password by remember { mutableStateOf("tokojojo123") }
+    val context = LocalContext.current
+    var biometricError by remember { mutableStateOf<String?>(null) }
+
+    fun launchBiometric() {
+        biometricError = null
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            biometricError = "Biometrik tidak tersedia. Gunakan password."
+            return
+        }
+        val executor =
+            androidx.core.content.ContextCompat
+                .getMainExecutor(context)
+        val prompt =
+            android.hardware.biometrics.BiometricPrompt
+                .Builder(context)
+                .setTitle("Buka TokoJoJo")
+                .setSubtitle("Gunakan biometrik atau password")
+                .setNegativeButton("Gunakan password", executor) { dialog, _ -> dialog.cancel() }
+                .build()
+        prompt.authenticate(
+            android.os.CancellationSignal(),
+            executor,
+            object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                    onBiometricLogin()
+                }
+
+                override fun onAuthenticationError(
+                    errorCode: Int,
+                    errString: CharSequence,
+                ) {
+                    // 5 = ERROR_CANCELED, 10 = ERROR_USER_CANCELED, 13 = ERROR_NEGATIVE_BUTTON.
+                    val ignored = setOf<Int>(5, 10, 13)
+                    if (errorCode !in ignored) biometricError = errString.toString()
+                }
+            },
+        )
+    }
+    var username by remember {
+        mutableStateOf(if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) "gudang" else "")
+    }
+    var password by remember {
+        mutableStateOf(if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) "tokojojo123" else "")
+    }
     var showPassword by remember { mutableStateOf(false) }
 
     Box(
@@ -115,7 +159,7 @@ fun LoginScreen(
                     text = "Aplikasi Stok Gudang",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                 )
             }
 
@@ -145,7 +189,7 @@ fun LoginScreen(
                         text = "Gunakan akun karyawan toko.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 16.dp),
                     )
 
@@ -189,7 +233,7 @@ fun LoginScreen(
                             text = state.loginError,
                             color = colors.danger,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                             textAlign = TextAlign.Center,
@@ -203,11 +247,33 @@ fun LoginScreen(
                         modifier = Modifier.padding(top = 16.dp),
                     )
 
+                    if (state.biometricEnabled) {
+                        SecondaryButton(
+                            text =
+                                state.lastUsername?.let { "Masuk sebagai $it" }
+                                    ?: "Masuk dengan biometrik",
+                            onClick = ::launchBiometric,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+
+                    if (biometricError != null) {
+                        Text(
+                            text = biometricError!!,
+                            color = colors.danger,
+                            fontFamily = PlusJakarta,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
                     Text(
                         text = "Perangkat akan diverifikasi setelah login.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 11.sp,
+                        fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     )
@@ -216,34 +282,36 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            TokoCard {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = "Akun demo",
-                        color = colors.ink,
-                        fontFamily = PlusJakarta,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "gudang / tokojojo123",
-                        color = colors.inkMuted,
-                        fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SecondaryButton(
-                            text = "Isi demo",
-                            onClick = {
-                                username = "gudang"
-                                password = "tokojojo123"
-                            },
-                            modifier = Modifier.weight(1f),
+            if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+                TokoCard {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Akun demo",
+                            color = colors.ink,
+                            fontFamily = PlusJakarta,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
                         )
+                        Text(
+                            text = "gudang / tokojojo123",
+                            color = colors.inkMuted,
+                            fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SecondaryButton(
+                                text = "Isi demo",
+                                onClick = {
+                                    username = "gudang"
+                                    password = "tokojojo123"
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

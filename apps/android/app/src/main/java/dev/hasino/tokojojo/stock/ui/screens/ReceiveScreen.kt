@@ -39,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.ProductUnit
+import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
@@ -66,21 +68,24 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun ReceiveScreen(
     state: StockUiState,
     onSubmit: (supplierId: String, reference: String, notes: String, lines: List<ReceiveLine>) -> Unit,
+    onSaveDraft: (ReceiveDraft) -> Unit,
+    onClearDraft: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var supplierId by remember {
         mutableStateOf(
-            state.suppliers
-                .firstOrNull()
-                ?.id
-                .orEmpty(),
+            state.receiveDraft?.supplierId
+                ?: state.suppliers
+                    .firstOrNull()
+                    ?.id
+                    .orEmpty(),
         )
     }
     var supplierMenu by remember { mutableStateOf(false) }
     var scannerOpen by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(emptyList<ReceiveLine>()) }
-    var reference by remember { mutableStateOf("INV-SR-2026-1124") }
-    var notes by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf(state.receiveDraft?.lines ?: emptyList()) }
+    var reference by remember { mutableStateOf(state.receiveDraft?.reference ?: "INV-SR-2026-1124") }
+    var notes by remember { mutableStateOf(state.receiveDraft?.notes ?: "") }
     var unitMenuLine by remember { mutableStateOf<Int?>(null) }
     var draftSaved by remember { mutableStateOf(false) }
     var validation by remember { mutableStateOf<String?>(null) }
@@ -92,17 +97,26 @@ fun ReceiveScreen(
             reference = ""
             notes = ""
             draftSaved = false
+            onClearDraft()
             baselineReceipts = state.receipts.size
         }
     }
 
-    fun addProduct(product: Product) {
-        val existing = lines.indexOfFirst { it.productId == product.id }
+    fun addProduct(match: ScanMatch) {
+        val product = match.product
+        val unit = match.unit
+        val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
         lines =
             if (existing >= 0) {
                 lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + 1) }
             } else {
-                lines + ReceiveLine(product.id, product.baseUnit.id, 1, product.cost)
+                lines +
+                    ReceiveLine(
+                        product.id,
+                        unit.id,
+                        1,
+                        (product.cost ?: 0) * unit.conversionQty,
+                    )
             }
         validation = null
     }
@@ -115,6 +129,8 @@ fun ReceiveScreen(
                 addProduct(it)
                 scannerOpen = false
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -218,7 +234,7 @@ fun ReceiveScreen(
             onValueChange = { reference = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text("cth: INV-SR-2026-1124", fontSize = 13.sp) },
+            placeholder = { Text("cth: INV-SR-2026-1124", fontSize = 14.sp) },
             shape = RoundedCornerShape(Dimens.radiusSm),
             colors = tokoFieldColors(),
         )
@@ -229,22 +245,36 @@ fun ReceiveScreen(
             onValueChange = { notes = it },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
-            placeholder = { Text("Opsional", fontSize = 13.sp) },
+            placeholder = { Text("Opsional", fontSize = 14.sp) },
             shape = RoundedCornerShape(Dimens.radiusSm),
             colors = tokoFieldColors(),
         )
 
         validation?.let {
-            Text(it, color = colors.danger, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(it, color = colors.danger, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
         if (draftSaved) {
-            InfoBanner(title = "Draft tersimpan", body = "Draft penerimaan disimpan di perangkat.", tone = BannerTone.SUCCESS)
+            InfoBanner(
+                title = "Draft tersimpan",
+                body = "Draft penerimaan disimpan untuk sesi ini.",
+                tone = BannerTone.SUCCESS,
+            )
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton(
                 text = "Simpan draft",
-                onClick = { draftSaved = true },
+                onClick = {
+                    onSaveDraft(
+                        ReceiveDraft(
+                            supplierId = supplierId,
+                            reference = reference,
+                            notes = notes,
+                            lines = lines,
+                        ),
+                    )
+                    draftSaved = true
+                },
                 modifier = Modifier.weight(1f),
             )
             Button(
@@ -273,14 +303,14 @@ fun ReceiveScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
             ) {
                 Icon(TokoIcons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(" Simpan", fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(" Simpan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
         Text(
             text = "Penerimaan membuat purchase + pergerakan PURCHASE di ledger. Offline hanya menyimpan draft lokal.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 11.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
         )
     }
@@ -306,7 +336,7 @@ private fun ReceiveLineCard(
                         product.name,
                         color = colors.ink,
                         fontFamily = PlusJakarta,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                     )
@@ -314,7 +344,7 @@ private fun ReceiveLineCard(
                         product.sku,
                         color = colors.inkMuted,
                         fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                        fontSize = 10.sp,
+                        fontSize = 14.sp,
                     )
                 }
                 IconButton(onClick = onRemove) {
@@ -336,7 +366,7 @@ private fun ReceiveLineCard(
                         border = BorderStroke(1.dp, colors.lineControl),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface, contentColor = colors.ink),
                     ) {
-                        Text(unit.name, modifier = Modifier.weight(1f), fontFamily = PlusJakarta, fontSize = 13.sp)
+                        Text(unit.name, modifier = Modifier.weight(1f), fontFamily = PlusJakarta, fontSize = 14.sp)
                         Icon(TokoIcons.Rounded.ArrowDropDown, contentDescription = null, tint = colors.inkMuted)
                     }
                     DropdownMenu(expanded = unitMenuOpen, onDismissRequest = { onUnitMenuChange(false) }) {
@@ -346,14 +376,14 @@ private fun ReceiveLineCard(
                                     Text(
                                         "${option.name} (${option.conversionQty}x)",
                                         fontFamily = PlusJakarta,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                     )
                                 },
                                 onClick = {
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = product.cost * option.conversionQty,
+                                            unitCost = (product.cost ?: 0) * option.conversionQty,
                                         ),
                                     )
                                     onUnitMenuChange(false)
@@ -369,7 +399,7 @@ private fun ReceiveLineCard(
                         onChange(line.copy(quantity = qty))
                     },
                     modifier = Modifier.width(84.dp),
-                    label = { Text("Qty", fontSize = 11.sp) },
+                    label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(Dimens.radiusSm),
@@ -384,7 +414,7 @@ private fun ReceiveLineCard(
                     onChange(line.copy(unitCost = cost))
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                label = { Text("Harga satuan (${unit.name})", fontSize = 11.sp) },
+                label = { Text("Harga satuan (${unit.name})", fontSize = 14.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(Dimens.radiusSm),
@@ -396,14 +426,14 @@ private fun ReceiveLineCard(
                     "Subtotal ${formatRupiah(lineSubtotal(line))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     "= ${baseQuantity(product, line)} ${product.baseUnit.name}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 11.sp,
+                    fontSize = 14.sp,
                 )
             }
         }
