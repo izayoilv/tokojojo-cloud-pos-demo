@@ -835,5 +835,7 @@ private fun AppError.toLoginMessage(): String =
 
         AppError.DeviceKeyLost -> "Kunci perangkat hilang. Daftarkan ulang perangkat."
 
+        AppError.DeviceKeySigning -> "Tanda tangan perangkat gagal. Coba lagi."
+
         is AppError.Unknown -> "Tidak dapat terhubung ke server."
     }

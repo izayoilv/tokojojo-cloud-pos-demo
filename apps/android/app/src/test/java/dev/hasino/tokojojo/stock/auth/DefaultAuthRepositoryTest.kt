@@ -195,6 +195,74 @@ class DefaultAuthRepositoryTest {
         }
 
     @Test
+    fun `proven signing loss wipes tokens`() =
+        runTest {
+            val tokens = FakeTokenStore().apply { save(StoredTokens("access-1", "refresh-1")) }
+            val keys = FakeDeviceKeyManager(DeviceKeyHandle("device-1", "kid-test", FixedSeedSigner()))
+            val api =
+                FakeNativeAuthApi(
+                    loginHandler = { _, _, _, _, _ -> throw DeviceKeyLostException() },
+                )
+            val repository = repository(api = api, keys = keys, tokens = tokens)
+
+            val result = repository.login("gudang", "password")
+            assertEquals(AuthResult.DeviceKeyLost, result)
+            assertNull(tokens.tokens)
+        }
+
+    @Test
+    fun `transient signing failure during login keeps tokens`() =
+        runTest {
+            val tokens = FakeTokenStore().apply { save(StoredTokens("access-1", "refresh-1")) }
+            val keys = FakeDeviceKeyManager(DeviceKeyHandle("device-1", "kid-test", FixedSeedSigner()))
+            val api =
+                FakeNativeAuthApi(
+                    loginHandler = { _, _, _, _, _ -> throw DeviceKeySigningException() },
+                )
+            val repository = repository(api = api, keys = keys, tokens = tokens)
+
+            val result = repository.login("gudang", "password")
+            assertTrue(result is AuthResult.Failure)
+            assertTrue((result as AuthResult.Failure).error is AppError.DeviceKeySigning)
+            assertEquals("access-1", tokens.tokens?.accessToken)
+        }
+
+    @Test
+    fun `transient signing failure during refresh keeps tokens`() =
+        runTest {
+            val tokens = FakeTokenStore().apply { save(StoredTokens("access-1", "refresh-1")) }
+            val keys = FakeDeviceKeyManager(DeviceKeyHandle("device-1", "kid-test", FixedSeedSigner()))
+            val api =
+                FakeNativeAuthApi(
+                    refreshHandler = { _, _, _, _ -> throw DeviceKeySigningException() },
+                )
+            val repository = repository(api = api, keys = keys, tokens = tokens)
+
+            val result = repository.refresh("access-1")
+            assertTrue(result is AuthResult.Failure)
+            assertTrue((result as AuthResult.Failure).error is AppError.DeviceKeySigning)
+            assertEquals("access-1", tokens.tokens?.accessToken)
+        }
+
+    @Test
+    fun `transient manager load failure does not wipe tokens`() =
+        runTest {
+            val tokens = FakeTokenStore().apply { save(StoredTokens("access-1", "refresh-1")) }
+            val keys =
+                FakeDeviceKeyManager(
+                    DeviceKeyHandle("device-1", "kid-test", FixedSeedSigner()),
+                ).apply {
+                    currentKeyFailure = DeviceKeySigningException()
+                }
+            val repository = repository(keys = keys, tokens = tokens)
+
+            val result = repository.refresh("access-1")
+            assertTrue(result is AuthResult.Failure)
+            assertTrue((result as AuthResult.Failure).error is AppError.DeviceKeySigning)
+            assertEquals("access-1", tokens.tokens?.accessToken)
+        }
+
+    @Test
     fun `restore reads tokens and device state`() =
         runTest {
             val tokens = FakeTokenStore().apply { save(StoredTokens("access-1", "refresh-1")) }

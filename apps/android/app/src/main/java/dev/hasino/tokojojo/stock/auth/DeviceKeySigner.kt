@@ -26,3 +26,20 @@ internal fun signerKindFor(secureHardware: Boolean?): SignerKind =
 class DeviceKeyLostException(
     cause: Throwable? = null,
 ) : Exception("Device key is no longer usable", cause)
+
+class DeviceKeySigningException(
+    cause: Throwable? = null,
+) : Exception("Device key signing failed", cause)
+
+internal fun exceptionClassChain(error: Throwable): String {
+    val classes = mutableListOf<String>()
+    var current: Throwable? = error
+    val seen = mutableSetOf<Throwable>()
+    while (current != null && seen.add(current) && classes.size < MAX_CAUSE_DEPTH) {
+        classes += current.javaClass.simpleName
+        current = current.cause
+    }
+    return classes.joinToString(" -> ")
+}
+
+private const val MAX_CAUSE_DEPTH = 6

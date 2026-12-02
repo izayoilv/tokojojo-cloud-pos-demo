@@ -52,34 +52,53 @@ class DefaultAuthRepository(
     override suspend fun login(
         username: String,
         password: String,
-    ): AuthResult {
-        backoffRemaining()?.let { return AuthResult.Failure(AppError.RateLimited(it)) }
-        val key = ensureKeyOrLost() ?: return AuthResult.DeviceKeyLost
-        val deviceId = key.deviceId
-        return if (deviceId == null) {
-            enrollWithKey(username, password, key)
-        } else {
-            loginWithKey(username, password, key, deviceId)
+    ): AuthResult =
+        try {
+            backoffRemaining()?.let { return AuthResult.Failure(AppError.RateLimited(it)) }
+            val key = ensureKeyOrLost() ?: return AuthResult.DeviceKeyLost
+            val deviceId = key.deviceId
+            if (deviceId == null) {
+                enrollWithKey(username, password, key)
+            } else {
+                loginWithKey(username, password, key, deviceId)
+            }
+        } catch (error: AppError) {
+            handleFailure(error)
+        } catch (error: DeviceKeySigningException) {
+            handleFailure(AppError.DeviceKeySigning)
+        } catch (error: Throwable) {
+            handleFailure(AppError.Unknown(cause = error))
         }
-    }
 
     override suspend fun enrollDevice(
         username: String,
         password: String,
-    ): AuthResult {
-        backoffRemaining()?.let { return AuthResult.Failure(AppError.RateLimited(it)) }
-        val key = ensureKeyOrLost() ?: return AuthResult.DeviceKeyLost
-        val deviceId = key.deviceId
-        return if (deviceId == null) {
-            enrollWithKey(username, password, key)
-        } else {
-            loginWithKey(username, password, key, deviceId)
+    ): AuthResult =
+        try {
+            backoffRemaining()?.let { return AuthResult.Failure(AppError.RateLimited(it)) }
+            val key = ensureKeyOrLost() ?: return AuthResult.DeviceKeyLost
+            val deviceId = key.deviceId
+            if (deviceId == null) {
+                enrollWithKey(username, password, key)
+            } else {
+                loginWithKey(username, password, key, deviceId)
+            }
+        } catch (error: AppError) {
+            handleFailure(error)
+        } catch (error: DeviceKeySigningException) {
+            handleFailure(AppError.DeviceKeySigning)
+        } catch (error: Throwable) {
+            handleFailure(AppError.Unknown(cause = error))
         }
-    }
 
     override suspend fun restore(): AuthResult {
         val stored = tokenStore.load() ?: return AuthResult.LoggedOut
-        val key = keyManager.currentKey() ?: return loseKey()
+        val key =
+            try {
+                keyManager.currentKey() ?: return loseKey()
+            } catch (error: DeviceKeySigningException) {
+                return handleFailure(AppError.DeviceKeySigning)
+            }
         val deviceId = key.deviceId ?: return loseKey()
         return try {
             val user = api.me(stored.accessToken, deviceId, key.keyId)
@@ -116,7 +135,12 @@ class DefaultAuthRepository(
 
     override suspend fun logout() {
         val stored = tokenStore.load()
-        val key = keyManager.currentKey()
+        val key =
+            try {
+                keyManager.currentKey()
+            } catch (_: Exception) {
+                null
+            }
         if (stored != null && key?.deviceId != null) {
             runCatching {
                 api.logout(stored.accessToken, key.deviceId, key.keyId)
@@ -136,7 +160,12 @@ class DefaultAuthRepository(
             if (current != null && current.tokens.accessToken != observedAccessToken) {
                 return@withLock AuthResult.Authenticated(current)
             }
-            val key = keyManager.currentKey() ?: return@withLock loseKey()
+            val key =
+                try {
+                    keyManager.currentKey() ?: return@withLock loseKey()
+                } catch (error: DeviceKeySigningException) {
+                    return@withLock handleFailure(AppError.DeviceKeySigning)
+                }
             val deviceId = key.deviceId ?: return@withLock loseKey()
             try {
                 val payload =
@@ -146,6 +175,8 @@ class DefaultAuthRepository(
                 handlePayload(payload, key)
             } catch (error: AppError) {
                 handleFailure(error)
+            } catch (error: DeviceKeySigningException) {
+                handleFailure(AppError.DeviceKeySigning)
             } catch (error: Throwable) {
                 handleFailure(AppError.Unknown(cause = error))
             }
@@ -173,6 +204,8 @@ class DefaultAuthRepository(
             handlePayload(payload, key)
         } catch (error: AppError) {
             handleFailure(error)
+        } catch (error: DeviceKeySigningException) {
+            handleFailure(AppError.DeviceKeySigning)
         } catch (error: Throwable) {
             handleFailure(AppError.Unknown(cause = error))
         }
@@ -193,6 +226,8 @@ class DefaultAuthRepository(
             handleFailure(error)
         } catch (error: DeviceKeyLostException) {
             handleFailure(AppError.DeviceKeyLost)
+        } catch (error: DeviceKeySigningException) {
+            handleFailure(AppError.DeviceKeySigning)
         } catch (error: Throwable) {
             handleFailure(AppError.Unknown(cause = error))
         }
@@ -209,6 +244,8 @@ class DefaultAuthRepository(
             block()
         } catch (error: DeviceKeyLostException) {
             throw AppError.DeviceKeyLost
+        } catch (error: DeviceKeySigningException) {
+            throw AppError.DeviceKeySigning
         }
 
     private fun handlePayload(
@@ -270,6 +307,10 @@ class DefaultAuthRepository(
 
             AppError.DeviceKeyLost -> {
                 loseKey()
+            }
+
+            AppError.DeviceKeySigning -> {
+                AuthResult.Failure(error)
             }
 
             is AppError.RateLimited -> {

@@ -34,6 +34,8 @@ sealed class AppError(
 
     data object DeviceKeyLost : AppError("Kunci perangkat tidak dapat dibuka.")
 
+    data object DeviceKeySigning : AppError("Penandatanganan perangkat gagal sementara.")
+
     class Unknown(
         val code: String? = null,
         cause: Throwable? = null,
@@ -58,6 +60,7 @@ sealed class AppError(
                 "CONFLICT" -> Conflict
                 "NOT_FOUND" -> NotFound
                 "PENDING_APPROVAL" -> PendingApproval
+                "DEVICE_KEY_SIGNING" -> DeviceKeySigning
                 null -> Unknown(cause = cause)
                 else -> Unknown(code = code, cause = cause)
             }

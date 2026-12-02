@@ -54,9 +54,13 @@ class FakeDeviceKeyManager(
     var handle: DeviceKeyHandle = DeviceKeyHandle(null, "kid-test", FixedSeedSigner()),
 ) : DeviceKeyManager {
     var lost = false
+    var currentKeyFailure: Throwable? = null
     var markEnrolledCalls = 0
 
-    override fun currentKey(): DeviceKeyHandle? = if (lost) null else handle
+    override fun currentKey(): DeviceKeyHandle? {
+        currentKeyFailure?.let { throw it }
+        return if (lost) null else handle
+    }
 
     override fun ensureKey(): DeviceKeyHandle {
         if (lost) throw DeviceKeyLostException()

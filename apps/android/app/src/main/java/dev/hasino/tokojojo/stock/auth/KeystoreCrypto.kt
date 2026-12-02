@@ -3,6 +3,7 @@ package dev.hasino.tokojojo.stock.auth
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
 import java.io.ByteArrayInputStream
@@ -287,6 +288,7 @@ data class ProbeResult(
     val strongBox: Boolean? = null,
     val variant: String? = null,
     val signer: KeystoreEd25519Signer? = null,
+    val cause: Throwable? = null,
 ) {
     fun summary(): String =
         "supported=$supported stage=$stage reason=${reason ?: "-"} " +
@@ -332,6 +334,7 @@ data class ProbeResult(
                 kind = null,
                 strongBox = strongBox,
                 variant = variant,
+                cause = error,
             )
     }
 }
@@ -372,14 +375,31 @@ class KeystoreEd25519Signer private constructor(
     override fun publicKeyRaw(): ByteArray = publicKeyRaw.copyOf()
 
     override fun sign(message: ByteArray): ByteArray {
+        val aliasPresent =
+            try {
+                KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.containsAlias(keyId)
+            } catch (error: Throwable) {
+                Log.w(TAG, "Keystore alias check failed classes=${exceptionClassChain(error)}")
+                throw DeviceKeySigningException(error)
+            }
+        if (!aliasPresent) {
+            Log.w(TAG, "Keystore alias missing classes=IllegalStateException")
+            throw DeviceKeyLostException(IllegalStateException("Alias missing"))
+        }
         val signature =
             try {
                 platformSign(privateKey, signatureAlgorithm, message)
             } catch (error: Throwable) {
-                throw DeviceKeyLostException(error)
+                if (isProvenSigningLoss(error)) {
+                    Log.w(TAG, "Device key lost classes=${exceptionClassChain(error)}")
+                    throw DeviceKeyLostException(error)
+                }
+                Log.w(TAG, "Device key signing failed classes=${exceptionClassChain(error)}")
+                throw DeviceKeySigningException(error)
             }
-        require(signature.size == Ed25519Keys.SIGNATURE_BYTES) {
-            "Invalid Ed25519 signature"
+        if (signature.size != Ed25519Keys.SIGNATURE_BYTES) {
+            Log.w(TAG, "Device key lost classes=IllegalArgumentException")
+            throw DeviceKeyLostException(IllegalArgumentException("Invalid signature length"))
         }
         return signature
     }
@@ -389,6 +409,11 @@ class KeystoreEd25519Signer private constructor(
     fun strongBoxBacked(): Boolean? = strongBoxFlag
 
     companion object {
+        internal fun isProvenSigningLoss(error: Throwable): Boolean =
+            generateSequence(error) { it.cause }.any { cause ->
+                cause is KeyPermanentlyInvalidatedException || cause is UnrecoverableKeyException
+            }
+
         internal fun platformSign(
             privateKey: PrivateKey,
             algorithm: String,

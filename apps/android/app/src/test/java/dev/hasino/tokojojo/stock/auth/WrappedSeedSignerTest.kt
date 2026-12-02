@@ -2,8 +2,10 @@ package dev.hasino.tokojojo.stock.auth
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import javax.crypto.AEADBadTagException
 
 class WrappedSeedSignerTest {
     @Test
@@ -33,6 +35,34 @@ class WrappedSeedSignerTest {
         assertTrue(Ed25519Keys.verify(signer.publicKeyRaw(), message, first))
         assertTrue(usedSeed!!.all { it == 0.toByte() })
         assertArrayEquals(Ed25519Keys.publicKeyFromSeed(seed), signer.publicKeyRaw())
+    }
+
+    @Test
+    fun `unwrapped seed corruption is key loss`() {
+        val publicKey = Ed25519Keys.publicKeyFromSeed(FixedSeedSigner.TEST_SEED)
+        val signer =
+            WrappedSeedSigner(
+                keyId = "kid-loss",
+                publicKey = publicKey,
+                vault = { throw AEADBadTagException() },
+            )
+        assertThrows(DeviceKeyLostException::class.java) {
+            signer.sign("message".toByteArray())
+        }
+    }
+
+    @Test
+    fun `transient signing failure is retryable`() {
+        val publicKey = Ed25519Keys.publicKeyFromSeed(FixedSeedSigner.TEST_SEED)
+        val signer =
+            WrappedSeedSigner(
+                keyId = "kid-signing",
+                publicKey = publicKey,
+                vault = { throw IllegalStateException("provider busy") },
+            )
+        assertThrows(DeviceKeySigningException::class.java) {
+            signer.sign("message".toByteArray())
+        }
     }
 
     @Test

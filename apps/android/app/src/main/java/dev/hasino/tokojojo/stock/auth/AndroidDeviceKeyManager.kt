@@ -1,6 +1,7 @@
 package dev.hasino.tokojojo.stock.auth
 
 import android.content.Context
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
 import java.io.File
 import java.util.Properties
@@ -24,11 +25,14 @@ class AndroidDeviceKeyManager(
                 )
             }
         } catch (error: DeviceKeyLostException) {
-            Log.w(TAG, "Current device key is lost: ${ProbeResult.sanitize(error)}")
+            Log.w(TAG, "Current device key is lost classes=${exceptionClassChain(error)}")
             null
+        } catch (error: DeviceKeySigningException) {
+            Log.w(TAG, "Current device key signing failed classes=${exceptionClassChain(error)}")
+            throw error
         } catch (error: Throwable) {
-            Log.w(TAG, "Current device key load failed: ${ProbeResult.sanitize(error)}")
-            null
+            Log.w(TAG, "Current device key load failed classes=${exceptionClassChain(error)}")
+            throw DeviceKeySigningException(error)
         }
 
     override fun ensureKey(): DeviceKeyHandle {
@@ -91,9 +95,15 @@ class AndroidDeviceKeyManager(
                 )
             writeIdentity(identity)
             return DeviceKeyHandle(deviceId = null, keyId = keyId, signer = signer)
+        } catch (error: DeviceKeyLostException) {
+            keyMaterialFile(keyId).delete()
+            throw error
+        } catch (error: DeviceKeySigningException) {
+            keyMaterialFile(keyId).delete()
+            throw error
         } catch (error: Throwable) {
             keyMaterialFile(keyId).delete()
-            throw DeviceKeyLostException(error)
+            throw DeviceKeySigningException(error)
         } finally {
             seed.fill(0)
         }
@@ -107,12 +117,20 @@ class AndroidDeviceKeyManager(
                 SignerKind.KEYSTORE_UNVERIFIED,
                 -> {
                     val expected = Ed25519Keys.base64UrlDecode(identity.publicKey)
+                    if (!keystoreAliasExists(identity.keyId)) {
+                        throw DeviceKeyLostException(IllegalStateException("Alias missing"))
+                    }
                     val result =
                         KeystoreEd25519Signer.loadProbe(context, identity.keyId, expected)
-                    result.signer
-                        ?: throw DeviceKeyLostException(
-                            IllegalStateException(result.reason ?: "Keystore key unavailable"),
+                    result.signer ?: run {
+                        val cause = result.cause
+                        if (cause != null && isProvenKeyLoss(cause)) {
+                            throw DeviceKeyLostException(cause)
+                        }
+                        throw DeviceKeySigningException(
+                            cause ?: IllegalStateException(result.reason ?: "Keystore key unavailable"),
                         )
+                    }
                 }
 
                 SignerKind.SOFTWARE_WRAPPED -> {
@@ -134,16 +152,21 @@ class AndroidDeviceKeyManager(
                 }
             }
         } catch (error: DeviceKeyLostException) {
+            Log.w(TAG, "Device key lost classes=${exceptionClassChain(error)}")
+            throw error
+        } catch (error: DeviceKeySigningException) {
+            Log.w(TAG, "Device key signing failed classes=${exceptionClassChain(error)}")
             throw error
         } catch (error: Throwable) {
-            throw DeviceKeyLostException(error)
+            Log.w(TAG, "Device key load failed classes=${exceptionClassChain(error)}")
+            throw DeviceKeySigningException(error)
         }
 
     private fun verifyProbe(signer: DeviceKeySigner) {
         val probe = "tokojojo-key-probe".toByteArray()
         val signature = signer.sign(probe)
         if (!Ed25519Keys.verify(signer.publicKeyRaw(), probe, signature)) {
-            throw DeviceKeyLostException()
+            throw DeviceKeySigningException(IllegalStateException("Signature verification failed"))
         }
     }
 
@@ -159,7 +182,8 @@ class AndroidDeviceKeyManager(
                 deviceId = properties.getProperty("deviceId"),
             )
         } catch (error: Throwable) {
-            throw DeviceKeyLostException(error)
+            Log.w(TAG, "Device identity read failed classes=${exceptionClassChain(error)}")
+            throw DeviceKeySigningException(error)
         }
     }
 
@@ -197,6 +221,23 @@ class AndroidDeviceKeyManager(
             }
         }
     }
+
+    private fun keystoreAliasExists(keyId: String): Boolean =
+        try {
+            val keyStore =
+                java.security.KeyStore
+                    .getInstance("AndroidKeyStore")
+                    .apply { load(null) }
+            keyStore.containsAlias(keyId)
+        } catch (error: Throwable) {
+            throw DeviceKeySigningException(error)
+        }
+
+    private fun isProvenKeyLoss(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.any {
+            it is KeyPermanentlyInvalidatedException ||
+                it is java.security.UnrecoverableKeyException
+        }
 
     private fun keyMaterialFile(keyId: String): File = File(authDir, "keys/$keyId.seed")
 
