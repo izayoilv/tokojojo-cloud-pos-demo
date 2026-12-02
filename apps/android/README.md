@@ -91,22 +91,24 @@ This decision is marked **pending owner confirmation**.
 
 Device evidence so far:
 
-- Infinix X6731B (Android 14, SDK 34): the `Ed25519` KeyPairGenerator name is
-  absent (`NoSuchAlgorithmException`), StrongBox rejects EC `ed25519`
-  (`Unsupported StrongBox EC: ed25519`), and EC `ed25519` TEE generates a key
-  but the old `KeyStore.getEntry` path fails with an algorithm-name mismatch.
-  The probe now loads the private key and certificate separately, extracts the
-  raw public key by the Ed25519 OID, and verifies with BouncyCastle. The new
-  TEE/signature outcome must be rerun on-device.
-- AES StrongBox generation fails as expected on this device and falls back to
-  TEE. AES KeyInfo is now read with `SecretKeyFactory`; its final security level
-  must be rerun and logged (`isInsideSecureHardware`/`securityLevel`).
+- Infinix X6731B (Android 14, SDK 34): StrongBox rejects EC `ed25519`
+  (`Unsupported StrongBox EC: ed25519`), and the `Ed25519` KeyPairGenerator name
+  is absent. The TEE path works with `EC` + `ECGenParameterSpec("ed25519")`,
+  loading the private key and certificate separately, extracting the raw public
+  key by Ed25519 OID, signing with `Signature("Ed25519")`, and verifying with
+  BouncyCastle.
+- Ed25519 KeyInfo is unreadable on this device through the `Ed25519` KeyFactory,
+  so the key is reported as stored in AndroidKeyStore with hardware level not
+  verified (`KEYSTORE_UNVERIFIED`) unless the `EC`/private-key algorithm probe
+  reads it. AES wrapping KeyInfo reads through `SecretKeyFactory`: TEE,
+  `isInsideSecureHardware=true`, StrongBox=false.
 - I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
   It did not exercise this app's device-key probe or signer selection.
-- The four pre-existing fallback instrumented tests passed on the Infinix. New
-  alias-cleanup and existing-identity tests are added but not yet device-run.
-- Still unverified: hardware Ed25519 signing on both devices, the final TEE
-  signature stage, AES security level, and the new instrumented tests.
+- Four pre-existing fallback instrumented tests passed on the Infinix. The
+  key-loss test now injects an always-failing hardware probe and exercises the
+  wrapped path independently of the device.
+- Still unverified: Ed25519 hardware security level, the new key-loss/alias
+  instrumented assertions, and anything on hardware other than the Infinix.
 
 ## Local API testing
 

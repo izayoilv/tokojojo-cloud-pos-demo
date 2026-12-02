@@ -49,11 +49,22 @@ class KeystoreEd25519SignerTest {
             assertEquals(32, signer.publicKeyRaw().size)
             assertEquals(64, signature.size)
             assertTrue(Ed25519Keys.verify(signer.publicKeyRaw(), message, signature))
-            assertNotNull(signer.secureHardware())
+            val secureHardware = signer.secureHardware()
+            val strongBox = signer.strongBoxBacked()
+            when (secureHardware) {
+                true -> assertEquals(SignerKind.HARDWARE, signer.kind)
+
+                false,
+                null,
+                -> assertEquals(SignerKind.KEYSTORE_UNVERIFIED, signer.kind)
+            }
+            if (strongBox == true) {
+                assertTrue("StrongBox cannot be reported without secure hardware", secureHardware == true)
+            }
             Log.i(
                 "DeviceKey",
-                "test kind=${signer.kind} secureHardware=${signer.secureHardware()} " +
-                    "strongBox=${signer.strongBoxBacked()}",
+                "test kind=${signer.kind} secureHardware=${secureHardware ?: "unknown"} " +
+                    "strongBox=${strongBox ?: "unknown"}",
             )
             val loaded =
                 KeystoreEd25519Signer.loadProbe(context, keyId, signer.publicKeyRaw())

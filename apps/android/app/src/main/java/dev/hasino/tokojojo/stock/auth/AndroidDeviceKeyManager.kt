@@ -7,6 +7,9 @@ import java.util.Properties
 
 class AndroidDeviceKeyManager(
     private val context: Context,
+    private val hardwareProbe: (Context, String) -> ProbeResult = { ctx, keyId ->
+        KeystoreEd25519Signer.probe(ctx, keyId)
+    },
 ) : DeviceKeyManager {
     private val authDir = File(context.filesDir, "auth")
     private val identityFile = File(authDir, "identity.properties")
@@ -55,8 +58,7 @@ class AndroidDeviceKeyManager(
 
     private fun createKey(): DeviceKeyHandle {
         val keyId = randomKeyId()
-        val hardwareProbe = KeystoreEd25519Signer.probe(context, keyId)
-        val hardware = hardwareProbe.signer
+        val hardware = hardwareProbe(context, keyId).signer
         if (hardware != null) {
             val identity =
                 StoredIdentity(
@@ -100,7 +102,9 @@ class AndroidDeviceKeyManager(
     private fun loadSigner(identity: StoredIdentity): DeviceKeySigner =
         try {
             when (identity.kind) {
-                SignerKind.HARDWARE -> {
+                SignerKind.HARDWARE,
+                SignerKind.KEYSTORE_UNVERIFIED,
+                -> {
                     val expected = Ed25519Keys.base64UrlDecode(identity.publicKey)
                     val result =
                         KeystoreEd25519Signer.loadProbe(context, identity.keyId, expected)
@@ -179,7 +183,9 @@ class AndroidDeviceKeyManager(
 
     private fun deleteKeyMaterial(identity: StoredIdentity) {
         when (identity.kind) {
-            SignerKind.HARDWARE -> {
+            SignerKind.HARDWARE,
+            SignerKind.KEYSTORE_UNVERIFIED,
+            -> {
                 KeystoreEd25519Signer.delete(context, identity.keyId)
             }
 

@@ -11,7 +11,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -78,25 +77,33 @@ class FallbackDeviceKeyManagerTest {
                 // A lost key is the state this test starts from.
             }
             val handle = manager.ensureKey()
-            val expected = if (probe.supported) SignerKind.HARDWARE else SignerKind.SOFTWARE_WRAPPED
+            val expected =
+                if (probe.supported) {
+                    probe.signer?.kind ?: SignerKind.KEYSTORE_UNVERIFIED
+                } else {
+                    SignerKind.SOFTWARE_WRAPPED
+                }
             assertEquals(expected, handle.signer.kind)
-            if (handle.signer.kind == SignerKind.HARDWARE) {
-                val hardware = handle.signer as KeystoreEd25519Signer
-                Log.i(
-                    "DeviceKey",
-                    "manager kind=${handle.signer.kind} " +
-                        "secureHardware=${hardware.secureHardware()} " +
-                        "strongBox=${hardware.strongBoxBacked()}",
-                )
-            } else {
-                val aes = KeystoreAesGcm("tokojojo-auth-seed-${handle.keyId}")
-                Log.i(
-                    "DeviceKey",
-                    "manager kind=${handle.signer.kind} " +
-                        "aesInsideSecureHardware=${aes.isInsideSecureHardware()} " +
-                        "aesSecurityLevel=${aes.securityLevelLabel()} " +
-                        "aesStrongBox=${aes.strongBoxBacked()}",
-                )
+            when (val signer = handle.signer) {
+                is KeystoreEd25519Signer -> {
+                    Log.i(
+                        "DeviceKey",
+                        "manager kind=${signer.kind} " +
+                            "secureHardware=${signer.secureHardware() ?: "unknown"} " +
+                            "strongBox=${signer.strongBoxBacked() ?: "unknown"}",
+                    )
+                }
+
+                else -> {
+                    val aes = KeystoreAesGcm("tokojojo-auth-seed-${handle.keyId}")
+                    Log.i(
+                        "DeviceKey",
+                        "manager kind=${handle.signer.kind} " +
+                            "aesInsideSecureHardware=${aes.isInsideSecureHardware()} " +
+                            "aesSecurityLevel=${aes.securityLevelLabel()} " +
+                            "aesStrongBox=${aes.strongBoxBacked()}",
+                    )
+                }
             }
         } finally {
             manager.clear()
@@ -131,7 +138,16 @@ class FallbackDeviceKeyManagerTest {
     fun wrappedKeyLossReportsLostAndWipesTokens() =
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val manager = AndroidDeviceKeyManager(context)
+            val manager =
+                AndroidDeviceKeyManager(
+                    context,
+                    hardwareProbe = { _, _ ->
+                        ProbeResult.failure(
+                            ProbeStage.GENERATE,
+                            IllegalStateException("forced hardware probe failure"),
+                        )
+                    },
+                )
             val tokenStore = FileTokenStore(context)
             try {
                 try {
@@ -140,10 +156,7 @@ class FallbackDeviceKeyManagerTest {
                     // A lost key is the state this test starts from.
                 }
                 val handle = manager.ensureKey()
-                assumeTrue(
-                    "AES fallback key loss requires SOFTWARE_WRAPPED",
-                    handle.signer.kind == SignerKind.SOFTWARE_WRAPPED,
-                )
+                assertEquals(SignerKind.SOFTWARE_WRAPPED, handle.signer.kind)
                 tokenStore.save(StoredTokens("access-test", "refresh-test"))
                 KeystoreAesGcm("tokojojo-auth-seed-${handle.keyId}").delete()
 

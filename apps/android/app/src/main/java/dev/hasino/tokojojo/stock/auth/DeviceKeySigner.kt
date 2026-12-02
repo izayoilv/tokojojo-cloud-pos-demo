@@ -2,6 +2,7 @@ package dev.hasino.tokojojo.stock.auth
 
 enum class SignerKind {
     HARDWARE,
+    KEYSTORE_UNVERIFIED,
     SOFTWARE_WRAPPED,
 }
 

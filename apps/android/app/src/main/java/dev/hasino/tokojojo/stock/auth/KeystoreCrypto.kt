@@ -361,7 +361,8 @@ class KeystoreEd25519Signer private constructor(
     private val strongBoxFlag: Boolean?,
     private val signatureAlgorithm: String,
 ) : DeviceKeySigner {
-    override val kind: SignerKind = SignerKind.HARDWARE
+    override val kind: SignerKind =
+        if (secureHardwareFlag == true) SignerKind.HARDWARE else SignerKind.KEYSTORE_UNVERIFIED
 
     override fun publicKeyRaw(): ByteArray = publicKeyRaw.copyOf()
 
@@ -696,7 +697,7 @@ class KeystoreEd25519Signer private constructor(
                     stage = ProbeStage.VERIFY,
                     reason = null,
                     secureHardware = keyInfo.first,
-                    kind = SignerKind.HARDWARE,
+                    kind = signer.kind,
                     strongBox = keyInfo.second,
                     variant = "$variant/${if (strongBox == true) "strongbox" else "tee"}/$algorithm",
                     signer = signer,
@@ -714,21 +715,46 @@ class KeystoreEd25519Signer private constructor(
         private fun extractRawPublicKey(encoded: ByteArray): ByteArray = SpkiEd25519.extractRawPublicKey(encoded)
 
         private fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> {
-            if (Build.VERSION.SDK_INT < 31) return null to null
-            return try {
-                val info =
-                    KeyFactory
-                        .getInstance("Ed25519", ANDROID_KEYSTORE)
-                        .getKeySpec(privateKey, KeyInfo::class.java)
-                val strongBox = info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
-                val secure =
-                    strongBox ||
-                        info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-                secure to strongBox
-            } catch (error: Throwable) {
-                Log.w(TAG, "KeyInfo unavailable: ${ProbeResult.sanitize(error)}")
-                null to null
+            val algorithms = listOf("EC", privateKey.algorithm).distinct()
+            for (algorithm in algorithms) {
+                try {
+                    val info =
+                        KeyFactory
+                            .getInstance(algorithm, ANDROID_KEYSTORE)
+                            .getKeySpec(privateKey, KeyInfo::class.java)
+                    val secure = info.isInsideSecureHardware()
+                    val level =
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            when (info.securityLevel) {
+                                KeyProperties.SECURITY_LEVEL_STRONGBOX -> "STRONGBOX"
+                                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
+                                KeyProperties.SECURITY_LEVEL_SOFTWARE -> "SOFTWARE"
+                                else -> "UNKNOWN"
+                            }
+                        } else {
+                            "unknown"
+                        }
+                    val strongBox =
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+                        } else {
+                            null
+                        }
+                    Log.i(
+                        TAG,
+                        "Ed25519 KeyInfo algorithm=$algorithm securityLevel=$level " +
+                            "secure=$secure strongBox=${strongBox ?: "unknown"}",
+                    )
+                    return secure to strongBox
+                } catch (error: Throwable) {
+                    Log.w(
+                        TAG,
+                        "Ed25519 KeyInfo algorithm=$algorithm unavailable: " +
+                            ProbeResult.sanitize(error),
+                    )
+                }
             }
+            return null to null
         }
 
         private fun strongBoxAttempts(): List<Boolean> =
