@@ -120,7 +120,7 @@ fun ScannerDialog(
                             "Arahkan kamera ke barcode atau ketik manual",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     }
                     IconButton(onClick = onDismiss) {
@@ -166,7 +166,7 @@ fun ScannerDialog(
                             .fillMaxWidth()
                             .padding(top = 12.dp)
                             .focusRequester(focusRequester),
-                    label = { Text("Barcode / SKU", fontSize = 12.sp) },
+                    label = { Text("Barcode / SKU", fontSize = 14.sp) },
                     placeholder = { Text("Ketik barcode atau SKU...", fontSize = 14.sp) },
                     singleLine = true,
                     leadingIcon = { Icon(TokoIcons.Rounded.Keyboard, contentDescription = null) },
@@ -204,7 +204,7 @@ fun ScannerDialog(
                         text = "Barcode tidak ditemukan. Coba kode lain atau pilih produk manual.",
                         color = colors.danger,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp),
                     )
@@ -229,7 +229,7 @@ fun ScannerDialog(
                                         "${product.sku} · ${picked.unit.name}",
                                         color = colors.inkMuted,
                                         fontFamily = IbmPlexMono,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                             }
@@ -239,7 +239,7 @@ fun ScannerDialog(
                                 ) ?: "—"}",
                                 color = colors.inkSecondary,
                                 fontFamily = PlusJakarta,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                             PrimaryButton(

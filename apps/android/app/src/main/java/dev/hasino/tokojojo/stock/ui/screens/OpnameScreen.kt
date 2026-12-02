@@ -56,7 +56,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 @Composable
 fun OpnameScreen(
     state: StockUiState,
-    onCreate: (Location, List<OpnameItem>) -> Unit,
+    onCreate: (Location, List<OpnameItem>) -> Boolean,
 ) {
     val colors = LocalTokoColors.current
     var showCreate by remember { mutableStateOf(false) }
@@ -66,8 +66,11 @@ fun OpnameScreen(
             state = state,
             onDismiss = { showCreate = false },
             onCreate = { location, items ->
-                onCreate(location, items)
-                showCreate = false
+                val created = onCreate(location, items)
+                if (created) {
+                    showCreate = false
+                }
+                created
             },
         )
     }
@@ -101,7 +104,7 @@ private fun OpnameRow(opname: Opname) {
                     opname.number,
                     color = colors.ink,
                     fontFamily = IbmPlexMono,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
@@ -131,10 +134,10 @@ private fun OpnameRow(opname: Opname) {
                 "${opname.location.label} · ${opname.items.size} produk · ${opname.createdBy}",
                 color = colors.inkSecondary,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Text(opname.time, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+            Text(opname.time, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
         }
     }
 }
@@ -143,7 +146,7 @@ private fun OpnameRow(opname: Opname) {
 private fun OpnameCreateDialog(
     state: StockUiState,
     onDismiss: () -> Unit,
-    onCreate: (Location, List<OpnameItem>) -> Unit,
+    onCreate: (Location, List<OpnameItem>) -> Boolean,
 ) {
     val colors = LocalTokoColors.current
     var location by remember { mutableStateOf(state.defaultLocation) }
@@ -255,7 +258,7 @@ private fun OpnameCreateDialog(
                     "Stok sistem: $systemQty ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp),
                 )
                 FieldLabel("Stok fisik")
@@ -287,7 +290,7 @@ private fun OpnameCreateDialog(
                                     "${itemProduct?.name ?: item.productId} · sistem ${item.systemQty} · fisik ${item.physicalQty} ($diff)",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
@@ -308,7 +311,7 @@ private fun OpnameCreateDialog(
                         text = error!!,
                         color = colors.danger,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -320,8 +323,8 @@ private fun OpnameCreateDialog(
                         onClick = {
                             if (items.isEmpty()) {
                                 error = "Tambahkan minimal satu produk."
-                            } else {
-                                onCreate(location, items)
+                            } else if (!onCreate(location, items)) {
+                                error = "Opname belum dapat dikirim. Periksa data lalu coba lagi."
                             }
                         },
                         modifier = Modifier.weight(1f),

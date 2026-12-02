@@ -97,7 +97,7 @@ fun StockDetailScreen(
                             "${product.category} · ${product.units.size} satuan",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     }
                     StatusBadge(stockStatus(product))
@@ -106,23 +106,23 @@ fun StockDetailScreen(
                     text = product.sku,
                     color = colors.inkSecondary,
                     fontFamily = IbmPlexMono,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     modifier = Modifier.padding(top = 12.dp),
                 )
                 Text(
                     text = product.barcode,
                     color = colors.inkMuted,
                     fontFamily = IbmPlexMono,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
                 Row(modifier = Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         "HPP ${product.cost?.let(::formatRupiah) ?: "—"}",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
-                    Text("Jual ${formatRupiah(product.price)}", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                    Text("Jual ${formatRupiah(product.price)}", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 }
             }
         }
@@ -147,7 +147,7 @@ fun StockDetailScreen(
         TokoCard {
             Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Total fisik", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Total fisik", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "${totalStock(product)} ${product.baseUnit.name}",
                         color = colors.ink,
@@ -161,7 +161,7 @@ fun StockDetailScreen(
                         "Nilai persediaan",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
@@ -212,7 +212,7 @@ fun StockDetailScreen(
             "Android tidak mengubah stok langsung. Penerimaan masuk ke ledger; penyesuaian menunggu approval OWNER/ADMIN.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
         )
 
@@ -236,7 +236,7 @@ private fun LocationCard(
                 label.uppercase(),
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.5.sp,
             )
@@ -247,7 +247,7 @@ private fun LocationCard(
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
-            Text("$unit · min $minimum", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+            Text("$unit · min $minimum", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
         }
     }
 }

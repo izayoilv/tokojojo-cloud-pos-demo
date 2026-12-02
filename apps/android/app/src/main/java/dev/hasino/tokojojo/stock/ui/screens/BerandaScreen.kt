@@ -111,7 +111,7 @@ fun BerandaScreen(
                             text = "Diperbarui ${state.lastSync}",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                         IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
                             Icon(
@@ -222,21 +222,21 @@ fun BerandaScreen(
                                         text = receipt.number,
                                         color = colors.ink,
                                         fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Text(
                                         text = "${receipt.supplierName} · ${receipt.time}",
                                         color = colors.inkMuted,
                                         fontFamily = PlusJakarta,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                                 Text(
                                     text = formatRupiah(receipt.total),
                                     color = colors.ink,
                                     fontFamily = PlusJakarta,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -280,7 +280,7 @@ private fun QuickAction(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text(subtitle, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
             }
             Icon(TokoIcons.Rounded.ChevronRight, contentDescription = null, tint = colors.inkMuted, modifier = Modifier.size(20.dp))
         }
@@ -312,7 +312,7 @@ private fun PriorityRow(
                 "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
         }
         StatusBadge(stockStatus(product))

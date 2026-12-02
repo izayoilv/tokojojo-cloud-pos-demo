@@ -3,9 +3,11 @@ package dev.hasino.tokojojo.stock.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -285,25 +287,29 @@ private fun InlineConnectionError(
             text = message,
             color = colors.danger,
             fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = "Coba lagi",
-            color = colors.danger,
-            fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+        Box(
             modifier =
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clickable(onClick = onRetry)
-                    .padding(4.dp)
                     .background(
                         colors.dangerSoft,
                         androidx.compose.foundation.shape
                             .RoundedCornerShape(6.dp),
-                    ).padding(6.dp),
-        )
+                    ).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Coba lagi",
+                color = colors.danger,
+                fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }

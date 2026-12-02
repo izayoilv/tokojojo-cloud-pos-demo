@@ -251,7 +251,7 @@ fun ReceiveScreen(
         )
 
         validation?.let {
-            Text(it, color = colors.danger, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(it, color = colors.danger, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
         if (draftSaved) {
             InfoBanner(
@@ -310,7 +310,7 @@ fun ReceiveScreen(
             text = "Penerimaan membuat purchase + pergerakan PURCHASE di ledger. Offline hanya menyimpan draft lokal.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
         )
     }
@@ -344,7 +344,7 @@ private fun ReceiveLineCard(
                         product.sku,
                         color = colors.inkMuted,
                         fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
                 }
                 IconButton(onClick = onRemove) {
@@ -399,7 +399,7 @@ private fun ReceiveLineCard(
                         onChange(line.copy(quantity = qty))
                     },
                     modifier = Modifier.width(84.dp),
-                    label = { Text("Qty", fontSize = 12.sp) },
+                    label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(Dimens.radiusSm),
@@ -414,7 +414,7 @@ private fun ReceiveLineCard(
                     onChange(line.copy(unitCost = cost))
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                label = { Text("Harga satuan (${unit.name})", fontSize = 12.sp) },
+                label = { Text("Harga satuan (${unit.name})", fontSize = 14.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(Dimens.radiusSm),
@@ -426,14 +426,14 @@ private fun ReceiveLineCard(
                     "Subtotal ${formatRupiah(lineSubtotal(line))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     "= ${baseQuantity(product, line)} ${product.baseUnit.name}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
         }

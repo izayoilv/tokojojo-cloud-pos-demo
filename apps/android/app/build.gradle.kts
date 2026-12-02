@@ -1,4 +1,9 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -100,33 +105,52 @@ dependencies {
     androidTestImplementation(libs.bouncycastle)
 }
 
-tasks.register("verifyReleaseDemoStrings") {
-    dependsOn("assembleRelease")
-    notCompatibleWithConfigurationCache("Reads the generated release APK")
-    doLast {
-        val apk =
-            layout.buildDirectory
-                .file("outputs/apk/release/app-release-unsigned.apk")
+abstract class VerifyReleaseDemoStrings : DefaultTask() {
+    @get:InputDirectory
+    abstract val apkDirectory: DirectoryProperty
+
+    @TaskAction
+    fun verify() {
+        val apks =
+            apkDirectory
                 .get()
                 .asFile
-        check(apk.exists()) { "Release APK not found: ${apk.path}" }
+                .listFiles { file -> file.extension == "apk" }
+                .orEmpty()
+        check(apks.isNotEmpty()) { "No release APK found in outputs/apk/release" }
 
-        val bytes =
-            zipTree(apk)
-                .matching { include("classes*.dex") }
-                .files
-                .fold(ByteArray(0)) { acc, file -> acc + file.readBytes() }
-        val text = bytes.toString(Charsets.ISO_8859_1)
         val forbidden =
             listOf(
                 "tokojojo123",
                 "Akun demo",
                 "Isi demo",
                 "Setujui perangkat",
+                "Mode demo",
                 "Simulasi",
                 "gudang / tokojojo123",
+                "admin / tokojojo123",
+                "owner / tokojojo123",
             )
-        val found = forbidden.filter { text.contains(it) }
+        val found = mutableListOf<String>()
+        for (apk in apks) {
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                    val bytes = zip.getInputStream(entry).readBytes()
+                    val latin1 = bytes.toString(Charsets.ISO_8859_1)
+                    val utf16 = bytes.toString(Charsets.UTF_16LE)
+                    for (needle in forbidden) {
+                        if (latin1.contains(needle) || utf16.contains(needle)) {
+                            found += "${apk.name}:${entry.name}: $needle"
+                        }
+                    }
+                }
+            }
+        }
         check(found.isEmpty()) { "Demo strings found in release APK: $found" }
     }
+}
+
+tasks.register<VerifyReleaseDemoStrings>("verifyReleaseDemoStrings") {
+    dependsOn("assembleRelease")
+    apkDirectory.set(layout.buildDirectory.dir("outputs/apk/release"))
 }

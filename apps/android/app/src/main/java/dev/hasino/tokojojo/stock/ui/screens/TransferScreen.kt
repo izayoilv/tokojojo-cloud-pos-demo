@@ -54,7 +54,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 @Composable
 fun TransferScreen(
     state: StockUiState,
-    onCreate: (Location, Location, List<TransferLine>) -> Unit,
+    onCreate: (Location, Location, List<TransferLine>) -> Boolean,
     onComplete: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
@@ -65,8 +65,11 @@ fun TransferScreen(
             state = state,
             onDismiss = { showCreate = false },
             onCreate = { from, to, lines ->
-                onCreate(from, to, lines)
-                showCreate = false
+                val created = onCreate(from, to, lines)
+                if (created) {
+                    showCreate = false
+                }
+                created
             },
         )
     }
@@ -105,7 +108,7 @@ private fun TransferRow(
                     transfer.number,
                     color = colors.ink,
                     fontFamily = IbmPlexMono,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
@@ -119,14 +122,14 @@ private fun TransferRow(
                 "${transfer.from.label} → ${transfer.to.label}",
                 color = colors.inkSecondary,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp),
             )
             Text(
                 "${transfer.lines.size} baris · ${transfer.createdBy} · ${transfer.time}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
             if (transfer.status != "COMPLETED") {
                 Button(
@@ -146,7 +149,7 @@ private fun TransferRow(
 private fun TransferCreateDialog(
     state: StockUiState,
     onDismiss: () -> Unit,
-    onCreate: (Location, Location, List<TransferLine>) -> Unit,
+    onCreate: (Location, Location, List<TransferLine>) -> Boolean,
 ) {
     val colors = LocalTokoColors.current
     var from by remember { mutableStateOf(Location.WAREHOUSE) }
@@ -187,26 +190,15 @@ private fun TransferCreateDialog(
             error = "Jumlah harus lebih dari nol."
             return
         }
-        val existing = lines.firstOrNull { it.productId == product.id && it.unitId == unit.id }
-        val existingBase =
-            lines
-                .filter { it.productId == product.id }
-                .sumOf { line ->
-                    val lineUnit = product.units.firstOrNull { it.id == line.unitId }
-                    line.quantity * (lineUnit?.conversionQty ?: 1)
-                }
-        if (existingBase + quantity * unit.conversionQty > available) {
+        if (lines.any { it.productId == product.id }) {
+            error = "Produk sudah ditambahkan. Satu produk satu baris."
+            return
+        }
+        if (quantity * unit.conversionQty > available) {
             error = "Stok ${if (from == Location.WAREHOUSE) "gudang" else "toko"} tidak cukup."
             return
         }
-        lines =
-            if (existing != null) {
-                lines.map {
-                    if (it === existing) it.copy(quantity = it.quantity + quantity) else it
-                }
-            } else {
-                lines + TransferLine(product.id, unit.id, quantity)
-            }
+        lines = lines + TransferLine(product.id, unit.id, quantity)
         quantity = 1
         error = null
     }
@@ -309,7 +301,7 @@ private fun TransferCreateDialog(
                     "Tersedia: $available ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     modifier = Modifier.padding(top = 6.dp),
                 )
                 SecondaryButton(
@@ -327,7 +319,7 @@ private fun TransferCreateDialog(
                                     "${lineProduct?.name ?: line.productId} · ${line.quantity} ${lineUnit?.name.orEmpty()}",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     modifier = Modifier.weight(1f),
                                 )
                                 IconButton(
@@ -348,7 +340,7 @@ private fun TransferCreateDialog(
                         text = error!!,
                         color = colors.danger,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -362,8 +354,8 @@ private fun TransferCreateDialog(
                                 error = "Lokasi asal dan tujuan harus berbeda."
                             } else if (lines.isEmpty()) {
                                 error = "Tambahkan minimal satu barang."
-                            } else {
-                                onCreate(from, to, lines)
+                            } else if (!onCreate(from, to, lines)) {
+                                error = "Mutasi belum dapat dibuat. Periksa stok lalu coba lagi."
                             }
                         },
                         modifier = Modifier.weight(1f),

@@ -145,7 +145,7 @@ fun AdjustScreen(
                             "${product.sku} · ${product.baseUnit.name}",
                             color = colors.inkMuted,
                             fontFamily = IbmPlexMono,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                         )
                     }
                 }
@@ -184,7 +184,7 @@ fun AdjustScreen(
                             "Stok sistem",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
@@ -199,12 +199,12 @@ fun AdjustScreen(
                                 "Stok sistem negatif — jangan di-clamp.",
                                 color = colors.danger,
                                 fontFamily = PlusJakarta,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                             )
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text = variance?.let { if (it > 0) "+$it" else it.toString() } ?: "—",
                             color =
@@ -287,7 +287,7 @@ fun AdjustScreen(
             text = "Android tidak mengubah stok langsung. Approval dilakukan di Admin Web → Gudang.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             lineHeight = 16.sp,
         )
 
@@ -320,7 +320,7 @@ private fun AdjustmentRow(adjustment: Adjustment) {
                     adjustment.productName,
                     color = colors.ink,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -328,7 +328,7 @@ private fun AdjustmentRow(adjustment: Adjustment) {
                     "${adjustment.location.label} · ${adjustment.time}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
             dev.hasino.tokojojo.stock.ui.components.TextBadge(

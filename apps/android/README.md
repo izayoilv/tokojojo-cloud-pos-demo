@@ -114,8 +114,9 @@ combination. SDK versions live in `gradle/libs.versions.toml`;
 
 ```bash
 cd apps/android
-./gradlew :app:assembleDebug --no-daemon
-./gradlew :app:lintDebug --no-daemon
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings --no-daemon
 ```
 
-Also run the repository pre-commit hooks; Kotlin formatting is enforced there.
+CI runs the same Android gates. Also run the repository pre-commit hooks;
+Kotlin formatting is enforced there.

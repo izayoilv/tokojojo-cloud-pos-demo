@@ -189,7 +189,7 @@ fun LoginScreen(
                         text = "Gunakan akun karyawan toko.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 16.dp),
                     )
 
@@ -233,7 +233,7 @@ fun LoginScreen(
                             text = state.loginError,
                             color = colors.danger,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                             textAlign = TextAlign.Center,
@@ -262,7 +262,7 @@ fun LoginScreen(
                             text = biometricError!!,
                             color = colors.danger,
                             fontFamily = PlusJakarta,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             textAlign = TextAlign.Center,
@@ -273,7 +273,7 @@ fun LoginScreen(
                         text = "Perangkat akan diverifikasi setelah login.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                     )
@@ -296,7 +296,7 @@ fun LoginScreen(
                             text = "gudang / tokojojo123",
                             color = colors.inkMuted,
                             fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             modifier = Modifier.padding(top = 2.dp),
                         )
                         Row(

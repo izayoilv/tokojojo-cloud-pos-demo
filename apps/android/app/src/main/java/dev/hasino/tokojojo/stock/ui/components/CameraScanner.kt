@@ -198,7 +198,6 @@ fun CameraScanner(
                         Barcode.FORMAT_EAN_13,
                         Barcode.FORMAT_EAN_8,
                         Barcode.FORMAT_UPC_A,
-                        Barcode.FORMAT_UPC_E,
                     ).build(),
             )
         val executor = Executors.newSingleThreadExecutor()
@@ -449,7 +448,7 @@ fun CameraScanner(
                                     text = "${preset.toInt()}×",
                                     color = if (active) Color.Black else Color.White,
                                     fontFamily = PlusJakarta,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -462,7 +461,7 @@ fun CameraScanner(
                         text = "Barcode terbaca",
                         color = Color.White,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         modifier =
                             Modifier

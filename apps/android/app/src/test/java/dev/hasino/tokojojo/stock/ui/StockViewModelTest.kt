@@ -3,6 +3,7 @@ package dev.hasino.tokojojo.stock.ui
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockPreferences
 import dev.hasino.tokojojo.stock.data.TextSize
@@ -12,6 +13,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -184,6 +186,154 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `adjustment rejects a blank reason`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val before = vm.uiState.value.adjustments.size
+
+            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10, reason = "   ")
+            advanceUntilIdle()
+
+            assertEquals(before, vm.uiState.value.adjustments.size)
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("Alasan"),
+            )
+            assertEquals(
+                45,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+        }
+
+    @Test
+    fun `multi-line transfer validates quantity duplicates and stock`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val products = vm.uiState.value.products
+            val first = products.first { it.id == "PRD-001" }
+            val second = products.first { it.id == "PRD-002" }
+            val firstUnit = first.baseUnit!!.id
+            val secondUnit = second.baseUnit!!.id
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine(first.id, firstUnit, quantity = 0)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("lebih dari nol"),
+            )
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                    ),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("duplikat"),
+            )
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("tidak cukup"),
+            )
+
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(second.id, secondUnit, quantity = 2),
+                    ),
+                ),
+            )
+            assertEquals(
+                2,
+                vm.uiState.value.transfers
+                    .first()
+                    .lines.size,
+            )
+        }
+
+    @Test
+    fun `opname validates negative physical counts and duplicate products`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertFalse(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(OpnameItem("PRD-001", systemQty = 45, physicalQty = -1)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("fisik"),
+            )
+
+            assertFalse(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 43),
+                    ),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("duplikat"),
+            )
+
+            assertTrue(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
+                        OpnameItem("PRD-002", systemQty = 12, physicalQty = 12),
+                    ),
+                ),
+            )
+            assertEquals(
+                2,
+                vm.uiState.value.opnames
+                    .first()
+                    .items.size,
+            )
+        }
+
+    @Test
     fun `completing a transfer moves stock between locations`() =
         runTest {
             val vm = viewModel(this)
@@ -212,6 +362,75 @@ class StockViewModelTest {
                     ?.first()
                     ?.type,
             )
+        }
+
+    @Test
+    fun `logout clears queued receipts and drafts before retry`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val stockBefore =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-QUEUE",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+            )
+            advanceUntilIdle()
+            vm.saveReceiveDraft(
+                dev.hasino.tokojojo.stock.data.ReceiveDraft(
+                    supplierId = "SUP-01",
+                    reference = "DRAFT",
+                    notes = "",
+                    lines = emptyList(),
+                ),
+            )
+
+            vm.logout()
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(null, vm.uiState.value.receiveDraft)
+
+            vm.setConnection(ConnectionState.ONLINE)
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertNull(vm.uiState.value.receiveDraft)
+            assertEquals(
+                stockBefore,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+        }
+
+    @Test
+    fun `pending receipts are not flushed without a session`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-GUARD",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+            )
+            advanceUntilIdle()
+            val queued = vm.uiState.value
+            assertTrue(queued.pendingReceipts.isNotEmpty())
+
+            val withoutSession = queued.copy(session = null)
+            val guarded = vm.flushPendingReceipts(withoutSession)
+
+            assertEquals(withoutSession.pendingReceipts, guarded.pendingReceipts)
+            assertEquals(withoutSession.products, guarded.products)
+            assertEquals(withoutSession.receipts, guarded.receipts)
         }
 
     @Test

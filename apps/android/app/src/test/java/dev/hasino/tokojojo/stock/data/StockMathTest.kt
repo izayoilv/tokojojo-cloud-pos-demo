@@ -93,6 +93,54 @@ class StockMathTest {
     }
 
     @Test
+    fun `HABIS filter returns products with zero total stock`() {
+        val empty = indomie.copy(id = "PRD-EMPTY", warehouseStock = 0, storeStock = 0)
+        assertEquals(
+            listOf(empty),
+            filterStockProducts(
+                listOf(indomie, empty),
+                query = "",
+                statusFilter = "HABIS",
+                location = Location.WAREHOUSE,
+            ),
+        )
+    }
+
+    @Test
+    fun `MENIPIS filter is not hidden by a zero location balance`() {
+        val storeEmpty =
+            indomie.copy(
+                id = "PRD-STORE-EMPTY",
+                warehouseStock = 320,
+                storeStock = 0,
+                minStore = 10,
+            )
+        assertEquals(
+            listOf(storeEmpty),
+            filterStockProducts(
+                listOf(indomie, storeEmpty),
+                query = "",
+                statusFilter = "MENIPIS",
+                location = Location.STORE,
+            ),
+        )
+    }
+
+    @Test
+    fun `location filter keeps negative balances visible`() {
+        val negative = indomie.copy(id = "PRD-NEG", warehouseStock = -2, storeStock = 0)
+        assertEquals(
+            listOf(indomie, negative),
+            filterStockProducts(
+                listOf(indomie, negative),
+                query = "",
+                statusFilter = "SEMUA",
+                location = Location.WAREHOUSE,
+            ),
+        )
+    }
+
+    @Test
     fun `variance and adjustment value handle negative system stock`() {
         assertEquals(-3, stockVariance(system = -1, physical = -4))
         assertEquals(-96_000L, adjustmentValue(stockVariance(4, 0), unitCost = 24_000))

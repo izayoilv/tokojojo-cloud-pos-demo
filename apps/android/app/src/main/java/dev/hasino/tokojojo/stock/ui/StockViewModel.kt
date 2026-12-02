@@ -164,6 +164,8 @@ class StockViewModel(
                 adjustments = repository.adjustments,
                 transfers = repository.transfers,
                 opnames = repository.opnames,
+                pendingReceipts = emptyList(),
+                receiveDraft = null,
                 lastUsername = user.username,
                 message = null,
             )
@@ -181,6 +183,8 @@ class StockViewModel(
                 adjustments = emptyList(),
                 transfers = emptyList(),
                 opnames = emptyList(),
+                pendingReceipts = emptyList(),
+                receiveDraft = null,
                 loginError = null,
                 loginLoading = false,
                 message = null,
@@ -402,7 +406,8 @@ class StockViewModel(
         return state.copy(products = products, movements = movements)
     }
 
-    private fun flushPendingReceipts(state: StockUiState): StockUiState {
+    internal fun flushPendingReceipts(state: StockUiState): StockUiState {
+        if (state.session == null || state.products.isEmpty()) return state
         if (state.pendingReceipts.isEmpty()) return state
         var next = state
         state.pendingReceipts.forEach { next = applyReceipt(next, it) }
@@ -446,6 +451,10 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Stok fisik tidak boleh negatif.") }
             return
         }
+        if (reason.isBlank()) {
+            _uiState.update { it.copy(message = "Alasan penyesuaian wajib diisi.") }
+            return
+        }
 
         val systemQty =
             if (location == Location.WAREHOUSE) product.warehouseStock else product.storeStock
@@ -457,7 +466,7 @@ class StockViewModel(
                 location = location,
                 systemQty = systemQty,
                 physicalQty = physicalQty,
-                reason = reason.ifBlank { "Penyesuaian manual" },
+                reason = reason.trim(),
                 time = "25 Nov 2026, 08:45 WIB",
             )
 
@@ -473,26 +482,30 @@ class StockViewModel(
         from: Location,
         to: Location,
         lines: List<TransferLine>,
-    ) {
+    ): Boolean {
         if (from == to) {
             _uiState.update { it.copy(message = "Lokasi asal dan tujuan harus berbeda.") }
-            return
+            return false
         }
         if (lines.isEmpty()) {
             _uiState.update { it.copy(message = "Tambahkan minimal satu barang.") }
-            return
+            return false
         }
 
         if (lines.map { it.productId }.toSet().size != lines.size) {
             _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu mutasi.") }
-            return
+            return false
         }
 
         for (line in lines) {
+            if (line.quantity <= 0) {
+                _uiState.update { it.copy(message = "Jumlah setiap barang harus lebih dari nol.") }
+                return false
+            }
             val product = _uiState.value.products.find { it.id == line.productId }
             if (product == null) {
                 _uiState.update { it.copy(message = "Produk tidak ditemukan.") }
-                return
+                return false
             }
             val available =
                 if (from == Location.WAREHOUSE) {
@@ -511,7 +524,7 @@ class StockViewModel(
                             },
                     )
                 }
-                return
+                return false
             }
         }
 
@@ -533,6 +546,7 @@ class StockViewModel(
                 message = "Mutasi dibuat — menunggu serah terima.",
             )
         }
+        return true
     }
 
     fun completeTransfer(id: String) {
@@ -623,22 +637,22 @@ class StockViewModel(
     fun createOpname(
         location: Location,
         items: List<dev.hasino.tokojojo.stock.data.OpnameItem>,
-    ) {
+    ): Boolean {
         if (items.isEmpty()) {
             _uiState.update { it.copy(message = "Tambahkan minimal satu produk.") }
-            return
+            return false
         }
         if (items.map { it.productId }.toSet().size != items.size) {
             _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu opname.") }
-            return
+            return false
         }
         if (items.any { it.physicalQty < 0 }) {
             _uiState.update { it.copy(message = "Jumlah fisik harus nol atau lebih.") }
-            return
+            return false
         }
         if (items.any { item -> _uiState.value.products.none { it.id == item.productId } }) {
             _uiState.update { it.copy(message = "Produk opname tidak ditemukan.") }
-            return
+            return false
         }
 
         val opname =
@@ -658,6 +672,7 @@ class StockViewModel(
                 message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.",
             )
         }
+        return true
     }
 
     fun submitOpname(id: String) {

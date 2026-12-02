@@ -114,7 +114,7 @@ fun MoreScreen(
                         "${state.session?.role ?: "WAREHOUSE"} · ${state.defaultLocation.label}",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
                 }
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
@@ -155,7 +155,7 @@ fun MoreScreen(
                     text = biometricError!!,
                     color = colors.danger,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
@@ -177,7 +177,7 @@ fun MoreScreen(
             DividerLine()
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Lokasi default", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Untuk penerimaan dan opname.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text("Untuk penerimaan dan opname.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 SegmentedControl(
                     options = listOf(Location.WAREHOUSE to "Gudang", Location.STORE to "Toko"),
                     selected = state.defaultLocation,
@@ -217,9 +217,9 @@ fun MoreScreen(
         TokoCard {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
-                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
             }
         }
 
@@ -263,7 +263,7 @@ fun MoreScreen(
                         "Pending/dicabut akan menampilkan layar Perangkat Pending.",
                         color = colors.inkMuted,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                     )
                 }
             }
@@ -274,7 +274,7 @@ fun MoreScreen(
             text = "TokoJoJo Stock · UI mock v0.1.0",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -292,7 +292,7 @@ private fun SettingsSection(
             title,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.7.sp,
             modifier = Modifier.padding(start = 4.dp),

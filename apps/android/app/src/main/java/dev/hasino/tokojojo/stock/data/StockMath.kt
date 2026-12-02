@@ -134,3 +134,24 @@ fun formatCompactRupiah(value: Long): String {
 }
 
 fun formatPercent(value: Double): String = "${String.format(Locale("id", "ID"), "%.1f", value)}%"
+
+fun filterStockProducts(
+    products: List<Product>,
+    query: String,
+    statusFilter: String,
+    location: Location,
+): List<Product> =
+    searchProducts(products, query).filter { product ->
+        val status = stockStatus(product)
+        val statusMatch =
+            when (statusFilter) {
+                "MENIPIS" -> status == StockStatus.MENIPIS
+                "HABIS" -> status == StockStatus.HABIS
+                else -> true
+            }
+        // Status filters are global, so do not hide low/empty products behind
+        // a location that happens to be at zero. The location filter still
+        // narrows the default list and keeps negative balances visible.
+        val locationMatch = statusFilter != "SEMUA" || stockAt(product, location) != 0
+        statusMatch && locationMatch
+    }
