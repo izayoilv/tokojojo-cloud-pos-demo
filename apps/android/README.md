@@ -128,10 +128,10 @@ The app is online-only. For local development:
    `http://10.0.2.2:3000` and permits cleartext HTTP only in the debug manifest;
    release uses HTTPS and keeps cleartext disabled.
 4. The first login enrolls the device and returns `PENDING` with no tokens. An
-   OWNER/ADMIN web login is required to approve it. Open `/graphiql` (available
-   only in explicit development/test; `/altair` does not exist), sign in through
-   the web login mutation, send the `__Host-tokojojo_csrf` cookie value as
-   `X-CSRF-Token`, and run
+   OWNER/ADMIN web login is required to approve it. Open GraphiQL at `/graphql`
+   or Altair at `/altair/` (both available only in explicit development/test),
+   sign in through the web login mutation, send the
+   `__Host-tokojojo_csrf` cookie value as `X-CSRF-Token`, and run
    `mutation { approveDevice(deviceId: "<id>") { id status } }`.
 5. Retry login explicitly in the app after approval. Pending retries are never
    background loops.
