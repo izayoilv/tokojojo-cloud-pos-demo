@@ -10,6 +10,7 @@ import {
 import { createSignal, For, Show } from "solid-js";
 
 import { demo } from "../app/demo";
+import { demoSimulationHeading } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
 import type { PosConnection } from "../data/types";
@@ -91,7 +92,7 @@ export function SyncScreen() {
           </span>
           <div class="min-w-0">
             <h1 class="text-lg font-extrabold text-ink">Sinkronisasi</h1>
-            <p class="text-xs font-semibold text-ink-muted">
+            <p class="text-sm font-semibold text-ink-muted">
               Antrean offline dan hasil sinkronisasi perangkat.
             </p>
           </div>
@@ -116,7 +117,7 @@ export function SyncScreen() {
         <Show when={demo.build}>
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="mr-1 text-xs font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-              Hanya untuk demo · simulasi status
+              {demoSimulationHeading}
             </span>
             <For each={connections}>
               {(option) => (
@@ -163,7 +164,7 @@ export function SyncScreen() {
         <div class="rounded-[10px] border border-line bg-surface p-3">
           <div class="flex flex-wrap items-center gap-3">
             <div class="min-w-0 flex-1">
-              <div class="text-xs font-extrabold text-ink">
+              <div class="text-sm font-extrabold text-ink">
                 Antrean transaksi offline
               </div>
               <p class="mt-0.5 text-sm text-ink-muted">
@@ -208,7 +209,7 @@ export function SyncScreen() {
 
         <div class="rounded-[10px] border border-line bg-surface">
           <div class="flex items-center gap-2 border-b border-line px-3 py-2">
-            <div class="text-xs font-extrabold text-ink">Karantina</div>
+            <div class="text-sm font-extrabold text-ink">Karantina</div>
             <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-sm font-bold text-danger">
               {queue().quarantine.length}
             </span>
@@ -219,7 +220,7 @@ export function SyncScreen() {
           <Show
             when={queue().quarantine.length > 0}
             fallback={
-              <p class="px-3 py-7 text-center text-xs font-semibold text-ink-muted">
+              <p class="px-3 py-7 text-center text-sm font-semibold text-ink-muted">
                 Tidak ada transaksi karantina.
               </p>
             }
@@ -269,7 +270,7 @@ export function SyncScreen() {
 
         <div class="rounded-[10px] border border-line bg-surface">
           <div class="flex items-center gap-2 border-b border-line px-3 py-2">
-            <div class="text-xs font-extrabold text-ink">Ditolak</div>
+            <div class="text-sm font-extrabold text-ink">Ditolak</div>
             <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-sm font-bold text-danger">
               {queue().rejectedItems.length}
             </span>
@@ -280,7 +281,7 @@ export function SyncScreen() {
           <Show
             when={queue().rejectedItems.length > 0}
             fallback={
-              <p class="px-3 py-7 text-center text-xs font-semibold text-ink-muted">
+              <p class="px-3 py-7 text-center text-sm font-semibold text-ink-muted">
                 Belum ada transaksi yang diabaikan.
               </p>
             }
@@ -355,7 +356,7 @@ export function SyncScreen() {
 function Stat(props: { label: string; value: number; tone: ResultTone }) {
   return (
     <div class="rounded-[8px] border border-line bg-surface px-3 py-2">
-      <div class="text-xs font-extrabold tracking-[0.08em] text-ink-muted uppercase">
+      <div class="text-sm font-extrabold tracking-[0.08em] text-ink-muted uppercase">
         {props.label}
       </div>
       <div

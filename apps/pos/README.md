@@ -67,13 +67,17 @@ SQLite, or sync; integration remains #8, and the API (#7) is complete.
 
 Demo users, demo PIN/password copy, the connection/device state switcher, and
 role escalation are development-only behind the `demo.build` flag in
-`apps/pos/src/app/demo.ts`, and stay out of the release path. Tests use fixtures
-and the mock store, not visible demo credentials.
+`apps/pos/src/app/demo.ts`. Demo copy is defined through build-time constants in
+`demoCopy.ts` so production builds strip it; `check:demo-bundle` verifies the
+built assets contain no demo credentials or demo PIN/password copy. The flag is
+removed during #8 integration. Production builds refuse the mock PIN/password and
+show a clear integration-pending message instead. Tests use fixtures and the mock
+store, not visible demo credentials.
 
 Issue #26 completes the mock flow:
 
-- enrollment, PIN lock with 5-minute lockout / 10-failure admin recovery, user
-  switch, idle lock, and hard-lock re-authentication;
+- enrollment and idle/hard-lock UI; demo builds also cover PIN lock with
+  5-minute lockout, 10-failure admin recovery, and user switching;
 - catalog search/scan, multi-unit picker, hold/recall, stock limits, low-stock
   badges, split tender, and Hutang with outstanding;
 - receipt preview with 58/80 mm paper, auto-print, and printer status;
@@ -131,6 +135,7 @@ pnpm --filter @tokojojo/pos typecheck
 pnpm --filter @tokojojo/pos lint
 pnpm --filter @tokojojo/pos test
 pnpm --filter @tokojojo/pos build
+pnpm --filter @tokojojo/pos check:demo-bundle
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo check --workspace

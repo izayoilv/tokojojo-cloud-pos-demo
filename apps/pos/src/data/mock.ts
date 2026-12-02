@@ -1,3 +1,4 @@
+import { demoPin } from "../app/demoCopy";
 import type {
   CartLine,
   HeldCart,
@@ -322,7 +323,7 @@ export const initialSync: SyncSnapshot = {
 export const settings: PosSettings = {
   paperSize: "80mm",
   autoPrint: false,
-  localPin: "4321",
+  localPin: demoPin,
   printerStatus: "READY",
   lockTimeoutMinutes: 5,
 };

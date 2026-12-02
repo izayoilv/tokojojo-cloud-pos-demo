@@ -52,22 +52,39 @@ afterEach(() => {
 
 describe("production demo boundary", () => {
   it("hides demo controls and credentials", () => {
-    const { root, store } = mount();
+    const { root } = mount();
 
     expect(findButton(root, "Aktifkan perangkat")).toBeUndefined();
     expect(findButton(root, "Setujui perangkat")).toBeUndefined();
     expect(root.textContent).not.toContain("Kontrol demo");
-
-    store.actions.approveDevice();
-    expect(store.state.screen()).toBe("LOCK");
     expect(root.textContent).not.toContain("Ganti pengguna");
     expect(root.textContent).not.toContain("Hanya untuk demo");
+  });
+
+  it("does not accept the demo PIN or password in production", () => {
+    const { root, store } = mount();
+
+    expect(store.state.screen()).toBe("LOCK");
+    expect(root.textContent).toContain("Build produksi belum memiliki login");
+    expect(root.textContent).not.toContain("4321");
+    expect(root.textContent).not.toContain("tokojojo");
+    expect(findButton(root, "Masuk dengan kata sandi")).toBeUndefined();
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-pin-digit="4"]')?.disabled,
+    ).toBe(true);
 
     store.actions.unlockPin("4321");
-    store.actions.openShift(500000);
-    store.actions.go("SETTINGS");
+    expect(store.state.screen()).toBe("LOCK");
+    expect(store.state.session()).toBeNull();
+    expect(store.state.pinError()).toContain("#8");
 
-    expect(root.textContent).not.toContain("Hanya untuk demo");
-    expect(root.textContent).not.toContain("sesi demo");
+    store.actions.unlockWithPassword("tokojojo");
+    expect(store.state.screen()).toBe("LOCK");
+    expect(store.state.session()).toBeNull();
+    expect(store.state.pinError()).toContain("#8");
+
+    store.actions.go("SETTINGS");
+    expect(store.state.screen()).toBe("SETTINGS");
+    expect(findButton(root, "Ubah PIN")).toBeUndefined();
   });
 });

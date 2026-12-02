@@ -51,7 +51,7 @@ export function AppTopBar() {
       <Show
         when={pos.state.session()}
         fallback={
-          <div class="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink-muted">
+          <div class="flex min-w-0 items-center gap-2 text-sm font-semibold text-ink-muted">
             <Store size={14} />
             <span class="truncate">Perangkat belum masuk</span>
           </div>
@@ -63,7 +63,7 @@ export function AppTopBar() {
               <div class="text-sm font-bold tracking-[0.08em] text-ink-muted uppercase">
                 {roleLabel()}
               </div>
-              <div class="truncate text-xs font-bold text-ink">
+              <div class="truncate text-sm font-bold text-ink">
                 {session().name}
               </div>
             </div>
@@ -71,7 +71,7 @@ export function AppTopBar() {
               <div class="text-sm font-bold tracking-[0.08em] text-ink-muted uppercase">
                 Shift
               </div>
-              <div class="truncate text-xs font-semibold text-ink-secondary">
+              <div class="truncate text-sm font-semibold text-ink-secondary">
                 {shiftLabel()}
               </div>
             </div>

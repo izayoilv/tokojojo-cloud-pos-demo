@@ -11,6 +11,7 @@ import { Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
 import { demo } from "../app/demo";
+import { demoDeviceHeading, demoDeviceNote } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import type { DeviceStatus } from "../data/types";
 import { formatDateTime } from "../lib/format";
@@ -100,7 +101,7 @@ export function EnrollmentScreen() {
               size={15}
               class="mt-0.5 shrink-0 text-primary"
             />
-            <p class="text-xs leading-relaxed text-ink-secondary">
+            <p class="text-sm leading-relaxed text-ink-secondary">
               {meta().note}
             </p>
           </div>
@@ -186,7 +187,7 @@ export function EnrollmentScreen() {
           <Show when={demo.build}>
             <div class="mt-4 rounded-[8px] border border-dashed border-line-strong bg-subtle/60 px-3 py-2.5">
               <div class="mb-2 text-sm font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-                Hanya untuk demo · kontrol perangkat
+                {demoDeviceHeading}
               </div>
               <div class="flex flex-wrap gap-1.5">
                 {demoStates.map(([value, label]) => (
@@ -205,7 +206,7 @@ export function EnrollmentScreen() {
                 ))}
               </div>
               <p class="mt-2 text-sm font-semibold text-ink-muted">
-                Persetujuan admin disimulasikan untuk demo UI.
+                {demoDeviceNote}
               </p>
             </div>
           </Show>

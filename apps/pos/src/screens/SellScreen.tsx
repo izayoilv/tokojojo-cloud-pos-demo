@@ -272,7 +272,7 @@ export function SellScreen() {
             </span>
           </div>
           <div class="mt-1.5 flex items-baseline justify-between gap-2 border-t border-line-strong pt-1.5">
-            <span class="text-xs font-extrabold text-ink">Total</span>
+            <span class="text-sm font-extrabold text-ink">Total</span>
             <span class="font-mono text-2xl font-extrabold text-ink tabular-nums">
               {formatRupiah(pos.state.totals().total)}
             </span>

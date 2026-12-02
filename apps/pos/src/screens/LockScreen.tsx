@@ -3,6 +3,7 @@ import { KeyRound, Lock, ShieldCheck } from "lucide-solid";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 
 import { demo } from "../app/demo";
+import { demoPinHint } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { PinPad } from "../components/PinPad";
 import { demoUsers } from "../data/mock";
@@ -27,7 +28,8 @@ export function LockScreen() {
   const selectedUser = () => pos.state.selectedUser();
   const remainingMs = () =>
     Math.max(0, (pos.state.pinLockedUntil() ?? 0) - now());
-  const lockedOut = () => remainingMs() > 0 || pos.state.pinAttempts() >= 10;
+  const lockedOut = () =>
+    !demo.build || remainingMs() > 0 || pos.state.pinAttempts() >= 10;
   const shiftActive = () => pos.state.shift()?.status === "OPEN";
 
   const submitPin = (value: string) => {
@@ -87,32 +89,44 @@ export function LockScreen() {
           </div>
         </div>
 
-        <div class="mt-3 flex items-center gap-2.5 rounded-[8px] bg-subtle p-2.5">
-          <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
-            {initials(selectedUser())}
-          </span>
-          <div class="min-w-0">
-            <div class="truncate text-sm font-bold text-ink">
-              {selectedUser().name}
+        <Show when={demo.build}>
+          <div class="mt-3 flex items-center gap-2.5 rounded-[8px] bg-subtle p-2.5">
+            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
+              {initials(selectedUser())}
+            </span>
+            <div class="min-w-0">
+              <div class="truncate text-sm font-bold text-ink">
+                {selectedUser().name}
+              </div>
+              <div class="text-sm font-semibold tracking-[0.04em] text-ink-muted uppercase">
+                {selectedUser().role === "CASHIER"
+                  ? "Kasir"
+                  : selectedUser().role === "ADMIN"
+                    ? "Admin"
+                    : "Owner"}{" "}
+                · {shiftActive() ? "Shift aktif" : "Belum ada shift"}
+              </div>
             </div>
-            <div class="text-sm font-semibold tracking-[0.04em] text-ink-muted uppercase">
-              {selectedUser().role === "CASHIER"
-                ? "Kasir"
-                : selectedUser().role === "ADMIN"
-                  ? "Admin"
-                  : "Owner"}{" "}
-              · {shiftActive() ? "Shift aktif" : "Belum ada shift"}
-            </div>
+            <Lock size={15} class="ml-auto shrink-0 text-ink-muted" />
           </div>
-          <Lock size={15} class="ml-auto shrink-0 text-ink-muted" />
-        </div>
+        </Show>
 
         <h1 class="mt-3 text-center text-xl font-extrabold text-ink">
           Masukkan PIN
         </h1>
-        <p class="mt-0.5 text-center text-xs text-ink-muted">
+        <p class="mt-0.5 text-center text-sm text-ink-muted">
           Empat digit PIN lokal perangkat
         </p>
+
+        <Show when={!demo.build}>
+          <div
+            role="status"
+            class="mt-3 rounded-[8px] border border-line bg-subtle p-3 text-sm font-semibold text-ink-secondary"
+          >
+            Build produksi belum memiliki login perangkat. Integrasi auth/API
+            ada di #8; PIN demo tidak diterima.
+          </div>
+        </Show>
 
         <div
           class="mt-3 flex justify-center gap-2"
@@ -133,7 +147,7 @@ export function LockScreen() {
 
         <div class="mt-1.5 min-h-5 text-center" role="alert">
           <Show when={remainingMs() > 0}>
-            <span class="text-xs font-bold text-danger">
+            <span class="text-sm font-bold text-danger">
               Coba lagi dalam {Math.floor(Math.ceil(remainingMs() / 1000) / 60)}
               :{String(Math.ceil(remainingMs() / 1000) % 60).padStart(2, "0")}
             </span>
@@ -143,7 +157,7 @@ export function LockScreen() {
               remainingMs() === 0 && pos.state.pinError() && pin().length === 0
             }
           >
-            <span class="text-xs font-bold text-danger">
+            <span class="text-sm font-bold text-danger">
               {pos.state.pinError()}
             </span>
           </Show>
@@ -185,18 +199,20 @@ export function LockScreen() {
         </Show>
 
         <div class="mt-2 flex flex-col items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setPasswordMode((value) => !value);
-              setPin("");
-              setPassword("");
-            }}
-            class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
-            <KeyRound size={13} />
-            {passwordMode() ? "Kembali ke PIN" : "Masuk dengan kata sandi"}
-          </button>
+          <Show when={demo.build}>
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordMode((value) => !value);
+                setPin("");
+                setPassword("");
+              }}
+              class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              <KeyRound size={13} />
+              {passwordMode() ? "Kembali ke PIN" : "Masuk dengan kata sandi"}
+            </button>
+          </Show>
 
           <Show when={demo.build}>
             <button
@@ -244,18 +260,20 @@ export function LockScreen() {
           </Show>
         </div>
 
-        <div class="mt-2 flex items-start gap-1.5 border-t border-line pt-2.5">
-          <ShieldCheck size={13} class="mt-0.5 shrink-0 text-ink-muted" />
-          <p class="text-sm leading-relaxed text-ink-muted">
-            PIN lokal hanya membuka sesi perangkat, bukan kredensial server.
-          </p>
-        </div>
-
         <Show when={demo.build}>
-          <p class="mt-1.5 text-center text-sm font-semibold text-ink-muted">
-            Hanya untuk demo: PIN awal 4321 · Kata sandi tokojojo
-          </p>
+          <div class="mt-2 flex items-start gap-1.5 border-t border-line pt-2.5">
+            <ShieldCheck size={13} class="mt-0.5 shrink-0 text-ink-muted" />
+            <p class="text-sm leading-relaxed text-ink-muted">
+              PIN lokal hanya membuka sesi perangkat, bukan kredensial server.
+            </p>
+          </div>
         </Show>
+
+        {demo.build && demoPinHint && (
+          <p class="mt-1.5 text-center text-sm font-semibold text-ink-muted">
+            {demoPinHint}
+          </p>
+        )}
       </div>
     </div>
   );

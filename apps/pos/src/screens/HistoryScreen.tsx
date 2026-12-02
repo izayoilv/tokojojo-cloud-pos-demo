@@ -19,6 +19,7 @@ import {
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { demo } from "../app/demo";
+import { demoOwnerGrant, demoOwnerGranted } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PosSale } from "../data/types";
@@ -376,7 +377,7 @@ export function HistoryScreen() {
                   <span class="truncate text-sm text-ink-secondary">
                     {methodSummary(sale)}
                   </span>
-                  <span class="text-right font-mono text-xs font-bold text-ink tabular-nums">
+                  <span class="text-right font-mono text-sm font-bold text-ink tabular-nums">
                     {formatRupiah(sale.total)}
                   </span>
                   <Badge tone={saleStatusTone(sale.status)}>
@@ -406,7 +407,7 @@ export function HistoryScreen() {
               <div class="shrink-0 border-b border-line px-3 py-2.5">
                 <div class="flex items-start gap-2">
                   <div class="min-w-0">
-                    <div class="truncate font-mono text-xs font-bold text-ink">
+                    <div class="truncate font-mono text-sm font-bold text-ink">
                       {sale().invoice}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
@@ -460,7 +461,7 @@ export function HistoryScreen() {
               </div>
 
               <div class="min-h-0 flex-1 overflow-y-auto p-3">
-                <div class="text-xs font-extrabold tracking-[0.1em] text-ink-muted uppercase">
+                <div class="text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                   Item
                 </div>
                 <div class="mt-1">
@@ -468,7 +469,7 @@ export function HistoryScreen() {
                     {(item) => (
                       <div class="flex justify-between gap-2 border-b border-line py-1.5 last:border-0">
                         <div class="min-w-0">
-                          <div class="truncate text-xs font-bold text-ink">
+                          <div class="truncate text-sm font-bold text-ink">
                             {item.name}
                           </div>
                           <div class="text-sm text-ink-muted">
@@ -476,7 +477,7 @@ export function HistoryScreen() {
                             {formatRupiah(item.unitPrice)}
                           </div>
                         </div>
-                        <div class="shrink-0 font-mono text-xs font-semibold text-ink tabular-nums">
+                        <div class="shrink-0 font-mono text-sm font-semibold text-ink tabular-nums">
                           {formatRupiah(
                             item.quantity * item.unitPrice - item.discount,
                           )}
@@ -486,7 +487,7 @@ export function HistoryScreen() {
                   </For>
                 </div>
 
-                <div class="mt-3 text-xs font-extrabold tracking-[0.1em] text-ink-muted uppercase">
+                <div class="mt-3 text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                   Pembayaran
                 </div>
                 <div class="mt-1">
@@ -530,7 +531,7 @@ export function HistoryScreen() {
                 </div>
 
                 <div class="mt-2 flex items-baseline justify-between gap-2 border-t border-line-strong pt-2">
-                  <span class="text-xs font-extrabold text-ink">Total</span>
+                  <span class="text-sm font-extrabold text-ink">Total</span>
                   <span class="font-mono text-lg font-extrabold text-ink tabular-nums">
                     {formatRupiah(sale().total)}
                   </span>
@@ -632,13 +633,11 @@ export function HistoryScreen() {
                               type="button"
                               onClick={() => {
                                 pos.actions.setSessionRole("OWNER");
-                                setNotice(
-                                  "Izin demo OWNER aktif. Retur/void sekarang tersedia.",
-                                );
+                                setNotice(demoOwnerGranted);
                               }}
                               class="mt-1 inline-flex h-11 cursor-pointer items-center text-sm font-bold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
-                              Aktifkan izin demo OWNER
+                              {demoOwnerGrant}
                             </button>
                           </Show>
                         </Show>
@@ -823,7 +822,7 @@ export function HistoryScreen() {
         </div>
 
         <Show when={confirmError()}>
-          <p class="mt-2 text-xs font-bold text-danger">{confirmError()}</p>
+          <p class="mt-2 text-sm font-bold text-danger">{confirmError()}</p>
         </Show>
       </Modal>
     </div>

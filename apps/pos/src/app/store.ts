@@ -31,9 +31,7 @@ import {
   paymentMethodsFor,
 } from "../lib/posCalc";
 import { demo } from "./demo";
-
-export const DEMO_PIN = "4321";
-export const DEMO_PASSWORD = "tokojojo";
+import { demoPassword } from "./demoCopy";
 
 const cloneLines = (lines: CartLine[]): CartLine[] =>
   lines.map((line) => ({ ...line }));
@@ -162,6 +160,11 @@ export function createPosStore() {
   };
 
   const unlockPin = (pin: string) => {
+    if (!demo.build || !posSettings().localPin) {
+      setPinError("Login produksi memerlukan integrasi API (#8).");
+      return;
+    }
+
     if (device().status !== "ACTIVE") {
       setPinError("Perangkat belum aktif.");
       return;
@@ -207,6 +210,13 @@ export function createPosStore() {
   };
 
   const unlockWithPassword = (password: string) => {
+    if (!demo.build) {
+      setPinError(
+        "Pemulihan kata sandi produksi memerlukan integrasi API (#8).",
+      );
+      return;
+    }
+
     if (device().status !== "ACTIVE") {
       setPinError("Perangkat belum aktif.");
       return;
@@ -217,7 +227,7 @@ export function createPosStore() {
       return;
     }
 
-    if (demo.build && password === DEMO_PASSWORD) {
+    if (demoPassword && password === demoPassword) {
       beginSession();
       return;
     }

@@ -172,7 +172,7 @@ export function PaymentScreen() {
                 size={16}
                 class="mt-0.5 shrink-0"
               />
-              <div class="text-xs leading-relaxed">
+              <div class="text-sm leading-relaxed">
                 <p class="font-bold">{current().title}</p>
                 <p class="text-ink-secondary">{current().body}</p>
               </div>
@@ -297,6 +297,7 @@ export function PaymentScreen() {
                             )
                           }
                           class="pl-10 font-mono text-lg font-bold tabular-nums"
+                          style={{ height: "44px" }}
                         />
                       </div>
                     </div>
@@ -365,7 +366,7 @@ export function PaymentScreen() {
               <div>
                 <label
                   for="cash-received"
-                  class="text-xs font-bold text-ink-secondary"
+                  class="text-sm font-bold text-ink-secondary"
                 >
                   Uang diterima
                 </label>
@@ -429,13 +430,13 @@ export function PaymentScreen() {
         </div>
 
         <Show when={method() && !canComplete() && blockedReason()}>
-          <p class="text-xs font-bold text-ink-muted">{blockedReason()}</p>
+          <p class="text-sm font-bold text-ink-muted">{blockedReason()}</p>
         </Show>
 
         <Show when={pos.state.error()}>
           <p
             role="alert"
-            class="rounded-[6px] bg-danger-soft px-3 py-2 text-xs font-bold text-danger"
+            class="rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
           >
             {pos.state.error()}
           </p>

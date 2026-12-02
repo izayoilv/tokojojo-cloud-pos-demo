@@ -23,6 +23,7 @@ import type { JSX } from "solid-js";
 import { createSignal, For, Show } from "solid-js";
 
 import { demo } from "../app/demo";
+import { demoPinSettingsHint, demoPrinterHeading } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
 import type { DeviceStatus } from "../data/types";
@@ -80,7 +81,8 @@ export function SettingsScreen() {
   };
 
   const savePin = () => {
-    if (currentPin() !== pos.state.settings().localPin) {
+    const current = pos.state.settings().localPin;
+    if (!current || currentPin() !== current) {
       setPinError("PIN saat ini salah.");
       return;
     }
@@ -107,7 +109,7 @@ export function SettingsScreen() {
           </span>
           <div class="min-w-0">
             <h1 class="text-lg font-extrabold text-ink">Pengaturan</h1>
-            <p class="text-xs font-semibold text-ink-muted">
+            <p class="text-sm font-semibold text-ink-muted">
               Tampilan, printer, keamanan, dan diagnostik perangkat.
             </p>
           </div>
@@ -130,7 +132,7 @@ export function SettingsScreen() {
         <Show when={notice()}>
           <p
             role="status"
-            class="rounded-[6px] bg-success-soft px-3 py-2 text-xs font-bold text-success"
+            class="rounded-[6px] bg-success-soft px-3 py-2 text-sm font-bold text-success"
           >
             {notice()}
           </p>
@@ -218,7 +220,7 @@ export function SettingsScreen() {
               </Badge>
             </div>
             <Show when={demo.build}>
-              <FieldLabel text="Hanya untuk demo · simulasi status printer" />
+              <FieldLabel text={demoPrinterHeading} />
               <Segment
                 options={[
                   { value: "READY", label: "Siap" },
@@ -282,16 +284,18 @@ export function SettingsScreen() {
             icon={<ShieldCheck size={17} />}
             description="PIN lokal dan kunci otomatis."
           >
-            <div class="flex items-center gap-3 rounded-[6px] border border-line px-2.5 py-2">
-              <KeyRound size={16} class="shrink-0 text-primary" />
-              <div class="min-w-0 flex-1">
-                <div class="text-sm font-bold text-ink">PIN lokal</div>
-                <div class="font-mono text-sm text-ink-muted">••••</div>
+            <Show when={demo.build}>
+              <div class="flex items-center gap-3 rounded-[6px] border border-line px-2.5 py-2">
+                <KeyRound size={16} class="shrink-0 text-primary" />
+                <div class="min-w-0 flex-1">
+                  <div class="text-sm font-bold text-ink">PIN lokal</div>
+                  <div class="font-mono text-sm text-ink-muted">••••</div>
+                </div>
+                <Button variant="secondary" size="lg" onClick={openPinModal}>
+                  Ubah PIN
+                </Button>
               </div>
-              <Button variant="secondary" size="lg" onClick={openPinModal}>
-                Ubah PIN
-              </Button>
-            </div>
+            </Show>
             <div class="mt-2">
               <FieldLabel text="Kunci otomatis" />
               <Select
@@ -372,53 +376,54 @@ export function SettingsScreen() {
         </div>
       </div>
 
-      <Modal
-        open={pinOpen()}
-        onOpenChange={setPinOpen}
-        title="Ubah PIN lokal"
-        description="PIN ini hanya membuka sesi perangkat."
-        size="sm"
-        footer={
-          <>
-            <Button size="lg" onClick={() => setPinOpen(false)}>
-              Batal
-            </Button>
-            <Button variant="primary" size="lg" onClick={savePin}>
-              Simpan PIN
-            </Button>
-          </>
-        }
-      >
-        <div class="flex flex-col gap-2.5">
-          <PinField
-            id="current-pin"
-            label="PIN saat ini"
-            value={currentPin()}
-            onInput={setCurrentPin}
-          />
-          <PinField
-            id="new-pin"
-            label="PIN baru"
-            value={nextPin()}
-            onInput={setNextPin}
-          />
-          <PinField
-            id="confirm-pin"
-            label="Konfirmasi PIN baru"
-            value={confirmPin()}
-            onInput={setConfirmPin}
-          />
-          <Show when={pinError()}>
-            <p class="text-sm font-bold text-danger">{pinError()}</p>
-          </Show>
-          <Show when={demo.build}>
-            <p class="text-sm font-semibold text-ink-muted">
-              Hanya untuk demo: PIN awal 4321. Perubahan berlaku sampai aplikasi
-              dimuat ulang.
-            </p>
-          </Show>
-        </div>
-      </Modal>
+      <Show when={demo.build}>
+        <Modal
+          open={pinOpen()}
+          onOpenChange={setPinOpen}
+          title="Ubah PIN lokal"
+          description="PIN ini hanya membuka sesi perangkat."
+          size="sm"
+          footer={
+            <>
+              <Button size="lg" onClick={() => setPinOpen(false)}>
+                Batal
+              </Button>
+              <Button variant="primary" size="lg" onClick={savePin}>
+                Simpan PIN
+              </Button>
+            </>
+          }
+        >
+          <div class="flex flex-col gap-2.5">
+            <PinField
+              id="current-pin"
+              label="PIN saat ini"
+              value={currentPin()}
+              onInput={setCurrentPin}
+            />
+            <PinField
+              id="new-pin"
+              label="PIN baru"
+              value={nextPin()}
+              onInput={setNextPin}
+            />
+            <PinField
+              id="confirm-pin"
+              label="Konfirmasi PIN baru"
+              value={confirmPin()}
+              onInput={setConfirmPin}
+            />
+            <Show when={pinError()}>
+              <p class="text-sm font-bold text-danger">{pinError()}</p>
+            </Show>
+            <Show when={demo.build}>
+              <p class="text-sm font-semibold text-ink-muted">
+                {demoPinSettingsHint}
+              </p>
+            </Show>
+          </div>
+        </Modal>
+      </Show>
     </div>
   );
 }

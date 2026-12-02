@@ -63,7 +63,7 @@ export function CloseShiftScreen() {
           </span>
           <div class="min-w-0">
             <h1 class="text-lg font-extrabold text-ink">Tutup Shift</h1>
-            <p class="text-xs font-semibold text-ink-muted">
+            <p class="text-sm font-semibold text-ink-muted">
               {shift()?.id.replace("SHIFT-", "Shift ") ?? "Belum ada shift"} ·{" "}
               {shift()?.userName ?? pos.state.session()?.name ?? "Kasir"}
             </p>
@@ -148,7 +148,7 @@ export function CloseShiftScreen() {
               <div class="rounded-[10px] border border-line bg-surface p-3">
                 <label
                   for="actual-cash"
-                  class="text-xs font-bold text-ink-secondary"
+                  class="text-sm font-bold text-ink-secondary"
                 >
                   Uang aktual di drawer
                 </label>
@@ -195,7 +195,7 @@ export function CloseShiftScreen() {
 
                 <div class="mt-3 flex items-baseline justify-between gap-2 border-t border-line-strong pt-2">
                   <div>
-                    <div class="text-xs font-extrabold text-ink">Selisih</div>
+                    <div class="text-sm font-extrabold text-ink">Selisih</div>
                     <div class="text-sm font-semibold text-ink-muted">
                       Uang aktual − uang seharusnya
                     </div>
@@ -227,7 +227,7 @@ export function CloseShiftScreen() {
               <Show when={pos.state.error()}>
                 <p
                   role="alert"
-                  class="rounded-[6px] bg-danger-soft px-3 py-2 text-xs font-bold text-danger"
+                  class="rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
                 >
                   {pos.state.error()}
                 </p>
@@ -357,7 +357,7 @@ export function CloseShiftScreen() {
                   </span>
                 </div>
               </div>
-              <p class="mt-3 text-xs leading-relaxed text-ink-muted">
+              <p class="mt-3 text-sm leading-relaxed text-ink-muted">
                 Setelah ditutup, kasir perlu membuka shift baru untuk transaksi
                 berikutnya.
               </p>
