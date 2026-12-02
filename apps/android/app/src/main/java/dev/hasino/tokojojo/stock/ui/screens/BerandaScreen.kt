@@ -30,6 +30,7 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
@@ -309,7 +310,7 @@ private fun PriorityRow(
                 maxLines = 1,
             )
             Text(
-                "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
+                "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))} · Toko ${formatQuantity(stockAt(product, Location.STORE))}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,

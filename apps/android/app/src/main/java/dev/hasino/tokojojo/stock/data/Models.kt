@@ -1,5 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
+import java.math.BigDecimal
+
 enum class Location(
     val label: String,
 ) {
@@ -39,10 +41,18 @@ enum class DeviceStatus {
 data class ProductUnit(
     val id: String,
     val name: String,
-    val conversionQty: Int,
+    val conversionQty: BigDecimal,
     val sellingPrice: Long,
     val barcode: String,
-)
+) {
+    constructor(
+        id: String,
+        name: String,
+        conversionQty: Int,
+        sellingPrice: Long,
+        barcode: String,
+    ) : this(id, name, conversionQty.toBigDecimal(), sellingPrice, barcode)
+}
 
 data class Product(
     val id: String,
@@ -53,24 +63,64 @@ data class Product(
     val units: List<ProductUnit>,
     val cost: Long?,
     val price: Long,
-    val warehouseStock: Int,
-    val storeStock: Int,
-    val minWarehouse: Int,
-    val minStore: Int,
+    val warehouseStock: BigDecimal,
+    val storeStock: BigDecimal,
+    val minWarehouse: BigDecimal,
+    val minStore: BigDecimal,
     val isNegative: Boolean = false,
     val serverStatus: StockStatus? = null,
 ) {
+    constructor(
+        id: String,
+        sku: String,
+        barcode: String,
+        name: String,
+        category: String,
+        units: List<ProductUnit>,
+        cost: Long?,
+        price: Long,
+        warehouseStock: Int,
+        storeStock: Int,
+        minWarehouse: Int,
+        minStore: Int,
+        isNegative: Boolean = false,
+        serverStatus: StockStatus? = null,
+    ) : this(
+        id = id,
+        sku = sku,
+        barcode = barcode,
+        name = name,
+        category = category,
+        units = units,
+        cost = cost,
+        price = price,
+        warehouseStock = warehouseStock.toBigDecimal(),
+        storeStock = storeStock.toBigDecimal(),
+        minWarehouse = minWarehouse.toBigDecimal(),
+        minStore = minStore.toBigDecimal(),
+        isNegative = isNegative,
+        serverStatus = serverStatus,
+    )
+
     val baseUnit: ProductUnit
-        get() = units.first { it.conversionQty == 1 }
+        get() = units.firstOrNull { it.conversionQty.compareTo(BigDecimal.ONE) == 0 } ?: units.first()
 }
 
 data class StockMovement(
     val time: String,
     val type: String,
     val location: Location,
-    val quantity: Int,
+    val quantity: BigDecimal,
     val reference: String,
-)
+) {
+    constructor(
+        time: String,
+        type: String,
+        location: Location,
+        quantity: Int,
+        reference: String,
+    ) : this(time, type, location, quantity.toBigDecimal(), reference)
+}
 
 data class Supplier(
     val id: String,
@@ -116,7 +166,7 @@ data class Adjustment(
     val productId: String,
     val productName: String,
     val location: Location,
-    val systemQty: Int,
+    val systemQty: BigDecimal,
     val physicalQty: Int,
     val reason: String,
     val time: String,
@@ -142,9 +192,15 @@ data class Transfer(
 
 data class OpnameItem(
     val productId: String,
-    val systemQty: Int,
+    val systemQty: BigDecimal,
     val physicalQty: Int,
-)
+) {
+    constructor(
+        productId: String,
+        systemQty: Int,
+        physicalQty: Int,
+    ) : this(productId, systemQty.toBigDecimal(), physicalQty)
+}
 
 data class Opname(
     val id: String,

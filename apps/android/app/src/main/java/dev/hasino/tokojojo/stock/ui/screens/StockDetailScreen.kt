@@ -25,7 +25,10 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockMovement
 import dev.hasino.tokojojo.stock.data.StockStatus
+import dev.hasino.tokojojo.stock.data.StockSummaryData
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.formatStockValue
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
 import dev.hasino.tokojojo.stock.data.totalStock
@@ -46,6 +49,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun StockDetailScreen(
     product: Product?,
     movements: List<StockMovement>,
+    stockSummary: StockSummaryData?,
     onReceive: () -> Unit,
     onAdjust: (String) -> Unit,
 ) {
@@ -134,6 +138,7 @@ fun StockDetailScreen(
                 quantity = stockAt(product, Location.WAREHOUSE),
                 unit = product.baseUnit.name,
                 minimum = product.minWarehouse,
+                value = stockSummary?.valueAt(Location.WAREHOUSE),
                 modifier = Modifier.weight(1f),
             )
             LocationCard(
@@ -141,38 +146,21 @@ fun StockDetailScreen(
                 quantity = stockAt(product, Location.STORE),
                 unit = product.baseUnit.name,
                 minimum = product.minStore,
+                value = stockSummary?.valueAt(Location.STORE),
                 modifier = Modifier.weight(1f),
             )
         }
 
         TokoCard {
-            Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Total fisik", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "${totalStock(product)} ${product.baseUnit.name}",
-                        color = colors.ink,
-                        fontFamily = PlusJakarta,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "Nilai persediaan",
-                        color = colors.inkMuted,
-                        fontFamily = PlusJakarta,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        product.cost?.let { formatRupiah(totalStock(product).toLong() * it) } ?: "—",
-                        color = colors.primary,
-                        fontFamily = PlusJakarta,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("Total fisik", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "${formatQuantity(totalStock(product))} ${product.baseUnit.name}",
+                    color = colors.ink,
+                    fontFamily = PlusJakarta,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
             }
         }
 
@@ -225,9 +213,10 @@ fun StockDetailScreen(
 @Composable
 private fun LocationCard(
     label: String,
-    quantity: Int,
+    quantity: java.math.BigDecimal,
     unit: String,
-    minimum: Int,
+    minimum: java.math.BigDecimal,
+    value: java.math.BigDecimal?,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokoColors.current
@@ -242,13 +231,27 @@ private fun LocationCard(
                 letterSpacing = 0.5.sp,
             )
             Text(
-                "$quantity",
+                formatQuantity(quantity),
                 color = colors.ink,
                 fontFamily = PlusJakarta,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
-            Text("$unit · min $minimum", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
+            Text(
+                "$unit · min ${formatQuantity(minimum)}",
+                color = colors.inkMuted,
+                fontFamily = PlusJakarta,
+                fontSize = 14.sp,
+            )
+            Text(
+                "Nilai ${formatStockValue(value)}",
+                color = if (value == null) colors.inkMuted else colors.primary,
+                fontFamily = PlusJakarta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }
+
+private fun StockSummaryData.valueAt(location: Location): java.math.BigDecimal? = byLocation.firstOrNull { it.location == location }?.value

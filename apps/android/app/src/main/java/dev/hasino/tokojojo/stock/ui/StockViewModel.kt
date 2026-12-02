@@ -42,7 +42,6 @@ import dev.hasino.tokojojo.stock.data.TransferLine
 import dev.hasino.tokojojo.stock.data.UserSession
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.receiptTotal
-import dev.hasino.tokojojo.stock.data.toLegacyQuantity
 import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.data.transferBaseQuantity
 import kotlinx.coroutines.CoroutineScope
@@ -87,7 +86,11 @@ data class StockUiState(
     val lowStock: List<StockBalanceData> = emptyList(),
     val dashboard: DashboardData? = null,
     val staleData: Boolean = false,
+    val catalogTotal: Int? = null,
 )
+
+private const val SERVER_WRITE_UNAVAILABLE =
+    "Belum tersambung ke server. Penerimaan, penyesuaian, mutasi, dan opname belum tersedia."
 
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
@@ -263,6 +266,7 @@ class StockViewModel(
                 lowStock = emptyList(),
                 dashboard = null,
                 staleData = false,
+                catalogTotal = null,
             )
         }
     }
@@ -292,6 +296,7 @@ class StockViewModel(
                 lowStock = emptyList(),
                 dashboard = null,
                 staleData = false,
+                catalogTotal = null,
             )
         }
     }
@@ -314,6 +319,7 @@ class StockViewModel(
                 lowStock = emptyList(),
                 dashboard = null,
                 staleData = false,
+                catalogTotal = null,
             )
         }
     }
@@ -536,6 +542,7 @@ class StockViewModel(
                         connection = ConnectionState.ONLINE,
                         lastSync = result.asOf.asOfLabel() ?: it.lastSync,
                         staleData = false,
+                        catalogTotal = result.data.pageInfo.total,
                     )
                 }
                 true
@@ -548,6 +555,7 @@ class StockViewModel(
                         connection = ConnectionState.OFFLINE,
                         lastSync = result.asOf.asOfLabel() ?: it.lastSync,
                         staleData = true,
+                        catalogTotal = result.data.pageInfo.total,
                         message = "Data cache per ${result.asOf.asOfLabel() ?: result.asOf}.",
                     )
                 }
@@ -734,7 +742,7 @@ class StockViewModel(
             time = movement.time,
             type = movement.type,
             location = movement.location,
-            quantity = movement.quantity.toLegacyQuantity(),
+            quantity = movement.quantity,
             reference = movement.reference,
         )
 
@@ -832,6 +840,10 @@ class StockViewModel(
             return
         }
 
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        return
+
+        @Suppress("UNREACHABLE_CODE")
         workScope.launch {
             delay(delayMillis)
             val queued = _uiState.value.connection != ConnectionState.ONLINE
@@ -959,6 +971,10 @@ class StockViewModel(
             return
         }
 
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        return
+
+        @Suppress("UNREACHABLE_CODE")
         val systemQty =
             if (location == Location.WAREHOUSE) product.warehouseStock else product.storeStock
         val adjustment =
@@ -1031,6 +1047,10 @@ class StockViewModel(
             }
         }
 
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        return false
+
+        @Suppress("UNREACHABLE_CODE")
         val transfer =
             Transfer(
                 id = "TRF-${_uiState.value.transfers.size + 1}",
@@ -1053,6 +1073,11 @@ class StockViewModel(
     }
 
     fun completeTransfer(id: String) {
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        if (id.isEmpty()) return
+        return
+
+        @Suppress("UNREACHABLE_CODE")
         val state = _uiState.value
         if (state.connection != ConnectionState.ONLINE) {
             _uiState.update { it.copy(message = "Selesaikan mutasi saat online.") }
@@ -1158,6 +1183,10 @@ class StockViewModel(
             return false
         }
 
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        return false
+
+        @Suppress("UNREACHABLE_CODE")
         val opname =
             Opname(
                 id = "OPN-${_uiState.value.opnames.size + 1}",
@@ -1179,6 +1208,9 @@ class StockViewModel(
     }
 
     fun submitOpname(id: String) {
+        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
+        if (id.isEmpty()) return
+        return
         _uiState.update {
             it.copy(
                 opnames =

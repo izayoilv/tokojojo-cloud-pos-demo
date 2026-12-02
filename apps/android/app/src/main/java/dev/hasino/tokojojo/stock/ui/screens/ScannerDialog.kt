@@ -39,6 +39,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.ScanMatch
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.ui.components.CameraScanner
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -239,7 +240,7 @@ fun ScannerDialog(
                                 }
                             }
                             Text(
-                                "Stok gudang ${product.warehouseStock} ${product.baseUnit.name} · ${product.cost?.let(
+                                "Stok gudang ${formatQuantity(product.warehouseStock)} ${product.baseUnit.name} · ${product.cost?.let(
                                     ::formatRupiah,
                                 ) ?: "—"}",
                                 color = colors.inkSecondary,

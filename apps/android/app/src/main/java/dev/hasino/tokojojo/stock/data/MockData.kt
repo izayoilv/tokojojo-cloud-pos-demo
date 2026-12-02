@@ -283,7 +283,7 @@ object MockData {
                 productId = "PRD-003",
                 productName = "Indomie Mi Instan Goreng Spesial 85g",
                 location = Location.STORE,
-                systemQty = 85,
+                systemQty = 85.toBigDecimal(),
                 physicalQty = 83,
                 reason = "2 bungkus kemasan sobek",
                 time = "24 Nov 2026, 10:22 WIB",
@@ -293,7 +293,7 @@ object MockData {
                 productId = "PRD-004",
                 productName = "Gulaku Gula Pasir Tebu Premium 1kg",
                 location = Location.STORE,
-                systemQty = 4,
+                systemQty = 4.toBigDecimal(),
                 physicalQty = 4,
                 reason = "Hitung ulang rak depan",
                 time = "23 Nov 2026, 16:40 WIB",
@@ -333,7 +333,7 @@ object MockData {
                 status = "PENDING_REVIEW",
                 createdBy = "Hendra Saputra",
                 time = "24 Nov 2026, 07:30 WIB",
-                items = listOf(OpnameItem("PRD-003", systemQty = 85, physicalQty = 83)),
+                items = listOf(OpnameItem("PRD-003", systemQty = 85.toBigDecimal(), physicalQty = 83)),
             ),
         )
 }

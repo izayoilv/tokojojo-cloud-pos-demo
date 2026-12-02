@@ -3,6 +3,7 @@ package dev.hasino.tokojojo.stock.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.math.BigDecimal
 
 class StockMathTest {
     private val bungkus = ProductUnit("U-1", "Bungkus", 1, 3_200, "899000000001")
@@ -31,7 +32,7 @@ class StockMathTest {
     @Test
     fun `receive line converts selected unit to base quantity`() {
         val line = ReceiveLine(indomie.id, dus.id, quantity = 2, unitCost = 110_000)
-        assertEquals(80, baseQuantity(indomie, line))
+        assertEquals(BigDecimal("80"), baseQuantity(indomie, line))
         assertEquals(220_000L, lineSubtotal(line))
     }
 
@@ -40,11 +41,11 @@ class StockMathTest {
         assertEquals(StockStatus.AMAN, stockStatus(indomie))
         assertEquals(
             StockStatus.MENIPIS,
-            stockStatus(indomie.copy(storeStock = 40)),
+            stockStatus(indomie.copy(storeStock = 40.toBigDecimal())),
         )
         assertEquals(
             StockStatus.HABIS,
-            stockStatus(indomie.copy(warehouseStock = 0, storeStock = 0)),
+            stockStatus(indomie.copy(warehouseStock = BigDecimal.ZERO, storeStock = BigDecimal.ZERO)),
         )
     }
 
@@ -65,7 +66,7 @@ class StockMathTest {
 
         assertEquals(indomie, match?.product)
         assertEquals(dus, match?.unit)
-        assertEquals(80, baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2, 0)))
+        assertEquals(BigDecimal("80"), baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2, 0)))
     }
 
     @Test
@@ -94,7 +95,7 @@ class StockMathTest {
 
     @Test
     fun `HABIS filter returns products with zero total stock`() {
-        val empty = indomie.copy(id = "PRD-EMPTY", warehouseStock = 0, storeStock = 0)
+        val empty = indomie.copy(id = "PRD-EMPTY", warehouseStock = BigDecimal.ZERO, storeStock = BigDecimal.ZERO)
         assertEquals(
             listOf(empty),
             filterStockProducts(
@@ -111,9 +112,9 @@ class StockMathTest {
         val storeEmpty =
             indomie.copy(
                 id = "PRD-STORE-EMPTY",
-                warehouseStock = 320,
-                storeStock = 0,
-                minStore = 10,
+                warehouseStock = 320.toBigDecimal(),
+                storeStock = BigDecimal.ZERO,
+                minStore = 10.toBigDecimal(),
             )
         assertEquals(
             listOf(storeEmpty),
@@ -128,7 +129,7 @@ class StockMathTest {
 
     @Test
     fun `location filter keeps negative balances visible`() {
-        val negative = indomie.copy(id = "PRD-NEG", warehouseStock = -2, storeStock = 0)
+        val negative = indomie.copy(id = "PRD-NEG", warehouseStock = BigDecimal("-2"), storeStock = BigDecimal.ZERO)
         assertEquals(
             listOf(indomie, negative),
             filterStockProducts(
@@ -142,8 +143,52 @@ class StockMathTest {
 
     @Test
     fun `variance and adjustment value handle negative system stock`() {
-        assertEquals(-3, stockVariance(system = -1, physical = -4))
-        assertEquals(-96_000L, adjustmentValue(stockVariance(4, 0), unitCost = 24_000))
+        assertEquals(BigDecimal("-3"), stockVariance(system = BigDecimal("-1"), physical = -4))
+        assertEquals(-96_000L, adjustmentValue(stockVariance(BigDecimal("4"), 0), unitCost = 24_000))
+    }
+
+    @Test
+    fun `fractional stock formats with three decimals`() {
+        assertEquals("0.500", formatQuantity(BigDecimal("0.5")))
+        assertEquals("12.250", formatQuantity(BigDecimal("12.25")))
+    }
+
+    @Test
+    fun `fractional server quantities survive the UI model`() {
+        val product =
+            StockProduct(
+                id = "p1",
+                sku = "SKU-1",
+                name = "Produk",
+                categoryId = "c1",
+                categoryName = "Kategori",
+                baseUnit = "Pcs",
+                avgCost = null,
+                isActive = true,
+                units = emptyList(),
+                thresholds = emptyList(),
+                warehouseQty = BigDecimal("0.500"),
+                storeQty = BigDecimal("12.250"),
+            )
+
+        val ui = product.toUiProduct()
+
+        assertEquals(BigDecimal("0.500"), ui.warehouseStock)
+        assertEquals(BigDecimal("12.250"), ui.storeStock)
+        assertEquals("0.500", formatQuantity(ui.warehouseStock))
+        assertEquals("12.250", formatQuantity(ui.storeStock))
+    }
+
+    @Test
+    fun `catalog label warns when only the first page is loaded`() {
+        assertEquals("12 produk", catalogCountLabel(12, 12))
+        assertEquals("Menampilkan 100 dari 250 produk", catalogCountLabel(100, 250))
+    }
+
+    @Test
+    fun `null stock value is not available`() {
+        assertEquals("Tidak tersedia", formatStockValue(null))
+        assertEquals("Rp 0", formatStockValue(BigDecimal.ZERO))
     }
 
     @Test

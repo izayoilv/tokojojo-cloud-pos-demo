@@ -185,6 +185,26 @@ class RemoteStockRepositoryTest {
         }
 
     @Test
+    fun `user or device switch drops another owner cache entry`() =
+        runTest {
+            val server = MockServer()
+            try {
+                val cache = FakeStockCache()
+                cache.entries["old-user|old-device|products:1:20"] = StockCacheEntry("old", 0)
+                val repository = repository(server, cache)
+                server.enqueue(productsResponse(listOf(productJson(id = "p1")), page = 1, pageSize = 20))
+                server.enqueue(balancesResponse(emptyList()))
+
+                val result = repository.loadProducts(session, ProductQuery())
+
+                assertTrue(result is StockResult.Success)
+                assertFalse(cache.entries.keys.any { it.startsWith("old-user|old-device|") })
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
     fun `network failure reads stale product cache`() =
         runTest {
             val server = MockServer()

@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.FieldLabel
@@ -80,10 +81,10 @@ fun TransferScreen(
     ) {
         InfoBanner(
             title = "Mutasi stok",
-            body = "Pindahkan stok dari Gudang Belakang ke Area Toko. Stok berpindah saat mutasi diselesaikan.",
+            body = "Pindahkan stok dari Gudang Belakang ke Area Toko. Belum tersambung ke server; mutasi aktif pada slice berikutnya.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
         )
-        PrimaryButton(text = "Buat Mutasi", onClick = { showCreate = true })
+        PrimaryButton(text = "Buat Mutasi", onClick = { showCreate = true }, enabled = false)
         Text("Riwayat mutasi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (state.transfers.isEmpty()) {
             TokoCard { EmptyState(title = "Belum ada mutasi", body = "Buat mutasi pertama dari gudang ke area toko.") }
@@ -134,6 +135,7 @@ private fun TransferRow(
             if (transfer.status != "COMPLETED") {
                 Button(
                     onClick = onComplete,
+                    enabled = false,
                     modifier = Modifier.fillMaxWidth().height(Dimens.controlHeight).padding(top = 8.dp),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
@@ -179,7 +181,7 @@ private fun TransferCreateDialog(
     val product = state.products.firstOrNull { it.id == productId }
     val unit = product?.units?.firstOrNull { it.id == unitId } ?: product?.baseUnit
     val available =
-        product?.let { if (from == Location.WAREHOUSE) it.warehouseStock else it.storeStock } ?: 0
+        product?.let { if (from == Location.WAREHOUSE) it.warehouseStock else it.storeStock } ?: java.math.BigDecimal.ZERO
 
     fun addLine() {
         if (product == null || unit == null) {
@@ -194,7 +196,7 @@ private fun TransferCreateDialog(
             error = "Produk sudah ditambahkan. Satu produk satu baris."
             return
         }
-        if (quantity * unit.conversionQty > available) {
+        if (quantity.toBigDecimal() * unit.conversionQty > available) {
             error = "Stok ${if (from == Location.WAREHOUSE) "gudang" else "toko"} tidak cukup."
             return
         }
@@ -298,7 +300,7 @@ private fun TransferCreateDialog(
                 FieldLabel("Jumlah")
                 QuantityStepper(value = quantity, onValueChange = { quantity = it })
                 Text(
-                    "Tersedia: $available ${product?.baseUnit?.name.orEmpty()}",
+                    "Tersedia: ${formatQuantity(available)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -359,6 +361,7 @@ private fun TransferCreateDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        enabled = false,
                     )
                 }
             }

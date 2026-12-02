@@ -236,8 +236,6 @@ sealed interface StockResult<out T> {
 
 fun BigDecimal.toRupiahLong(): Long = setScale(0, RoundingMode.HALF_UP).toLong()
 
-fun BigDecimal.toLegacyQuantity(): Int = setScale(0, RoundingMode.DOWN).toInt()
-
 fun String?.toDecimalOrNull(): BigDecimal? = this?.trim()?.takeIf { it.isNotEmpty() }?.let(::BigDecimal)
 
 fun StockProduct.toUiProduct(): Product {
@@ -263,17 +261,17 @@ fun StockProduct.toUiProduct(): Product {
                     ProductUnit(
                         id = it.id,
                         name = it.name,
-                        conversionQty = it.conversionQty.toLegacyQuantity().coerceAtLeast(1),
+                        conversionQty = it.conversionQty.max(BigDecimal.ONE),
                         sellingPrice = it.sellingPrice.toRupiahLong(),
                         barcode = it.barcode.orEmpty(),
                     )
                 }.ifEmpty { listOf(ProductUnit(base.id, base.name, 1, 0, "")) },
         cost = avgCost?.toRupiahLong(),
         price = base.sellingPrice.toRupiahLong(),
-        warehouseStock = warehouseQty.toLegacyQuantity(),
-        storeStock = storeQty.toLegacyQuantity(),
-        minWarehouse = warehouseMin?.toLegacyQuantity() ?: 0,
-        minStore = storeMin?.toLegacyQuantity() ?: 0,
+        warehouseStock = warehouseQty,
+        storeStock = storeQty,
+        minWarehouse = warehouseMin ?: BigDecimal.ZERO,
+        minStore = storeMin ?: BigDecimal.ZERO,
         isNegative = warehouseNegative || storeNegative,
     )
 }
@@ -293,21 +291,21 @@ fun Product.toStockProduct(): StockProduct =
                 StockUnit(
                     id = it.id,
                     name = it.name,
-                    conversionQty = it.conversionQty.toBigDecimal(),
+                    conversionQty = it.conversionQty,
                     sellingPrice = it.sellingPrice.toBigDecimal(),
                     barcode = it.barcode.ifBlank { null },
                 )
             },
         thresholds =
             listOf(
-                StockThreshold(Location.WAREHOUSE, minWarehouse.toBigDecimal()),
-                StockThreshold(Location.STORE, minStore.toBigDecimal()),
+                StockThreshold(Location.WAREHOUSE, minWarehouse),
+                StockThreshold(Location.STORE, minStore),
             ),
-        warehouseQty = warehouseStock.toBigDecimal(),
-        storeQty = storeStock.toBigDecimal(),
-        warehouseMin = minWarehouse.toBigDecimal(),
-        storeMin = minStore.toBigDecimal(),
-        warehouseNegative = warehouseStock < 0,
-        storeNegative = storeStock < 0,
+        warehouseQty = warehouseStock,
+        storeQty = storeStock,
+        warehouseMin = minWarehouse,
+        storeMin = minStore,
+        warehouseNegative = warehouseStock.compareTo(BigDecimal.ZERO) < 0,
+        storeNegative = storeStock.compareTo(BigDecimal.ZERO) < 0,
         serverStatus = stockStatus(this),
     )

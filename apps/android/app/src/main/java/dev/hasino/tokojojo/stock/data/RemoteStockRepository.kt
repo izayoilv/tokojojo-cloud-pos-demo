@@ -211,7 +211,7 @@ class RemoteStockRepository(
                                 time = it.time,
                                 type = it.type,
                                 location = it.location,
-                                quantity = it.quantity.toLegacyQuantity(),
+                                quantity = it.quantity,
                                 reference = it.reference,
                             )
                         }

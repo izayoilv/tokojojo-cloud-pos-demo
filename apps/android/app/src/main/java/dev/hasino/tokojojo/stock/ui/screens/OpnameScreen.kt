@@ -36,6 +36,7 @@ import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -81,10 +82,12 @@ fun OpnameScreen(
     ) {
         InfoBanner(
             title = "Opname",
-            body = "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web.",
+            body =
+                "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web. " +
+                    "Belum tersambung ke server; opname aktif pada slice berikutnya.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
         )
-        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true })
+        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true }, enabled = false)
         Text("Sesi opname", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (state.opnames.isEmpty()) {
             TokoCard { EmptyState(title = "Belum ada opname", body = "Buat sesi hitung fisik pertama.") }
@@ -163,7 +166,7 @@ private fun OpnameCreateDialog(
     var items by remember { mutableStateOf(emptyList<OpnameItem>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val product = state.products.firstOrNull { it.id == productId }
-    val systemQty = product?.let { stockAt(it, location) } ?: 0
+    val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
 
     fun addItem() {
         val selected =
@@ -255,7 +258,7 @@ private fun OpnameCreateDialog(
                     }
                 }
                 Text(
-                    "Stok sistem: $systemQty ${product?.baseUnit?.name.orEmpty()}",
+                    "Stok sistem: ${formatQuantity(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -284,10 +287,12 @@ private fun OpnameCreateDialog(
                     Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items.forEach { item ->
                             val itemProduct = state.products.firstOrNull { it.id == item.productId }
-                            val diff = item.physicalQty - item.systemQty
+                            val diff = item.physicalQty.toBigDecimal() - item.systemQty
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${itemProduct?.name ?: item.productId} · sistem ${item.systemQty} · fisik ${item.physicalQty} ($diff)",
+                                    "${itemProduct?.name ?: item.productId} · sistem ${formatQuantity(
+                                        item.systemQty,
+                                    )} · fisik ${item.physicalQty} (${formatQuantity(diff)})",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,
@@ -328,6 +333,7 @@ private fun OpnameCreateDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        enabled = false,
                     )
                 }
             }

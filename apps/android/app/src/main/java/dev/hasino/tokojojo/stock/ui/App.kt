@@ -244,6 +244,7 @@ private fun MainShell(
                             StockDetailScreen(
                                 product = product,
                                 movements = state.movements[key.productId].orEmpty(),
+                                stockSummary = state.stockSummary,
                                 onReceive = { goTopLevel(ReceiveKey) },
                                 onAdjust = { productId -> backStack.add(AdjustKey(productId)) },
                             )

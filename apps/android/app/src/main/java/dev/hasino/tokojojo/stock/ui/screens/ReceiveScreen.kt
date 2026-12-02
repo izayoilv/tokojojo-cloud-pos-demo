@@ -43,6 +43,8 @@ import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.baseQuantity
+import dev.hasino.tokojojo.stock.data.convertUnitCost
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
@@ -116,7 +118,7 @@ fun ReceiveScreen(
                         product.id,
                         unit.id,
                         1,
-                        (product.cost ?: 0) * unit.conversionQty,
+                        convertUnitCost(product.cost ?: 0, unit.conversionQty),
                     )
             }
         validation = null
@@ -280,6 +282,7 @@ fun ReceiveScreen(
                 modifier = Modifier.weight(1f),
             )
             Button(
+                enabled = false,
                 onClick = {
                     when {
                         supplierId.isBlank() -> {
@@ -309,7 +312,7 @@ fun ReceiveScreen(
             }
         }
         Text(
-            text = "Penerimaan membuat purchase + pergerakan PURCHASE di ledger. Offline hanya menyimpan draft lokal.",
+            text = "Belum tersambung ke server. Penerimaan aktif pada slice berikutnya; draft lokal tetap tersedia.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
             fontSize = 14.sp,
@@ -376,7 +379,7 @@ private fun ReceiveLineCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "${option.name} (${option.conversionQty}x)",
+                                        "${option.name} (${formatQuantity(option.conversionQty)}x)",
                                         fontFamily = PlusJakarta,
                                         fontSize = 14.sp,
                                     )
@@ -385,7 +388,7 @@ private fun ReceiveLineCard(
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = (product.cost ?: 0) * option.conversionQty,
+                                            unitCost = convertUnitCost(product.cost ?: 0, option.conversionQty),
                                         ),
                                     )
                                     onUnitMenuChange(false)

@@ -94,7 +94,7 @@ interface StockRepository {
                             time = movement.time,
                             type = movement.type,
                             location = movement.location,
-                            quantity = movement.quantity.toBigDecimal(),
+                            quantity = movement.quantity,
                             reference = movement.reference,
                             flagged = false,
                         )
@@ -134,7 +134,14 @@ interface StockRepository {
                 products
             } else {
                 products.filter { product ->
-                    if (location == Location.WAREHOUSE) product.warehouseStock != 0 else product.storeStock != 0
+                    if (location ==
+                        Location.WAREHOUSE
+                    ) {
+                        product.warehouseStock.compareTo(BigDecimal.ZERO) != 0
+                    } else {
+                        product.storeStock.compareTo(BigDecimal.ZERO) !=
+                            0
+                    }
                 }
             }
         return StockResult.Success(
@@ -143,13 +150,13 @@ interface StockRepository {
                 okCount = selected.count { stockStatus(it) == StockStatus.AMAN },
                 lowCount = selected.count { stockStatus(it) == StockStatus.MENIPIS },
                 outCount = selected.count { stockStatus(it) == StockStatus.HABIS },
-                negativeCount = selected.count { it.warehouseStock < 0 || it.storeStock < 0 },
+                negativeCount = selected.count { it.warehouseStock < BigDecimal.ZERO || it.storeStock < BigDecimal.ZERO },
                 totalValue = inventoryValue(selected)?.toBigDecimal(),
                 byLocation =
                     Location.entries.map { loc ->
                         StockLocationSummary(
                             location = loc,
-                            totalQty = selected.sumOf { stockAt(it, loc).toBigDecimal() },
+                            totalQty = selected.fold(BigDecimal.ZERO) { total, product -> total + stockAt(product, loc) },
                             value = inventoryValue(selected)?.toBigDecimal(),
                         )
                     },
@@ -323,10 +330,10 @@ private fun Product.balanceAt(
     return StockBalanceData(
         productId = id,
         location = location,
-        qty = qty.toBigDecimal(),
-        minQty = min.toBigDecimal(),
-        isNegative = qty < 0,
-        status = balanceStatus(qty.toBigDecimal(), min.toBigDecimal()),
+        qty = qty,
+        minQty = min,
+        isNegative = qty < BigDecimal.ZERO,
+        status = balanceStatus(qty, min),
         product = toStockProduct(),
     )
 }
