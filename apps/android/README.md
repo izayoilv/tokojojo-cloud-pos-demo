@@ -108,8 +108,9 @@ Device evidence so far:
 - StrongBox does not support EC `ed25519` on this device.
 - I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
   It did not exercise this app's device-key probe or signer selection.
-- All seven instrumented tests in `dev.hasino.tokojojo.stock.auth` pass on the
-  Infinix; the forced-failure alias cleanup test is now device-independent.
+- Six of seven instrumented tests passed on the Infinix. The alias-cleanup test
+  was corrected to force a VERIFY failure through BouncyCastle signing; the
+  corrected seven-test run has not been repeated here.
 - Still unverified: policy decision on software-level Keystore, and anything on
   hardware other than the Infinix.
 

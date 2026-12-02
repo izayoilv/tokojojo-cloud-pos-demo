@@ -351,6 +351,12 @@ internal interface KeystoreProbeBackend {
     fun loadPublicKey(alias: String): java.security.PublicKey?
 
     fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?>
+
+    fun sign(
+        privateKey: PrivateKey,
+        algorithm: String,
+        message: ByteArray,
+    ): ByteArray
 }
 
 class KeystoreEd25519Signer private constructor(
@@ -368,11 +374,7 @@ class KeystoreEd25519Signer private constructor(
     override fun sign(message: ByteArray): ByteArray {
         val signature =
             try {
-                Signature.getInstance(signatureAlgorithm).run {
-                    initSign(privateKey)
-                    update(message)
-                    sign()
-                }
+                platformSign(privateKey, signatureAlgorithm, message)
             } catch (error: Throwable) {
                 throw DeviceKeyLostException(error)
             }
@@ -387,6 +389,17 @@ class KeystoreEd25519Signer private constructor(
     fun strongBoxBacked(): Boolean? = strongBoxFlag
 
     companion object {
+        internal fun platformSign(
+            privateKey: PrivateKey,
+            algorithm: String,
+            message: ByteArray,
+        ): ByteArray =
+            Signature.getInstance(algorithm).run {
+                initSign(privateKey)
+                update(message)
+                sign()
+            }
+
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TAG = "DeviceKey"
         private val SIGNATURE_ALGORITHMS = listOf("Ed25519", "EdDSA", "NONEwithEdDSA")
@@ -668,7 +681,7 @@ class KeystoreEd25519Signer private constructor(
                     )
                 val signature =
                     try {
-                        signer.sign(PROBE_MESSAGE)
+                        backend.sign(privateKey, algorithm, PROBE_MESSAGE)
                     } catch (error: Throwable) {
                         last =
                             ProbeResult.failure(
@@ -807,6 +820,12 @@ class KeystoreEd25519Signer private constructor(
             }
 
             override fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> = this@Companion.keyInfo(privateKey)
+
+            override fun sign(
+                privateKey: PrivateKey,
+                algorithm: String,
+                message: ByteArray,
+            ): ByteArray = platformSign(privateKey, algorithm, message)
         }
 
         private data class GeneratorVariant(

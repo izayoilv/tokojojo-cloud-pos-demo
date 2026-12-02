@@ -11,7 +11,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.util.UUID
@@ -86,14 +85,15 @@ class KeystoreEd25519SignerTest {
     private class ForcedVerifyFailureBackend : KeystoreProbeBackend {
         val aliases = mutableSetOf<String>()
         val deletedAliases = mutableListOf<String>()
-        private val signingKey =
-            KeyPairGenerator
-                .getInstance("Ed25519")
-                .generateKeyPair()
+        private val signingSeed = Ed25519Keys.generateSeed()
+        private val verificationSeed = Ed25519Keys.generateSeed()
+        private val privateKey = TestPrivateKey()
         private val verificationKey =
-            KeyPairGenerator
-                .getInstance("Ed25519")
-                .generateKeyPair()
+            TestPublicKey(
+                Ed25519Keys.spkiFromRawPublicKey(
+                    Ed25519Keys.publicKeyFromSeed(verificationSeed),
+                ),
+            )
 
         override fun delete(alias: String) {
             aliases.remove(alias)
@@ -109,10 +109,34 @@ class KeystoreEd25519SignerTest {
             aliases += alias
         }
 
-        override fun loadPrivateKey(alias: String): PrivateKey? = signingKey.private
+        override fun loadPrivateKey(alias: String): PrivateKey = privateKey
 
-        override fun loadPublicKey(alias: String): PublicKey? = verificationKey.public
+        override fun loadPublicKey(alias: String): PublicKey = verificationKey
 
         override fun keyInfo(privateKey: PrivateKey): Pair<Boolean?, Boolean?> = false to false
+
+        override fun sign(
+            privateKey: PrivateKey,
+            algorithm: String,
+            message: ByteArray,
+        ): ByteArray = Ed25519Keys.sign(signingSeed, message)
+    }
+
+    private class TestPrivateKey : PrivateKey {
+        override fun getAlgorithm(): String = "Ed25519"
+
+        override fun getFormat(): String? = null
+
+        override fun getEncoded(): ByteArray? = null
+    }
+
+    private class TestPublicKey(
+        private val encoded: ByteArray,
+    ) : PublicKey {
+        override fun getAlgorithm(): String = "Ed25519"
+
+        override fun getFormat(): String = "X.509"
+
+        override fun getEncoded(): ByteArray = encoded
     }
 }
