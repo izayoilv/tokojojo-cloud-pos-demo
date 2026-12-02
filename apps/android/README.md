@@ -89,6 +89,19 @@ must not be raised for this slice.
 
 This decision is marked **pending owner confirmation**.
 
+Device evidence so far:
+
+- Infinix X6731B (Android 14, SDK 34): the earlier single-variant probe failed
+  without a stage. The staged probe now logs GENERATE/LOAD_ENTRY/
+  EXTRACT_PUBLIC_KEY/SIGN/VERIFY, tries the documented Ed25519 generator and
+  EC/`ed25519` forms, and retries StrongBox failures once without StrongBox. The
+  device result must be rerun; it has not been confirmed in this workspace.
+- I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
+  It did not exercise this app's device-key probe or signer selection.
+- Still unverified: hardware Ed25519 signing on both devices, the exact fallback
+  signer chosen on each device, AES-GCM StrongBox/TEE selection, and the
+  instrumented fallback/key-loss tests.
+
 ## Local API testing
 
 The app is online-only. For local development:

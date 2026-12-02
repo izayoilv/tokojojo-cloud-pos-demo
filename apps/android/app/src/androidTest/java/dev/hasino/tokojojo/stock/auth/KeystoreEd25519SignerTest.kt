@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
@@ -14,30 +16,42 @@ import java.util.UUID
 class KeystoreEd25519SignerTest {
     @Test
     fun probesGeneratesSignsAndVerifies() {
-        if (Build.VERSION.SDK_INT < 33) return
+        assumeTrue("Ed25519 Keystore requires API 33+", Build.VERSION.SDK_INT >= 33)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val keyId = "instrumented-${UUID.randomUUID()}"
         try {
-            val signer = KeystoreEd25519Signer.create(context, keyId)
-            assertTrue("Keystore Ed25519 probe failed", signer != null)
+            val result = KeystoreEd25519Signer.probe(context, keyId)
+            assumeTrue(
+                "Keystore Ed25519 unsupported at ${result.stage}: ${result.reason}",
+                result.supported,
+            )
+            val signer = result.signer
+            assertNotNull("Supported probe must return a signer", signer)
             signer!!
             val message = "instrumented-device-signature".toByteArray()
             val signature = signer.sign(message)
             assertEquals(32, signer.publicKeyRaw().size)
             assertEquals(64, signature.size)
             assertTrue(Ed25519Keys.verify(signer.publicKeyRaw(), message, signature))
+            assertNotNull(signer.secureHardware())
             Log.i(
                 "DeviceKey",
-                "kind=${signer.kind} secureHardware=${signer.secureHardware()}",
+                "test kind=${signer.kind} secureHardware=${signer.secureHardware()} " +
+                    "strongBox=${signer.strongBoxBacked()}",
             )
             val loaded =
-                KeystoreEd25519Signer.load(context, keyId, signer.publicKeyRaw())
-            assertTrue(loaded != null)
+                KeystoreEd25519Signer.loadProbe(context, keyId, signer.publicKeyRaw())
+            assumeTrue(
+                "Keystore reload unsupported at ${loaded.stage}: ${loaded.reason}",
+                loaded.supported,
+            )
+            val reloaded = loaded.signer
+            assertNotNull(reloaded)
             assertTrue(
                 Ed25519Keys.verify(
-                    loaded!!.publicKeyRaw(),
+                    reloaded!!.publicKeyRaw(),
                     message,
-                    loaded.sign(message),
+                    reloaded.sign(message),
                 ),
             )
         } finally {

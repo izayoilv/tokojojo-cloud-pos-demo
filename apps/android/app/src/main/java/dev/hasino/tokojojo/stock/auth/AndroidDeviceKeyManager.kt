@@ -1,6 +1,7 @@
 package dev.hasino.tokojojo.stock.auth
 
 import android.content.Context
+import android.util.Log
 import java.io.File
 import java.util.Properties
 
@@ -19,9 +20,11 @@ class AndroidDeviceKeyManager(
                     signer = loadSigner(identity),
                 )
             }
-        } catch (_: DeviceKeyLostException) {
+        } catch (error: DeviceKeyLostException) {
+            Log.w(TAG, "Current device key is lost: ${ProbeResult.sanitize(error)}")
             null
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.w(TAG, "Current device key load failed: ${ProbeResult.sanitize(error)}")
             null
         }
 
@@ -52,10 +55,8 @@ class AndroidDeviceKeyManager(
 
     private fun createKey(): DeviceKeyHandle {
         val keyId = randomKeyId()
-        val hardware =
-            runCatching {
-                KeystoreEd25519Signer.create(context, keyId)
-            }.getOrNull()
+        val hardwareProbe = KeystoreEd25519Signer.probe(context, keyId)
+        val hardware = hardwareProbe.signer
         if (hardware != null) {
             val identity =
                 StoredIdentity(
@@ -101,8 +102,12 @@ class AndroidDeviceKeyManager(
             when (identity.kind) {
                 SignerKind.HARDWARE -> {
                     val expected = Ed25519Keys.base64UrlDecode(identity.publicKey)
-                    KeystoreEd25519Signer.load(context, identity.keyId, expected)
-                        ?: throw DeviceKeyLostException()
+                    val result =
+                        KeystoreEd25519Signer.loadProbe(context, identity.keyId, expected)
+                    result.signer
+                        ?: throw DeviceKeyLostException(
+                            IllegalStateException(result.reason ?: "Keystore key unavailable"),
+                        )
                 }
 
                 SignerKind.SOFTWARE_WRAPPED -> {
@@ -195,4 +200,8 @@ class AndroidDeviceKeyManager(
         val publicKey: String,
         val deviceId: String?,
     )
+
+    private companion object {
+        const val TAG = "DeviceKey"
+    }
 }
