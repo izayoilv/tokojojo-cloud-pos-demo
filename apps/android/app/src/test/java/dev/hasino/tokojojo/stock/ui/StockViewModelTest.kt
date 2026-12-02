@@ -3,6 +3,7 @@ package dev.hasino.tokojojo.stock.ui
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockPreferences
 import dev.hasino.tokojojo.stock.data.TextSize
@@ -12,6 +13,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -78,11 +80,38 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `receipt rejects a missing unit cost`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val receiptsBefore = vm.uiState.value.receipts.size
+
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-003",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 0)),
+            )
+            advanceUntilIdle()
+
+            assertEquals("Harga satuan wajib diisi.", vm.uiState.value.message)
+            assertEquals(receiptsBefore, vm.uiState.value.receipts.size)
+        }
+
+    @Test
     fun `offline receipt is queued`() =
         runTest {
             val vm = viewModel(this)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
+            val before =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock
+            val movementsBefore =
+                vm.uiState.value.movements["PRD-001"]
+                    ?.size ?: 0
             vm.setConnection(ConnectionState.OFFLINE)
 
             vm.submitReceipt(
@@ -94,6 +123,40 @@ class StockViewModelTest {
             advanceUntilIdle()
 
             assertTrue(
+                vm.uiState.value.receipts
+                    .first()
+                    .queued,
+            )
+            assertEquals(1, vm.uiState.value.pendingReceipts.size)
+            assertEquals(
+                before,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertEquals(
+                movementsBefore,
+                vm.uiState.value.movements["PRD-001"]
+                    ?.size ?: 0,
+            )
+
+            vm.setConnection(ConnectionState.ONLINE)
+
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(
+                before + 1,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertEquals(
+                "PURCHASE",
+                vm.uiState.value.movements["PRD-001"]
+                    ?.first()
+                    ?.type,
+            )
+            assertEquals(
+                false,
                 vm.uiState.value.receipts
                     .first()
                     .queued,
@@ -123,6 +186,154 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `adjustment rejects a blank reason`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val before = vm.uiState.value.adjustments.size
+
+            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10, reason = "   ")
+            advanceUntilIdle()
+
+            assertEquals(before, vm.uiState.value.adjustments.size)
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("Alasan"),
+            )
+            assertEquals(
+                45,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+        }
+
+    @Test
+    fun `multi-line transfer validates quantity duplicates and stock`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val products = vm.uiState.value.products
+            val first = products.first { it.id == "PRD-001" }
+            val second = products.first { it.id == "PRD-002" }
+            val firstUnit = first.baseUnit!!.id
+            val secondUnit = second.baseUnit!!.id
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine(first.id, firstUnit, quantity = 0)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("lebih dari nol"),
+            )
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                    ),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("duplikat"),
+            )
+
+            assertFalse(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("tidak cukup"),
+            )
+
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(
+                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(second.id, secondUnit, quantity = 2),
+                    ),
+                ),
+            )
+            assertEquals(
+                2,
+                vm.uiState.value.transfers
+                    .first()
+                    .lines.size,
+            )
+        }
+
+    @Test
+    fun `opname validates negative physical counts and duplicate products`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertFalse(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(OpnameItem("PRD-001", systemQty = 45, physicalQty = -1)),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("fisik"),
+            )
+
+            assertFalse(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 43),
+                    ),
+                ),
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("duplikat"),
+            )
+
+            assertTrue(
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(
+                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
+                        OpnameItem("PRD-002", systemQty = 12, physicalQty = 12),
+                    ),
+                ),
+            )
+            assertEquals(
+                2,
+                vm.uiState.value.opnames
+                    .first()
+                    .items.size,
+            )
+        }
+
+    @Test
     fun `completing a transfer moves stock between locations`() =
         runTest {
             val vm = viewModel(this)
@@ -145,6 +356,117 @@ class StockViewModelTest {
                     .first { it.id == "PRD-001" }
             assertEquals(40, product.warehouseStock)
             assertEquals(17, product.storeStock)
+            assertEquals(
+                "TRANSFER_OUT",
+                vm.uiState.value.movements["PRD-001"]
+                    ?.first()
+                    ?.type,
+            )
+        }
+
+    @Test
+    fun `logout clears queued receipts and drafts before retry`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val stockBefore =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-QUEUE",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+            )
+            advanceUntilIdle()
+            vm.saveReceiveDraft(
+                dev.hasino.tokojojo.stock.data.ReceiveDraft(
+                    supplierId = "SUP-01",
+                    reference = "DRAFT",
+                    notes = "",
+                    lines = emptyList(),
+                ),
+            )
+
+            vm.logout()
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(null, vm.uiState.value.receiveDraft)
+
+            vm.setConnection(ConnectionState.ONLINE)
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertNull(vm.uiState.value.receiveDraft)
+            assertEquals(
+                stockBefore,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+        }
+
+    @Test
+    fun `pending receipts are not flushed without a session`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-GUARD",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+            )
+            advanceUntilIdle()
+            val queued = vm.uiState.value
+            assertTrue(queued.pendingReceipts.isNotEmpty())
+
+            val withoutSession = queued.copy(session = null)
+            val guarded = vm.flushPendingReceipts(withoutSession)
+
+            assertEquals(withoutSession.pendingReceipts, guarded.pendingReceipts)
+            assertEquals(withoutSession.products, guarded.products)
+            assertEquals(withoutSession.receipts, guarded.receipts)
+        }
+
+    @Test
+    fun `offline transfer completion leaves stock unchanged`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.setConnection(ConnectionState.OFFLINE)
+            vm.createTransfer(
+                from = Location.WAREHOUSE,
+                to = Location.STORE,
+                lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2)),
+            )
+            advanceUntilIdle()
+            val before =
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+            val transfer =
+                vm.uiState.value.transfers
+                    .first()
+
+            vm.completeTransfer(transfer.id)
+
+            assertEquals("PENDING", transfer.status)
+            assertEquals(
+                before.warehouseStock,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock,
+            )
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("online"),
+            )
         }
 
     @Test
@@ -159,6 +481,60 @@ class StockViewModelTest {
 
             assertEquals(ThemeMode.LIGHT, second.uiState.value.themeMode)
             assertEquals(TextSize.LARGE, second.uiState.value.textSize)
+        }
+
+    @Test
+    fun `scanner and location preferences persist across view model recreation`() =
+        runTest {
+            val preferences = FakeStockPreferences()
+            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            first.setScannerSound(false)
+            first.setScannerVibrate(false)
+            first.setDefaultLocation(Location.STORE)
+
+            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+
+            assertEquals(false, second.uiState.value.scannerSound)
+            assertEquals(false, second.uiState.value.scannerVibrate)
+            assertEquals(Location.STORE, second.uiState.value.defaultLocation)
+
+            second.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertEquals(Location.STORE, second.uiState.value.defaultLocation)
+        }
+
+    @Test
+    fun `biometric login reopens the last user when enabled`() =
+        runTest {
+            val preferences = FakeStockPreferences()
+            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            first.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            first.setBiometricEnabled(true)
+            first.logout()
+
+            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            second.loginWithBiometric()
+
+            assertEquals(
+                "Hendra Saputra",
+                second.uiState.value.session
+                    ?.name,
+            )
+        }
+
+    @Test
+    fun `biometric login fails without enabling or a prior user`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.loginWithBiometric()
+            assertEquals("Biometrik belum diaktifkan di Pengaturan.", vm.uiState.value.loginError)
+
+            val preferences = FakeStockPreferences()
+            val enabled = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            enabled.setBiometricEnabled(true)
+            enabled.loginWithBiometric()
+            assertEquals("Belum ada akun untuk dibuka dengan biometrik.", enabled.uiState.value.loginError)
         }
 
     @Test
@@ -177,10 +553,25 @@ class StockViewModelTest {
 private class FakeStockPreferences(
     private var theme: ThemeMode? = null,
     private var textSize: TextSize? = null,
+    private var scannerSound: Boolean? = null,
+    private var scannerVibrate: Boolean? = null,
+    private var location: Location? = null,
+    private var biometric: Boolean? = null,
+    private var username: String? = null,
 ) : StockPreferences {
     override fun themeMode(): ThemeMode? = theme
 
     override fun textSize(): TextSize? = textSize
+
+    override fun scannerSound(): Boolean? = scannerSound
+
+    override fun scannerVibrate(): Boolean? = scannerVibrate
+
+    override fun defaultLocation(): Location? = location
+
+    override fun biometricEnabled(): Boolean? = biometric
+
+    override fun lastUsername(): String? = username
 
     override fun setThemeMode(mode: ThemeMode) {
         theme = mode
@@ -188,5 +579,25 @@ private class FakeStockPreferences(
 
     override fun setTextSize(size: TextSize) {
         textSize = size
+    }
+
+    override fun setScannerSound(enabled: Boolean) {
+        scannerSound = enabled
+    }
+
+    override fun setScannerVibrate(enabled: Boolean) {
+        scannerVibrate = enabled
+    }
+
+    override fun setDefaultLocation(location: Location) {
+        this.location = location
+    }
+
+    override fun setBiometricEnabled(enabled: Boolean) {
+        biometric = enabled
+    }
+
+    override fun setLastUsername(username: String) {
+        this.username = username
     }
 }

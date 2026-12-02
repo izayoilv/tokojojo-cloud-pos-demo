@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,7 +44,12 @@ fun DevicePendingScreen(
     val pending = state.device.status == DeviceStatus.PENDING
 
     Column(
-        modifier = Modifier.fillMaxSize().background(colors.canvas).padding(20.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colors.canvas)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -79,26 +86,26 @@ fun DevicePendingScreen(
         TokoCard(modifier = Modifier.padding(top = 20.dp)) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Perangkat", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
-                    Text(state.device.name, color = colors.ink, fontFamily = IbmPlexMono, fontSize = 12.sp)
+                    Text("Perangkat", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
+                    Text(state.device.name, color = colors.ink, fontFamily = IbmPlexMono, fontSize = 14.sp)
                 }
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Platform", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
-                    Text("ANDROID", color = colors.ink, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Platform", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
+                    Text("ANDROID", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Status", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                    Text("Status", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                     Text(
                         state.device.status.name,
                         color = colors.warning,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Terakhir diperiksa", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
-                    Text(state.device.lastChecked, color = colors.ink, fontFamily = PlusJakarta, fontSize = 12.sp)
+                    Text("Terakhir diperiksa", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
+                    Text(state.device.lastChecked, color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp)
                 }
             }
         }
@@ -115,11 +122,13 @@ fun DevicePendingScreen(
             onClick = onRetry,
             modifier = Modifier.padding(top = 16.dp),
         )
-        SecondaryButton(
-            text = "Setujui perangkat (demo)",
-            onClick = onDemoApprove,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+            SecondaryButton(
+                text = "Setujui perangkat (demo)",
+                onClick = onDemoApprove,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         SoftDangerButton(
             text = "Keluar",
             onClick = onLogout,

@@ -12,10 +12,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -35,12 +39,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -124,7 +130,7 @@ fun TokoTopBar(
                     text = subtitle,
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
             ConnectionChip(connection = connection, onClick = onConnectionClick)
@@ -151,6 +157,7 @@ fun ConnectionChip(
     Row(
         modifier =
             Modifier
+                .minimumInteractiveComponentSize()
                 .clickable(onClick = onClick)
                 .background(background, CircleShape)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -162,7 +169,7 @@ fun ConnectionChip(
             text = label,
             color = foreground,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -194,7 +201,7 @@ fun TokoBottomBar(
                     Text(
                         text = destination.label,
                         fontFamily = PlusJakarta,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 },
@@ -261,14 +268,22 @@ fun SectionHeader(
             fontWeight = FontWeight.Bold,
         )
         if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                color = colors.primary,
-                fontFamily = PlusJakarta,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable(onClick = onAction).padding(4.dp),
-            )
+            Box(
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onAction)
+                        .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = colors.primary,
+                    fontFamily = PlusJakarta,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }
@@ -305,25 +320,33 @@ fun InfoBanner(
                 text = title,
                 color = foreground,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
                 text = body,
                 color = colors.inkSecondary,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 17.sp,
             )
             if (actionLabel != null && onAction != null) {
-                Text(
-                    text = actionLabel,
-                    color = foreground,
-                    fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = onAction).padding(top = 4.dp),
-                )
+                Box(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onAction)
+                            .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = foreground,
+                        fontFamily = PlusJakarta,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
     }
@@ -351,7 +374,7 @@ fun StatCard(
                 text = label.uppercase(),
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.6.sp,
                 lineHeight = 16.sp,
@@ -370,7 +393,7 @@ fun StatCard(
                 text = hint,
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 16.sp,
             )
         }
@@ -399,7 +422,7 @@ fun TextBadge(
         text = label,
         color = foreground,
         fontFamily = PlusJakarta,
-        fontSize = 12.sp,
+        fontSize = 14.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Bold,
         modifier =
@@ -449,7 +472,7 @@ fun SecondaryButton(
         border = BorderStroke(1.dp, colors.lineControl),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink),
     ) {
-        Text(text, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -471,7 +494,7 @@ fun SoftDangerButton(
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
         }
-        Text(text, fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -486,11 +509,11 @@ fun FieldLabel(
             text = text,
             color = colors.inkSecondary,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
         )
         if (required) {
-            Text(" *", color = colors.danger, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(" *", color = colors.danger, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -542,7 +565,7 @@ fun EmptyState(
             text = body,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             textAlign = TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
@@ -579,7 +602,7 @@ fun ErrorState(
             text = message,
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             textAlign = TextAlign.Center,
         )
         SecondaryButton(text = "Coba lagi", onClick = onRetry, modifier = Modifier.width(180.dp))
@@ -616,7 +639,7 @@ fun ProductAvatar(name: String) {
             text = productInitials(name),
             color = colors.primary,
             fontFamily = PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.ExtraBold,
         )
     }
@@ -659,7 +682,7 @@ fun StockRow(
                 text = "${product.sku} · ${product.baseUnit.name}",
                 color = colors.inkMuted,
                 fontFamily = IbmPlexMono,
-                fontSize = 11.sp,
+                fontSize = 14.sp,
                 modifier = Modifier.padding(top = 1.dp),
             )
             Row(
@@ -670,13 +693,13 @@ fun StockRow(
                     "Gudang ${stockAt(product, Location.WAREHOUSE)}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
                 Text(
                     "Toko ${stockAt(product, Location.STORE)}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                 )
             }
         }
@@ -724,14 +747,14 @@ fun MovementRow(
                 text = type,
                 color = colors.ink,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = "$time · ${location.label}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 11.sp,
+                fontSize = 14.sp,
             )
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -746,7 +769,7 @@ fun MovementRow(
                 text = reference,
                 color = colors.inkMuted,
                 fontFamily = IbmPlexMono,
-                fontSize = 10.sp,
+                fontSize = 14.sp,
             )
         }
     }
@@ -766,7 +789,8 @@ fun <T> SegmentedControl(
                 .fillMaxWidth()
                 .background(colors.subtle, RoundedCornerShape(Dimens.radiusSm))
                 .border(1.dp, colors.line, RoundedCornerShape(Dimens.radiusSm))
-                .padding(3.dp),
+                .padding(3.dp)
+                .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEach { (value, label) ->
@@ -775,16 +799,20 @@ fun <T> SegmentedControl(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .height(48.dp)
                         .background(if (active) colors.surface else Color.Transparent, RoundedCornerShape(Dimens.radiusXs))
-                        .clickable { onSelect(value) },
+                        .selectable(
+                            selected = active,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(value) },
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label,
                     color = if (active) colors.primary else colors.inkMuted,
                     fontFamily = PlusJakarta,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 )
             }
@@ -855,7 +883,7 @@ fun SettingsRow(
                 text = description,
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 lineHeight = 16.sp,
             )
         }
@@ -871,10 +899,19 @@ fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    SettingsRow(label = label, description = description) {
+    SettingsRow(
+        label = label,
+        description = description,
+        modifier =
+            Modifier.toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+    ) {
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors =
                 SwitchDefaults.colors(
                     checkedThumbColor = colors.onPrimary,

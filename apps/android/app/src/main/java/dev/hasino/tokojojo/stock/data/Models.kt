@@ -51,7 +51,7 @@ data class Product(
     val name: String,
     val category: String,
     val units: List<ProductUnit>,
-    val cost: Long,
+    val cost: Long?,
     val price: Long,
     val warehouseStock: Int,
     val storeStock: Int,
@@ -81,6 +81,22 @@ data class ReceiveLine(
     val unitId: String,
     val quantity: Int,
     val unitCost: Long,
+)
+
+data class ReceiveDraft(
+    val supplierId: String,
+    val reference: String,
+    val notes: String,
+    val lines: List<ReceiveLine>,
+)
+
+data class PendingReceipt(
+    val receiptId: String,
+    val supplierName: String,
+    val reference: String,
+    val notes: String,
+    val lines: List<ReceiveLine>,
+    val time: String,
 )
 
 data class Receipt(

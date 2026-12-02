@@ -54,7 +54,7 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 @Composable
 fun TransferScreen(
     state: StockUiState,
-    onCreate: (Location, Location, List<TransferLine>) -> Unit,
+    onCreate: (Location, Location, List<TransferLine>) -> Boolean,
     onComplete: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
@@ -65,8 +65,11 @@ fun TransferScreen(
             state = state,
             onDismiss = { showCreate = false },
             onCreate = { from, to, lines ->
-                onCreate(from, to, lines)
-                showCreate = false
+                val created = onCreate(from, to, lines)
+                if (created) {
+                    showCreate = false
+                }
+                created
             },
         )
     }
@@ -105,7 +108,7 @@ private fun TransferRow(
                     transfer.number,
                     color = colors.ink,
                     fontFamily = IbmPlexMono,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
@@ -119,14 +122,14 @@ private fun TransferRow(
                 "${transfer.from.label} → ${transfer.to.label}",
                 color = colors.inkSecondary,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp),
             )
             Text(
                 "${transfer.lines.size} baris · ${transfer.createdBy} · ${transfer.time}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 11.sp,
+                fontSize = 14.sp,
             )
             if (transfer.status != "COMPLETED") {
                 Button(
@@ -135,7 +138,7 @@ private fun TransferRow(
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
                 ) {
-                    Text("Selesaikan mutasi", fontFamily = PlusJakarta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Selesaikan mutasi", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -146,7 +149,7 @@ private fun TransferRow(
 private fun TransferCreateDialog(
     state: StockUiState,
     onDismiss: () -> Unit,
-    onCreate: (Location, Location, List<TransferLine>) -> Unit,
+    onCreate: (Location, Location, List<TransferLine>) -> Boolean,
 ) {
     val colors = LocalTokoColors.current
     var from by remember { mutableStateOf(Location.WAREHOUSE) }
@@ -159,9 +162,46 @@ private fun TransferCreateDialog(
                 .orEmpty(),
         )
     }
+    var unitId by remember {
+        mutableStateOf(
+            state.products
+                .firstOrNull()
+                ?.baseUnit
+                ?.id
+                .orEmpty(),
+        )
+    }
     var quantity by remember { mutableStateOf(1) }
     var productMenu by remember { mutableStateOf(false) }
+    var unitMenu by remember { mutableStateOf(false) }
+    var lines by remember { mutableStateOf(emptyList<TransferLine>()) }
+    var error by remember { mutableStateOf<String?>(null) }
     val product = state.products.firstOrNull { it.id == productId }
+    val unit = product?.units?.firstOrNull { it.id == unitId } ?: product?.baseUnit
+    val available =
+        product?.let { if (from == Location.WAREHOUSE) it.warehouseStock else it.storeStock } ?: 0
+
+    fun addLine() {
+        if (product == null || unit == null) {
+            error = "Pilih produk terlebih dahulu."
+            return
+        }
+        if (quantity <= 0) {
+            error = "Jumlah harus lebih dari nol."
+            return
+        }
+        if (lines.any { it.productId == product.id }) {
+            error = "Produk sudah ditambahkan. Satu produk satu baris."
+            return
+        }
+        if (quantity * unit.conversionQty > available) {
+            error = "Stok ${if (from == Location.WAREHOUSE) "gudang" else "toko"} tidak cukup."
+            return
+        }
+        lines = lines + TransferLine(product.id, unit.id, quantity)
+        quantity = 1
+        error = null
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         TokoCard {
@@ -180,15 +220,23 @@ private fun TransferCreateDialog(
                     }
                 }
                 FieldLabel("Dari")
-                SegmentedControl(options = listOf(Location.WAREHOUSE to "Gudang", Location.STORE to "Toko"), selected = from, onSelect = {
-                    from =
-                        it
-                })
+                SegmentedControl(
+                    options = listOf(Location.WAREHOUSE to "Gudang", Location.STORE to "Toko"),
+                    selected = from,
+                    onSelect = {
+                        from = it
+                        error = null
+                    },
+                )
                 FieldLabel("Ke")
-                SegmentedControl(options = listOf(Location.STORE to "Toko", Location.WAREHOUSE to "Gudang"), selected = to, onSelect = {
-                    to =
-                        it
-                })
+                SegmentedControl(
+                    options = listOf(Location.STORE to "Toko", Location.WAREHOUSE to "Gudang"),
+                    selected = to,
+                    onSelect = {
+                        to = it
+                        error = null
+                    },
+                )
                 FieldLabel("Produk")
                 OutlinedButton(
                     onClick = { productMenu = true },
@@ -201,30 +249,113 @@ private fun TransferCreateDialog(
                         product?.name ?: "Pilih produk",
                         modifier = Modifier.weight(1f),
                         fontFamily = PlusJakarta,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                     )
                 }
                 DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
                     state.products.forEach { item ->
                         DropdownMenuItem(
-                            text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 13.sp) },
+                            text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
                             onClick = {
                                 productId = item.id
+                                unitId = item.baseUnit.id
                                 productMenu = false
+                                error = null
                             },
                         )
                     }
                 }
+                if ((product?.units?.size ?: 0) > 1) {
+                    FieldLabel("Satuan")
+                    OutlinedButton(
+                        onClick = { unitMenu = true },
+                        modifier = Modifier.fillMaxWidth().height(Dimens.controlHeight),
+                        shape = RoundedCornerShape(Dimens.radiusSm),
+                        border = BorderStroke(1.dp, colors.lineControl),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface, contentColor = colors.ink),
+                    ) {
+                        Text(
+                            unit?.name ?: "Pilih satuan",
+                            modifier = Modifier.weight(1f),
+                            fontFamily = PlusJakarta,
+                            fontSize = 14.sp,
+                        )
+                    }
+                    DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
+                        product?.units?.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
+                                onClick = {
+                                    unitId = item.id
+                                    unitMenu = false
+                                    error = null
+                                },
+                            )
+                        }
+                    }
+                }
                 FieldLabel("Jumlah")
                 QuantityStepper(value = quantity, onValueChange = { quantity = it })
+                Text(
+                    "Tersedia: $available ${product?.baseUnit?.name.orEmpty()}",
+                    color = colors.inkMuted,
+                    fontFamily = PlusJakarta,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                SecondaryButton(
+                    text = "Tambah barang",
+                    onClick = ::addLine,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                if (lines.isNotEmpty()) {
+                    Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        lines.forEach { line ->
+                            val lineProduct = state.products.firstOrNull { it.id == line.productId }
+                            val lineUnit = lineProduct?.units?.firstOrNull { it.id == line.unitId }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${lineProduct?.name ?: line.productId} · ${line.quantity} ${lineUnit?.name.orEmpty()}",
+                                    color = colors.inkSecondary,
+                                    fontFamily = PlusJakarta,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { lines = lines.filter { it !== line } },
+                                ) {
+                                    Icon(
+                                        TokoIcons.Rounded.Delete,
+                                        contentDescription = "Hapus ${lineProduct?.name ?: "baris"}",
+                                        tint = colors.danger,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        color = colors.danger,
+                        fontFamily = PlusJakarta,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton(text = "Batal", onClick = onDismiss, modifier = Modifier.weight(1f))
                     PrimaryButton(
                         text = "Buat",
                         onClick = {
-                            if (product != null && quantity > 0) {
-                                onCreate(from, to, listOf(TransferLine(product.id, product.baseUnit.id, quantity)))
+                            if (from == to) {
+                                error = "Lokasi asal dan tujuan harus berbeda."
+                            } else if (lines.isEmpty()) {
+                                error = "Tambahkan minimal satu barang."
+                            } else if (!onCreate(from, to, lines)) {
+                                error = "Mutasi belum dapat dibuat. Periksa stok lalu coba lagi."
                             }
                         },
                         modifier = Modifier.weight(1f),

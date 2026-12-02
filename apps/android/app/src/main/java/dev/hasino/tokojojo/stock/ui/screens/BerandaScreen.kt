@@ -29,6 +29,7 @@ import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockStatus
+import dev.hasino.tokojojo.stock.data.formatCompactRupiah
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.inventoryValue
 import dev.hasino.tokojojo.stock.data.lowStockProducts
@@ -83,7 +84,7 @@ fun BerandaScreen(
             item {
                 InfoBanner(
                     title = "Koneksi terputus",
-                    body = "Data mungkin tertinggal. Tarik ke bawah untuk mencoba lagi.",
+                    body = "Data mungkin tertinggal. Gunakan tombol Coba lagi.",
                     tone = if (state.connection == ConnectionState.ERROR) BannerTone.DANGER else BannerTone.WARNING,
                     actionLabel = "Coba lagi",
                     onAction = onRefresh,
@@ -110,9 +111,9 @@ fun BerandaScreen(
                             text = "Diperbarui ${state.lastSync}",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
-                            fontSize = 10.sp,
+                            fontSize = 14.sp,
                         )
-                        IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 TokoIcons.Rounded.Refresh,
                                 contentDescription = "Muat ulang",
@@ -124,31 +125,20 @@ fun BerandaScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCard(
-                        label = "Penjualan hari ini",
-                        value =
-                            dev.hasino.tokojojo.stock.data
-                                .formatCompactRupiah(state.todaySales),
-                        hint = "${state.todayTransactions} transaksi",
-                        accent = colors.ink,
-                        modifier = Modifier.weight(1f).padding(top = 8.dp),
-                    )
-                    StatCard(
                         label = "Stok menipis",
                         value = "${lowStock.size} SKU",
                         hint = "${lowStock.count { it.warehouseStock <= it.minWarehouse }} di gudang",
                         accent = colors.warning,
                         modifier = Modifier.weight(1f).padding(top = 8.dp),
                     )
+                    StatCard(
+                        label = "Nilai stok",
+                        value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
+                        hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
+                        accent = colors.primary,
+                        modifier = Modifier.weight(1f).padding(top = 8.dp),
+                    )
                 }
-                StatCard(
-                    label = "Nilai stok",
-                    value =
-                        dev.hasino.tokojojo.stock.data
-                            .formatCompactRupiah(stockValue),
-                    hint = "Gudang + area toko",
-                    accent = colors.primary,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
             }
         }
 
@@ -232,21 +222,21 @@ fun BerandaScreen(
                                         text = receipt.number,
                                         color = colors.ink,
                                         fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                                        fontSize = 12.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Text(
                                         text = "${receipt.supplierName} · ${receipt.time}",
                                         color = colors.inkMuted,
                                         fontFamily = PlusJakarta,
-                                        fontSize = 11.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                                 Text(
                                     text = formatRupiah(receipt.total),
                                     color = colors.ink,
                                     fontFamily = PlusJakarta,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -290,7 +280,7 @@ private fun QuickAction(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 12.sp)
+                Text(subtitle, color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
             }
             Icon(TokoIcons.Rounded.ChevronRight, contentDescription = null, tint = colors.inkMuted, modifier = Modifier.size(20.dp))
         }
@@ -314,7 +304,7 @@ private fun PriorityRow(
                 product.name,
                 color = colors.ink,
                 fontFamily = PlusJakarta,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -322,7 +312,7 @@ private fun PriorityRow(
                 "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 11.sp,
+                fontSize = 14.sp,
             )
         }
         StatusBadge(stockStatus(product))

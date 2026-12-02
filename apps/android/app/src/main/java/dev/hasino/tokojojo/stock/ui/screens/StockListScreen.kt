@@ -30,11 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Location
-import dev.hasino.tokojojo.stock.data.Product
-import dev.hasino.tokojojo.stock.data.StockStatus
-import dev.hasino.tokojojo.stock.data.searchProducts
-import dev.hasino.tokojojo.stock.data.stockAt
-import dev.hasino.tokojojo.stock.data.stockStatus
+import dev.hasino.tokojojo.stock.data.filterStockProducts
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.ErrorState
@@ -59,24 +55,20 @@ fun StockListScreen(
     var locationFilter by rememberSaveable { mutableStateOf(Location.WAREHOUSE) }
 
     val products =
-        searchProducts(state.products, query).filter { product ->
-            val status = stockStatus(product)
-            val statusMatch =
-                when (statusFilter) {
-                    "MENIPIS" -> status == StockStatus.MENIPIS
-                    "HABIS" -> status == StockStatus.HABIS
-                    else -> true
-                }
-            val locationMatch = stockAt(product, locationFilter) > 0
-            statusMatch && locationMatch
-        }
+        filterStockProducts(
+            products = state.products,
+            query = query,
+            statusFilter = statusFilter,
+            location = locationFilter,
+        )
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            placeholder = { Text("Cari stok: nama, SKU, barcode...", fontSize = 14.sp) },
+            label = { Text("Cari stok", fontSize = 14.sp) },
+            placeholder = { Text("Nama, SKU, barcode...", fontSize = 14.sp) },
             leadingIcon = { Icon(TokoIcons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
             singleLine = true,
             shape = RoundedCornerShape(Dimens.radiusSm),
@@ -102,7 +94,7 @@ fun StockListScreen(
                 FilterChip(
                     selected = statusFilter == value,
                     onClick = { statusFilter = value },
-                    label = { Text(label, fontFamily = PlusJakarta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                    label = { Text(label, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) },
                     shape = RoundedCornerShape(Dimens.radiusFull),
                     border = BorderStroke(1.dp, if (statusFilter == value) colors.primary else colors.lineControl),
                     colors =
@@ -125,13 +117,13 @@ fun StockListScreen(
                 text = "${products.size} produk",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 12.sp,
+                fontSize = 14.sp,
             )
             Text(
                 text = "Terakhir ${state.lastSync}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
-                fontSize = 10.sp,
+                fontSize = 14.sp,
             )
         }
 
@@ -152,6 +144,7 @@ fun StockListScreen(
                     onAction = {
                         query = ""
                         statusFilter = "SEMUA"
+                        locationFilter = Location.WAREHOUSE
                     },
                 )
             }

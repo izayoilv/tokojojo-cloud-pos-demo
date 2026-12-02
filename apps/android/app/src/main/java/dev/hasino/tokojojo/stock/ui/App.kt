@@ -3,9 +3,11 @@ package dev.hasino.tokojojo.stock.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -20,12 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -60,12 +60,7 @@ import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.TokoJojoTheme
 
 @Composable
-fun TokoJojoApp(
-    viewModel: StockViewModel =
-        viewModel(
-            factory = StockViewModelFactory(LocalContext.current.applicationContext),
-        ),
-) {
+fun TokoJojoApp(viewModel: StockViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     TokoJojoTheme(mode = state.themeMode, textSize = state.textSize) {
@@ -74,6 +69,7 @@ fun TokoJojoApp(
                 LoginScreen(
                     state = state,
                     onLogin = viewModel::login,
+                    onBiometricLogin = viewModel::loginWithBiometric,
                     onRetryConnection = { viewModel.setConnection(ConnectionState.ONLINE) },
                 )
             }
@@ -134,10 +130,12 @@ private fun MainShell(
         ScannerDialog(
             products = state.products,
             onDismiss = { scannerOpen = false },
-            onProductPicked = { product ->
+            onProductPicked = { match ->
                 scannerOpen = false
-                backStack.add(StockDetailKey(product.id))
+                backStack.add(StockDetailKey(match.product.id))
             },
+            soundEnabled = state.scannerSound,
+            vibrateEnabled = state.scannerVibrate,
         )
     }
 
@@ -149,7 +147,12 @@ private fun MainShell(
                 subtitle = titleSubtitle.second,
                 connection = state.connection,
                 onScan = { scannerOpen = true },
-                onConnectionClick = ::cycleConnection,
+                onConnectionClick =
+                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+                        ::cycleConnection
+                    } else {
+                        viewModel::refresh
+                    },
                 onBack =
                     if (topLevel) {
                         null
@@ -212,6 +215,8 @@ private fun MainShell(
                             ReceiveScreen(
                                 state = state,
                                 onSubmit = viewModel::submitReceipt,
+                                onSaveDraft = viewModel::saveReceiveDraft,
+                                onClearDraft = viewModel::clearReceiveDraft,
                             )
                         }
                         entry<MoreKey> {
@@ -222,6 +227,7 @@ private fun MainShell(
                                 onScannerSound = viewModel::setScannerSound,
                                 onScannerVibrate = viewModel::setScannerVibrate,
                                 onDefaultLocation = viewModel::setDefaultLocation,
+                                onBiometric = viewModel::setBiometricEnabled,
                                 onConnection = viewModel::setConnection,
                                 onDeviceStatus = viewModel::setDeviceStatus,
                                 onRefresh = viewModel::refresh,
@@ -281,25 +287,29 @@ private fun InlineConnectionError(
             text = message,
             color = colors.danger,
             fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = "Coba lagi",
-            color = colors.danger,
-            fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+        Box(
             modifier =
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clickable(onClick = onRetry)
-                    .padding(4.dp)
                     .background(
                         colors.dangerSoft,
                         androidx.compose.foundation.shape
                             .RoundedCornerShape(6.dp),
-                    ).padding(6.dp),
-        )
+                    ).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Coba lagi",
+                color = colors.danger,
+                fontFamily = dev.hasino.tokojojo.stock.ui.theme.PlusJakarta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }
