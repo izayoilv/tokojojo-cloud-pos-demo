@@ -1,5 +1,8 @@
 package dev.hasino.tokojojo.stock.ui
 
+import dev.hasino.tokojojo.stock.auth.AuthDevice
+import dev.hasino.tokojojo.stock.auth.AuthResult
+import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
@@ -21,7 +24,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StockViewModelTest {
-    private fun viewModel(scope: kotlinx.coroutines.CoroutineScope) = StockViewModel(scope = scope, delayMillis = 0)
+    private fun viewModel(scope: kotlinx.coroutines.CoroutineScope) =
+        StockViewModel(scope = scope, authRepository = FakeAuthRepository(), delayMillis = 0)
 
     @Test
     fun `login loads warehouse data`() =
@@ -473,11 +477,23 @@ class StockViewModelTest {
     fun `theme and text size persist across view model recreation`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.setTheme(ThemeMode.LIGHT)
             first.setTextSize(TextSize.LARGE)
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
 
             assertEquals(ThemeMode.LIGHT, second.uiState.value.themeMode)
             assertEquals(TextSize.LARGE, second.uiState.value.textSize)
@@ -487,12 +503,24 @@ class StockViewModelTest {
     fun `scanner and location preferences persist across view model recreation`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.setScannerSound(false)
             first.setScannerVibrate(false)
             first.setDefaultLocation(Location.STORE)
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
 
             assertEquals(false, second.uiState.value.scannerSound)
             assertEquals(false, second.uiState.value.scannerVibrate)
@@ -507,14 +535,27 @@ class StockViewModelTest {
     fun `biometric login reopens the last user when enabled`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.login("gudang", "tokojojo123")
             advanceUntilIdle()
             first.setBiometricEnabled(true)
             first.logout()
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             second.loginWithBiometric()
+            advanceUntilIdle()
 
             assertEquals(
                 "Hendra Saputra",
@@ -531,10 +572,62 @@ class StockViewModelTest {
             assertEquals("Biometrik belum diaktifkan di Pengaturan.", vm.uiState.value.loginError)
 
             val preferences = FakeStockPreferences()
-            val enabled = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val enabled =
+                StockViewModel(
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             enabled.setBiometricEnabled(true)
             enabled.loginWithBiometric()
             assertEquals("Belum ada akun untuk dibuka dengan biometrik.", enabled.uiState.value.loginError)
+        }
+
+    @Test
+    fun `pending approval from auth is exposed as a pending device`() =
+        runTest {
+            val auth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val vm =
+                StockViewModel(
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertNotNull(vm.uiState.value.session)
+            assertEquals(DeviceStatus.PENDING, vm.uiState.value.device.status)
+        }
+
+    @Test
+    fun `revoked device clears the auth session`() =
+        runTest {
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm =
+                StockViewModel(
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.session)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("dicabut"),
+            )
         }
 
     @Test

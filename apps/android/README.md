@@ -39,9 +39,9 @@ that is not an authorization to sell offline. Android cannot call
 | Barcode     | ML Kit 17.3 bundled + CameraX                               |
 | Auth        | PASETO v4.public + opaque refresh                           |
 
-The current app module uses Compose, Navigation 3, Metro, ML Kit, and CameraX
-with local mock data. Apollo and Room remain for #13; #13 and #21 own the
-integration and platform work.
+The current app module wires Apollo codegen and native auth/device enrollment.
+Stock data remains mock until slices 2–4; Room remains for later cache/draft
+work. #21 owns platform work.
 
 ## Full-UI #21
 
@@ -65,6 +65,51 @@ integration and platform work.
   multiple lines with stock/physical validation.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
   demo credentials/UI strings.
+
+## Device key decision (pending owner confirmation)
+
+The author selected a hybrid device-key strategy for #13. `minSdk` stays 26 and
+must not be raised for this slice.
+
+- On API 33+, the app probes Android Keystore Ed25519 (StrongBox first, then
+  TEE) by generating a key, signing a probe message, and verifying with
+  BouncyCastle. API level alone is not treated as support.
+- If the probe fails, API 26+ uses a 32-byte SecureRandom seed signed with
+  BouncyCastle. The seed is encrypted with AES-256-GCM under an Android Keystore
+  key (StrongBox when available, otherwise TEE). Only ciphertext and IV live in
+  an app-private file.
+- Key files live under `filesDir/auth/`, are excluded from backup/device
+  transfer, and are never stored in Room or plaintext preferences. Access and
+  refresh tokens use a separate Keystore-encrypted token file.
+- An enrolled identity whose key cannot be loaded surfaces `DeviceKeyLost`,
+  wipes tokens, and requires explicit re-enrollment. The app never silently
+  generates a replacement key.
+- Keystore aliases are per key id so a second key can later coexist for
+  `rotateDeviceKey`; rotation is not implemented in this slice.
+
+This decision is marked **pending owner confirmation**.
+
+## Local API testing
+
+The app is online-only. For local development:
+
+1. Start the disposable compose PostgreSQL, apply migrations, and seed twice:
+   `podman-compose -f compose.dev.yaml up -d`, then `pnpm db:migrate` and
+   `pnpm db:seed` twice.
+2. Start the API with `APP_ENV=development`; see `apps/api/README.md` Runtime for
+   `PASSWORD_PEPPER`/version and PASETO key requirements. Development may
+   generate an ephemeral PASETO key, but restarts invalidate issued tokens.
+3. Run the debug app on an emulator. The debug build uses
+   `http://10.0.2.2:3000` and permits cleartext HTTP only in the debug manifest;
+   release uses HTTPS and keeps cleartext disabled.
+4. The first login enrolls the device and returns `PENDING` with no tokens. An
+   OWNER/ADMIN web login is required to approve it. Open `/graphiql` (available
+   only in explicit development/test; `/altair` does not exist), sign in through
+   the web login mutation, send the `__Host-tokojojo_csrf` cookie value as
+   `X-CSRF-Token`, and run
+   `mutation { approveDevice(deviceId: "<id>") { id status } }`.
+5. Retry login explicitly in the app after approval. Pending retries are never
+   background loops.
 
 ## Commands
 

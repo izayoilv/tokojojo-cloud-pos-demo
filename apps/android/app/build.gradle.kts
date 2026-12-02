@@ -38,9 +38,21 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"https://api.tokojojo.example\"",
+        )
     }
 
     buildTypes {
+        debug {
+            buildConfigField(
+                "String",
+                "API_BASE_URL",
+                "\"http://10.0.2.2:3000\"",
+            )
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -86,6 +98,8 @@ kotlin {
 dependencies {
     implementation(libs.core.ktx)
     implementation(libs.apollo.runtime)
+    implementation(libs.bouncycastle)
+    implementation(libs.paseto)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -105,7 +119,6 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
-    testImplementation(libs.paseto)
     testImplementation(libs.bouncycastle)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)

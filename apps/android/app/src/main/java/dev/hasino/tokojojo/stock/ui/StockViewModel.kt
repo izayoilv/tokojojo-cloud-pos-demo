@@ -2,6 +2,10 @@ package dev.hasino.tokojojo.stock.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hasino.tokojojo.stock.auth.AppError
+import dev.hasino.tokojojo.stock.auth.AuthRepository
+import dev.hasino.tokojojo.stock.auth.AuthResult
+import dev.hasino.tokojojo.stock.auth.AuthSession
 import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceInfo
@@ -66,6 +70,7 @@ data class StockUiState(
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
     private val repository: StockRepository = MockStockRepository(),
+    private val authRepository: AuthRepository? = null,
     private val scope: CoroutineScope? = null,
     private val delayMillis: Long = 300,
 ) : ViewModel() {
@@ -90,9 +95,10 @@ class StockViewModel(
         username: String,
         password: String,
     ) {
-        if (!dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+        val auth = authRepository
+        if (auth == null) {
             _uiState.update {
-                it.copy(loginError = "Login memerlukan integrasi API (#13).")
+                it.copy(loginError = "Integrasi API tidak tersedia.")
             }
             return
         }
@@ -108,27 +114,15 @@ class StockViewModel(
 
         _uiState.update { it.copy(loginLoading = true, loginError = null) }
         workScope.launch {
-            delay(delayMillis)
-            val user = demoUser(username)
-            if (user == null || password != DEMO_PASSWORD) {
-                _uiState.update {
-                    it.copy(
-                        loginLoading = false,
-                        loginError = "Username atau password salah.",
-                    )
-                }
-                return@launch
-            }
-
-            preferences.setLastUsername(user.username)
-            applyLogin(user)
+            applyAuthResult(auth.login(username, password))
         }
     }
 
     fun loginWithBiometric() {
-        if (!dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+        val auth = authRepository
+        if (auth == null) {
             _uiState.update {
-                it.copy(loginError = "Login memerlukan integrasi API (#13).")
+                it.copy(loginError = "Integrasi API tidak tersedia.")
             }
             return
         }
@@ -136,25 +130,108 @@ class StockViewModel(
             _uiState.update { it.copy(loginError = "Biometrik belum diaktifkan di Pengaturan.") }
             return
         }
+        if (_uiState.value.lastUsername == null) {
+            _uiState.update { it.copy(loginError = "Belum ada akun untuk dibuka dengan biometrik.") }
+            return
+        }
         if (_uiState.value.connection != ConnectionState.ONLINE) {
             _uiState.update { it.copy(loginError = "Koneksi terputus. Coba lagi.") }
             return
         }
 
-        val username = _uiState.value.lastUsername
-        val user = username?.let(::demoUser)
-        if (user == null) {
-            _uiState.update { it.copy(loginError = "Belum ada akun untuk dibuka dengan biometrik.") }
-            return
+        _uiState.update { it.copy(loginLoading = true, loginError = null) }
+        workScope.launch {
+            applyAuthResult(auth.restore())
         }
-
-        applyLogin(user)
     }
 
-    private fun applyLogin(user: UserSession) {
+    private fun applyAuthResult(result: AuthResult) {
+        when (result) {
+            is AuthResult.Authenticated -> {
+                preferences.setLastUsername(result.session.user.username)
+                applyLogin(result.session.toUserSession(), result.session.toDeviceInfo())
+            }
+
+            is AuthResult.PendingApproval -> {
+                preferences.setLastUsername(result.user.username)
+                applyPendingApproval(result)
+            }
+
+            AuthResult.DeviceRevoked -> {
+                clearLocalSession()
+                _uiState.update {
+                    it.copy(
+                        loginError = "Perangkat ini dicabut. Hubungi admin.",
+                        loginLoading = false,
+                    )
+                }
+            }
+
+            AuthResult.DeviceKeyLost -> {
+                clearLocalSession()
+                _uiState.update {
+                    it.copy(
+                        loginError = "Kunci perangkat hilang. Daftarkan ulang perangkat.",
+                        loginLoading = false,
+                    )
+                }
+            }
+
+            AuthResult.LoggedOut -> {
+                clearLocalSession()
+                _uiState.update {
+                    it.copy(loginLoading = false, loginError = "Sesi sudah berakhir. Masuk lagi.")
+                }
+            }
+
+            is AuthResult.Failure -> {
+                _uiState.update {
+                    it.copy(
+                        loginLoading = false,
+                        loginError = result.error.toLoginMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyPendingApproval(result: AuthResult.PendingApproval) {
+        _uiState.update {
+            it.copy(
+                session =
+                    UserSession(
+                        name = result.user.name,
+                        username = result.user.username,
+                        role = result.user.role,
+                        location = it.defaultLocation,
+                    ),
+                device =
+                    result.device.toDeviceInfo(),
+                loginLoading = false,
+                loginError = null,
+                products = emptyList(),
+                movements = emptyMap(),
+                suppliers = emptyList(),
+                receipts = emptyList(),
+                adjustments = emptyList(),
+                transfers = emptyList(),
+                opnames = emptyList(),
+                pendingReceipts = emptyList(),
+                receiveDraft = null,
+                lastUsername = result.user.username,
+                message = "Perangkat menunggu persetujuan admin.",
+            )
+        }
+    }
+
+    private fun applyLogin(
+        user: UserSession,
+        device: DeviceInfo? = null,
+    ) {
         _uiState.update {
             it.copy(
                 session = user,
+                device = device ?: it.device,
                 loginLoading = false,
                 loginError = null,
                 products = repository.products,
@@ -172,7 +249,7 @@ class StockViewModel(
         }
     }
 
-    fun logout() {
+    private fun clearLocalSession() {
         _uiState.update {
             it.copy(
                 session = null,
@@ -185,10 +262,21 @@ class StockViewModel(
                 opnames = emptyList(),
                 pendingReceipts = emptyList(),
                 receiveDraft = null,
-                loginError = null,
-                loginLoading = false,
                 message = null,
             )
+        }
+    }
+
+    fun logout() {
+        clearLocalSession()
+        _uiState.update {
+            it.copy(
+                loginError = null,
+                loginLoading = false,
+            )
+        }
+        workScope.launch {
+            authRepository?.logout()
         }
     }
 
@@ -694,16 +782,58 @@ class StockViewModel(
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
-
-    private fun demoUser(username: String): UserSession? =
-        when (username.trim().lowercase()) {
-            "gudang" -> UserSession("Hendra Saputra", "gudang", "WAREHOUSE", Location.WAREHOUSE)
-            "admin" -> UserSession("Budi Admin", "admin", "ADMIN", Location.WAREHOUSE)
-            "owner" -> UserSession("Sari Owner", "owner", "OWNER", Location.WAREHOUSE)
-            else -> null
-        }
-
-    companion object {
-        const val DEMO_PASSWORD = "tokojojo123"
-    }
 }
+
+private fun AuthSession.toUserSession(): UserSession =
+    UserSession(
+        name = user.name,
+        username = user.username,
+        role = user.role,
+        location = Location.WAREHOUSE,
+    )
+
+private fun AuthSession.toDeviceInfo(): DeviceInfo = device.toDeviceInfo()
+
+private fun dev.hasino.tokojojo.stock.auth.AuthDevice.toDeviceInfo(): DeviceInfo =
+    DeviceInfo(
+        name = name,
+        status =
+            when (status) {
+                "PENDING" -> DeviceStatus.PENDING
+                "REVOKED" -> DeviceStatus.REVOKED
+                else -> DeviceStatus.APPROVED
+            },
+        lastChecked = "Baru saja",
+    )
+
+private fun AppError.toLoginMessage(): String =
+    when (this) {
+        AppError.Unauthenticated -> "Username atau password salah."
+
+        AppError.UserDisabled -> "Akun ini dinonaktifkan."
+
+        AppError.Forbidden -> "Akun ini tidak dapat memakai aplikasi stok Android."
+
+        is AppError.RateLimited -> "Terlalu banyak percobaan. Coba lagi nanti."
+
+        AppError.DevicePending -> "Perangkat menunggu persetujuan admin."
+
+        AppError.DeviceRevoked -> "Perangkat ini dicabut. Hubungi admin."
+
+        AppError.InvalidNonce,
+        AppError.ClockSkew,
+        AppError.InvalidSignature,
+        -> "Verifikasi perangkat gagal. Coba lagi."
+
+        AppError.ValidationFailed -> "Data tidak valid."
+
+        AppError.Conflict -> "Data sudah berubah."
+
+        AppError.NotFound -> "Data tidak ditemukan."
+
+        AppError.PendingApproval -> "Perangkat menunggu persetujuan admin."
+
+        AppError.DeviceKeyLost -> "Kunci perangkat hilang. Daftarkan ulang perangkat."
+
+        is AppError.Unknown -> "Tidak dapat terhubung ke server."
+    }

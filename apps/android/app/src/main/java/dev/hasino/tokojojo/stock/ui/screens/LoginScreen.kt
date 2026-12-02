@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,12 +95,8 @@ fun LoginScreen(
             },
         )
     }
-    var username by remember {
-        mutableStateOf(if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) "gudang" else "")
-    }
-    var password by remember {
-        mutableStateOf(if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) "tokojojo123" else "")
-    }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
     Box(
@@ -281,40 +276,6 @@ fun LoginScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-
-            if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
-                TokoCard {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Akun demo",
-                            color = colors.ink,
-                            fontFamily = PlusJakarta,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "gudang / tokojojo123",
-                            color = colors.inkMuted,
-                            fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SecondaryButton(
-                                text = "Isi demo",
-                                onClick = {
-                                    username = "gudang"
-                                    password = "tokojojo123"
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
