@@ -1,0 +1,102 @@
+fragment PasetoKeyFields on PasetoKey {
+  kid
+  publicKey
+  alg
+}
+
+fragment DeviceKeyFields on DeviceKey {
+  id
+  deviceId
+  keyId
+  publicKey
+  keyAlg
+  status
+  createdAt
+  activatedAt
+  retiredAt
+  acceptedUntil
+  revokedAt
+}
+
+fragment DeviceFields on Device {
+  id
+  name
+  platform
+  status
+  enrolledBy {
+    id
+    username
+    role
+  }
+  enrolledAt
+  lastSeenAt
+  revokedAt
+  createdAt
+  updatedAt
+  keys {
+    ...DeviceKeyFields
+  }
+}
+
+fragment UserFields on User {
+  id
+  name
+  username
+  role
+  isActive
+  lastLoginAt
+  passwordChangedAt
+  createdAt
+  updatedAt
+}
+
+fragment AuthFields on AuthPayload {
+  accessToken
+  accessExpiresAt
+  refreshToken
+  refreshExpiresAt
+  device {
+    ...DeviceFields
+  }
+  serverTime
+  keySet {
+    ...PasetoKeyFields
+  }
+  user {
+    ...UserFields
+  }
+}
+
+mutation Login($input: LoginInput!) {
+  login(input: $input) {
+    ...AuthFields
+  }
+}
+
+mutation Refresh($input: RefreshInput!) {
+  refresh(input: $input) {
+    ...AuthFields
+  }
+}
+
+mutation Logout {
+  logout
+}
+
+query Me {
+  me {
+    ...UserFields
+  }
+}
+
+query Device($deviceId: ID!) {
+  device(deviceId: $deviceId) {
+    ...DeviceFields
+  }
+}
+
+mutation EnrollDevice($input: EnrollDeviceInput!) {
+  enrollDevice(input: $input) {
+    ...AuthFields
+  }
+}

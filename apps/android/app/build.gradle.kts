@@ -7,6 +7,7 @@ import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.apollo)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.metro)
@@ -60,6 +61,15 @@ android {
     }
 }
 
+apollo {
+    service("api") {
+        packageName.set("dev.hasino.tokojojo.stock.graphql")
+        schemaFile.set(rootProject.file("../../packages/graphql/schema.graphql"))
+        srcDir(rootProject.file("../../packages/graphql/operations/android"))
+        mapScalar("DateTime", "kotlin.String")
+    }
+}
+
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(25))
@@ -75,6 +85,7 @@ kotlin {
 
 dependencies {
     implementation(libs.core.ktx)
+    implementation(libs.apollo.runtime)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
