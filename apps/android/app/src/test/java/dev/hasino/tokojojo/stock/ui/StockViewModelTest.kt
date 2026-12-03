@@ -2,6 +2,7 @@ package dev.hasino.tokojojo.stock.ui
 
 import dev.hasino.tokojojo.stock.auth.AppError
 import dev.hasino.tokojojo.stock.auth.AuthDevice
+import dev.hasino.tokojojo.stock.auth.AuthRepository
 import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
@@ -21,7 +22,9 @@ import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.TransferLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +54,20 @@ class StockViewModelTest {
             assertEquals(12, vm.uiState.value.products.size)
             assertNull(vm.uiState.value.loginError)
             assertEquals(DeviceStatus.APPROVED, vm.uiState.value.device.status)
+        }
+
+    @Test
+    fun `repeated login taps while loading launch one request`() =
+        runTest {
+            val auth = SlowAuthRepository()
+            val vm = StockViewModel(scope = this, authRepository = auth, delayMillis = 0)
+
+            vm.login("gudang", "password")
+            vm.login("gudang", "password")
+            runCurrent()
+
+            assertEquals(1, auth.loginCalls)
+            advanceUntilIdle()
         }
 
     @Test
@@ -757,5 +774,19 @@ private class UnauthenticatedStockRepository(
 
     override suspend fun clearCache() {
         cacheClears += 1
+    }
+}
+
+private class SlowAuthRepository : AuthRepository by FakeAuthRepository() {
+    var loginCalls: Int = 0
+        private set
+
+    override suspend fun login(
+        username: String,
+        password: String,
+    ): AuthResult {
+        loginCalls += 1
+        delay(1_000)
+        return AuthResult.Failure(AppError.Unauthenticated)
     }
 }

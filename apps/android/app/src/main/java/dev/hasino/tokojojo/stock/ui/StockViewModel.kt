@@ -123,6 +123,7 @@ class StockViewModel(
         username: String,
         password: String,
     ) {
+        if (_uiState.value.loginLoading) return
         val auth = authRepository
         if (auth == null) {
             _uiState.update {
