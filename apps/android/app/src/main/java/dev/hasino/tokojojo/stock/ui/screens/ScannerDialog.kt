@@ -105,7 +105,6 @@ fun ScannerDialog(
                     Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .verticalScroll(rememberScrollState())
                         .padding(16.dp),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -184,61 +183,69 @@ fun ScannerDialog(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
 
-                if (notFound) {
-                    Text(
-                        text = "Barcode tidak ditemukan. Coba kode lain atau pilih produk manual.",
-                        color = colors.danger,
-                        fontFamily = PlusJakarta,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-
-                val picked = result
-                if (picked != null) {
-                    val product = picked.product
-                    dev.hasino.tokojojo.stock.ui.components.TokoCard(modifier = Modifier.padding(top = 14.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ProductAvatar(product.name)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        product.name,
-                                        color = colors.ink,
-                                        fontFamily = PlusJakarta,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        "${product.sku} · ${picked.unit.name}",
-                                        color = colors.inkMuted,
-                                        fontFamily = IbmPlexMono,
-                                        fontSize = 14.sp,
-                                    )
-                                }
-                            }
-                            Text(
-                                "Stok gudang ${product.warehouseStock} ${product.baseUnit.name} · ${product.cost?.let(
-                                    ::formatRupiah,
-                                ) ?: "—"}",
-                                color = colors.inkSecondary,
-                                fontFamily = PlusJakarta,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                            PrimaryButton(
-                                text = "Gunakan ${picked.unit.name}",
-                                onClick = { onProductPicked(picked) },
-                                modifier = Modifier.padding(top = 12.dp),
-                            )
-                        }
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 4.dp),
+                ) {
+                    if (notFound) {
+                        Text(
+                            text = "Barcode tidak ditemukan. Coba kode lain atau pilih produk manual.",
+                            color = colors.danger,
+                            fontFamily = PlusJakarta,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
                     }
-                } else if (!notFound) {
-                    EmptyState(
-                        title = "Belum ada hasil",
-                        body = "Arahkan kamera, masukkan kode, atau pilih produk manual.",
-                    )
+
+                    val picked = result
+                    if (picked != null) {
+                        val product = picked.product
+                        dev.hasino.tokojojo.stock.ui.components.TokoCard(modifier = Modifier.padding(top = 14.dp)) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ProductAvatar(product.name)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            product.name,
+                                            color = colors.ink,
+                                            fontFamily = PlusJakarta,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            "${product.sku} · ${picked.unit.name}",
+                                            color = colors.inkMuted,
+                                            fontFamily = IbmPlexMono,
+                                            fontSize = 14.sp,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Stok gudang ${product.warehouseStock} ${product.baseUnit.name} · ${product.cost?.let(
+                                        ::formatRupiah,
+                                    ) ?: "—"}",
+                                    color = colors.inkSecondary,
+                                    fontFamily = PlusJakarta,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                                PrimaryButton(
+                                    text = "Gunakan ${picked.unit.name}",
+                                    onClick = { onProductPicked(picked) },
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                            }
+                        }
+                    } else if (!notFound) {
+                        EmptyState(
+                            title = "Belum ada hasil",
+                            body = "Arahkan kamera, masukkan kode, atau pilih produk manual.",
+                        )
+                    }
                 }
             }
         }
