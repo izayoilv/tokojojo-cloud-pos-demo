@@ -70,6 +70,10 @@ totalPages }`; every list payload is `{ items, pageInfo }`.
   `(deviceId, clientOrderId)` for orders, `(deviceId, clientBatchId)` for
   batches; client-generated shift ids are accepted idempotently. Shifts sync
   before their sales; `sales.shiftId` stays required.
+- **Stock mutation idempotency:** receive/adjust/transfer/opname require
+  `clientRequestId`. Replay returns the same entity only for the same principal,
+  device when present, operation, and payload fingerprint; a changed payload is
+  `CONFLICT`. Do not reuse `clientOrderId` outside sales.
 - **Multi-unit:** sale and receive line inputs always carry `productUnitId`
   (even for single-unit products); the server derives `qtyBase`.
 - Add fields compatibly; coordinate before removing or renaming fields.
@@ -191,32 +195,32 @@ API is the field-level enforcement point.
 Errors are returned in `extensions.code` (never as a schema enum). The UI
 maps each code to plain Indonesian copy and a next action:
 
-| Code                    | UI copy                                             | Next action                                            |
-| ----------------------- | --------------------------------------------------- | ------------------------------------------------------ |
-| `UNAUTHENTICATED`       | Sesi berakhir. Silakan masuk kembali.               | Redirect to login/lock.                                |
-| `DEVICE_REVOKED`        | Perangkat dicabut. Hubungi admin.                   | Wipe tokens, block writes.                             |
-| `USER_DISABLED`         | Akun dinonaktifkan. Hubungi admin.                  | Logout.                                                |
-| `OFFLINE_TOKEN_EXPIRED` | Masa offline berakhir.                              | Sync; request a new offline token.                     |
-| `GRACE_EXPIRED`         | Masa tenggang berakhir. POS terkunci.               | Online re-auth.                                        |
-| `INVALID_SIGNATURE`     | Tanda tangan transaksi tidak valid.                 | Quarantine; contact admin.                             |
-| `INVALID_NONCE`         | Permintaan tidak valid.                             | Retry once; then contact admin.                        |
-| `CLOCK_SKEW`            | Waktu perangkat tidak sinkron.                      | Show clock warning; use server time.                   |
-| `RATE_LIMITED`          | Terlalu banyak percobaan. Coba lagi nanti.          | Backoff.                                               |
-| `DUPLICATE_ORDER`       | Transaksi sudah tersinkron.                         | Mark duplicate; do not double-decrement.               |
-| `ORDER_FLAGGED`         | Transaksi ditandai untuk ditinjau.                  | Show flag reason.                                      |
-| `QUEUE_LIMIT`           | Antrean offline penuh.                              | Block new sales; sync.                                 |
-| `FORBIDDEN`             | Anda tidak punya akses.                             | 403 / hide action.                                     |
-| `SHIFT_NOT_FOUND`       | Shift tidak ditemukan.                              | Open a shift.                                          |
-| `SHIFT_CLOSED`          | Shift sudah ditutup.                                | Open a new shift.                                      |
-| `SHIFT_SYNC_REQUIRED`   | Shift harus disinkronkan dulu.                      | Sync shifts before sales.                              |
-| `INVALID_SHIFT`         | Shift tidak valid.                                  | Re-open/verify.                                        |
-| `VALIDATION_FAILED`     | Periksa kembali isian.                              | Inline field errors.                                   |
-| `NOT_FOUND`             | Data tidak ditemukan.                               | 404/empty state.                                       |
-| `CONFLICT`              | Data sudah berubah atau client order sudah dipakai. | Refresh and retry; for `createSale`, re-key the order. |
-| `PENDING_APPROVAL`      | Menunggu persetujuan OWNER/ADMIN.                   | Show pending banner.                                   |
-| `DEVICE_PENDING`        | Perangkat menunggu persetujuan admin.               | Block writes; retry.                                   |
-| `STALE_CATALOG`         | Katalog perlu diperbarui.                           | Run `catalogSync`.                                     |
-| `SYNC_REJECTED`         | Transaksi ditolak saat sinkronisasi.                | Quarantine; show reason.                               |
+| Code                    | UI copy                                                               | Next action                                   |
+| ----------------------- | --------------------------------------------------------------------- | --------------------------------------------- |
+| `UNAUTHENTICATED`       | Sesi berakhir. Silakan masuk kembali.                                 | Redirect to login/lock.                       |
+| `DEVICE_REVOKED`        | Perangkat dicabut. Hubungi admin.                                     | Wipe tokens, block writes.                    |
+| `USER_DISABLED`         | Akun dinonaktifkan. Hubungi admin.                                    | Logout.                                       |
+| `OFFLINE_TOKEN_EXPIRED` | Masa offline berakhir.                                                | Sync; request a new offline token.            |
+| `GRACE_EXPIRED`         | Masa tenggang berakhir. POS terkunci.                                 | Online re-auth.                               |
+| `INVALID_SIGNATURE`     | Tanda tangan transaksi tidak valid.                                   | Quarantine; contact admin.                    |
+| `INVALID_NONCE`         | Permintaan tidak valid.                                               | Retry once; then contact admin.               |
+| `CLOCK_SKEW`            | Waktu perangkat tidak sinkron.                                        | Show clock warning; use server time.          |
+| `RATE_LIMITED`          | Terlalu banyak percobaan. Coba lagi nanti.                            | Backoff.                                      |
+| `DUPLICATE_ORDER`       | Transaksi sudah tersinkron.                                           | Mark duplicate; do not double-decrement.      |
+| `ORDER_FLAGGED`         | Transaksi ditandai untuk ditinjau.                                    | Show flag reason.                             |
+| `QUEUE_LIMIT`           | Antrean offline penuh.                                                | Block new sales; sync.                        |
+| `FORBIDDEN`             | Anda tidak punya akses.                                               | 403 / hide action.                            |
+| `SHIFT_NOT_FOUND`       | Shift tidak ditemukan.                                                | Open a shift.                                 |
+| `SHIFT_CLOSED`          | Shift sudah ditutup.                                                  | Open a new shift.                             |
+| `SHIFT_SYNC_REQUIRED`   | Shift harus disinkronkan dulu.                                        | Sync shifts before sales.                     |
+| `INVALID_SHIFT`         | Shift tidak valid.                                                    | Re-open/verify.                               |
+| `VALIDATION_FAILED`     | Periksa kembali isian.                                                | Inline field errors.                          |
+| `NOT_FOUND`             | Data tidak ditemukan.                                                 | 404/empty state.                              |
+| `CONFLICT`              | Data sudah berubah atau kunci permintaan dipakai dengan data berbeda. | Refresh and reconcile; do not blindly resend. |
+| `PENDING_APPROVAL`      | Menunggu persetujuan OWNER/ADMIN.                                     | Show pending banner.                          |
+| `DEVICE_PENDING`        | Perangkat menunggu persetujuan admin.                                 | Block writes; retry.                          |
+| `STALE_CATALOG`         | Katalog perlu diperbarui.                                             | Run `catalogSync`.                            |
+| `SYNC_REJECTED`         | Transaksi ditolak saat sinkronisasi.                                  | Quarantine; show reason.                      |
 
 ## Change flow
 

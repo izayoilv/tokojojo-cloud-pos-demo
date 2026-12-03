@@ -87,6 +87,7 @@ const ReceiveStockItemInputRef = builder.inputType("ReceiveStockItemInput", {
 
 const ReceiveStockInputRef = builder.inputType("ReceiveStockInput", {
   fields: (t) => ({
+    clientRequestId: t.id({ required: true }),
     supplierId: t.id({ required: true }),
     supplierInvoiceNo: t.string(),
     dueDate: t.string(),
@@ -98,6 +99,7 @@ const ReceiveStockInputRef = builder.inputType("ReceiveStockInput", {
 
 const AdjustStockInputRef = builder.inputType("AdjustStockInput", {
   fields: (t) => ({
+    clientRequestId: t.id({ required: true }),
     location: t.field({ type: StockLocationEnum, required: true }),
     productId: t.id({ required: true }),
     physicalQty: t.string({ required: true }),
@@ -116,6 +118,7 @@ const TransferItemInputRef = builder.inputType("TransferItemInput", {
 
 const CreateTransferInputRef = builder.inputType("CreateTransferInput", {
   fields: (t) => ({
+    clientRequestId: t.id({ required: true }),
     fromLocation: t.field({ type: StockLocationEnum, required: true }),
     toLocation: t.field({ type: StockLocationEnum, required: true }),
     items: t.field({ type: [TransferItemInputRef], required: true }),
@@ -131,6 +134,7 @@ const OpnameItemInputRef = builder.inputType("OpnameItemInput", {
 
 const CreateOpnameInputRef = builder.inputType("CreateOpnameInput", {
   fields: (t) => ({
+    clientRequestId: t.id({ required: true }),
     location: t.field({ type: StockLocationEnum, required: true }),
     items: t.field({ type: [OpnameItemInputRef], required: true }),
   }),

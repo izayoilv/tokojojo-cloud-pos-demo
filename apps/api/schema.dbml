@@ -636,6 +636,23 @@ Table "stock_opnames" {
   }
 }
 
+Table "stock_request_ledger" {
+  "id" uuid [primary key, not null, default: `uuidv7()`]
+  "actor_user_id" uuid [not null]
+  "device_id" uuid
+  "operation" text [not null]
+  "client_request_id" uuid [not null]
+  "payload_fingerprint" text [not null]
+  "result_type" text
+  "result_id" uuid
+  "created_at" timestamptz [not null, default: `now()`]
+
+  indexes {
+    ("actor_user_id", "operation", "client_request_id") [unique, name: 'stock_request_ledger_scope_unique']
+    ("created_at") [name: 'stock_request_ledger_created_at_idx']
+  }
+}
+
 Table "stock_transfer_items" {
   "id" uuid [primary key, not null, default: `uuidv7()`]
   "transfer_id" uuid [not null]
@@ -764,6 +781,8 @@ Ref: "stock_opname_items"."opname_id" > "stock_opnames"."id" [delete: restrict]
 Ref: "stock_opname_items"."product_id" > "products"."id" [delete: restrict]
 Ref: "stock_opnames"."created_by" > "users"."id" [delete: restrict]
 Ref: "stock_opnames"."reviewed_by" > "users"."id" [delete: restrict]
+Ref: "stock_request_ledger"."actor_user_id" > "users"."id" [delete: restrict]
+Ref: "stock_request_ledger"."device_id" > "devices"."id" [delete: restrict]
 Ref: "stock_transfer_items"."transfer_id" > "stock_transfers"."id" [delete: restrict]
 Ref: "stock_transfer_items".("product_id", "product_unit_id") > "product_units".("product_id", "id") [delete: restrict]
 Ref: "stock_transfers"."created_by" > "users"."id" [delete: restrict]

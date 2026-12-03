@@ -57,6 +57,13 @@
       "when": 1795981198217,
       "tag": "0007_credential_version_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796364557820,
+      "tag": "0008_stock_request_idempotency",
+      "breakpoints": true
     }
   ]
 }

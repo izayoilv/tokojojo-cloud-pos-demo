@@ -923,6 +923,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: fixture.supplierId,
             location: "WAREHOUSE",
             items: [
@@ -959,6 +960,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "WAREHOUSE",
             productId: fixture.productId,
             physicalQty: "8",
@@ -983,6 +985,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             fromLocation: "WAREHOUSE",
             toLocation: "STORE",
             items: [
@@ -1015,6 +1018,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "WAREHOUSE",
             items: [{ productId: fixture.productId, physicalQty: "6" }],
           },
@@ -2682,6 +2686,7 @@ test("Android opnames can be created and submitted but not reviewed", async () =
         {
           variables: {
             input: {
+              clientRequestId: crypto.randomUUID(),
               location: "WAREHOUSE",
               items: [{ productId: fixture.productId, physicalQty: "1" }],
             },
