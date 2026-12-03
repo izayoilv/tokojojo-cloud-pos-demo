@@ -89,7 +89,10 @@ class RemoteStockRepository(
                         token,
                         ProductsQuery(
                             filter = Optional.present(page.toFilter()),
-                            page = Optional.present(PageInput(Optional.present(page.page), Optional.present(page.pageSize))),
+                            page =
+                                Optional.present(
+                                    PageInput(page = Optional.present(page.page), pageSize = Optional.present(page.pageSize)),
+                                ),
                             sort = Optional.present(page.toSort()),
                         ),
                     ).products
@@ -117,7 +120,7 @@ class RemoteStockRepository(
         ) {
             val product =
                 withAuth(session) { token ->
-                    execute(token, ProductByIdQuery(id)).product?.stockProductFields
+                    execute(token, ProductByIdQuery(id = id)).product?.stockProductFields
                 } ?: return@cached null
             val balances = fetchBalances(session, null, id)
             product.toDomain(balances.groupBy { it.productId }[id].toProductDomain())
@@ -139,7 +142,7 @@ class RemoteStockRepository(
                         token,
                         ProductsQuery(
                             filter = Optional.present(ProductFilter(barcode = Optional.present(barcode.trim()))),
-                            page = Optional.present(PageInput(Optional.present(1), Optional.present(1))),
+                            page = Optional.present(PageInput(page = Optional.present(1), pageSize = Optional.present(1))),
                             sort = Optional.Absent,
                         ),
                     ).products.items.firstOrNull()?.stockProductFields
@@ -165,7 +168,10 @@ class RemoteStockRepository(
                         token,
                         StockBalancesQuery(
                             filter = Optional.present(page.toFilter()),
-                            page = Optional.present(PageInput(Optional.present(page.page), Optional.present(page.pageSize))),
+                            page =
+                                Optional.present(
+                                    PageInput(page = Optional.present(page.page), pageSize = Optional.present(page.pageSize)),
+                                ),
                             sort = Optional.present(page.toSort()),
                         ),
                     ).stockBalances
@@ -185,7 +191,7 @@ class RemoteStockRepository(
                     token,
                     StockMovementsQuery(
                         filter = Optional.present(page.toFilter()),
-                        page = Optional.present(PageInput(Optional.present(page.page), Optional.present(page.pageSize))),
+                        page = Optional.present(PageInput(page = Optional.present(page.page), pageSize = Optional.present(page.pageSize))),
                         sort = Optional.present(page.toSort()),
                     ),
                 ).stockMovements
@@ -304,7 +310,7 @@ class RemoteStockRepository(
                     token,
                     SuppliersQuery(
                         filter = Optional.present(page.toFilter()),
-                        page = Optional.present(PageInput(Optional.present(page.page), Optional.present(page.pageSize))),
+                        page = Optional.present(PageInput(page = Optional.present(page.page), pageSize = Optional.present(page.pageSize))),
                         sort = Optional.present(page.toSort()),
                     ),
                 ).suppliers
@@ -362,8 +368,8 @@ class RemoteStockRepository(
                                         productId = productId?.let { Optional.present(it) } ?: Optional.Absent,
                                     ),
                                 ),
-                            page = Optional.present(PageInput(Optional.present(page), Optional.present(MAX_PAGE_SIZE))),
-                            sort = Optional.present(SortInput(SortDirection.ASC, "productName")),
+                            page = Optional.present(PageInput(page = Optional.present(page), pageSize = Optional.present(MAX_PAGE_SIZE))),
+                            sort = Optional.present(SortInput(direction = SortDirection.ASC, field = "productName")),
                         ),
                     ).stockBalances
                 rows += result.items.map { it.stockBalanceFields }

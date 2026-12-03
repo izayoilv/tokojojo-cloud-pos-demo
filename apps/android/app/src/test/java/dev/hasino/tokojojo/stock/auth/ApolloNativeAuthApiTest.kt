@@ -35,7 +35,12 @@ class ApolloNativeAuthApiTest {
                     nonce,
                     Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
                 )
-            val api = ApolloNativeAuthApi(apollo, requestSigner)
+            val api =
+                ApolloNativeAuthApi(
+                    apollo,
+                    requestSigner,
+                    errorLogger = AuthErrorLogger { _, _ -> },
+                )
             val deviceSigner = FixedSeedSigner()
             val loginPayload = "gudang"
 

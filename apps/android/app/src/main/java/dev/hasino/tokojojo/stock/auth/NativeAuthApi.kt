@@ -1,5 +1,6 @@
 package dev.hasino.tokojojo.stock.auth
 
+import android.util.Log
 import com.apollographql.apollo.ApolloClient
 import com.apollographql.apollo.api.http.HttpHeader
 import dev.hasino.tokojojo.stock.graphql.DeviceQuery
@@ -15,6 +16,20 @@ import dev.hasino.tokojojo.stock.graphql.type.DevicePlatform
 import dev.hasino.tokojojo.stock.graphql.type.EnrollDeviceInput
 import dev.hasino.tokojojo.stock.graphql.type.LoginInput
 import dev.hasino.tokojojo.stock.graphql.type.RefreshInput
+
+fun interface AuthErrorLogger {
+    fun log(
+        errorClass: String,
+        code: String?,
+    )
+}
+
+private val defaultAuthErrorLogger =
+    AuthErrorLogger { errorClass, code ->
+        if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
+            Log.d("NativeAuth", "auth_error class=$errorClass code=${code ?: "none"}")
+        }
+    }
 
 data class NativeAuthPayload(
     val user: AuthUser,
@@ -71,6 +86,7 @@ interface NativeAuthApi {
 class ApolloNativeAuthApi(
     private val apollo: ApolloClient,
     private val signer: NativeRequestSigner,
+    private val errorLogger: AuthErrorLogger = defaultAuthErrorLogger,
 ) : NativeAuthApi {
     override suspend fun enrollDevice(
         username: String,
@@ -83,14 +99,15 @@ class ApolloNativeAuthApi(
             apollo
                 .mutation(
                     EnrollDeviceMutation(
-                        EnrollDeviceInput(
-                            username = username,
-                            password = password,
-                            name = deviceName,
-                            platform = DevicePlatform.ANDROID,
-                            keyId = keyId,
-                            publicKey = publicKey,
-                        ),
+                        input =
+                            EnrollDeviceInput(
+                                username = username,
+                                password = password,
+                                name = deviceName,
+                                platform = DevicePlatform.ANDROID,
+                                keyId = keyId,
+                                publicKey = publicKey,
+                            ),
                     ),
                 ).httpHeaders(signer.unsignedHeaders(null, null).toHeaders())
                 .execute()
@@ -118,7 +135,7 @@ class ApolloNativeAuthApi(
             )
         val response =
             apollo
-                .mutation(LoginMutation(LoginInput(username, password)))
+                .mutation(LoginMutation(input = LoginInput(password = password, username = username)))
                 .httpHeaders(headers.toHeaders())
                 .execute()
         response.throwIfFailed()
@@ -144,7 +161,7 @@ class ApolloNativeAuthApi(
             )
         val response =
             apollo
-                .mutation(RefreshMutation(RefreshInput(refreshToken)))
+                .mutation(RefreshMutation(input = RefreshInput(refreshToken = refreshToken)))
                 .httpHeaders(headers.toHeaders())
                 .execute()
         response.throwIfFailed()
@@ -192,7 +209,7 @@ class ApolloNativeAuthApi(
     ): AuthDevice? {
         val response =
             apollo
-                .query(DeviceQuery(queryDeviceId))
+                .query(DeviceQuery(deviceId = queryDeviceId))
                 .httpHeaders(signer.unsignedHeaders(deviceId, keyId, accessToken).toHeaders())
                 .execute()
         response.throwIfFailed()
@@ -214,7 +231,9 @@ class ApolloNativeAuthApi(
         val firstError = errors?.firstOrNull()
         if (firstError != null) {
             val code = firstError.extensions?.get("code") as? String
-            throw AppError.fromCode(code)
+            val appError = AppError.fromCode(code)
+            errorLogger.log(appError::class.java.simpleName, code)
+            throw appError
         }
         exception?.let { throw AppError.Unknown(cause = it) }
     }
