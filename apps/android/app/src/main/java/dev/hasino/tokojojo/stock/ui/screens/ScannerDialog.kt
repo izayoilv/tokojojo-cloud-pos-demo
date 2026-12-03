@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -146,11 +147,13 @@ fun ScannerDialog(
                         text = if (torch) "Matikan senter" else "Senter",
                         onClick = { torch = !torch },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     )
                     SecondaryButton(
                         text = "Input manual",
                         onClick = { focusRequester.requestFocus() },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     )
                 }
 
@@ -175,29 +178,11 @@ fun ScannerDialog(
                     colors = tokoFieldColors(),
                 )
 
-                Row(
+                PrimaryButton(
+                    text = "Cari produk",
+                    onClick = { lookup(code) },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PrimaryButton(
-                        text = "Cari produk",
-                        onClick = { lookup(code) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
-                        SecondaryButton(
-                            text = "Simulasi",
-                            onClick = {
-                                val random = products.randomOrNull()
-                                if (random != null) {
-                                    code = random.barcode
-                                    lookup(random.barcode)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                )
 
                 if (notFound) {
                     Text(
