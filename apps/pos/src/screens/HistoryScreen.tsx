@@ -18,15 +18,20 @@ import {
 } from "lucide-solid";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
+import { demo } from "../app/demo";
+import { demoOwnerGrant, demoOwnerGranted } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PosSale } from "../data/types";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
   filterSales,
+  isFullReturn,
+  saleMethod,
   type SaleMethodFilter,
   type SaleStatusFilter,
   saleStatusLabel,
+  saleStatusText,
   saleStatusTone,
 } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
@@ -50,7 +55,11 @@ const statusOptions: SaleStatusFilter[] = [
 ];
 
 const statusFilterLabel = (status: SaleStatusFilter) =>
-  status === "ALL" ? "Semua status" : saleStatusLabel(status);
+  status === "ALL"
+    ? "Semua status"
+    : status === "PARTIAL_RETURN"
+      ? "Retur"
+      : saleStatusLabel(status);
 
 const headerGrid =
   "grid grid-cols-[1.3fr_1fr_1fr_0.85fr_1fr_auto] items-center gap-2";
@@ -60,17 +69,23 @@ export function HistoryScreen() {
   const [query, setQuery] = createSignal("");
   const [method, setMethod] = createSignal<SaleMethodFilter>("ALL");
   const [status, setStatus] = createSignal<SaleStatusFilter>("ALL");
+  const [fromDate, setFromDate] = createSignal("");
+  const [toDate, setToDate] = createSignal("");
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [reprintOpen, setReprintOpen] = createSignal(false);
   const [confirmAction, setConfirmAction] = createSignal<
     "RETURN" | "VOID" | null
   >(null);
   const [refundText, setRefundText] = createSignal("");
+  const [reasonText, setReasonText] = createSignal("");
   const [confirmError, setConfirmError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
 
   const filtered = createMemo(() =>
-    filterSales(pos.state.sales(), query(), method(), status()),
+    filterSales(pos.state.sales(), query(), method(), status(), {
+      from: fromDate() || undefined,
+      to: toDate() || undefined,
+    }),
   );
 
   const selected = createMemo(
@@ -122,9 +137,8 @@ export function HistoryScreen() {
     selected()?.payments.some((payment) => payment.method === "TUNAI") ?? false;
 
   const methodSummary = (sale: PosSale) =>
-    sale.payments
-      .map((payment) => paymentMethodLabels[payment.method])
-      .join(" + ");
+    paymentMethodLabels[saleMethod(sale)];
+  const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   const runConfirmedAction = () => {
     const sale = selected();
@@ -139,16 +153,21 @@ export function HistoryScreen() {
         );
         return;
       }
-      pos.actions.returnSale(sale.id, amount);
+      pos.actions.returnSale(sale.id, amount, reasonText());
+      if (pos.state.error()) {
+        setConfirmError(pos.state.error());
+        return;
+      }
+      setReasonText("");
       setNotice(`Retur ${formatRupiah(amount)} dicatat untuk ditinjau.`);
     } else {
-      pos.actions.voidSale(sale.id);
+      pos.actions.voidSale(sale.id, reasonText());
+      if (pos.state.error()) {
+        setConfirmError(pos.state.error());
+        return;
+      }
+      setReasonText("");
       setNotice("Void transaksi dicatat.");
-    }
-
-    if (pos.state.error()) {
-      setConfirmError(pos.state.error());
-      return;
     }
 
     setConfirmAction(null);
@@ -158,6 +177,8 @@ export function HistoryScreen() {
     setQuery("");
     setMethod("ALL");
     setStatus("ALL");
+    setFromDate("");
+    setToDate("");
   };
 
   return (
@@ -233,6 +254,49 @@ export function HistoryScreen() {
                 </For>
               </Select>
             </div>
+          </div>
+
+          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <label
+              for="history-from"
+              class="text-sm font-semibold text-ink-muted"
+            >
+              Dari
+            </label>
+            <input
+              id="history-from"
+              type="date"
+              aria-label="Dari tanggal"
+              value={fromDate()}
+              onInput={(event) => setFromDate(event.currentTarget.value)}
+              class="h-11 rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <label
+              for="history-to"
+              class="text-sm font-semibold text-ink-muted"
+            >
+              Sampai
+            </label>
+            <input
+              id="history-to"
+              type="date"
+              aria-label="Sampai tanggal"
+              value={toDate()}
+              onInput={(event) => setToDate(event.currentTarget.value)}
+              class="h-11 rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <Show when={fromDate() || toDate()}>
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate("");
+                  setToDate("");
+                }}
+                class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-ink-secondary hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              >
+                Hapus tanggal
+              </button>
+            </Show>
           </div>
 
           <Show when={pos.state.connection() !== "ONLINE"}>
@@ -313,11 +377,11 @@ export function HistoryScreen() {
                   <span class="truncate text-sm text-ink-secondary">
                     {methodSummary(sale)}
                   </span>
-                  <span class="text-right font-mono text-xs font-bold text-ink tabular-nums">
+                  <span class="text-right font-mono text-sm font-bold text-ink tabular-nums">
                     {formatRupiah(sale.total)}
                   </span>
                   <Badge tone={saleStatusTone(sale.status)}>
-                    {saleStatusLabel(sale.status)}
+                    {saleStatusText(sale)}
                   </Badge>
                 </button>
               )}
@@ -343,7 +407,7 @@ export function HistoryScreen() {
               <div class="shrink-0 border-b border-line px-3 py-2.5">
                 <div class="flex items-start gap-2">
                   <div class="min-w-0">
-                    <div class="truncate font-mono text-xs font-bold text-ink">
+                    <div class="truncate font-mono text-sm font-bold text-ink">
                       {sale().invoice}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
@@ -354,7 +418,7 @@ export function HistoryScreen() {
                     tone={saleStatusTone(sale().status)}
                     class="ml-auto shrink-0"
                   >
-                    {saleStatusLabel(sale().status)}
+                    {saleStatusText(sale())}
                   </Badge>
                   <button
                     type="button"
@@ -397,7 +461,7 @@ export function HistoryScreen() {
               </div>
 
               <div class="min-h-0 flex-1 overflow-y-auto p-3">
-                <div class="text-xs font-extrabold tracking-[0.1em] text-ink-muted uppercase">
+                <div class="text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                   Item
                 </div>
                 <div class="mt-1">
@@ -405,7 +469,7 @@ export function HistoryScreen() {
                     {(item) => (
                       <div class="flex justify-between gap-2 border-b border-line py-1.5 last:border-0">
                         <div class="min-w-0">
-                          <div class="truncate text-xs font-bold text-ink">
+                          <div class="truncate text-sm font-bold text-ink">
                             {item.name}
                           </div>
                           <div class="text-sm text-ink-muted">
@@ -413,7 +477,7 @@ export function HistoryScreen() {
                             {formatRupiah(item.unitPrice)}
                           </div>
                         </div>
-                        <div class="shrink-0 font-mono text-xs font-semibold text-ink tabular-nums">
+                        <div class="shrink-0 font-mono text-sm font-semibold text-ink tabular-nums">
                           {formatRupiah(
                             item.quantity * item.unitPrice - item.discount,
                           )}
@@ -423,7 +487,7 @@ export function HistoryScreen() {
                   </For>
                 </div>
 
-                <div class="mt-3 text-xs font-extrabold tracking-[0.1em] text-ink-muted uppercase">
+                <div class="mt-3 text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                   Pembayaran
                 </div>
                 <div class="mt-1">
@@ -446,6 +510,14 @@ export function HistoryScreen() {
                       </div>
                     )}
                   </For>
+                  <Show when={(sale().outstanding ?? 0) > 0}>
+                    <div class="mt-1 flex justify-between gap-2 border-t border-line pt-1 text-sm text-danger">
+                      <span class="font-semibold">Sisa hutang</span>
+                      <span class="font-mono font-semibold tabular-nums">
+                        {formatRupiah(sale().outstanding ?? 0)}
+                      </span>
+                    </div>
+                  </Show>
                   <Show when={sale().change > 0}>
                     <div class="mt-1 flex justify-between gap-2 border-t border-line pt-1 text-sm">
                       <span class="font-semibold text-ink-secondary">
@@ -459,7 +531,7 @@ export function HistoryScreen() {
                 </div>
 
                 <div class="mt-2 flex items-baseline justify-between gap-2 border-t border-line-strong pt-2">
-                  <span class="text-xs font-extrabold text-ink">Total</span>
+                  <span class="text-sm font-extrabold text-ink">Total</span>
                   <span class="font-mono text-lg font-extrabold text-ink tabular-nums">
                     {formatRupiah(sale().total)}
                   </span>
@@ -472,10 +544,25 @@ export function HistoryScreen() {
                     </p>
                   )}
                 </Show>
+                <Show when={sale().reversal}>
+                  {(reversal) => (
+                    <div class="mt-2 rounded-[6px] bg-subtle px-2.5 py-1.5 text-sm text-ink-secondary">
+                      <div class="font-bold text-ink">
+                        {reversal().type === "RETURN" ? "Retur" : "Void"} ·{" "}
+                        {reversal().by}
+                      </div>
+                      <div>{reversal().reason}</div>
+                      <div class="text-xs text-ink-muted">
+                        {formatDateTime(reversal().at)}
+                      </div>
+                    </div>
+                  )}
+                </Show>
                 <Show when={sale().status === "PARTIAL_RETURN"}>
                   <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
-                    Retur sebagian dicatat. Rincian item retur tersedia pada
-                    integrasi server.
+                    {isFullReturn(sale())
+                      ? "Retur penuh dicatat. Seluruh nilai transaksi dikembalikan."
+                      : "Retur sebagian dicatat. Rincian item retur tersedia pada integrasi server."}
                   </p>
                 </Show>
                 <Show when={sale().status === "VOIDED"}>
@@ -505,6 +592,7 @@ export function HistoryScreen() {
                     disabled={actionReason() !== null}
                     onClick={() => {
                       setRefundText(String(selected()?.total ?? ""));
+                      setReasonText("");
                       setConfirmError(null);
                       setConfirmAction("RETURN");
                     }}
@@ -518,6 +606,7 @@ export function HistoryScreen() {
                     disabled={voidReason() !== null}
                     title={voidReason() ?? "Void transaksi"}
                     onClick={() => {
+                      setReasonText("");
                       setConfirmError(null);
                       setConfirmAction("VOID");
                     }}
@@ -539,18 +628,18 @@ export function HistoryScreen() {
                             sale().status === "COMPLETED"
                           }
                         >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              pos.actions.setSessionRole("OWNER");
-                              setNotice(
-                                "Izin demo OWNER aktif. Retur/void sekarang tersedia.",
-                              );
-                            }}
-                            class="mt-1 inline-flex h-11 cursor-pointer items-center text-sm font-bold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                          >
-                            Aktifkan izin demo OWNER
-                          </button>
+                          <Show when={demo.build}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                pos.actions.setSessionRole("OWNER");
+                                setNotice(demoOwnerGranted);
+                              }}
+                              class="mt-1 inline-flex h-11 cursor-pointer items-center text-sm font-bold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                              {demoOwnerGrant}
+                            </button>
+                          </Show>
                         </Show>
                       </div>
                     </div>
@@ -588,17 +677,22 @@ export function HistoryScreen() {
             )}
           </Show>
         </div>
-        <div class="mt-3 flex justify-center gap-2">
+        <div class="mt-3 flex flex-col items-center gap-1.5">
           <Button
             variant="primary"
             size="lg"
+            disabled={!printerReady()}
+            title={printerReady() ? undefined : "Printer tidak tersedia."}
             onClick={() => {
               setReprintOpen(false);
-              setNotice("Struk dikirim ke printer demo.");
+              setNotice("Struk dikirim ke printer.");
             }}
           >
             <Printer size={15} /> Cetak struk
           </Button>
+          <Show when={!printerReady()}>
+            <p class="text-sm font-bold text-danger">Printer tidak tersedia.</p>
+          </Show>
         </div>
       </Modal>
 
@@ -607,7 +701,9 @@ export function HistoryScreen() {
         onOpenChange={(open) => {
           if (!open) {
             setConfirmAction(null);
+            setReasonText("");
             setConfirmError(null);
+            pos.actions.clearError();
           }
         }}
         title={
@@ -640,17 +736,12 @@ export function HistoryScreen() {
           {(sale) => (
             <div class="mt-3 rounded-[6px] bg-subtle px-3 py-2 text-sm leading-relaxed text-ink-secondary">
               <p>
-                {selectedHasCash()
-                  ? `Void tunai mengembalikan ${formatRupiah(sale().total)} dan mengurangi uang seharusnya pada shift aktif.`
-                  : "Void non-tunai tidak mengurangi kas fisik; proses reversal lewat metode asal."}
+                Void hanya tersedia untuk transaksi tanpa pembayaran (hutang).
+                Tidak ada kas fisik yang dikembalikan.
               </p>
-              <Show
-                when={
-                  selectedHasCash() && sale().shiftId !== pos.state.shift()?.id
-                }
-              >
+              <Show when={sale().shiftId !== pos.state.shift()?.id}>
                 <p class="mt-1 font-bold text-warning">
-                  Transaksi dari shift lain; refund tunai dibebankan ke shift
+                  Transaksi dari shift lain; perubahan tercatat pada shift
                   aktif.
                 </p>
               </Show>
@@ -709,8 +800,29 @@ export function HistoryScreen() {
           )}
         </Show>
 
+        <div class="mt-3">
+          <label
+            for="reversal-reason"
+            class="text-sm font-bold text-ink-secondary"
+          >
+            {confirmAction() === "RETURN" ? "Alasan retur" : "Alasan void"}
+          </label>
+          <Input
+            id="reversal-reason"
+            autocomplete="off"
+            placeholder="Contoh: barang rusak / salah input"
+            value={reasonText()}
+            onInput={(event) => {
+              setReasonText(event.currentTarget.value);
+              setConfirmError(null);
+            }}
+            class="mt-1"
+            style={{ height: "44px" }}
+          />
+        </div>
+
         <Show when={confirmError()}>
-          <p class="mt-2 text-xs font-bold text-danger">{confirmError()}</p>
+          <p class="mt-2 text-sm font-bold text-danger">{confirmError()}</p>
         </Show>
       </Modal>
     </div>

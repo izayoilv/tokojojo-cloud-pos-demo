@@ -38,7 +38,7 @@ export function CartLineItem(props: {
           >
             −
           </button>
-          <span class="min-w-7 text-center font-mono text-xs font-bold text-ink tabular-nums">
+          <span class="min-w-7 text-center font-mono text-sm font-bold text-ink tabular-nums">
             {props.line.quantity}
           </span>
           <button

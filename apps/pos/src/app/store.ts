@@ -13,6 +13,7 @@ import type {
   CartLine,
   DeviceStatus,
   HeldCart,
+  Payment,
   PaymentMethod,
   PosConnection,
   PosDevice,
@@ -29,9 +30,8 @@ import {
   expectedCash,
   paymentMethodsFor,
 } from "../lib/posCalc";
-
-export const DEMO_PIN = "4321";
-export const DEMO_PASSWORD = "tokojojo";
+import { demo } from "./demo";
+import { demoPassword } from "./demoCopy";
 
 const cloneLines = (lines: CartLine[]): CartLine[] =>
   lines.map((line) => ({ ...line }));
@@ -52,11 +52,13 @@ const formatSyncTime = () =>
   }).format(new Date())} WIB`;
 
 export function createPosStore() {
-  const [screen, setScreen] = createSignal<PosScreen>("ENROLLMENT");
+  const [screen, setScreen] = createSignal<PosScreen>(
+    demo.build ? "ENROLLMENT" : "LOCK",
+  );
   const [device, setDevice] = createSignal<PosDevice>({
     name: "POS-01 · Batavia",
     platform: "TAURI",
-    status: "PENDING",
+    status: demo.build ? "PENDING" : "ACTIVE",
     requestedAt: "2026-11-24T09:12:00+07:00",
     lastCheck: "2026-11-24T14:30:00+07:00",
   });
@@ -66,6 +68,8 @@ export function createPosStore() {
   const [pinError, setPinError] = createSignal<string | null>(null);
   const [pinAttempts, setPinAttempts] = createSignal(0);
   const [pinLockedUntil, setPinLockedUntil] = createSignal<number | null>(null);
+  const [lastActivityAt, setLastActivityAt] = createSignal(Date.now());
+  const noteActivity = () => setLastActivityAt(Date.now());
   const [selectedUser, setSelectedUser] = createSignal<UserSession>(demoUser);
   const [shift, setShift] = createSignal<Shift | null>(null);
   const [cart, setCart] = createSignal<CartLine[]>([]);
@@ -82,11 +86,15 @@ export function createPosStore() {
     null,
   );
   const [cashReceived, setCashReceivedSignal] = createSignal(0);
+  const [splitCash, setSplitCashSignal] = createSignal(0);
+  const [splitMethod, setSplitMethodSignal] =
+    createSignal<PaymentMethod>("QRIS");
   const [paymentReference, setPaymentReferenceSignal] = createSignal("");
   const [receipt, setReceipt] = createSignal<PosSale | null>(null);
   const [queue, setQueue] = createSignal<SyncSnapshot>({
     ...initialSync,
     quarantine: [...initialSync.quarantine],
+    rejectedItems: [...initialSync.rejectedItems],
   });
   const [posSettings, setPosSettings] = createSignal<PosSettings>({
     ...defaultSettings,
@@ -104,6 +112,7 @@ export function createPosStore() {
 
   const beginSession = () => {
     setSession({ ...selectedUser() });
+    noteActivity();
     setPinError(null);
     setPinAttempts(0);
     setPinLockedUntil(null);
@@ -151,6 +160,11 @@ export function createPosStore() {
   };
 
   const unlockPin = (pin: string) => {
+    if (!demo.build || !posSettings().localPin) {
+      setPinError("Login produksi memerlukan integrasi API (#8).");
+      return;
+    }
+
     if (device().status !== "ACTIVE") {
       setPinError("Perangkat belum aktif.");
       return;
@@ -168,7 +182,6 @@ export function createPosStore() {
 
     if (lockedUntil) {
       setPinLockedUntil(null);
-      setPinAttempts(0);
     }
 
     if (pinAttempts() >= 10) {
@@ -197,12 +210,24 @@ export function createPosStore() {
   };
 
   const unlockWithPassword = (password: string) => {
+    if (!demo.build) {
+      setPinError(
+        "Pemulihan kata sandi produksi memerlukan integrasi API (#8).",
+      );
+      return;
+    }
+
     if (device().status !== "ACTIVE") {
       setPinError("Perangkat belum aktif.");
       return;
     }
 
-    if (password === DEMO_PASSWORD) {
+    if (connection() !== "ONLINE") {
+      setPinError("Kata sandi admin membutuhkan koneksi online.");
+      return;
+    }
+
+    if (demoPassword && password === demoPassword) {
       beginSession();
       return;
     }
@@ -220,6 +245,11 @@ export function createPosStore() {
 
   const lock = () => {
     setSession(null);
+    setPaymentMethod(null);
+    setCashReceivedSignal(0);
+    setSplitCashSignal(0);
+    setSplitMethodSignal("QRIS");
+    setPaymentReferenceSignal("");
     setError(null);
     setScreen(
       device().status !== "ACTIVE"
@@ -228,6 +258,25 @@ export function createPosStore() {
           ? "HARD_LOCK"
           : "LOCK",
     );
+  };
+
+  const checkIdleLock = (now = Date.now()) => {
+    if (!session()) return false;
+
+    const current = screen();
+    if (
+      current === "LOCK" ||
+      current === "ENROLLMENT" ||
+      current === "HARD_LOCK"
+    ) {
+      return false;
+    }
+
+    const timeout = posSettings().lockTimeoutMinutes * 60_000;
+    if (timeout <= 0 || now - lastActivityAt() < timeout) return false;
+
+    lock();
+    return true;
   };
 
   const openShift = (openingCash: number) => {
@@ -313,6 +362,20 @@ export function createPosStore() {
     setScreen("LOCK");
   };
 
+  const baseQtyInCart = (productId: string, excludeLineId?: string) => {
+    const product = products.find((item) => item.id === productId);
+    if (!product) return 0;
+
+    return cart()
+      .filter(
+        (line) => line.productId === productId && line.id !== excludeLineId,
+      )
+      .reduce((sum, line) => {
+        const unit = product.units.find((item) => item.id === line.unitId);
+        return sum + line.quantity * (unit?.conversionQty ?? 1);
+      }, 0);
+  };
+
   const addProduct = (productId: string, unitId?: string) => {
     const product = products.find((item) => item.id === productId);
     if (!product) {
@@ -336,6 +399,15 @@ export function createPosStore() {
     const existing = cart().find(
       (line) => line.productId === product.id && line.unitId === unit.id,
     );
+
+    const otherBaseQty = baseQtyInCart(product.id, existing?.id);
+    if (
+      otherBaseQty + ((existing?.quantity ?? 0) + 1) * unit.conversionQty >
+      product.stock
+    ) {
+      setError(`Stok ${product.name} tidak cukup untuk jumlah ini.`);
+      return;
+    }
 
     if (existing) {
       setCart((lines) =>
@@ -365,10 +437,23 @@ export function createPosStore() {
   };
 
   const setQuantity = (lineId: string, quantity: number) => {
+    if (!Number.isFinite(quantity)) return;
     const nextQuantity = Math.floor(quantity);
     if (nextQuantity <= 0) {
       setCart((lines) => lines.filter((line) => line.id !== lineId));
       return;
+    }
+
+    const line = cart().find((item) => item.id === lineId);
+    const product = products.find((item) => item.id === line?.productId);
+    const unit = product?.units.find((item) => item.id === line?.unitId);
+
+    if (line && product && unit) {
+      const otherBaseQty = baseQtyInCart(product.id, line.id);
+      if (otherBaseQty + nextQuantity * unit.conversionQty > product.stock) {
+        setError(`Stok ${product.name} tidak cukup untuk jumlah ini.`);
+        return;
+      }
     }
 
     setCart((lines) =>
@@ -435,6 +520,7 @@ export function createPosStore() {
   };
 
   const go = (next: PosScreen) => {
+    noteActivity();
     if (
       connection() === "LOCKED" &&
       (next === "SELL" || next === "PAYMENT" || next === "OPEN_SHIFT")
@@ -490,6 +576,8 @@ export function createPosStore() {
 
     setPaymentMethod(method);
     setPaymentReferenceSignal("");
+    setSplitCashSignal(0);
+    setSplitMethodSignal("QRIS");
     if (method === "TUNAI") {
       setCashReceivedSignal(currentTotals().total);
     }
@@ -499,6 +587,16 @@ export function createPosStore() {
   const setCashReceived = (amount: number) => {
     if (!Number.isFinite(amount)) return;
     setCashReceivedSignal(Math.max(0, Math.round(amount)));
+  };
+
+  const setSplitCash = (amount: number) => {
+    if (!Number.isFinite(amount)) return;
+    setSplitCashSignal(Math.max(0, Math.round(amount)));
+  };
+
+  const setSplitMethod = (method: PaymentMethod) => {
+    if (!["QRIS", "DEBIT", "TRANSFER"].includes(method)) return;
+    setSplitMethodSignal(method);
   };
 
   const setPaymentReference = (value: string) => {
@@ -549,6 +647,8 @@ export function createPosStore() {
 
     let received = totals.total;
     let change = 0;
+    let payments: Payment[] = [];
+    let outstanding: number | undefined;
 
     if (method === "TUNAI") {
       received = cashReceived();
@@ -557,6 +657,29 @@ export function createPosStore() {
         return;
       }
       change = changeDue(totals.total, received);
+      payments = [{ method, amount: received }];
+    } else if (method === "CAMPURAN") {
+      const cash = splitCash();
+      if (cash <= 0 || cash >= totals.total) {
+        setError("Porsi tunai harus lebih dari nol dan kurang dari total.");
+        return;
+      }
+      const nonCash = totals.total - cash;
+      received = cash;
+      payments = [
+        { method: "TUNAI", amount: cash },
+        {
+          method: splitMethod(),
+          amount: nonCash,
+          reference,
+        },
+      ];
+    } else if (method === "HUTANG") {
+      received = 0;
+      outstanding = totals.total;
+      payments = [];
+    } else {
+      payments = [{ method, amount: totals.total, reference }];
     }
 
     const saleTime = new Date();
@@ -573,13 +696,8 @@ export function createPosStore() {
       discount: totals.discount,
       total: totals.total,
       customer: method === "HUTANG" ? reference : undefined,
-      payments: [
-        {
-          method,
-          amount: received,
-          reference: reference || undefined,
-        },
-      ],
+      outstanding,
+      payments,
       change,
       status: "COMPLETED",
       flaggedForReview: connection() === "GRACE" ? true : undefined,
@@ -587,10 +705,11 @@ export function createPosStore() {
 
     setSales((current) => [sale, ...current]);
 
-    if (method === "TUNAI") {
+    if (method === "TUNAI" || method === "CAMPURAN") {
+      const cashSales = method === "CAMPURAN" ? splitCash() : totals.total;
       setShift((current) =>
         current
-          ? { ...current, cashSales: current.cashSales + totals.total }
+          ? { ...current, cashSales: current.cashSales + cashSales }
           : current,
       );
     }
@@ -614,6 +733,7 @@ export function createPosStore() {
     setCart([]);
     setPaymentMethod(null);
     setCashReceivedSignal(0);
+    setSplitCashSignal(0);
     setPaymentReferenceSignal("");
     setError(null);
     setScreen("RECEIPT");
@@ -623,6 +743,7 @@ export function createPosStore() {
     setReceipt(null);
     setPaymentMethod(null);
     setCashReceivedSignal(0);
+    setSplitCashSignal(0);
     setPaymentReferenceSignal("");
     setError(null);
 
@@ -650,6 +771,7 @@ export function createPosStore() {
       setError(null);
 
       if (next === "LOCKED") {
+        setSession(null);
         setScreen("HARD_LOCK");
         return;
       }
@@ -677,6 +799,64 @@ export function createPosStore() {
       accepted: current.accepted + current.pending,
       pending: 0,
       lastSync: formatSyncTime(),
+    }));
+    setError(null);
+  };
+
+  const canReviewQuarantine = () => {
+    const role = session()?.role;
+    if (role !== "ADMIN" && role !== "OWNER") {
+      setError("Minta admin untuk meninjau transaksi karantina.");
+      return false;
+    }
+    return true;
+  };
+
+  const retryQuarantine = (id: string) => {
+    if (!canReviewQuarantine()) return;
+    if (connection() !== "ONLINE") {
+      setError("Sinkronisasi membutuhkan koneksi online.");
+      return;
+    }
+    if (!queue().quarantine.some((item) => item.id === id)) {
+      setError("Transaksi karantina tidak ditemukan.");
+      return;
+    }
+
+    setQueue((current) => ({
+      ...current,
+      pending: current.pending + 1,
+      quarantine: current.quarantine.filter((item) => item.id !== id),
+    }));
+    setError(null);
+  };
+
+  const dismissQuarantine = (id: string) => {
+    if (!canReviewQuarantine()) return;
+    if (connection() !== "ONLINE") {
+      setError("Sinkronisasi membutuhkan koneksi online.");
+      return;
+    }
+
+    const item = queue().quarantine.find((entry) => entry.id === id);
+    if (!item) {
+      setError("Transaksi karantina tidak ditemukan.");
+      return;
+    }
+
+    setQueue((current) => ({
+      ...current,
+      rejected: current.rejected + 1,
+      rejectedItems: [
+        {
+          id: item.id,
+          reason: item.reason,
+          by: session()?.name ?? "Kasir",
+          at: nowIso(),
+        },
+        ...current.rejectedItems,
+      ],
+      quarantine: current.quarantine.filter((entry) => entry.id !== id),
     }));
     setError(null);
   };
@@ -717,33 +897,68 @@ export function createPosStore() {
     return sale;
   };
 
-  const returnSale = (saleId: string, refundAmount?: number) => {
+  const returnSale = (
+    saleId: string,
+    refundAmount?: number,
+    reason?: string,
+  ) => {
     const target = saleActionTarget(saleId);
     if (!target) return;
 
-    const refund = refundAmount ?? target.total;
-    if (!Number.isFinite(refund) || refund <= 0 || refund > target.total) {
-      setError("Jumlah retur tidak valid.");
+    if ((target.outstanding ?? 0) > 0 || target.payments.length === 0) {
+      setError(
+        "Transaksi hutang belum bisa diretur. Selesaikan hutang pelanggan terlebih dahulu.",
+      );
       return;
     }
 
-    if (target.payments.some((payment) => payment.method === "TUNAI")) {
+    const reasonText = reason?.trim() ?? "";
+    if (!reasonText) {
+      setError("Alasan retur wajib diisi.");
+      return;
+    }
+
+    const refund = refundAmount ?? target.total;
+    if (!Number.isInteger(refund) || refund <= 0 || refund > target.total) {
+      setError("Jumlah retur tidak valid atau bukan rupiah bulat.");
+      return;
+    }
+
+    const cashPaid = target.payments
+      .filter((payment) => payment.method === "TUNAI")
+      .reduce((sum, payment) => sum + payment.amount, 0);
+    const cashRefund = Math.min(refund, cashPaid);
+
+    if (cashRefund > 0) {
       setShift((current) =>
-        current ? { ...current, refunds: current.refunds + refund } : current,
+        current
+          ? { ...current, refunds: current.refunds + cashRefund }
+          : current,
       );
     }
 
     setSales((current) =>
       current.map((sale) =>
         sale.id === saleId
-          ? { ...sale, status: "PARTIAL_RETURN", refundedAmount: refund }
+          ? {
+              ...sale,
+              status: "PARTIAL_RETURN",
+              refundedAmount: refund,
+              reversal: {
+                type: "RETURN",
+                reason: reasonText,
+                at: nowIso(),
+                by: session()?.name ?? "Kasir",
+                amount: refund,
+              },
+            }
           : sale,
       ),
     );
     setError(null);
   };
 
-  const voidSale = (saleId: string) => {
+  const voidSale = (saleId: string, reason?: string) => {
     const target = saleActionTarget(saleId);
     if (!target) return;
 
@@ -752,18 +967,27 @@ export function createPosStore() {
       return;
     }
 
-    if (target.payments.some((payment) => payment.method === "TUNAI")) {
-      setShift((current) =>
-        current
-          ? { ...current, refunds: current.refunds + target.total }
-          : current,
-      );
+    const reasonText = reason?.trim() ?? "";
+    if (!reasonText) {
+      setError("Alasan void wajib diisi.");
+      return;
     }
 
     setSales((current) =>
       current.map((sale) =>
         sale.id === saleId
-          ? { ...sale, status: "VOIDED", refundedAmount: target.total }
+          ? {
+              ...sale,
+              status: "VOIDED",
+              outstanding: 0,
+              refundedAmount: 0,
+              reversal: {
+                type: "VOID",
+                reason: reasonText,
+                at: nowIso(),
+                by: session()?.name ?? "Kasir",
+              },
+            }
           : sale,
       ),
     );
@@ -791,12 +1015,15 @@ export function createPosStore() {
       pinError,
       pinAttempts,
       pinLockedUntil,
+      lastActivityAt,
       shift,
       cart,
       heldCarts,
       sales,
       paymentMethod,
       cashReceived,
+      splitCash,
+      splitMethod,
       paymentReference,
       receipt,
       queue,
@@ -814,6 +1041,8 @@ export function createPosStore() {
       unlockWithPassword,
       selectUser,
       lock,
+      noteActivity,
+      checkIdleLock,
       openShift,
       closeShift,
       addProduct,
@@ -825,11 +1054,15 @@ export function createPosStore() {
       go,
       selectPaymentMethod,
       setCashReceived,
+      setSplitCash,
+      setSplitMethod,
       setPaymentReference,
       completeSale,
       newTransaction,
       setConnection,
       syncNow,
+      retryQuarantine,
+      dismissQuarantine,
       saveSettings,
       setSessionRole,
       returnSale,

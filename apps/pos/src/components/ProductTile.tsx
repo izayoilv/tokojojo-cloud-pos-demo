@@ -10,6 +10,7 @@ export function ProductTile(props: {
 }) {
   const defaultUnit = () => props.product.units[0];
   const outOfStock = () => props.product.stock <= 0;
+  const lowStock = () => props.product.stock > 0 && props.product.stock <= 5;
   const multiUnit = () => props.product.units.length > 1;
 
   return (
@@ -30,8 +31,15 @@ export function ProductTile(props: {
           </span>
         </Show>
         <Show when={!outOfStock() && multiUnit()}>
-          <span class="ml-auto rounded-full bg-primary-soft px-1.5 py-0.5 text-xs font-bold text-primary">
+          <span
+            class={`${lowStock() ? "" : "ml-auto"} rounded-full bg-primary-soft px-1.5 py-0.5 text-xs font-bold text-primary`}
+          >
             Pilih satuan
+          </span>
+        </Show>
+        <Show when={lowStock()}>
+          <span class="ml-auto rounded-full bg-warning-soft px-1.5 py-0.5 text-xs font-bold text-warning">
+            Stok rendah
           </span>
         </Show>
       </div>

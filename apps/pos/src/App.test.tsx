@@ -262,7 +262,7 @@ describe("app shell", () => {
     expect(document.body.textContent).toContain("TOKO JOJO");
 
     click(findButton(root, "Cetak struk", document)!);
-    expect(root.textContent).toContain("Struk dikirim ke printer demo.");
+    expect(root.textContent).toContain("Struk dikirim ke printer.");
 
     store.actions.setConnection("OFFLINE");
     expect(root.textContent).toContain(
@@ -348,6 +348,192 @@ describe("app shell", () => {
     );
     expect(dialog!.textContent).toContain("tidak mengurangi kas fisik");
     expect(dialog!.textContent).not.toContain("refund tunai yang dikembalikan");
+  });
+
+  it("shows printer status and blocks printing when unavailable", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.saveSettings({ autoPrint: true });
+    click(findButton(root, "Bayar")!);
+    click(findButton(root, "Selesaikan & Cetak Struk")!);
+
+    expect(findButton(root, "Cetak Struk")).toBeDefined();
+    expect(root.textContent).toContain("Auto-print aktif");
+
+    store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
+
+    expect(root.textContent).toContain("Printer tidak tersedia.");
+    expect(findButton(root, "Cetak Struk")!.disabled).toBe(true);
+
+    store.actions.go("SETTINGS");
+    expect(findButton(root, "Tes cetak")!.disabled).toBe(true);
+    expect(root.textContent).toContain("Tes cetak dinonaktifkan.");
+  });
+
+  it("requires a reason before recording a return", () => {
+    const { root, store } = mount();
+    openSell(root);
+    click(findButton(root, "Riwayat")!);
+
+    const nonCash = root.querySelector<HTMLButtonElement>(
+      '[data-sale-id="SALE-002"]',
+    );
+    click(nonCash!);
+    click(findButton(root, "Aktifkan izin demo OWNER")!);
+    click(root.querySelector<HTMLButtonElement>('[data-action="return"]')!);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    click(findButton(dialog, "Retur")!);
+    expect(dialog.textContent).toContain("Alasan retur wajib diisi.");
+
+    const reason = dialog.querySelector<HTMLInputElement>("#reversal-reason")!;
+    reason.value = "Barang rusak";
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+    click(findButton(dialog, "Retur")!);
+
+    const returned = store.state
+      .sales()
+      .find((sale) => sale.id === "SALE-002")!;
+    expect(returned.status).toBe("PARTIAL_RETURN");
+    expect(returned.reversal?.reason).toBe("Barang rusak");
+  });
+
+  it("blocks receipt reprints when the printer is unavailable", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("HISTORY");
+
+    const sale = root.querySelector<HTMLButtonElement>(
+      '[data-sale-id="SALE-001"]',
+    )!;
+    click(sale);
+    store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
+    click(findButton(root, "Cetak")!);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Printer tidak tersedia.");
+    expect(findButton(dialog, "Cetak struk")!.disabled).toBe(true);
+  });
+
+  it("shows low-stock badges only for low-stock products", () => {
+    const { root } = mount();
+    openSell(root);
+
+    const low = root.querySelector('[data-product-id="PRD-007"]');
+    const high = root.querySelector('[data-product-id="PRD-001"]');
+    expect(low?.textContent).toContain("Stok rendah");
+    expect(high?.textContent).not.toContain("Stok rendah");
+  });
+
+  it("gates quarantine actions to admins", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("SYNC");
+
+    const retry = findButton(root, "Coba ulang")!;
+    expect(retry.disabled).toBe(true);
+
+    store.actions.setSessionRole("ADMIN");
+    expect(retry.disabled).toBe(false);
+
+    click(retry);
+    expect(store.state.queue().quarantine).toHaveLength(0);
+    expect(root.textContent).toContain("dikembalikan ke antrean");
+  });
+
+  it("confirms quarantine dismissal and keeps an audit entry", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("SYNC");
+    store.actions.setSessionRole("ADMIN");
+
+    click(findButton(root, "Abaikan")!);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Abaikan transaksi karantina?");
+    expect(store.state.queue().quarantine).toHaveLength(1);
+
+    click(findButton(dialog, "Abaikan transaksi")!);
+
+    expect(store.state.queue().quarantine).toHaveLength(0);
+    expect(store.state.queue().rejectedItems).toHaveLength(1);
+    expect(root.textContent).toContain("Audit transaksi yang diabaikan");
+  });
+
+  it("disables quarantine actions while offline", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("SYNC");
+    store.actions.setSessionRole("ADMIN");
+    store.actions.setConnection("OFFLINE");
+
+    const retry = findButton(root, "Coba ulang")!;
+    expect(retry.disabled).toBe(true);
+    expect(retry.title).toContain("online");
+  });
+
+  it("labels a full return consistently in detail and reprint", () => {
+    const { root, store } = mount();
+    openSell(root);
+    store.actions.go("HISTORY");
+
+    click(root.querySelector<HTMLButtonElement>('[data-sale-id="SALE-002"]')!);
+    click(findButton(root, "Aktifkan izin demo OWNER")!);
+    click(root.querySelector<HTMLButtonElement>('[data-action="return"]')!);
+
+    const confirm = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const reason = confirm.querySelector<HTMLInputElement>("#reversal-reason")!;
+    reason.value = "Retur penuh";
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+    click(findButton(confirm, "Retur")!);
+
+    expect(root.textContent).toContain("Retur penuh dicatat.");
+
+    click(findButton(root, "Cetak")!);
+    const dialog = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((item) => item.textContent?.includes("Cetak ulang struk"))!;
+    expect(dialog.textContent).toContain("RETUR PENUH");
+  });
+
+  it("shows a printable shift summary before closing", () => {
+    const { root, store } = mount();
+    openSell(root);
+    click(
+      root.querySelector<HTMLButtonElement>(
+        '[data-action="open-close-shift"]',
+      )!,
+    );
+
+    const actual = root.querySelector<HTMLInputElement>("#actual-cash")!;
+    actual.value = "500000";
+    actual.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      root.querySelector<HTMLButtonElement>('[data-action="close-shift"]')!,
+    );
+
+    const confirm = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    click(findButton(confirm, "Cetak ringkasan")!);
+
+    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]!.textContent).toContain("Ringkasan Shift");
+    expect(dialogs[0]!.textContent).toContain("Uang seharusnya");
+    expect(dialogs[0]!.textContent).toContain("Modal awal");
+    expect(dialogs[0]!.textContent).toContain("Rp 500.000");
+
+    store.actions.saveSettings({ printerStatus: "UNAVAILABLE" });
+    expect(findButton(dialogs[0]!, "Cetak")!.disabled).toBe(true);
+
+    store.actions.saveSettings({ printerStatus: "READY" });
+    click(findButton(dialogs[0]!, "Tutup")!);
+    click(
+      root.querySelector<HTMLButtonElement>('[data-action="close-shift"]')!,
+    );
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(
+        (item) => item.textContent?.includes("Tutup shift ini?"),
+      ),
+    ).toBe(true);
   });
 
   it("closes a shift with a cash difference", () => {

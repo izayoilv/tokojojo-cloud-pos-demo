@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -464,6 +465,7 @@ fun SecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
 ) {
     val colors = LocalTokoColors.current
     OutlinedButton(
@@ -473,8 +475,16 @@ fun SecondaryButton(
         shape = RoundedCornerShape(Dimens.radiusSm),
         border = BorderStroke(1.dp, colors.lineControl),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink),
+        contentPadding = contentPadding,
     ) {
-        Text(text, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text,
+            fontFamily = PlusJakarta,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

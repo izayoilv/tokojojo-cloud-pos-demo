@@ -11,7 +11,8 @@
     "test": "vitest --run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check:demo-bundle": "node scripts/check-demo-bundle.mjs"
   },
   "dependencies": {
     "@kobalte/core": "0.13.14",

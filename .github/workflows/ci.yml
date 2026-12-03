@@ -45,9 +45,11 @@ jobs:
             web:
               - 'apps/web/**'
               - 'apps/pos/src/**'
+              - 'apps/pos/scripts/**'
               - 'apps/pos/index.html'
               - 'apps/pos/package.json'
               - 'apps/pos/vite.config.ts'
+              - 'apps/pos/vitest.config.ts'
               - 'apps/pos/tsconfig*.json'
               - 'apps/pos/public/**'
               - 'packages/**'
@@ -141,7 +143,9 @@ jobs:
       - run: pnpm --filter @tokojojo/web test
       - run: pnpm --filter @tokojojo/web build
       - run: pnpm --filter @tokojojo/web check:demo-bundle
+      - run: pnpm --filter @tokojojo/pos test
       - run: pnpm --filter @tokojojo/pos build
+      - run: pnpm --filter @tokojojo/pos check:demo-bundle
 
   rust:
     name: rust

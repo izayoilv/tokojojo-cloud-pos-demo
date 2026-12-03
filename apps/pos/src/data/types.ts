@@ -71,6 +71,14 @@ export type Payment = {
 
 export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "VOIDED";
 
+export type SaleReversal = {
+  type: "RETURN" | "VOID";
+  reason: string;
+  at: string;
+  by: string;
+  amount?: number;
+};
+
 export type PosSale = {
   id: string;
   invoice: string;
@@ -85,8 +93,10 @@ export type PosSale = {
   change: number;
   status: SaleStatus;
   customer?: string;
+  outstanding?: number;
   flaggedForReview?: boolean;
   refundedAmount?: number;
+  reversal?: SaleReversal;
 };
 
 export type Shift = {
@@ -120,12 +130,14 @@ export type SyncSnapshot = {
   flagged: number;
   rejected: number;
   quarantine: Array<{ id: string; reason: string }>;
+  rejectedItems: Array<{ id: string; reason: string; by: string; at: string }>;
 };
 
 export type PosSettings = {
   paperSize: "58mm" | "80mm";
   autoPrint: boolean;
-  localPin: string;
+  printerStatus: "READY" | "UNAVAILABLE";
+  localPin: string | null;
   lockTimeoutMinutes: number;
 };
 

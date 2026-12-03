@@ -1,6 +1,7 @@
 import { Lock, LogOut, Settings, Store } from "lucide-solid";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 
+import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { formatClock, formatDate, formatTime } from "../lib/format";
 import { StateChip, StateChipMenu } from "./StateChip";
@@ -50,7 +51,7 @@ export function AppTopBar() {
       <Show
         when={pos.state.session()}
         fallback={
-          <div class="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink-muted">
+          <div class="flex min-w-0 items-center gap-2 text-sm font-semibold text-ink-muted">
             <Store size={14} />
             <span class="truncate">Perangkat belum masuk</span>
           </div>
@@ -62,7 +63,7 @@ export function AppTopBar() {
               <div class="text-sm font-bold tracking-[0.08em] text-ink-muted uppercase">
                 {roleLabel()}
               </div>
-              <div class="truncate text-xs font-bold text-ink">
+              <div class="truncate text-sm font-bold text-ink">
                 {session().name}
               </div>
             </div>
@@ -70,7 +71,7 @@ export function AppTopBar() {
               <div class="text-sm font-bold tracking-[0.08em] text-ink-muted uppercase">
                 Shift
               </div>
-              <div class="truncate text-xs font-semibold text-ink-secondary">
+              <div class="truncate text-sm font-semibold text-ink-secondary">
                 {shiftLabel()}
               </div>
             </div>
@@ -98,8 +99,8 @@ export function AppTopBar() {
 
       <div class="ml-auto flex shrink-0 items-center gap-3">
         <Show
-          when={pos.state.connection() !== "LOCKED"}
-          fallback={<StateChip connection="LOCKED" />}
+          when={demo.build && pos.state.connection() !== "LOCKED"}
+          fallback={<StateChip connection={pos.state.connection()} />}
         >
           <StateChipMenu />
         </Show>

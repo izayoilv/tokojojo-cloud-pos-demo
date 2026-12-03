@@ -10,6 +10,11 @@ import {
 import { type Component, For } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
+import {
+  demoConnectionAction,
+  demoSimulationStatusHeading,
+  demoUiHeading,
+} from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import type { PosConnection } from "../data/types";
 
@@ -70,7 +75,7 @@ export function StateChipMenu() {
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger
-        aria-label={`Status koneksi: ${states[pos.state.connection()].label}. Ubah status demo`}
+        aria-label={`Status koneksi: ${states[pos.state.connection()].label}. ${demoConnectionAction}`}
         class="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-1 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <StateChip connection={pos.state.connection()} />
@@ -79,9 +84,11 @@ export function StateChipMenu() {
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="z-[300] w-[270px] overflow-hidden rounded-[8px] border border-line bg-surface shadow-dropdown outline-none">
           <div class="border-b border-line px-3 py-2">
-            <div class="text-xs font-bold text-ink">Simulasi status</div>
+            <div class="text-sm font-bold text-ink">
+              {demoSimulationStatusHeading}
+            </div>
             <div class="text-sm font-semibold text-ink-muted">
-              Hanya untuk demo UI
+              {demoUiHeading}
             </div>
           </div>
           <For each={Object.keys(states) as PosConnection[]}>

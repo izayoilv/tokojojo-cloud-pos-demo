@@ -1,5 +1,5 @@
 import { MonitorSmartphone } from "lucide-solid";
-import { Match, Switch } from "solid-js";
+import { Match, onCleanup, onMount, Switch } from "solid-js";
 
 import { usePos } from "./app/PosProvider";
 import { useShortcuts } from "./app/useShortcuts";
@@ -123,6 +123,19 @@ export default function App() {
         }
       }
     },
+  });
+
+  onMount(() => {
+    const markActivity = () => pos.actions.noteActivity();
+    window.addEventListener("pointerdown", markActivity);
+    window.addEventListener("keydown", markActivity);
+    const timer = window.setInterval(() => pos.actions.checkIdleLock(), 15_000);
+
+    onCleanup(() => {
+      window.removeEventListener("pointerdown", markActivity);
+      window.removeEventListener("keydown", markActivity);
+      window.clearInterval(timer);
+    });
   });
 
   return (
