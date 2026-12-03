@@ -96,31 +96,34 @@ fun BerandaScreen(
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Text(
-                        text = "Ringkasan hari ini",
-                        color = colors.ink,
-                        fontFamily = PlusJakarta,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ringkasan hari ini",
+                            color = colors.ink,
+                            fontFamily = PlusJakarta,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = "Diperbarui ${state.lastSync}",
                             color = colors.inkMuted,
                             fontFamily = PlusJakarta,
                             fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
-                        IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                TokoIcons.Rounded.Refresh,
-                                contentDescription = "Muat ulang",
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            TokoIcons.Rounded.Refresh,
+                            contentDescription = "Muat ulang",
+                            tint = colors.inkMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
