@@ -6,8 +6,8 @@ import org.junit.Test
 import java.math.BigDecimal
 
 class StockMathTest {
-    private val bungkus = ProductUnit("U-1", "Bungkus", 1, 3_200, "899000000001")
-    private val dus = ProductUnit("U-2", "Dus", 40, 128_000, "899000000002")
+    private val bungkus = ProductUnit("U-1", "Bungkus", 1.toBigDecimal(), 3_200, "899000000001")
+    private val dus = ProductUnit("U-2", "Dus", 40.toBigDecimal(), 128_000, "899000000002")
     private val indomie =
         Product(
             id = "PRD-003",
@@ -18,10 +18,10 @@ class StockMathTest {
             units = listOf(bungkus, dus),
             cost = 2_720,
             price = 3_200,
-            warehouseStock = 320,
-            storeStock = 85,
-            minWarehouse = 120,
-            minStore = 40,
+            warehouseStock = 320.toBigDecimal(),
+            storeStock = 85.toBigDecimal(),
+            minWarehouse = 120.toBigDecimal(),
+            minStore = 40.toBigDecimal(),
         )
 
     @Test
@@ -31,7 +31,7 @@ class StockMathTest {
 
     @Test
     fun `receive line converts selected unit to base quantity`() {
-        val line = ReceiveLine(indomie.id, dus.id, quantity = 2, unitCost = 110_000)
+        val line = ReceiveLine(indomie.id, dus.id, quantity = 2.toBigDecimal(), unitCost = 110_000)
         assertEquals(BigDecimal("80"), baseQuantity(indomie, line))
         assertEquals(220_000L, lineSubtotal(line))
     }
@@ -66,7 +66,7 @@ class StockMathTest {
 
         assertEquals(indomie, match?.product)
         assertEquals(dus, match?.unit)
-        assertEquals(BigDecimal("80"), baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2, 0)))
+        assertEquals(BigDecimal("80"), baseQuantity(indomie, ReceiveLine(indomie.id, match!!.unit.id, 2.toBigDecimal(), 0)))
     }
 
     @Test
@@ -143,8 +143,8 @@ class StockMathTest {
 
     @Test
     fun `variance and adjustment value handle negative system stock`() {
-        assertEquals(BigDecimal("-3"), stockVariance(system = BigDecimal("-1"), physical = -4))
-        assertEquals(-96_000L, adjustmentValue(stockVariance(BigDecimal("4"), 0), unitCost = 24_000))
+        assertEquals(BigDecimal("-3"), stockVariance(system = BigDecimal("-1"), physical = BigDecimal("-4")))
+        assertEquals(-96_000L, adjustmentValue(stockVariance(BigDecimal("4"), BigDecimal.ZERO), unitCost = 24_000))
     }
 
     @Test
@@ -189,6 +189,25 @@ class StockMathTest {
     fun `null stock value is not available`() {
         assertEquals("Tidak tersedia", formatStockValue(null))
         assertEquals("Rp 0", formatStockValue(BigDecimal.ZERO))
+    }
+
+    @Test
+    fun `quantity parser accepts up to three decimals and comma or dot`() {
+        assertEquals("0.500", parseQuantity("0.5")?.let(::formatQuantity))
+        assertEquals("0.500", parseQuantity("0.500")?.let(::formatQuantity))
+        assertEquals("12.250", parseQuantity("12.250")?.let(::formatQuantity))
+        assertEquals("1.500", parseQuantity("1,5")?.let(::formatQuantity))
+        assertEquals("0.000", parseQuantity("0", allowZero = true)?.let(::formatQuantity))
+    }
+
+    @Test
+    fun `quantity parser rejects invalid precision signs and zero where positive is required`() {
+        assertNull(parseQuantity("1.2345"))
+        assertNull(parseQuantity("0"))
+        assertNull(parseQuantity("-1", allowZero = true))
+        assertNull(parseQuantity(""))
+        assertNull(parseQuantity("abc"))
+        assertNull(parseQuantity("1,2,3"))
     }
 
     @Test

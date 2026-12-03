@@ -41,6 +41,7 @@ import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.adjustmentValue
 import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockVariance
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -59,13 +60,14 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun AdjustScreen(
     state: StockUiState,
     initialProductId: String?,
     onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
-    onSubmit: (productId: String, location: Location, physicalQty: Int, reason: String) -> Unit,
+    onSubmit: (productId: String, location: Location, physicalQty: BigDecimal, reason: String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var productId by remember { mutableStateOf(initialProductId) }
@@ -77,7 +79,7 @@ fun AdjustScreen(
 
     val product = state.products.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
-    val physicalQty = physicalText.toIntOrNull()
+    val physicalQty = parseQuantity(physicalText, allowZero = true)
     val variance = physicalQty?.let { stockVariance(systemQty, it) }
 
     LaunchedEffect(productId, location) {
@@ -228,11 +230,11 @@ fun AdjustScreen(
                 FieldLabel("Stok fisik")
                 OutlinedTextField(
                     value = physicalText,
-                    onValueChange = { physicalText = it.filter { char -> char.isDigit() || char == '-' } },
+                    onValueChange = { physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' } },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     enabled = product != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
                 )
@@ -285,7 +287,7 @@ fun AdjustScreen(
 
         PrimaryButton(
             text = "Kirim untuk persetujuan",
-            onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: 0, reason) } },
+            onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) } },
             enabled = false,
         )
         Text(

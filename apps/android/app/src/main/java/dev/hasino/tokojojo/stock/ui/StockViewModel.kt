@@ -832,7 +832,7 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Tambahkan minimal satu baris barang.") }
             return
         }
-        if (lines.any { it.quantity <= 0 }) {
+        if (lines.any { it.quantity.compareTo(java.math.BigDecimal.ZERO) <= 0 }) {
             _uiState.update { it.copy(message = "Jumlah setiap baris harus lebih dari nol.") }
             return
         }
@@ -955,7 +955,7 @@ class StockViewModel(
     fun submitAdjustment(
         productId: String,
         location: Location,
-        physicalQty: Int,
+        physicalQty: java.math.BigDecimal,
         reason: String,
     ) {
         val product = _uiState.value.products.firstOrNull { it.id == productId }
@@ -963,7 +963,7 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Produk wajib dipilih.") }
             return
         }
-        if (physicalQty < 0) {
+        if (physicalQty < java.math.BigDecimal.ZERO) {
             _uiState.update { it.copy(message = "Stok fisik tidak boleh negatif.") }
             return
         }
@@ -1018,7 +1018,7 @@ class StockViewModel(
         }
 
         for (line in lines) {
-            if (line.quantity <= 0) {
+            if (line.quantity.compareTo(java.math.BigDecimal.ZERO) <= 0) {
                 _uiState.update { it.copy(message = "Jumlah setiap barang harus lebih dari nol.") }
                 return false
             }
@@ -1175,7 +1175,7 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu opname.") }
             return false
         }
-        if (items.any { it.physicalQty < 0 }) {
+        if (items.any { it.physicalQty < java.math.BigDecimal.ZERO }) {
             _uiState.update { it.copy(message = "Jumlah fisik harus nol atau lebih.") }
             return false
         }

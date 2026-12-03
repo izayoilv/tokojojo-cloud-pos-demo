@@ -71,6 +71,7 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 data class BottomDestination(
     val key: NavKey,
@@ -832,11 +833,12 @@ fun <T> SegmentedControl(
 
 @Composable
 fun QuantityStepper(
-    value: Int,
-    onValueChange: (Int) -> Unit,
+    value: BigDecimal,
+    onValueChange: (BigDecimal) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokoColors.current
+    val step = BigDecimal("0.5")
     Row(
         modifier =
             modifier
@@ -845,19 +847,21 @@ fun QuantityStepper(
                 .background(colors.surface, RoundedCornerShape(Dimens.radiusSm)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { onValueChange((value - 1).coerceAtLeast(0)) }) {
+        IconButton(onClick = { onValueChange((value - step).coerceAtLeast(step)) }) {
             Icon(TokoIcons.Rounded.Remove, contentDescription = "Kurangi", tint = colors.inkSecondary)
         }
         Text(
-            text = value.toString(),
+            text =
+                dev.hasino.tokojojo.stock.data
+                    .formatQuantity(value),
             color = colors.ink,
             fontFamily = PlusJakarta,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(40.dp),
+            modifier = Modifier.width(68.dp),
         )
-        IconButton(onClick = { onValueChange(value + 1) }) {
+        IconButton(onClick = { onValueChange(value + step) }) {
             Icon(TokoIcons.Rounded.Add, contentDescription = "Tambah", tint = colors.primary)
         }
     }

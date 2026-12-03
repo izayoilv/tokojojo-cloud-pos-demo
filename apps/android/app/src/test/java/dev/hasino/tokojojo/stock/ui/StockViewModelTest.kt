@@ -92,7 +92,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-001",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-003", "U-013", quantity = 2, unitCost = 110_000)),
+                lines = listOf(ReceiveLine("PRD-003", "U-013", quantity = 2.toBigDecimal(), unitCost = 110_000)),
             )
             advanceUntilIdle()
 
@@ -120,7 +120,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-003",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 0)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 0)),
             )
             advanceUntilIdle()
 
@@ -147,7 +147,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-002",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
 
@@ -180,13 +180,13 @@ class StockViewModelTest {
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
 
-            vm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83, reason = "Kemasan sobek")
+            vm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83.toBigDecimal(), reason = "Kemasan sobek")
             advanceUntilIdle()
 
             val adjustment =
                 vm.uiState.value.adjustments
                     .first()
-            assertEquals(BigDecimal("-2"), adjustment.physicalQty.toBigDecimal() - adjustment.systemQty)
+            assertEquals(BigDecimal("-2"), adjustment.physicalQty - adjustment.systemQty)
             assertEquals(
                 BigDecimal("85"),
                 vm.uiState.value.products
@@ -203,7 +203,7 @@ class StockViewModelTest {
             advanceUntilIdle()
             val before = vm.uiState.value.adjustments.size
 
-            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10, reason = "   ")
+            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10.toBigDecimal(), reason = "   ")
             advanceUntilIdle()
 
             assertEquals(before, vm.uiState.value.adjustments.size)
@@ -237,7 +237,7 @@ class StockViewModelTest {
                 vm.createTransfer(
                     Location.WAREHOUSE,
                     Location.STORE,
-                    listOf(TransferLine(first.id, firstUnit, quantity = 0)),
+                    listOf(TransferLine(first.id, firstUnit, quantity = 0.toBigDecimal())),
                 ),
             )
             assertTrue(
@@ -251,8 +251,8 @@ class StockViewModelTest {
                     Location.WAREHOUSE,
                     Location.STORE,
                     listOf(
-                        TransferLine(first.id, firstUnit, quantity = 1),
-                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
                     ),
                 ),
             )
@@ -266,7 +266,7 @@ class StockViewModelTest {
                 vm.createTransfer(
                     Location.WAREHOUSE,
                     Location.STORE,
-                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999)),
+                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999.toBigDecimal())),
                 ),
             )
             assertTrue(
@@ -280,8 +280,8 @@ class StockViewModelTest {
                     Location.WAREHOUSE,
                     Location.STORE,
                     listOf(
-                        TransferLine(first.id, firstUnit, quantity = 1),
-                        TransferLine(second.id, secondUnit, quantity = 2),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
+                        TransferLine(second.id, secondUnit, quantity = 2.toBigDecimal()),
                     ),
                 ),
             )
@@ -304,7 +304,7 @@ class StockViewModelTest {
             assertFalse(
                 vm.createOpname(
                     Location.WAREHOUSE,
-                    listOf(OpnameItem("PRD-001", systemQty = 45, physicalQty = -1)),
+                    listOf(OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = -1.toBigDecimal())),
                 ),
             )
             assertTrue(
@@ -317,8 +317,8 @@ class StockViewModelTest {
                 vm.createOpname(
                     Location.WAREHOUSE,
                     listOf(
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 43),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 44.toBigDecimal()),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 43.toBigDecimal()),
                     ),
                 ),
             )
@@ -332,8 +332,8 @@ class StockViewModelTest {
                 vm.createOpname(
                     Location.WAREHOUSE,
                     listOf(
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
-                        OpnameItem("PRD-002", systemQty = 12, physicalQty = 12),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 44.toBigDecimal()),
+                        OpnameItem("PRD-002", systemQty = 12.toBigDecimal(), physicalQty = 12.toBigDecimal()),
                     ),
                 ),
             )
@@ -356,7 +356,7 @@ class StockViewModelTest {
                 vm.createTransfer(
                     from = Location.WAREHOUSE,
                     to = Location.STORE,
-                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 5)),
+                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 5.toBigDecimal())),
                 )
             advanceUntilIdle()
 
@@ -388,7 +388,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-QUEUE",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
             vm.saveReceiveDraft(
@@ -428,7 +428,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-GUARD",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
             val queued = vm.uiState.value
@@ -455,7 +455,7 @@ class StockViewModelTest {
                 vm.createTransfer(
                     from = Location.WAREHOUSE,
                     to = Location.STORE,
-                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2)),
+                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2.toBigDecimal())),
                 )
             advanceUntilIdle()
             assertFalse(created)

@@ -48,6 +48,7 @@ import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.receiptTotal
 import dev.hasino.tokojojo.stock.data.unitFor
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -65,6 +66,7 @@ import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun ReceiveScreen(
@@ -111,13 +113,13 @@ fun ReceiveScreen(
         val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
         lines =
             if (existing >= 0) {
-                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + 1) }
+                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + BigDecimal.ONE) }
             } else {
                 lines +
                     ReceiveLine(
                         product.id,
                         unit.id,
-                        1,
+                        BigDecimal.ONE,
                         convertUnitCost(product.cost ?: 0, unit.conversionQty),
                     )
             }
@@ -293,7 +295,7 @@ fun ReceiveScreen(
                             validation = "Tambahkan minimal satu baris barang."
                         }
 
-                        lines.any { it.quantity <= 0 } -> {
+                        lines.any { it.quantity <= BigDecimal.ZERO } -> {
                             validation = "Jumlah harus lebih dari nol."
                         }
 
@@ -398,15 +400,14 @@ private fun ReceiveLineCard(
                     }
                 }
                 OutlinedTextField(
-                    value = line.quantity.toString(),
+                    value = formatQuantity(line.quantity),
                     onValueChange = { raw ->
-                        val qty = raw.filter(Char::isDigit).toIntOrNull() ?: 0
-                        onChange(line.copy(quantity = qty))
+                        parseQuantity(raw)?.let { qty -> onChange(line.copy(quantity = qty)) }
                     },
-                    modifier = Modifier.width(84.dp),
+                    modifier = Modifier.width(96.dp),
                     label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
                 )

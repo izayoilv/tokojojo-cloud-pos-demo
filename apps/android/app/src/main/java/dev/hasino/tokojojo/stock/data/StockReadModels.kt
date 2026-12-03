@@ -265,7 +265,7 @@ fun StockProduct.toUiProduct(): Product {
                         sellingPrice = it.sellingPrice.toRupiahLong(),
                         barcode = it.barcode.orEmpty(),
                     )
-                }.ifEmpty { listOf(ProductUnit(base.id, base.name, 1, 0, "")) },
+                }.ifEmpty { listOf(ProductUnit(base.id, base.name, BigDecimal.ONE, 0, "")) },
         cost = avgCost?.toRupiahLong(),
         price = base.sellingPrice.toRupiahLong(),
         warehouseStock = warehouseQty,

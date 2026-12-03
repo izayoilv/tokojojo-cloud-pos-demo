@@ -57,9 +57,9 @@ fun unitFor(
 fun baseQuantity(
     product: Product,
     line: ReceiveLine,
-): BigDecimal = line.quantity.toBigDecimal() * unitFor(product, line.unitId).conversionQty
+): BigDecimal = line.quantity * unitFor(product, line.unitId).conversionQty
 
-fun lineSubtotal(line: ReceiveLine): Long = line.quantity.toLong() * line.unitCost
+fun lineSubtotal(line: ReceiveLine): Long = (line.quantity * line.unitCost.toBigDecimal()).setScale(0, RoundingMode.HALF_UP).toLong()
 
 fun convertUnitCost(
     unitCost: Long,
@@ -71,12 +71,12 @@ fun receiptTotal(lines: List<ReceiveLine>): Long = lines.sumOf(::lineSubtotal)
 fun transferBaseQuantity(
     product: Product,
     line: TransferLine,
-): BigDecimal = line.quantity.toBigDecimal() * unitFor(product, line.unitId).conversionQty
+): BigDecimal = line.quantity * unitFor(product, line.unitId).conversionQty
 
 fun stockVariance(
     system: BigDecimal,
-    physical: Int,
-): BigDecimal = physical.toBigDecimal() - system
+    physical: BigDecimal,
+): BigDecimal = physical - system
 
 fun adjustmentValue(
     variance: BigDecimal,
@@ -125,6 +125,20 @@ fun searchProducts(
 
 fun formatThousands(value: Long): String = String.format(Locale.US, "%,d", value).replace(',', '.')
 
+private val QUANTITY_PATTERN = Regex("^\\d+([.,]\\d{1,3})?$")
+
+fun parseQuantity(
+    raw: String,
+    allowZero: Boolean = false,
+): BigDecimal? {
+    val text = raw.trim()
+    if (!QUANTITY_PATTERN.matches(text)) return null
+    val value = BigDecimal(text.replace(',', '.')).setScale(3, RoundingMode.HALF_UP)
+    if (value < BigDecimal.ZERO) return null
+    if (!allowZero && value.compareTo(BigDecimal.ZERO) <= 0) return null
+    return value
+}
+
 fun formatQuantity(value: BigDecimal): String = value.setScale(3, RoundingMode.HALF_UP).toPlainString()
 
 fun formatQuantity(
@@ -150,11 +164,11 @@ fun formatCompactRupiah(value: Long): String {
     val prefix = if (value < 0) "-" else ""
     return when {
         absolute >= 1_000_000_000 -> {
-            "${prefix}Rp ${String.format(Locale("id", "ID"), "%.1f", absolute / 1_000_000_000.0)} M"
+            "${prefix}Rp ${compactDecimal(absolute, 1_000_000_000)} M"
         }
 
         absolute >= 1_000_000 -> {
-            "${prefix}Rp ${String.format(Locale("id", "ID"), "%.1f", absolute / 1_000_000.0)} jt"
+            "${prefix}Rp ${compactDecimal(absolute, 1_000_000)} jt"
         }
 
         else -> {
@@ -163,7 +177,14 @@ fun formatCompactRupiah(value: Long): String {
     }
 }
 
-fun formatPercent(value: Double): String = "${String.format(Locale("id", "ID"), "%.1f", value)}%"
+private fun compactDecimal(
+    absolute: Long,
+    divisor: Long,
+): String =
+    BigDecimal(absolute)
+        .divide(divisor.toBigDecimal(), 1, RoundingMode.HALF_UP)
+        .toPlainString()
+        .replace('.', ',')
 
 fun filterStockProducts(
     products: List<Product>,

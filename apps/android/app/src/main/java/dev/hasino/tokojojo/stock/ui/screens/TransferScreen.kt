@@ -51,6 +51,7 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun TransferScreen(
@@ -173,7 +174,7 @@ private fun TransferCreateDialog(
                 .orEmpty(),
         )
     }
-    var quantity by remember { mutableStateOf(1) }
+    var quantity by remember { mutableStateOf(BigDecimal.ONE) }
     var productMenu by remember { mutableStateOf(false) }
     var unitMenu by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<TransferLine>()) }
@@ -188,7 +189,7 @@ private fun TransferCreateDialog(
             error = "Pilih produk terlebih dahulu."
             return
         }
-        if (quantity <= 0) {
+        if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
             error = "Jumlah harus lebih dari nol."
             return
         }
@@ -196,12 +197,12 @@ private fun TransferCreateDialog(
             error = "Produk sudah ditambahkan. Satu produk satu baris."
             return
         }
-        if (quantity.toBigDecimal() * unit.conversionQty > available) {
+        if (quantity * unit.conversionQty > available) {
             error = "Stok ${if (from == Location.WAREHOUSE) "gudang" else "toko"} tidak cukup."
             return
         }
         lines = lines + TransferLine(product.id, unit.id, quantity)
-        quantity = 1
+        quantity = BigDecimal.ONE
         error = null
     }
 
@@ -318,7 +319,7 @@ private fun TransferCreateDialog(
                             val lineUnit = lineProduct?.units?.firstOrNull { it.id == line.unitId }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${lineProduct?.name ?: line.productId} · ${line.quantity} ${lineUnit?.name.orEmpty()}",
+                                    "${lineProduct?.name ?: line.productId} · ${formatQuantity(line.quantity)} ${lineUnit?.name.orEmpty()}",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,

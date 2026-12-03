@@ -37,6 +37,7 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.formatQuantity
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -53,6 +54,7 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun OpnameScreen(
@@ -174,9 +176,9 @@ private fun OpnameCreateDialog(
                 error = "Pilih produk terlebih dahulu."
                 return
             }
-        val physical = physicalText.toIntOrNull()
-        if (physical == null || physical < 0) {
-            error = "Jumlah fisik harus angka bulat nol atau lebih."
+        val physical = parseQuantity(physicalText, allowZero = true)
+        if (physical == null) {
+            error = "Jumlah fisik harus angka nol atau lebih dengan maksimal 3 desimal."
             return
         }
         items =
@@ -268,14 +270,14 @@ private fun OpnameCreateDialog(
                 OutlinedTextField(
                     value = physicalText,
                     onValueChange = {
-                        physicalText = it.filter(Char::isDigit)
+                        physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' }
                         error = null
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     placeholder = { Text("0", fontSize = 14.sp) },
                     shape = RoundedCornerShape(Dimens.radiusSm),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = tokoFieldColors(),
                 )
                 SecondaryButton(
@@ -287,12 +289,12 @@ private fun OpnameCreateDialog(
                     Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items.forEach { item ->
                             val itemProduct = state.products.firstOrNull { it.id == item.productId }
-                            val diff = item.physicalQty.toBigDecimal() - item.systemQty
+                            val diff = item.physicalQty - item.systemQty
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "${itemProduct?.name ?: item.productId} · sistem ${formatQuantity(
                                         item.systemQty,
-                                    )} · fisik ${item.physicalQty} (${formatQuantity(diff)})",
+                                    )} · fisik ${formatQuantity(item.physicalQty)} (${formatQuantity(diff)})",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,
