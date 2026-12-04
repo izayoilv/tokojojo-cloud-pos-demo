@@ -25,6 +25,14 @@ import {
   getPurchase,
   type PurchaseView,
 } from "../purchasing/service.ts";
+import {
+  fingerprintMoney,
+  fingerprintQuantity,
+  fingerprintUuid,
+  runStockRequest,
+  sortFingerprintItems,
+  stockRequestFingerprint,
+} from "./idempotency.ts";
 
 export interface StockBalanceView {
   productId: string;
@@ -502,6 +510,7 @@ async function loadMovementsByReference(
 export async function receiveStock(
   context: RequestContext,
   input: {
+    clientRequestId: string;
     supplierId: string;
     supplierInvoiceNo?: string | null;
     dueDate?: string | null;
@@ -515,19 +524,47 @@ export async function receiveStock(
     }>;
   },
 ): Promise<StockPayloadView> {
-  const client = await getSqlClient();
-  const purchaseId = await client.begin((transaction) =>
-    createPurchaseRecord(transaction, context, input, {
-      location: input.location ?? null,
-      notes: input.notes ?? null,
-    }),
+  const fingerprint = stockRequestFingerprint({
+    supplierId: fingerprintUuid(input.supplierId),
+    supplierInvoiceNo: input.supplierInvoiceNo ?? null,
+    dueDate: input.dueDate ?? null,
+    location: input.location ?? null,
+    notes: input.notes ?? null,
+    items: sortFingerprintItems(
+      input.items.map((item) => ({
+        productId: fingerprintUuid(item.productId),
+        productUnitId: fingerprintUuid(item.productUnitId),
+        qty: fingerprintQuantity(item.qty),
+        unitCost: fingerprintMoney(item.unitCost),
+      })),
+    ),
+  });
+
+  const outcome = await runStockRequest(
+    context,
+    "receiveStock",
+    input.clientRequestId,
+    fingerprint,
+    async (transaction) => {
+      const purchaseId = await createPurchaseRecord(
+        transaction,
+        context,
+        input,
+        {
+          location: input.location ?? null,
+          notes: input.notes ?? null,
+        },
+      );
+      return { resultType: "PURCHASE" as const, resultId: purchaseId };
+    },
   );
-  const purchase = await getPurchase(purchaseId);
+
+  const purchase = await getPurchase(outcome.resultId);
   if (!purchase) throw notFound("Pembelian tidak ditemukan.");
   return {
     purchase,
     opname: null,
-    movements: await loadMovementsByReference("PURCHASE", purchaseId),
+    movements: await loadMovementsByReference("PURCHASE", outcome.resultId),
   };
 }
 
@@ -558,6 +595,7 @@ async function lockProducts(
 export async function adjustStock(
   context: RequestContext,
   input: {
+    clientRequestId: string;
     location: "WAREHOUSE" | "STORE";
     productId: string;
     physicalQty: string;
@@ -571,36 +609,52 @@ export async function adjustStock(
     throw validationFailed("physicalQty tidak valid.");
   }
 
-  const client = await getSqlClient();
-  const opnameId = await client.begin(async (transaction) => {
-    await lockProducts(transaction, [input.productId]);
-    const system = await currentBalance(
-      transaction,
-      input.productId,
-      input.location,
-    );
-    if (input.systemQty !== undefined && input.systemQty !== null) {
-      if (Math.abs(Number(input.systemQty) - system) > 0.0005) {
-        throw conflict("systemQty tidak cocok dengan saldo server.");
-      }
-    }
-
-    const [opname] = await transaction`
-      insert into stock_opnames (opname_no, location, status, created_by)
-      values (${documentNumber("OPN")}, ${input.location}, 'PENDING', ${context.user!.id})
-      returning id`;
-    await transaction`
-      insert into stock_opname_items (
-        opname_id, product_id, system_qty, physical_qty, diff_qty
-      )
-      values (
-        ${opname.id}, ${input.productId}, ${toQuantity(system)},
-        ${toQuantity(physical)}, ${toQuantity(physical - system)}
-      )`;
-    return opname.id as string;
+  const fingerprint = stockRequestFingerprint({
+    location: input.location,
+    productId: fingerprintUuid(input.productId),
+    physicalQty: fingerprintQuantity(input.physicalQty),
+    systemQty:
+      input.systemQty === undefined || input.systemQty === null
+        ? null
+        : fingerprintQuantity(input.systemQty),
+    reason: input.reason.trim(),
   });
 
-  const opname = await getOpname(opnameId);
+  const outcome = await runStockRequest(
+    context,
+    "adjustStock",
+    input.clientRequestId,
+    fingerprint,
+    async (transaction) => {
+      await lockProducts(transaction, [input.productId]);
+      const system = await currentBalance(
+        transaction,
+        input.productId,
+        input.location,
+      );
+      if (input.systemQty !== undefined && input.systemQty !== null) {
+        if (Math.abs(Number(input.systemQty) - system) > 0.0005) {
+          throw conflict("systemQty tidak cocok dengan saldo server.");
+        }
+      }
+
+      const [opname] = await transaction`
+        insert into stock_opnames (opname_no, location, status, created_by)
+        values (${documentNumber("OPN")}, ${input.location}, 'PENDING', ${context.user!.id})
+        returning id`;
+      await transaction`
+        insert into stock_opname_items (
+          opname_id, product_id, system_qty, physical_qty, diff_qty
+        )
+        values (
+          ${opname.id}, ${input.productId}, ${toQuantity(system)},
+          ${toQuantity(physical)}, ${toQuantity(physical - system)}
+        )`;
+      return { resultType: "OPNAME" as const, resultId: opname.id as string };
+    },
+  );
+
+  const opname = await getOpname(outcome.resultId);
   if (!opname) throw notFound("Opname tidak ditemukan.");
   return { purchase: null, opname, movements: [] };
 }
@@ -649,6 +703,7 @@ async function prepareTransferLines(
 export async function createTransfer(
   context: RequestContext,
   input: {
+    clientRequestId: string;
     fromLocation: "WAREHOUSE" | "STORE";
     toLocation: "WAREHOUSE" | "STORE";
     items: Array<{ productId: string; productUnitId: string; qty: string }>;
@@ -659,32 +714,52 @@ export async function createTransfer(
     throw validationFailed("Lokasi asal dan tujuan harus berbeda.");
   }
 
-  const client = await getSqlClient();
-  const transferId = await client.begin(async (transaction) => {
-    const lines = await prepareTransferLines(transaction, input.items);
-    const [transfer] = await transaction`
-      insert into stock_transfers (
-        transfer_no, from_location, to_location, status, created_by
-      )
-      values (
-        ${documentNumber("TRF")}, ${input.fromLocation}, ${input.toLocation},
-        'PENDING', ${context.user!.id}
-      )
-      returning id`;
-    for (const line of lines) {
-      await transaction`
-        insert into stock_transfer_items (
-          transfer_id, product_id, product_unit_id, qty, qty_base
-        )
-        values (
-          ${transfer.id}, ${line.productId}, ${line.productUnitId},
-          ${line.qty}, ${line.qtyBase}
-        )`;
-    }
-    return transfer.id as string;
+  const fingerprint = stockRequestFingerprint({
+    fromLocation: input.fromLocation,
+    toLocation: input.toLocation,
+    items: sortFingerprintItems(
+      input.items.map((item) => ({
+        productId: fingerprintUuid(item.productId),
+        productUnitId: fingerprintUuid(item.productUnitId),
+        qty: fingerprintQuantity(item.qty),
+      })),
+    ),
   });
 
-  const transfer = await getTransfer(transferId);
+  const outcome = await runStockRequest(
+    context,
+    "createTransfer",
+    input.clientRequestId,
+    fingerprint,
+    async (transaction) => {
+      const lines = await prepareTransferLines(transaction, input.items);
+      const [transfer] = await transaction`
+        insert into stock_transfers (
+          transfer_no, from_location, to_location, status, created_by
+        )
+        values (
+          ${documentNumber("TRF")}, ${input.fromLocation}, ${input.toLocation},
+          'PENDING', ${context.user!.id}
+        )
+        returning id`;
+      for (const line of lines) {
+        await transaction`
+          insert into stock_transfer_items (
+            transfer_id, product_id, product_unit_id, qty, qty_base
+          )
+          values (
+            ${transfer.id}, ${line.productId}, ${line.productUnitId},
+            ${line.qty}, ${line.qtyBase}
+          )`;
+      }
+      return {
+        resultType: "TRANSFER" as const,
+        resultId: transfer.id as string,
+      };
+    },
+  );
+
+  const transfer = await getTransfer(outcome.resultId);
   if (!transfer) throw notFound("Transfer tidak ditemukan.");
   return transfer;
 }
@@ -1012,36 +1087,53 @@ async function prepareOpnameLines(
 export async function createOpname(
   context: RequestContext,
   input: {
+    clientRequestId: string;
     location: "WAREHOUSE" | "STORE";
     items: OpnameLineInput[];
   },
 ): Promise<StockOpnameView> {
   if (!context.user) throw validationFailed("Pengguna tidak dikenal.");
-  const client = await getSqlClient();
-  const opnameId = await client.begin(async (transaction) => {
-    const lines = await prepareOpnameLines(
-      transaction,
-      input.location,
-      input.items,
-    );
-    const [opname] = await transaction`
-      insert into stock_opnames (opname_no, location, status, created_by)
-      values (${documentNumber("OPN")}, ${input.location}, 'PENDING', ${context.user!.id})
-      returning id`;
-    for (const line of lines) {
-      await transaction`
-        insert into stock_opname_items (
-          opname_id, product_id, system_qty, physical_qty, diff_qty
-        )
-        values (
-          ${opname.id}, ${line.productId}, ${line.systemQty},
-          ${line.physicalQty}, ${line.diffQty}
-        )`;
-    }
-    return opname.id as string;
+
+  const fingerprint = stockRequestFingerprint({
+    location: input.location,
+    items: sortFingerprintItems(
+      input.items.map((item) => ({
+        productId: fingerprintUuid(item.productId),
+        physicalQty: fingerprintQuantity(item.physicalQty),
+      })),
+    ),
   });
 
-  const opname = await getOpname(opnameId);
+  const outcome = await runStockRequest(
+    context,
+    "createOpname",
+    input.clientRequestId,
+    fingerprint,
+    async (transaction) => {
+      const lines = await prepareOpnameLines(
+        transaction,
+        input.location,
+        input.items,
+      );
+      const [opname] = await transaction`
+        insert into stock_opnames (opname_no, location, status, created_by)
+        values (${documentNumber("OPN")}, ${input.location}, 'PENDING', ${context.user!.id})
+        returning id`;
+      for (const line of lines) {
+        await transaction`
+          insert into stock_opname_items (
+            opname_id, product_id, system_qty, physical_qty, diff_qty
+          )
+          values (
+            ${opname.id}, ${line.productId}, ${line.systemQty},
+            ${line.physicalQty}, ${line.diffQty}
+          )`;
+      }
+      return { resultType: "OPNAME" as const, resultId: opname.id as string };
+    },
+  );
+
+  const opname = await getOpname(outcome.resultId);
   if (!opname) throw notFound("Opname tidak ditemukan.");
   return opname;
 }

@@ -153,9 +153,10 @@ unless `SEED_ALLOW=1` is set.
 ### Fresh database
 
 The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
-adds `0005`, store/receipt settings and auth nonces add `0006`, and
-credential-version token columns add `0007_credential_version_tokens`. They are
-intended for a new database. A pre-merge dev database that applied the earlier
+adds `0005`, store/receipt settings and auth nonces add `0006`,
+credential-version token columns add `0007_credential_version_tokens`, and stock
+request idempotency adds `0008_stock_request_idempotency`. They are intended for
+a new database. A pre-merge dev database that applied the earlier
 incremental chain must be reset with the compose `down -v` flow before
 `pnpm db:migrate`.
 
@@ -180,12 +181,12 @@ against a shared or production database.
 One database represents one store. There is **no `tenant_id`**; a second store
 is a separate database/deployment.
 
-| Group              | Tables                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Identity / masters | `users`, `customers`, `categories`, `products`, `product_units`, `product_stock_thresholds`, `suppliers`    |
-| Purchasing         | `purchases`, `purchase_items`, `purchase_payments`                                                          |
-| Stock              | `stock_movements`, `stock_transfers`, `stock_transfer_items`, `stock_opnames`, `stock_opname_items`         |
-| POS / finance      | `cashier_shifts`, `sales`, `sale_items`, `sale_payments`, `sale_returns`, `sale_return_items`, `cash_flows` |
+| Group              | Tables                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Identity / masters | `users`, `customers`, `categories`, `products`, `product_units`, `product_stock_thresholds`, `suppliers`                    |
+| Purchasing         | `purchases`, `purchase_items`, `purchase_payments`                                                                          |
+| Stock              | `stock_movements`, `stock_transfers`, `stock_transfer_items`, `stock_opnames`, `stock_opname_items`, `stock_request_ledger` |
+| POS / finance      | `cashier_shifts`, `sales`, `sale_items`, `sale_payments`, `sale_returns`, `sale_return_items`, `cash_flows`                 |
 
 Conventions:
 
@@ -477,6 +478,26 @@ order; keep money, quantity, and sequence values as strings.
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
   require a web session.
+
+### Stock mutation request idempotency
+
+`receiveStock`, `adjustStock`, `createTransfer`, and `createOpname` require a
+client-generated `clientRequestId` UUID. The server records the effective
+principal, the device when present, the operation, the request ID, and a
+canonical payload fingerprint in `stock_request_ledger` inside the same
+transaction as the domain write. The unique key covers actor, device (with a
+sentinel for web requests), operation, and request ID. An invalid UUID returns
+`VALIDATION_FAILED` before any database work.
+
+A replay with the same key and fingerprint returns the same entity in its current
+state; a key reused with a different payload returns `CONFLICT` and writes
+nothing. `completeTransfer` and `cancelTransfer` are status-idempotent and do not
+take a request ID.
+
+Clients generate one ID per logical stock command and persist it with the draft
+until the outcome is known. Do not reuse `clientOrderId`; that key belongs to
+sales. Ledger rows are kept for 90 days by default; `purgeExpiredStockRequests`
+is the cleanup hook.
 
 ### Store and receipt settings
 

@@ -1617,6 +1617,7 @@ test("end-to-end smoke: web sale/report and Android receive stock", async () => 
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: supplier.id,
             location: "WAREHOUSE",
             items: [
