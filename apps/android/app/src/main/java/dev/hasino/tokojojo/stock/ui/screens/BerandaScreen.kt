@@ -15,8 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,108 +75,165 @@ fun BerandaScreen(
         return
     }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (state.connection != ConnectionState.ONLINE) {
-            item {
-                InfoBanner(
-                    title = "Koneksi terputus",
-                    body = "Data mungkin tertinggal. Gunakan tombol Coba lagi.",
-                    tone = if (state.connection == ConnectionState.ERROR) BannerTone.DANGER else BannerTone.WARNING,
-                    actionLabel = "Coba lagi",
-                    onAction = onRefresh,
-                )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (state.connection != ConnectionState.ONLINE) {
+                item {
+                    InfoBanner(
+                        title = "Koneksi terputus",
+                        body = "Data mungkin tertinggal. Gunakan tombol Coba lagi.",
+                        tone = if (state.connection == ConnectionState.ERROR) BannerTone.DANGER else BannerTone.WARNING,
+                        actionLabel = "Coba lagi",
+                        onAction = onRefresh,
+                    )
+                }
             }
-        }
 
-        item {
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+            item {
+                Column {
                     Text(
                         text = "Ringkasan hari ini",
                         color = colors.ink,
                         fontFamily = PlusJakarta,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Diperbarui ${state.lastSync}",
-                            color = colors.inkMuted,
-                            fontFamily = PlusJakarta,
-                            fontSize = 14.sp,
+                    Text(
+                        text = "Diperbarui ${state.lastSync}",
+                        color = colors.inkMuted,
+                        fontFamily = PlusJakarta,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatCard(
+                            label = "Stok menipis",
+                            value = "${lowStock.size} SKU",
+                            hint = "${lowStock.count { it.warehouseStock <= it.minWarehouse }} di gudang",
+                            accent = colors.warning,
+                            modifier = Modifier.weight(1f).padding(top = 8.dp),
                         )
-                        IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                TokoIcons.Rounded.Refresh,
-                                contentDescription = "Muat ulang",
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(18.dp),
-                            )
+                        StatCard(
+                            label = "Nilai stok",
+                            value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
+                            hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
+                            accent = colors.primary,
+                            modifier = Modifier.weight(1f).padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader("Aksi cepat")
+                    QuickAction(
+                        icon = TokoIcons.Rounded.LocalShipping,
+                        title = "Terima",
+                        subtitle = "Barang masuk",
+                        onClick = onReceive,
+                    )
+                    QuickAction(
+                        icon = TokoIcons.Rounded.Edit,
+                        title = "Sesuaikan",
+                        subtitle = "Opname / koreksi",
+                        onClick = { onAdjust(null) },
+                    )
+                    QuickAction(
+                        icon = TokoIcons.Rounded.Search,
+                        title = "Cari stok",
+                        subtitle = "Nama, SKU, barcode",
+                        onClick = onOpenStock,
+                    )
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(title = "Stok prioritas", actionLabel = "Lihat semua", onAction = onOpenStock)
+                    if (priority.isEmpty()) {
+                        TokoCard { EmptyState(title = "Stok aman", body = "Tidak ada produk di bawah threshold.") }
+                    } else {
+                        TokoCard {
+                            Column {
+                                priority.forEachIndexed { index, product ->
+                                    PriorityRow(product = product, onClick = { onProduct(product.id) })
+                                    if (index != priority.lastIndex) {
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp)
+                                                    .size(1.dp)
+                                                    .background(colors.line),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatCard(
-                        label = "Stok menipis",
-                        value = "${lowStock.size} SKU",
-                        hint = "${lowStock.count { it.warehouseStock <= it.minWarehouse }} di gudang",
-                        accent = colors.warning,
-                        modifier = Modifier.weight(1f).padding(top = 8.dp),
-                    )
-                    StatCard(
-                        label = "Nilai stok",
-                        value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
-                        hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
-                        accent = colors.primary,
-                        modifier = Modifier.weight(1f).padding(top = 8.dp),
-                    )
-                }
             }
-        }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader("Aksi cepat")
-                QuickAction(
-                    icon = TokoIcons.Rounded.LocalShipping,
-                    title = "Terima",
-                    subtitle = "Barang masuk",
-                    onClick = onReceive,
-                )
-                QuickAction(
-                    icon = TokoIcons.Rounded.Edit,
-                    title = "Sesuaikan",
-                    subtitle = "Opname / koreksi",
-                    onClick = { onAdjust(null) },
-                )
-                QuickAction(
-                    icon = TokoIcons.Rounded.Search,
-                    title = "Cari stok",
-                    subtitle = "Nama, SKU, barcode",
-                    onClick = onOpenStock,
-                )
-            }
-        }
+            item { ApprovalBanner(count = state.adjustments.count { it.status == "PENDING_REVIEW" }) }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader(title = "Stok prioritas", actionLabel = "Lihat semua", onAction = onOpenStock)
-                if (priority.isEmpty()) {
-                    TokoCard { EmptyState(title = "Stok aman", body = "Tidak ada produk di bawah threshold.") }
-                } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader("Penerimaan terbaru")
                     TokoCard {
                         Column {
-                            priority.forEachIndexed { index, product ->
-                                PriorityRow(product = product, onClick = { onProduct(product.id) })
-                                if (index != priority.lastIndex) {
+                            state.receipts.take(2).forEachIndexed { index, receipt ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp).background(colors.primarySoft, RoundedCornerShape(Dimens.radiusSm)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            TokoIcons.Rounded.LocalShipping,
+                                            contentDescription = null,
+                                            tint = colors.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = receipt.number,
+                                            color = colors.ink,
+                                            fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = "${receipt.supplierName} · ${receipt.time}",
+                                            color = colors.inkMuted,
+                                            fontFamily = PlusJakarta,
+                                            fontSize = 14.sp,
+                                        )
+                                    }
+                                    Text(
+                                        text = formatRupiah(receipt.total),
+                                        color = colors.ink,
+                                        fontFamily = PlusJakarta,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                if (index != state.receipts.take(2).lastIndex) {
                                     Box(
                                         modifier =
                                             Modifier
@@ -186,69 +243,6 @@ fun BerandaScreen(
                                                 .background(colors.line),
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item { ApprovalBanner(count = state.adjustments.count { it.status == "PENDING_REVIEW" }) }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader("Penerimaan terbaru")
-                TokoCard {
-                    Column {
-                        state.receipts.take(2).forEachIndexed { index, receipt ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(34.dp).background(colors.primarySoft, RoundedCornerShape(Dimens.radiusSm)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        TokoIcons.Rounded.LocalShipping,
-                                        contentDescription = null,
-                                        tint = colors.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = receipt.number,
-                                        color = colors.ink,
-                                        fontFamily = dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "${receipt.supplierName} · ${receipt.time}",
-                                        color = colors.inkMuted,
-                                        fontFamily = PlusJakarta,
-                                        fontSize = 14.sp,
-                                    )
-                                }
-                                Text(
-                                    text = formatRupiah(receipt.total),
-                                    color = colors.ink,
-                                    fontFamily = PlusJakarta,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            if (index != state.receipts.take(2).lastIndex) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp)
-                                            .size(1.dp)
-                                            .background(colors.line),
-                                )
                             }
                         }
                     }
