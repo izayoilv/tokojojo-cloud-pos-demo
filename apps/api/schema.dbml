@@ -450,6 +450,7 @@ Table "purchases" {
   "created_by" uuid [not null]
   "supplier_invoice_no" text
   "due_date" date
+  "notes" text
   "total_amount" bigint [not null]
   "received_at" timestamptz [not null, default: `now()`]
   "status" purchase_status [not null, default: 'OPEN']
@@ -624,6 +625,7 @@ Table "stock_opnames" {
   "opname_no" text [not null, unique]
   "location" stock_location [not null]
   "status" opname_status [not null, default: 'PENDING']
+  "reason" text
   "created_by" uuid [not null]
   "reviewed_by" uuid
   "reviewed_at" timestamptz

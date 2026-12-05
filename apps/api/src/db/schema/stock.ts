@@ -174,6 +174,7 @@ export const stockOpnames = pgTable(
     opnameNo: text("opname_no").notNull().unique(),
     location: stockLocationEnum("location").notNull(),
     status: opnameStatusEnum("status").notNull().default("PENDING"),
+    reason: text("reason"),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),

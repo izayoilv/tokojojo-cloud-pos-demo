@@ -139,6 +139,9 @@ Decisions made while writing the SDL, beyond the explicit contract fields:
 movements }`. Receiving creates a purchase + `PURCHASE` movements in one
   transaction (supplier required in v1); adjustment creates a `PENDING`
   opname and appends movements only after approval.
+- `adjustStock.reason` is exposed as `StockOpname.reason`; `receiveStock.notes`
+  is exposed as `Purchase.notes`. `createOpname`/`createPurchase` leave those
+  fields null.
 - `catalogSync(since)` returns changed products (with units/barcodes/prices/
   thresholds), categories, and suppliers plus `tombstones`; archived masters
   arrive with `isActive = false`. Null `since` means a full snapshot.

@@ -22,7 +22,7 @@
 | [device_events](#device_events)                       | 6       |         |
 | [purchase_items](#purchase_items)                     | 10      |         |
 | [purchase_payments](#purchase_payments)               | 7       |         |
-| [purchases](#purchases)                               | 12      |         |
+| [purchases](#purchases)                               | 13      |         |
 | [receipt_settings](#receipt_settings)                 | 7       |         |
 | [sale_items](#sale_items)                             | 12      |         |
 | [sale_payments](#sale_payments)                       | 11      |         |
@@ -31,7 +31,7 @@
 | [sales](#sales)                                       | 24      |         |
 | [stock_movements](#stock_movements)                   | 12      |         |
 | [stock_opname_items](#stock_opname_items)             | 6       |         |
-| [stock_opnames](#stock_opnames)                       | 10      |         |
+| [stock_opnames](#stock_opnames)                       | 11      |         |
 | [stock_request_ledger](#stock_request_ledger)         | 9       |         |
 | [stock_transfer_items](#stock_transfer_items)         | 6       |         |
 | [stock_transfers](#stock_transfers)                   | 13      |         |
@@ -934,6 +934,7 @@
 | created_by          | uuid                     | -          | NO       | -                                                                                                  | [users.id](#users)         | -       |
 | supplier_invoice_no | text                     | -          | YES      | -                                                                                                  | -                          | -       |
 | due_date            | date                     | -          | YES      | -                                                                                                  | -                          | -       |
+| notes               | text                     | -          | YES      | -                                                                                                  | -                          | -       |
 | total_amount        | bigint                   | -          | NO       | -                                                                                                  | -                          | -       |
 | received_at         | timestamp with time zone | `now()`    | NO       | -                                                                                                  | -                          | -       |
 | status              | purchase_status          | `'OPEN'`   | NO       | -                                                                                                  | -                          | -       |
@@ -1321,6 +1322,7 @@
 | opname_no    | text                     | -           | NO       | -                                                   | -                  | -       |
 | location     | stock_location           | -           | NO       | -                                                   | -                  | -       |
 | status       | opname_status            | `'PENDING'` | NO       | -                                                   | -                  | -       |
+| reason       | text                     | -           | YES      | -                                                   | -                  | -       |
 | created_by   | uuid                     | -           | NO       | -                                                   | [users.id](#users) | -       |
 | reviewed_by  | uuid                     | -           | YES      | -                                                   | [users.id](#users) | -       |
 | reviewed_at  | timestamp with time zone | -           | YES      | -                                                   | -                  | -       |
@@ -1837,6 +1839,7 @@ erDiagram
         uuid created_by FK
         text supplier_invoice_no
         date due_date
+        text notes
         bigint total_amount
         timestamptz received_at
         purchase_status status
@@ -1953,6 +1956,7 @@ erDiagram
         text opname_no UK
         stock_location location
         opname_status status
+        text reason
         uuid created_by FK
         uuid reviewed_by FK
         timestamptz reviewed_at

@@ -127,6 +127,7 @@ export interface StockOpnameView {
   opnameNo: string;
   location: "WAREHOUSE" | "STORE";
   status: "PENDING" | "APPROVED" | "REJECTED";
+  reason: string | null;
   createdBy: ContextUser;
   reviewedBy: ContextUser | null;
   reviewedAt: Date | string | null;
@@ -639,8 +640,13 @@ export async function adjustStock(
       }
 
       const [opname] = await transaction`
-        insert into stock_opnames (opname_no, location, status, created_by)
-        values (${documentNumber("OPN")}, ${input.location}, 'PENDING', ${context.user!.id})
+        insert into stock_opnames (
+          opname_no, location, status, reason, created_by
+        )
+        values (
+          ${documentNumber("OPN")}, ${input.location}, 'PENDING',
+          ${input.reason.trim()}, ${context.user!.id}
+        )
         returning id`;
       await transaction`
         insert into stock_opname_items (
@@ -1303,8 +1309,8 @@ export async function getOpname(id: string): Promise<StockOpnameView | null> {
   const client = await getSqlClient();
   const [row] = await client`
     select
-      id, opname_no, location, status, created_by, reviewed_by, reviewed_at,
-      submitted_at, created_at, updated_at
+      id, opname_no, location, status, reason, created_by, reviewed_by,
+      reviewed_at, submitted_at, created_at, updated_at
     from stock_opnames
     where id = ${id}
     limit 1`;
@@ -1356,6 +1362,7 @@ async function buildOpname(
     opnameNo: row.opname_no as string,
     location: row.location as "WAREHOUSE" | "STORE",
     status: row.status as StockOpnameView["status"],
+    reason: (row.reason as string | null) ?? null,
     createdBy,
     reviewedBy: row.reviewed_by
       ? (users.get(row.reviewed_by as string) ?? null)
@@ -1409,8 +1416,8 @@ export async function listOpnames(input: {
 
   const rows = await client`
     select
-      id, opname_no, location, status, created_by, reviewed_by, reviewed_at,
-      submitted_at, created_at, updated_at
+      id, opname_no, location, status, reason, created_by, reviewed_by,
+      reviewed_at, submitted_at, created_at, updated_at
     from stock_opnames o
     where (${search}::text is null or o.opname_no ilike ${search})
       and (${status}::text is null or o.status::text = ${status})

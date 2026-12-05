@@ -406,6 +406,7 @@ StockOpnameRef.implement({
       nullable: false,
       resolve: (opname) => opname.status,
     }),
+    reason: t.exposeString("reason"),
     createdBy: t.field({
       type: UserRef,
       nullable: false,

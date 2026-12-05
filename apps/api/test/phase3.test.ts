@@ -2211,6 +2211,242 @@ test("stock request keys isolate principals and roll back failed writes", async 
   }
 });
 
+test("stock metadata persists adjustment reasons and purchase notes", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const productUnitId = unit(product, "pcs").id;
+    const reason = "cycle count reason";
+
+    const adjusted = await graphql(
+      server,
+      `
+        mutation ($input: AdjustStockInput!) {
+          adjustStock(input: $input) {
+            opname {
+              id
+              status
+              reason
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            location: "STORE",
+            productId: product.id,
+            physicalQty: "5",
+            reason,
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      adjusted.body.errors,
+      undefined,
+      JSON.stringify(adjusted.body),
+    );
+    const adjustedOpname = (
+      adjusted.body.data?.adjustStock as {
+        opname: { id: string; status: string; reason: string | null };
+      }
+    ).opname;
+    assert.equal(adjustedOpname.reason, reason);
+
+    const fetched = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          opname(id: $id) {
+            id
+            status
+            reason
+          }
+        }
+      `,
+      { variables: { id: adjustedOpname.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(fetched.body.errors, undefined, JSON.stringify(fetched.body));
+    assert.equal(
+      (fetched.body.data?.opname as { reason: string | null }).reason,
+      reason,
+    );
+
+    const approved = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          approveOpname(id: $id) {
+            id
+            status
+            reason
+          }
+        }
+      `,
+      { variables: { id: adjustedOpname.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(
+      approved.body.errors,
+      undefined,
+      JSON.stringify(approved.body),
+    );
+    const approvedOpname = approved.body.data?.approveOpname as {
+      status: string;
+      reason: string | null;
+    };
+    assert.equal(approvedOpname.status, "APPROVED");
+    assert.equal(approvedOpname.reason, reason);
+
+    const notes = "supplier delivery note";
+    const received = await graphql(
+      server,
+      `
+        mutation ($input: ReceiveStockInput!) {
+          receiveStock(input: $input) {
+            purchase {
+              id
+              notes
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            supplierId: supplier.id,
+            location: "WAREHOUSE",
+            notes,
+            items: [
+              {
+                productId: product.id,
+                productUnitId,
+                qty: "2",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      received.body.errors,
+      undefined,
+      JSON.stringify(received.body),
+    );
+    const receivedPurchase = (
+      received.body.data?.receiveStock as {
+        purchase: { id: string; notes: string | null };
+      }
+    ).purchase;
+    assert.equal(receivedPurchase.notes, notes);
+
+    const purchaseQuery = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          purchase(id: $id) {
+            id
+            notes
+          }
+        }
+      `,
+      { variables: { id: receivedPurchase.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(
+      purchaseQuery.body.errors,
+      undefined,
+      JSON.stringify(purchaseQuery.body),
+    );
+    assert.equal(
+      (purchaseQuery.body.data?.purchase as { notes: string | null }).notes,
+      notes,
+    );
+
+    const opnameCreated = await graphql(
+      server,
+      `
+        mutation ($input: CreateOpnameInput!) {
+          createOpname(input: $input) {
+            id
+            reason
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            location: "STORE",
+            items: [{ productId: product.id, physicalQty: "7" }],
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      opnameCreated.body.errors,
+      undefined,
+      JSON.stringify(opnameCreated.body),
+    );
+    assert.equal(
+      (opnameCreated.body.data?.createOpname as { reason: string | null })
+        .reason,
+      null,
+    );
+
+    const purchaseCreated = await graphql(
+      server,
+      `
+        mutation ($input: CreatePurchaseInput!) {
+          createPurchase(input: $input) {
+            id
+            notes
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            supplierId: supplier.id,
+            items: [
+              {
+                productId: product.id,
+                productUnitId,
+                qty: "1",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: ownerAuth.headers,
+      },
+    );
+    assert.equal(
+      purchaseCreated.body.errors,
+      undefined,
+      JSON.stringify(purchaseCreated.body),
+    );
+    assert.equal(
+      (purchaseCreated.body.data?.createPurchase as { notes: string | null })
+        .notes,
+      null,
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("stock request ledger retention removes old rows", async () => {
   const warehouse = await createUser("WAREHOUSE");
   const requestId = crypto.randomUUID();

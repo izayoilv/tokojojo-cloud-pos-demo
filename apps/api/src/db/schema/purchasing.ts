@@ -33,6 +33,7 @@ export const purchases = pgTable(
       .references(() => users.id, { onDelete: "restrict" }),
     supplierInvoiceNo: text("supplier_invoice_no"),
     dueDate: date("due_date"),
+    notes: text("notes"),
     totalAmount: bigint("total_amount", { mode: "number" }).notNull(),
     receivedAt: timestamp("received_at", { withTimezone: true })
       .notNull()
