@@ -611,6 +611,7 @@ type Purchase {
   dueDate: String
   id: ID!
   items: [PurchaseItem!]!
+  notes: String
   outstanding: String!
   paid: String!
   paymentStatus: PaymentStatus!
@@ -1081,6 +1082,7 @@ type StockOpname {
   items: [StockOpnameItem!]!
   location: StockLocation!
   opnameNo: String!
+  reason: String
   reviewedAt: DateTime
   reviewedBy: User
   status: OpnameStatus!

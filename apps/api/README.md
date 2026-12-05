@@ -155,8 +155,8 @@ unless `SEED_ALLOW=1` is set.
 The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
 adds `0005`, store/receipt settings and auth nonces add `0006`,
 credential-version token columns add `0007_credential_version_tokens`, and stock
-request idempotency adds `0008_stock_request_idempotency`. They are intended for
-a new database. A pre-merge dev database that applied the earlier
+request idempotency adds `0008_stock_request_idempotency`, and stock metadata
+adds `0009_stock_metadata`. They are intended for a new database. A pre-merge dev database that applied the earlier
 incremental chain must be reset with the compose `down -v` flow before
 `pnpm db:migrate`.
 
@@ -498,6 +498,10 @@ Clients generate one ID per logical stock command and persist it with the draft
 until the outcome is known. Do not reuse `clientOrderId`; that key belongs to
 sales. Ledger rows are kept for 90 days by default; `purgeExpiredStockRequests`
 is the cleanup hook.
+
+`adjustStock` stores its reason on `StockOpname.reason`; `receiveStock` stores
+`notes` on `Purchase.notes` and on the stock movements. `createOpname` and
+`createPurchase` leave those fields null.
 
 ### Store and receipt settings
 
