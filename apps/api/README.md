@@ -245,20 +245,26 @@ server and client implementation.
 The static matrix is `apps/api/src/auth/permissions.ts`. A test asserts that every
 SDL operation has exactly one policy. Summary:
 
-| Role        | Access                                                                                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `OWNER`     | All operations                                                                                                                            |
-| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                          |
-| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                        |
-| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
+| Role        | Access                                                                                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`     | All operations                                                                                                                                                  |
+| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                                                |
+| `CASHIER`   | Catalog read, customer read/write, stock balance/movement/low-stock/summary read, sales read/create, shifts read/write, dashboard read, settings read           |
+| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read, stock document read, receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
 
 OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
 
+`stock:read` covers balances, movements, low stock, and summary.
+`stock:documents:read` covers the `transfers`/`transfer`/`opnames`/`opname`
+documents and is granted to OWNER/ADMIN/WAREHOUSE only; CASHIER does not receive
+it.
+
 Android is restricted by a separate server-side allowlist:
 `ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
 auth/session operations, product/category catalog reads, supplier reads for the
-receive picker, stock reads, receive/adjust/transfer/opname writes
+receive picker, stock reads (`stock:read` and `stock:documents:read`),
+receive/adjust/transfer/opname writes
 (createOpname/submitOpname only; update/review are web-only), store and receipt
 settings reads, and `dashboardSummary`. It does not allow supplier or customer
 writes, customer reads, opname update/approval/rejection, shifts,
