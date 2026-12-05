@@ -1201,13 +1201,23 @@ export async function updateSyncBatchCounts(
 export async function findSaleRefByDeviceClientOrder(
   deviceId: string,
   clientOrderId: string,
-): Promise<{ id: string; shiftId: string } | null> {
+): Promise<{
+  id: string;
+  shiftId: string;
+  replayFingerprint: string | null;
+} | null> {
   const sql = await getSqlClient();
   const [row] = await sql`
-    select id, shift_id from sales
+    select id, shift_id, replay_fingerprint from sales
     where device_id = ${deviceId} and client_order_id = ${clientOrderId}
     limit 1`;
-  return row ? { id: row.id, shiftId: row.shift_id } : null;
+  return row
+    ? {
+        id: row.id,
+        shiftId: row.shift_id,
+        replayFingerprint: row.replay_fingerprint,
+      }
+    : null;
 }
 
 export async function insertDeviceEvent(
