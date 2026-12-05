@@ -155,10 +155,11 @@ unless `SEED_ALLOW=1` is set.
 The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
 adds `0005`, store/receipt settings and auth nonces add `0006`,
 credential-version token columns add `0007_credential_version_tokens`, and stock
-request idempotency adds `0008_stock_request_idempotency`, and stock metadata
-adds `0009_stock_metadata`. They are intended for a new database. A pre-merge dev database that applied the earlier
-incremental chain must be reset with the compose `down -v` flow before
-`pnpm db:migrate`.
+request idempotency adds `0008_stock_request_idempotency`, stock metadata adds
+`0009_stock_metadata`, and the sale replay fingerprint adds
+`0010_sale_replay_fingerprint`. They are intended for a new database. A pre-merge
+dev database that applied the earlier incremental chain must be reset with the
+compose `down -v` flow before `pnpm db:migrate`.
 
 Tests expect the migrations to be applied. To replay from scratch on the
 disposable local compose database:
@@ -508,6 +509,22 @@ is the cleanup hook.
 `adjustStock` stores its reason on `StockOpname.reason`; `receiveStock` stores
 `notes` on `Purchase.notes` and on the stock movements. `createOpname` and
 `createPurchase` leave those fields null.
+
+### Sale replay fingerprint
+
+`createSale` keeps `(device_id, client_order_id)` as the race guard and stores a
+canonical fingerprint of the validated sale payload on
+`sales.replay_fingerprint`. The fingerprint covers the shift, customer, items,
+payments, `clientSeq`, and `clientCreatedAt`; it excludes the request key and the
+device signature. A replay with the same key and fingerprint returns
+`{ sale, duplicate: true }`. A key reused with a different payload returns
+`CONFLICT` and creates nothing.
+
+`syncOfflineBatch` applies the same rule to per-order and batch replay: a change
+under an existing `clientOrderId` is `REJECTED` with code `CONFLICT`. A duplicate
+outside the viewer's shift scope still returns the generic `CONFLICT` and does not
+disclose the sale. A sale with a client order key but no stored fingerprint is
+treated as a mismatch; there is no legacy compatibility or backfill.
 
 ### Store and receipt settings
 

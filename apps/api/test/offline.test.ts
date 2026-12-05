@@ -823,6 +823,65 @@ test("sync processes shifts before orders and is idempotent per batch", async ()
     assert.equal(syncStatus.deviceStatus, "ACTIVE");
     assert.ok(syncStatus.offlineExpiresAt);
     assert.equal(syncStatus.lastBatch.id, duplicatePayload.batchId);
+
+    const changedOrder = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId: order.clientOrderId as string,
+      clientSeq: "2",
+      qty: "3",
+    });
+    const changed = await syncBatch(
+      server,
+      session,
+      makeBatch({ shifts: [shift], orders: [changedOrder] }),
+    );
+    assert.equal(changed.body.errors, undefined, JSON.stringify(changed.body));
+    const changedPayload = changed.body.data?.syncOfflineBatch as {
+      orders: Array<{
+        status: string;
+        serverId: string | null;
+        code: string | null;
+      }>;
+    };
+    assert.equal(changedPayload.orders[0]?.status, "REJECTED");
+    assert.equal(changedPayload.orders[0]?.code, "CONFLICT");
+    assert.equal(changedPayload.orders[0]?.serverId, null);
+
+    const [saleAfterChange] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${session.deviceId}`;
+    assert.equal(saleAfterChange.total, 1);
+
+    const [fingerprintRow] = await testSql`
+      select replay_fingerprint from sales where id = ${sale.id}`;
+    assert.ok(fingerprintRow.replay_fingerprint);
+    await testSql`
+      update sales set replay_fingerprint = null where id = ${sale.id}`;
+    const changedFingerprint = await syncBatch(server, session, batch);
+    assert.equal(
+      changedFingerprint.body.errors,
+      undefined,
+      JSON.stringify(changedFingerprint.body),
+    );
+    const changedFingerprintPayload = changedFingerprint.body.data
+      ?.syncOfflineBatch as {
+      orders: Array<{
+        status: string;
+        serverId: string | null;
+        code: string | null;
+      }>;
+    };
+    assert.equal(changedFingerprintPayload.orders[0]?.status, "REJECTED");
+    assert.equal(changedFingerprintPayload.orders[0]?.code, "CONFLICT");
+    assert.equal(changedFingerprintPayload.orders[0]?.serverId, null);
+    await testSql`
+      update sales
+      set replay_fingerprint = ${fingerprintRow.replay_fingerprint}
+      where id = ${sale.id}`;
   } finally {
     await server.close();
   }

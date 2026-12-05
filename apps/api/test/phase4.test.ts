@@ -874,15 +874,55 @@ test("sales support cash, partial DEBT, idempotency, discounts, and void rules",
     };
     assert.equal(secondSale.duplicate, true);
     assert.equal(secondSale.sale.id, firstSale.sale.id);
+
+    const changed = await createSale(server, native, {
+      ...nativeInput,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "3",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "QRIS", amount: "30000" }],
+    });
+    assert.equal(errorCode(changed.body), "CONFLICT");
+    assert.equal(changed.body.data, null);
+
+    const concurrentId = crypto.randomUUID();
+    const concurrentInput = {
+      ...nativeInput,
+      clientOrderId: concurrentId,
+      clientSeq: "2",
+    };
+    const concurrent = await Promise.all([
+      createSale(server, native, concurrentInput),
+      createSale(server, native, concurrentInput),
+    ]);
+    const concurrentSales = concurrent.map((result) => {
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data?.createSale as {
+        duplicate: boolean;
+        sale: { id: string };
+      };
+    });
+    assert.deepEqual(concurrentSales.map((result) => result.duplicate).sort(), [
+      false,
+      true,
+    ]);
+    assert.equal(concurrentSales[0]?.sale.id, concurrentSales[1]?.sale.id);
+
     const [count] = await testSql`
       select count(*)::int as total from sales
       where device_id = ${firstSale.sale.deviceId}
-        and client_order_id = ${clientOrderId}`;
-    assert.equal(count.total, 1);
+        and client_order_id in (${clientOrderId}, ${concurrentId})`;
+    assert.equal(count.total, 2);
     const [movementCount] = await testSql`
       select count(*)::int as total from stock_movements
-      where reference_type = 'SALE' and reference_id = ${firstSale.sale.id}`;
-    assert.equal(movementCount.total, 1);
+      where reference_type = 'SALE'
+        and reference_id in (${firstSale.sale.id}, ${concurrentSales[0]?.sale.id})`;
+    assert.equal(movementCount.total, 2);
   } finally {
     await server.close();
   }

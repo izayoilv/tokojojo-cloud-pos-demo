@@ -20,7 +20,12 @@ import {
 import { userRowToContextUser } from "../auth/user-mapper.ts";
 import type { RequestContext } from "../graphql/context.ts";
 import { apiError, validationFailed } from "../graphql/errors.ts";
-import { createSale, getShift } from "../sales/service.ts";
+import {
+  createSale,
+  getShift,
+  saleReplayFingerprint,
+  type SaleReplayPayload,
+} from "../sales/service.ts";
 import { canonicalJson, optional, sha256Hex } from "./canonical.ts";
 
 const DEFAULT_BATCH_LIMIT = 50;
@@ -183,6 +188,27 @@ function orderSigningBytes(input: SyncOrderInputView, userId: string): string {
   return canonicalJson(order);
 }
 
+function orderReplayPayload(order: SyncOrderInputView): SaleReplayPayload {
+  return {
+    shiftId: order.shiftId,
+    customerId: order.customerId ?? null,
+    items: order.items.map((item) => ({
+      productId: item.productId,
+      productUnitId: item.productUnitId,
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+    })),
+    payments: order.payments.map((payment) => ({
+      method: payment.method,
+      amount: payment.amount,
+      cashReceived: payment.cashReceived ?? null,
+      paymentRef: payment.paymentRef ?? null,
+    })),
+    clientSeq: order.clientSeq,
+    clientCreatedAt: order.clientCreatedAt,
+  };
+}
+
 async function duplicateBatchResults(
   input: SyncOfflineBatchInputView,
   existing: SyncBatchRow,
@@ -204,12 +230,14 @@ async function duplicateBatchResults(
   const saleRows =
     orderIds.length > 0
       ? ((await client`
-          select id, client_order_id, shift_id from sales
+          select id, client_order_id, shift_id, replay_fingerprint
+          from sales
           where device_id = ${existing.deviceId}
             and client_order_id = any(${orderIds}::uuid[])`) as Array<{
           id: string;
           client_order_id: string;
           shift_id: string;
+          replay_fingerprint: string | null;
         }>)
       : [];
   const salesByClientOrder = new Map(
@@ -228,7 +256,13 @@ async function duplicateBatchResults(
   });
   const orders: SyncItemResultView[] = input.orders.map((order) => {
     const sale = salesByClientOrder.get(order.clientOrderId.toLowerCase());
-    if (sale && !sameUuid(sale.shift_id, order.shiftId)) {
+    const replayFingerprint = saleReplayFingerprint(orderReplayPayload(order));
+    if (
+      sale &&
+      (!sameUuid(sale.shift_id, order.shiftId) ||
+        !sale.replay_fingerprint ||
+        sale.replay_fingerprint !== replayFingerprint)
+    ) {
       return {
         clientId: order.clientOrderId,
         status: "REJECTED",
@@ -664,8 +698,13 @@ async function processOrder(
     order.clientOrderId,
   );
   if (existingSale) {
+    const replayFingerprint = saleReplayFingerprint(orderReplayPayload(order));
     // Idempotency is scoped to the order's shift; never expose a foreign sale.
-    if (!sameUuid(existingSale.shiftId, order.shiftId)) {
+    if (
+      !sameUuid(existingSale.shiftId, order.shiftId) ||
+      !existingSale.replayFingerprint ||
+      existingSale.replayFingerprint !== replayFingerprint
+    ) {
       await rejectOrder(context, proof, order, batchId, "CONFLICT");
       return {
         clientId: order.clientOrderId,

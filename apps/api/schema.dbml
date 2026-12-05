@@ -565,6 +565,7 @@ Table "sales" {
   "client_order_id" uuid
   "client_seq" bigint
   "client_created_at" timestamptz
+  "replay_fingerprint" text
   "received_at" timestamptz [not null, default: `now()`]
   "signature_verified" boolean [not null, default: false]
   "price_variance" bigint [not null, default: 0]
