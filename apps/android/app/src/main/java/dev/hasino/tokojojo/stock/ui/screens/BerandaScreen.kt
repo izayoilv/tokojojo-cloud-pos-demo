@@ -30,11 +30,12 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
-import dev.hasino.tokojojo.stock.data.inventoryValue
-import dev.hasino.tokojojo.stock.data.lowStockProducts
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
+import dev.hasino.tokojojo.stock.data.toRupiahLong
+import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.ApprovalBanner
 import dev.hasino.tokojojo.stock.ui.components.BannerTone
@@ -62,9 +63,9 @@ fun BerandaScreen(
     onRefresh: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    val lowStock = lowStockProducts(state.products)
+    val lowStock = state.lowStock.map { it.product.toUiProduct() }.distinctBy { it.id }
     val priority = lowStock.take(3)
-    val stockValue = inventoryValue(state.products)
+    val stockValue = state.stockSummary?.totalValue
 
     if (state.loading && state.products.isEmpty()) {
         BerandaSkeleton()
@@ -126,14 +127,14 @@ fun BerandaScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatCard(
                         label = "Stok menipis",
-                        value = "${lowStock.size} SKU",
-                        hint = "${lowStock.count { it.warehouseStock <= it.minWarehouse }} di gudang",
+                        value = "${state.stockSummary?.lowCount ?: lowStock.size} SKU",
+                        hint = state.stockSummary?.let { "${it.lowCount} di gudang" } ?: "Tidak tersedia",
                         accent = colors.warning,
                         modifier = Modifier.weight(1f).padding(top = 8.dp),
                     )
                     StatCard(
                         label = "Nilai stok",
-                        value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
+                        value = stockValue?.let { formatCompactRupiah(it.toRupiahLong()) } ?: "—",
                         hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
                         accent = colors.primary,
                         modifier = Modifier.weight(1f).padding(top = 8.dp),
@@ -309,13 +310,13 @@ private fun PriorityRow(
                 maxLines = 1,
             )
             Text(
-                "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
+                "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))} · Toko ${formatQuantity(stockAt(product, Location.STORE))}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
             )
         }
-        StatusBadge(stockStatus(product))
+        StatusBadge(product.serverStatus ?: stockStatus(product))
     }
 }
 

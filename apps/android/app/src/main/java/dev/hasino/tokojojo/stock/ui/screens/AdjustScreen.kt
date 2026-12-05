@@ -39,7 +39,9 @@ import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.adjustmentValue
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockVariance
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -58,12 +60,14 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun AdjustScreen(
     state: StockUiState,
     initialProductId: String?,
-    onSubmit: (productId: String, location: Location, physicalQty: Int, reason: String) -> Unit,
+    onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
+    onSubmit: (productId: String, location: Location, physicalQty: BigDecimal, reason: String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var productId by remember { mutableStateOf(initialProductId) }
@@ -74,17 +78,18 @@ fun AdjustScreen(
     var productMenu by remember { mutableStateOf(false) }
 
     val product = state.products.firstOrNull { it.id == productId }
-    val systemQty = product?.let { stockAt(it, location) } ?: 0
-    val physicalQty = physicalText.toIntOrNull()
+    val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
+    val physicalQty = parseQuantity(physicalText, allowZero = true)
     val variance = physicalQty?.let { stockVariance(systemQty, it) }
 
     LaunchedEffect(productId, location) {
-        if (product != null) physicalText = stockAt(product, location).toString()
+        if (product != null) physicalText = formatQuantity(stockAt(product, location))
     }
 
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
                 productId = it.product.id
@@ -188,13 +193,13 @@ fun AdjustScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "$systemQty ${product?.baseUnit?.name.orEmpty()}",
-                            color = if (systemQty < 0) colors.danger else colors.ink,
+                            text = "${formatQuantity(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
+                            color = if (systemQty < java.math.BigDecimal.ZERO) colors.danger else colors.ink,
                             fontFamily = PlusJakarta,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                         )
-                        if (systemQty < 0) {
+                        if (systemQty < java.math.BigDecimal.ZERO) {
                             Text(
                                 "Stok sistem negatif — jangan di-clamp.",
                                 color = colors.danger,
@@ -206,11 +211,13 @@ fun AdjustScreen(
                     Column(horizontalAlignment = Alignment.End) {
                         Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            text = variance?.let { if (it > 0) "+$it" else it.toString() } ?: "—",
+                            text =
+                                variance?.let { if (it > java.math.BigDecimal.ZERO) "+${formatQuantity(it)}" else formatQuantity(it) }
+                                    ?: "—",
                             color =
                                 when {
-                                    variance == null || variance == 0 -> colors.inkMuted
-                                    variance > 0 -> colors.success
+                                    variance == null || variance.compareTo(java.math.BigDecimal.ZERO) == 0 -> colors.inkMuted
+                                    variance > java.math.BigDecimal.ZERO -> colors.success
                                     else -> colors.danger
                                 },
                             fontFamily = PlusJakarta,
@@ -223,11 +230,11 @@ fun AdjustScreen(
                 FieldLabel("Stok fisik")
                 OutlinedTextField(
                     value = physicalText,
-                    onValueChange = { physicalText = it.filter { char -> char.isDigit() || char == '-' } },
+                    onValueChange = { physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' } },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     enabled = product != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
                 )
@@ -237,20 +244,20 @@ fun AdjustScreen(
                         dev.hasino.tokojojo.stock.ui.components.TextBadge(
                             label =
                                 when {
-                                    variance == 0 -> "SESUAI"
-                                    variance > 0 -> "LEBIH $variance"
-                                    else -> "KURANG ${-variance}"
+                                    variance.compareTo(java.math.BigDecimal.ZERO) == 0 -> "SESUAI"
+                                    variance > java.math.BigDecimal.ZERO -> "LEBIH ${formatQuantity(variance)}"
+                                    else -> "KURANG ${formatQuantity(-variance)}"
                                 },
                             foreground =
                                 when {
-                                    variance == 0 -> colors.success
-                                    variance > 0 -> colors.info
+                                    variance.compareTo(java.math.BigDecimal.ZERO) == 0 -> colors.success
+                                    variance > java.math.BigDecimal.ZERO -> colors.info
                                     else -> colors.danger
                                 },
                             background =
                                 when {
-                                    variance == 0 -> colors.successSoft
-                                    variance > 0 -> colors.infoSoft
+                                    variance.compareTo(java.math.BigDecimal.ZERO) == 0 -> colors.successSoft
+                                    variance > java.math.BigDecimal.ZERO -> colors.infoSoft
                                     else -> colors.dangerSoft
                                 },
                         )
@@ -280,11 +287,11 @@ fun AdjustScreen(
 
         PrimaryButton(
             text = "Kirim untuk persetujuan",
-            onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: 0, reason) } },
-            enabled = product != null && physicalQty != null && physicalQty >= 0,
+            onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) } },
+            enabled = false,
         )
         Text(
-            text = "Android tidak mengubah stok langsung. Approval dilakukan di Admin Web → Gudang.",
+            text = "Belum tersambung ke server. Penyesuaian stok aktif pada slice berikutnya.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
             fontSize = 14.sp,

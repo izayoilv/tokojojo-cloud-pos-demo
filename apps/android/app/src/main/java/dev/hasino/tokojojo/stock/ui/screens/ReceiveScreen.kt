@@ -43,9 +43,12 @@ import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.baseQuantity
+import dev.hasino.tokojojo.stock.data.convertUnitCost
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.receiptTotal
 import dev.hasino.tokojojo.stock.data.unitFor
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -63,10 +66,12 @@ import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun ReceiveScreen(
     state: StockUiState,
+    onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
     onSubmit: (supplierId: String, reference: String, notes: String, lines: List<ReceiveLine>) -> Unit,
     onSaveDraft: (ReceiveDraft) -> Unit,
     onClearDraft: () -> Unit,
@@ -108,14 +113,14 @@ fun ReceiveScreen(
         val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
         lines =
             if (existing >= 0) {
-                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + 1) }
+                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + BigDecimal.ONE) }
             } else {
                 lines +
                     ReceiveLine(
                         product.id,
                         unit.id,
-                        1,
-                        (product.cost ?: 0) * unit.conversionQty,
+                        BigDecimal.ONE,
+                        convertUnitCost(product.cost ?: 0, unit.conversionQty),
                     )
             }
         validation = null
@@ -124,6 +129,7 @@ fun ReceiveScreen(
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
                 addProduct(it)
@@ -278,6 +284,7 @@ fun ReceiveScreen(
                 modifier = Modifier.weight(1f),
             )
             Button(
+                enabled = false,
                 onClick = {
                     when {
                         supplierId.isBlank() -> {
@@ -288,7 +295,7 @@ fun ReceiveScreen(
                             validation = "Tambahkan minimal satu baris barang."
                         }
 
-                        lines.any { it.quantity <= 0 } -> {
+                        lines.any { it.quantity <= BigDecimal.ZERO } -> {
                             validation = "Jumlah harus lebih dari nol."
                         }
 
@@ -307,7 +314,7 @@ fun ReceiveScreen(
             }
         }
         Text(
-            text = "Penerimaan membuat purchase + pergerakan PURCHASE di ledger. Offline hanya menyimpan draft lokal.",
+            text = "Belum tersambung ke server. Penerimaan aktif pada slice berikutnya; draft lokal tetap tersedia.",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
             fontSize = 14.sp,
@@ -374,7 +381,7 @@ private fun ReceiveLineCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "${option.name} (${option.conversionQty}x)",
+                                        "${option.name} (${formatQuantity(option.conversionQty)}x)",
                                         fontFamily = PlusJakarta,
                                         fontSize = 14.sp,
                                     )
@@ -383,7 +390,7 @@ private fun ReceiveLineCard(
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = (product.cost ?: 0) * option.conversionQty,
+                                            unitCost = convertUnitCost(product.cost ?: 0, option.conversionQty),
                                         ),
                                     )
                                     onUnitMenuChange(false)
@@ -393,15 +400,14 @@ private fun ReceiveLineCard(
                     }
                 }
                 OutlinedTextField(
-                    value = line.quantity.toString(),
+                    value = formatQuantity(line.quantity),
                     onValueChange = { raw ->
-                        val qty = raw.filter(Char::isDigit).toIntOrNull() ?: 0
-                        onChange(line.copy(quantity = qty))
+                        parseQuantity(raw)?.let { qty -> onChange(line.copy(quantity = qty)) }
                     },
-                    modifier = Modifier.width(84.dp),
+                    modifier = Modifier.width(96.dp),
                     label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
                 )

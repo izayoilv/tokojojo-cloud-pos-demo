@@ -129,6 +129,7 @@ private fun MainShell(
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = viewModel::lookupBarcode,
             onDismiss = { scannerOpen = false },
             onProductPicked = { match ->
                 scannerOpen = false
@@ -214,6 +215,7 @@ private fun MainShell(
                         entry<ReceiveKey> {
                             ReceiveScreen(
                                 state = state,
+                                onLookup = viewModel::lookupBarcode,
                                 onSubmit = viewModel::submitReceipt,
                                 onSaveDraft = viewModel::saveReceiveDraft,
                                 onClearDraft = viewModel::clearReceiveDraft,
@@ -237,10 +239,12 @@ private fun MainShell(
                             )
                         }
                         entry<StockDetailKey> { key ->
+                            LaunchedEffect(key.productId) { viewModel.loadProductDetail(key.productId) }
                             val product = state.products.firstOrNull { it.id == key.productId }
                             StockDetailScreen(
                                 product = product,
                                 movements = state.movements[key.productId].orEmpty(),
+                                stockSummary = state.stockSummary,
                                 onReceive = { goTopLevel(ReceiveKey) },
                                 onAdjust = { productId -> backStack.add(AdjustKey(productId)) },
                             )
@@ -248,6 +252,7 @@ private fun MainShell(
                         entry<AdjustKey> { key ->
                             AdjustScreen(
                                 state = state,
+                                onLookup = viewModel::lookupBarcode,
                                 initialProductId = key.productId,
                                 onSubmit = viewModel::submitAdjustment,
                             )

@@ -7,9 +7,11 @@ import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.apollo)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.metro)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -37,9 +39,21 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"https://api.tokojojo.example\"",
+        )
     }
 
     buildTypes {
+        debug {
+            buildConfigField(
+                "String",
+                "API_BASE_URL",
+                "\"http://10.0.2.2:3000\"",
+            )
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -60,6 +74,15 @@ android {
     }
 }
 
+apollo {
+    service("api") {
+        packageName.set("dev.hasino.tokojojo.stock.graphql")
+        schemaFile.set(rootProject.file("../../packages/graphql/schema.graphql"))
+        srcDir(rootProject.file("../../packages/graphql/operations/android"))
+        mapScalar("DateTime", "kotlin.String")
+    }
+}
+
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(25))
@@ -75,6 +98,11 @@ kotlin {
 
 dependencies {
     implementation(libs.core.ktx)
+    implementation(libs.apollo.runtime)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    implementation(libs.bouncycastle)
+    implementation(libs.paseto)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -86,6 +114,7 @@ dependencies {
     implementation(libs.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coroutines.android)
+    ksp(libs.room.compiler)
     implementation(libs.metro.runtime)
     implementation(libs.mlkit.barcode)
     implementation(libs.camera.camera2)
@@ -94,10 +123,10 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
-    testImplementation(libs.paseto)
     testImplementation(libs.bouncycastle)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.apollo.mockserver)
 
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)

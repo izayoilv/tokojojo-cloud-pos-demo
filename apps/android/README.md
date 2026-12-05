@@ -39,9 +39,10 @@ that is not an authorization to sell offline. Android cannot call
 | Barcode     | ML Kit 17.3 bundled + CameraX                               |
 | Auth        | PASETO v4.public + opaque refresh                           |
 
-The current app module uses Compose, Navigation 3, Metro, ML Kit, and CameraX
-with local mock data. Apollo and Room remain for #13; #13 and #21 own the
-integration and platform work.
+The app wires Apollo codegen, native auth/device enrollment, and stock reads
+(list, detail, and dashboard) from the GraphQL API. Room caches stock reads
+only; receive/adjust/transfer/opname mutations and drafts remain slices 3–4.
+#21 owns platform work.
 
 ## Full-UI #21
 
@@ -65,6 +66,76 @@ integration and platform work.
   multiple lines with stock/physical validation.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
   demo credentials/UI strings.
+
+## Device key decision (pending owner confirmation)
+
+The author selected a hybrid device-key strategy for #13. `minSdk` stays 26 and
+must not be raised for this slice.
+
+- On API 33+, the app probes Android Keystore Ed25519 (StrongBox first, then
+  TEE) by generating a key, signing a probe message, and verifying with
+  BouncyCastle. API level alone is not treated as support.
+- If the probe fails, API 26+ uses a 32-byte SecureRandom seed signed with
+  BouncyCastle. The seed is encrypted with AES-256-GCM under an Android Keystore
+  key (StrongBox when available, otherwise TEE). Only ciphertext and IV live in
+  an app-private file.
+- Key files live under `filesDir/auth/`, are excluded from backup/device
+  transfer, and are never stored in Room or plaintext preferences. Access and
+  refresh tokens use a separate Keystore-encrypted token file.
+- An enrolled identity whose key cannot be loaded surfaces `DeviceKeyLost`,
+  wipes tokens, and requires explicit re-enrollment. The app never silently
+  generates a replacement key.
+- Keystore aliases are per key id so a second key can later coexist for
+  `rotateDeviceKey`; rotation is not implemented in this slice.
+
+This decision is marked **pending owner confirmation**.
+
+Device evidence so far:
+
+- Infinix X6731B (Android 14, SDK 34): StrongBox rejects EC `ed25519`
+  (`Unsupported StrongBox EC: ed25519`), and the `Ed25519` KeyPairGenerator name
+  is absent. The TEE path works with `EC` + `ECGenParameterSpec("ed25519")`,
+  loading the private key and certificate separately, extracting the raw public
+  key by Ed25519 OID, signing with `Signature("Ed25519")`, and verifying with
+  BouncyCastle.
+- Ed25519 KeyInfo is readable through `KeyFactory("EC")` and reports
+  `securityLevel=SOFTWARE`, `secure=false`, `strongBox=false`. The probe labels
+  this `KEYSTORE_SOFTWARE`; `KEYSTORE_UNVERIFIED` is reserved for KeyInfo read
+  failures. The policy choice between accepting software-level Keystore and
+  requiring `secure=true` plus the software-wrapped fallback is pending owner
+  confirmation.
+- The AES wrapping key for `SOFTWARE_WRAPPED` is in the TEE, not StrongBox:
+  `isInsideSecureHardware=true`, `securityLevel=TEE`, `strongBox=false`.
+- StrongBox does not support EC `ed25519` on this device.
+- I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
+  It did not exercise this app's device-key probe or signer selection.
+- Six of seven instrumented tests passed on the Infinix. The alias-cleanup test
+  was corrected to force a VERIFY failure through BouncyCastle signing; the
+  corrected seven-test run has not been repeated here.
+- Still unverified: policy decision on software-level Keystore, and anything on
+  hardware other than the Infinix.
+
+## Local API testing
+
+The app is online-only. For local development:
+
+1. Start the disposable compose PostgreSQL, apply migrations, and seed twice:
+   `podman-compose -f compose.dev.yaml up -d`, then `pnpm db:migrate` and
+   `pnpm db:seed` twice.
+2. Start the API with `APP_ENV=development`; see `apps/api/README.md` Runtime for
+   `PASSWORD_PEPPER`/version and PASETO key requirements. Development may
+   generate an ephemeral PASETO key, but restarts invalidate issued tokens.
+3. Run the debug app on an emulator. The debug build uses
+   `http://10.0.2.2:3000` and permits cleartext HTTP only in the debug manifest;
+   release uses HTTPS and keeps cleartext disabled.
+4. The first login enrolls the device and returns `PENDING` with no tokens. An
+   OWNER/ADMIN web login is required to approve it. Open GraphiQL at `/graphql`
+   or Altair at `/altair/` (both available only in explicit development/test),
+   sign in through the web login mutation, send the
+   `__Host-tokojojo_csrf` cookie value as `X-CSRF-Token`, and run
+   `mutation { approveDevice(deviceId: "<id>") { id status } }`.
+5. Retry login explicitly in the app after approval. Pending retries are never
+   background loops.
 
 ## Commands
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.catalogCountLabel
 import dev.hasino.tokojojo.stock.data.filterStockProducts
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -114,7 +115,7 @@ fun StockListScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${products.size} produk",
+                text = catalogCountLabel(state.products.size, state.catalogTotal ?: state.products.size),
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,

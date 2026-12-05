@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.FieldLabel
@@ -50,6 +51,7 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun TransferScreen(
@@ -80,10 +82,10 @@ fun TransferScreen(
     ) {
         InfoBanner(
             title = "Mutasi stok",
-            body = "Pindahkan stok dari Gudang Belakang ke Area Toko. Stok berpindah saat mutasi diselesaikan.",
+            body = "Pindahkan stok dari Gudang Belakang ke Area Toko. Belum tersambung ke server; mutasi aktif pada slice berikutnya.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
         )
-        PrimaryButton(text = "Buat Mutasi", onClick = { showCreate = true })
+        PrimaryButton(text = "Buat Mutasi", onClick = { showCreate = true }, enabled = false)
         Text("Riwayat mutasi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (state.transfers.isEmpty()) {
             TokoCard { EmptyState(title = "Belum ada mutasi", body = "Buat mutasi pertama dari gudang ke area toko.") }
@@ -134,6 +136,7 @@ private fun TransferRow(
             if (transfer.status != "COMPLETED") {
                 Button(
                     onClick = onComplete,
+                    enabled = false,
                     modifier = Modifier.fillMaxWidth().height(Dimens.controlHeight).padding(top = 8.dp),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
@@ -171,7 +174,7 @@ private fun TransferCreateDialog(
                 .orEmpty(),
         )
     }
-    var quantity by remember { mutableStateOf(1) }
+    var quantity by remember { mutableStateOf(BigDecimal.ONE) }
     var productMenu by remember { mutableStateOf(false) }
     var unitMenu by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<TransferLine>()) }
@@ -179,14 +182,14 @@ private fun TransferCreateDialog(
     val product = state.products.firstOrNull { it.id == productId }
     val unit = product?.units?.firstOrNull { it.id == unitId } ?: product?.baseUnit
     val available =
-        product?.let { if (from == Location.WAREHOUSE) it.warehouseStock else it.storeStock } ?: 0
+        product?.let { if (from == Location.WAREHOUSE) it.warehouseStock else it.storeStock } ?: java.math.BigDecimal.ZERO
 
     fun addLine() {
         if (product == null || unit == null) {
             error = "Pilih produk terlebih dahulu."
             return
         }
-        if (quantity <= 0) {
+        if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
             error = "Jumlah harus lebih dari nol."
             return
         }
@@ -199,7 +202,7 @@ private fun TransferCreateDialog(
             return
         }
         lines = lines + TransferLine(product.id, unit.id, quantity)
-        quantity = 1
+        quantity = BigDecimal.ONE
         error = null
     }
 
@@ -298,7 +301,7 @@ private fun TransferCreateDialog(
                 FieldLabel("Jumlah")
                 QuantityStepper(value = quantity, onValueChange = { quantity = it })
                 Text(
-                    "Tersedia: $available ${product?.baseUnit?.name.orEmpty()}",
+                    "Tersedia: ${formatQuantity(available)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -316,7 +319,7 @@ private fun TransferCreateDialog(
                             val lineUnit = lineProduct?.units?.firstOrNull { it.id == line.unitId }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${lineProduct?.name ?: line.productId} · ${line.quantity} ${lineUnit?.name.orEmpty()}",
+                                    "${lineProduct?.name ?: line.productId} · ${formatQuantity(line.quantity)} ${lineUnit?.name.orEmpty()}",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,
@@ -359,6 +362,7 @@ private fun TransferCreateDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        enabled = false,
                     )
                 }
             }

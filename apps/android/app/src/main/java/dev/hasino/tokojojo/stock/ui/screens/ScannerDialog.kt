@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,8 +40,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.ScanMatch
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
-import dev.hasino.tokojojo.stock.data.resolveScan
 import dev.hasino.tokojojo.stock.ui.components.CameraScanner
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.PrimaryButton
@@ -52,10 +53,12 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import kotlinx.coroutines.launch
 
 @Composable
 fun ScannerDialog(
     products: List<Product>,
+    onLookup: suspend (String) -> ScanMatch?,
     onDismiss: () -> Unit,
     onProductPicked: (ScanMatch) -> Unit,
     soundEnabled: Boolean = true,
@@ -63,6 +66,7 @@ fun ScannerDialog(
 ) {
     val colors = LocalTokoColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<ScanMatch?>(null) }
     var notFound by remember { mutableStateOf(false) }
@@ -89,10 +93,12 @@ fun ScannerDialog(
     }
 
     fun lookup(value: String) {
-        val match = resolveScan(products, value)
-        result = match
-        notFound = match == null
-        if (match != null) feedback()
+        scope.launch {
+            val match = onLookup(value)
+            result = match
+            notFound = match == null
+            if (match != null) feedback()
+        }
     }
 
     Dialog(
@@ -219,7 +225,7 @@ fun ScannerDialog(
                                 }
                             }
                             Text(
-                                "Stok gudang ${product.warehouseStock} ${product.baseUnit.name} · ${product.cost?.let(
+                                "Stok gudang ${formatQuantity(product.warehouseStock)} ${product.baseUnit.name} · ${product.cost?.let(
                                     ::formatRupiah,
                                 ) ?: "—"}",
                                 color = colors.inkSecondary,

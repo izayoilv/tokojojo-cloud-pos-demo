@@ -1,5 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
+import java.math.BigDecimal
+
 enum class Location(
     val label: String,
 ) {
@@ -39,7 +41,7 @@ enum class DeviceStatus {
 data class ProductUnit(
     val id: String,
     val name: String,
-    val conversionQty: Int,
+    val conversionQty: BigDecimal,
     val sellingPrice: Long,
     val barcode: String,
 )
@@ -53,20 +55,22 @@ data class Product(
     val units: List<ProductUnit>,
     val cost: Long?,
     val price: Long,
-    val warehouseStock: Int,
-    val storeStock: Int,
-    val minWarehouse: Int,
-    val minStore: Int,
+    val warehouseStock: BigDecimal,
+    val storeStock: BigDecimal,
+    val minWarehouse: BigDecimal,
+    val minStore: BigDecimal,
+    val isNegative: Boolean = false,
+    val serverStatus: StockStatus? = null,
 ) {
     val baseUnit: ProductUnit
-        get() = units.first { it.conversionQty == 1 }
+        get() = units.firstOrNull { it.conversionQty.compareTo(BigDecimal.ONE) == 0 } ?: units.first()
 }
 
 data class StockMovement(
     val time: String,
     val type: String,
     val location: Location,
-    val quantity: Int,
+    val quantity: BigDecimal,
     val reference: String,
 )
 
@@ -79,7 +83,7 @@ data class Supplier(
 data class ReceiveLine(
     val productId: String,
     val unitId: String,
-    val quantity: Int,
+    val quantity: BigDecimal,
     val unitCost: Long,
 )
 
@@ -114,8 +118,8 @@ data class Adjustment(
     val productId: String,
     val productName: String,
     val location: Location,
-    val systemQty: Int,
-    val physicalQty: Int,
+    val systemQty: BigDecimal,
+    val physicalQty: BigDecimal,
     val reason: String,
     val time: String,
     val status: String = "PENDING_REVIEW",
@@ -124,7 +128,7 @@ data class Adjustment(
 data class TransferLine(
     val productId: String,
     val unitId: String,
-    val quantity: Int,
+    val quantity: BigDecimal,
 )
 
 data class Transfer(
@@ -140,8 +144,8 @@ data class Transfer(
 
 data class OpnameItem(
     val productId: String,
-    val systemQty: Int,
-    val physicalQty: Int,
+    val systemQty: BigDecimal,
+    val physicalQty: BigDecimal,
 )
 
 data class Opname(
