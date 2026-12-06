@@ -59,7 +59,11 @@ query Product($id: ID!) {
   }
 }
 
-query StockBalances($filter: StockBalanceFilter, $page: PageInput, $sort: SortInput) {
+query StockBalances(
+  $filter: StockBalanceFilter
+  $page: PageInput
+  $sort: SortInput
+) {
   stockBalances(filter: $filter, page: $page, sort: $sort) {
     items {
       ...StockBalanceFields
@@ -70,7 +74,11 @@ query StockBalances($filter: StockBalanceFilter, $page: PageInput, $sort: SortIn
   }
 }
 
-query StockMovements($filter: StockMovementFilter, $page: PageInput, $sort: SortInput) {
+query StockMovements(
+  $filter: StockMovementFilter
+  $page: PageInput
+  $sort: SortInput
+) {
   stockMovements(filter: $filter, page: $page, sort: $sort) {
     items {
       id
@@ -163,5 +171,96 @@ query Suppliers($filter: SupplierFilter, $page: PageInput, $sort: SortInput) {
     pageInfo {
       ...PageInfoFields
     }
+  }
+}
+
+mutation ReceiveStock($input: ReceiveStockInput!) {
+  receiveStock(input: $input) {
+    purchase {
+      id
+      purchaseNo
+      notes
+    }
+    movements {
+      id
+      productId
+      qtyChange
+      movementType
+      location
+      notes
+      referenceType
+      referenceId
+    }
+  }
+}
+
+mutation AdjustStock($input: AdjustStockInput!) {
+  adjustStock(input: $input) {
+    opname {
+      id
+      opnameNo
+      status
+      reason
+      submittedAt
+    }
+  }
+}
+
+mutation CreateTransfer($input: CreateTransferInput!) {
+  createTransfer(input: $input) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+mutation CompleteTransfer($id: ID!) {
+  completeTransfer(id: $id) {
+    id
+    status
+    completedAt
+  }
+}
+
+mutation CancelTransfer($id: ID!) {
+  cancelTransfer(id: $id) {
+    id
+    status
+    cancelledAt
+  }
+}
+
+mutation CreateOpname($input: CreateOpnameInput!) {
+  createOpname(input: $input) {
+    id
+    opnameNo
+    location
+    status
+    reason
+    submittedAt
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+    }
+  }
+}
+
+mutation SubmitOpname($id: ID!) {
+  submitOpname(id: $id) {
+    id
+    status
+    submittedAt
   }
 }
