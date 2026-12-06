@@ -182,7 +182,11 @@ class StockMathTest {
     @Test
     fun `catalog label warns when only the first page is loaded`() {
         assertEquals("12 produk", catalogCountLabel(12, 12))
-        assertEquals("Menampilkan 100 dari 250 produk", catalogCountLabel(100, 250))
+        assertEquals("Menampilkan 100 produk pertama dari 250", catalogCountLabel(100, 250))
+        assertEquals(
+            "Menampilkan 100 produk pertama dari 250 · filter lokal",
+            catalogCountLabel(100, 250, filteredLocally = true),
+        )
     }
 
     @Test

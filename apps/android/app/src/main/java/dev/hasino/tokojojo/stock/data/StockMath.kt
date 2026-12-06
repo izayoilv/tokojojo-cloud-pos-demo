@@ -149,7 +149,14 @@ fun formatQuantity(
 fun catalogCountLabel(
     loaded: Int,
     total: Int,
-): String = if (total > loaded) "Menampilkan $loaded dari $total produk" else "$loaded produk"
+    filteredLocally: Boolean = false,
+): String =
+    if (total > loaded) {
+        "Menampilkan $loaded produk pertama dari $total" +
+            if (filteredLocally) " · filter lokal" else ""
+    } else {
+        "$loaded produk"
+    }
 
 fun formatStockValue(value: BigDecimal?): String =
     value?.let { formatRupiah(it.setScale(0, RoundingMode.HALF_UP).toLong()) } ?: "Tidak tersedia"

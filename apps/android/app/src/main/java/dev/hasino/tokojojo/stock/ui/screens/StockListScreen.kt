@@ -62,6 +62,7 @@ fun StockListScreen(
             statusFilter = statusFilter,
             location = locationFilter,
         )
+    val filteredLocally = query.isNotBlank() || statusFilter != "SEMUA" || locationFilter != Location.WAREHOUSE
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -115,7 +116,12 @@ fun StockListScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = catalogCountLabel(state.products.size, state.catalogTotal ?: state.products.size),
+                text =
+                    catalogCountLabel(
+                        loaded = state.products.size,
+                        total = state.catalogTotal ?: state.products.size,
+                        filteredLocally = filteredLocally,
+                    ),
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
