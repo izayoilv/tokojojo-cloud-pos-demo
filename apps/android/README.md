@@ -39,11 +39,11 @@ that is not an authorization to sell offline. Android cannot call
 | Barcode     | ML Kit 17.3 bundled + CameraX                               |
 | Auth        | PASETO v4.public + opaque refresh                           |
 
-The app wires Apollo codegen, native auth/device enrollment, and stock reads
-(list, detail, and dashboard) from the GraphQL API. The stock mutation
-operations and generated types are in place; repository wiring, Room drafts,
-and ViewModel/UI integration remain slice 3 work. Room currently caches stock
-reads only. #21 owns platform work.
+The app wires Apollo codegen, native auth/device enrollment, stock reads
+(list, detail, and dashboard), and stock mutations through the GraphQL API.
+Stock commands are persisted as Room drafts with a client request ID before
+sending; the outbox supports explicit resend and current-state replay. #21 owns
+platform work.
 
 ## Full-UI #21
 
@@ -60,11 +60,12 @@ reads only. #21 owns platform work.
   enabling.
 - Dashboard is stock-only; nullable cost renders `—`, and receiving requires an
   explicit unit cost before submit.
-- Receipt and transfer stock changes apply only online; offline receipts queue
-  until sync and transfer completion waits for connectivity. Stock movements
-  are recorded with the stock change.
-- Receive drafts persist in the session, and transfer/opname creation supports
-  multiple lines with stock/physical validation.
+- Stock changes are applied by the server only. Drafts persist in Room and are
+  resent only by explicit user action; the app never runs a background sync
+  loop.
+- Receive, adjust, transfer, and opname commands use frozen payloads, UUID
+  request keys, and server-returned state. Transfer completion waits for
+  connectivity and rechecks stock on the server.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
   demo credentials/UI strings.
 
@@ -145,6 +146,9 @@ cd apps/android
 ./gradlew :app:assembleDebug
 ./gradlew :app:lintDebug
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebugAndroidTest
+# With a connected device/emulator:
+./gradlew :app:connectedDebugAndroidTest
 ```
 
 SDK 37.2 and JDK 25 are required. The app targets Java 17 bytecode. CI uses the same
