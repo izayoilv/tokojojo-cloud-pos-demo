@@ -1,6 +1,9 @@
 package dev.hasino.tokojojo.stock.ui
 
 import dev.hasino.tokojojo.stock.auth.AppError
+import dev.hasino.tokojojo.stock.auth.AuthDevice
+import dev.hasino.tokojojo.stock.auth.AuthResult
+import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.FakeStockDraftStore
@@ -8,6 +11,8 @@ import dev.hasino.tokojojo.stock.data.FakeStockServerRepository
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockDraftStep
 import dev.hasino.tokojojo.stock.data.StockWire
@@ -371,11 +376,265 @@ class StockMutationDraftTest {
         }
 
     @Test
+    fun `lost receive response blocks a second key and resends the same draft`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { receiveFailAfterCommit = true }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val receiptsBefore = repository.receipts.size
+
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-LOST",
+                notes = "catatan",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+            )
+            advanceUntilIdle()
+            val unknown = drafts.drafts.values.single()
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, unknown.state)
+            assertEquals(receiptsBefore + 1, repository.receipts.size)
+            val created = repository.receipts.first()
+
+            repository.receiveFailAfterCommit = false
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-LOST",
+                notes = "catatan",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+            )
+            advanceUntilIdle()
+
+            val sent = drafts.drafts.values.single()
+            assertEquals(unknown.clientRequestId, sent.clientRequestId)
+            assertEquals(unknown.payloadJson, sent.payloadJson)
+            assertEquals(StockDraftState.SENT, sent.state)
+            assertEquals(created.id, sent.resultId)
+            assertEquals(created.number, sent.resultNumber)
+            assertEquals(receiptsBefore + 1, repository.receipts.size)
+            assertEquals(2, repository.receiveCalls)
+        }
+
+    @Test
+    fun `unknown draft blocks a different payload without sending`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { receiveError = AppError.Unknown() }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-BLOCK",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+            )
+            advanceUntilIdle()
+            val calls = repository.receiveCalls
+
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-BLOCK",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal("2"), 64_200)),
+            )
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertEquals(calls, repository.receiveCalls)
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("belum diketahui"),
+            )
+        }
+
+    @Test
+    fun `recreating a view model recovers SENDING to UNKNOWN with the same key`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            val original =
+                StockDraft(
+                    localDraftId = "draft-stuck",
+                    userId = "user-1",
+                    deviceId = "device-1",
+                    operation = StockDraftOperation.RECEIVE,
+                    clientRequestId = "key-stuck",
+                    payloadJson = "{\"clientRequestId\":\"key-stuck\"}",
+                    notes = null,
+                    reason = null,
+                    step = StockDraftStep.CREATE,
+                    state = StockDraftState.SENDING,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            drafts.save(original)
+
+            viewModel(this, drafts = drafts)
+            advanceUntilIdle()
+
+            val recovered = drafts.drafts.values.single()
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, recovered.state)
+            assertEquals("key-stuck", recovered.clientRequestId)
+            assertEquals(original.payloadJson, recovered.payloadJson)
+        }
+
+    @Test
+    fun `discard removes only the selected draft`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-1", "key-1", StockDraftState.UNKNOWN_OUTCOME))
+            drafts.save(draft("draft-2", "key-2", StockDraftState.REJECTED))
+            val vm = viewModel(this, drafts = drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            vm.discardDraft("draft-1")
+            advanceUntilIdle()
+
+            assertEquals(setOf("draft-2"), drafts.drafts.keys)
+            assertEquals(1, vm.uiState.value.drafts.size)
+        }
+
+    @Test
+    fun `receive SENT draft stores purchase id and number`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-RESULT",
+                notes = "",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+            )
+            advanceUntilIdle()
+
+            val sent = drafts.drafts.values.single()
+            val receipt =
+                vm.uiState.value.receipts
+                    .first()
+            assertEquals(receipt.id, sent.resultId)
+            assertEquals(receipt.number, sent.resultNumber)
+        }
+
+    @Test
+    fun `adjust and transfer unknown drafts resend the original key`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { adjustError = AppError.Unknown() }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            advanceUntilIdle()
+            val adjustKey =
+                drafts.drafts.values
+                    .single()
+                    .clientRequestId
+            repository.adjustError = null
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            advanceUntilIdle()
+            assertEquals(
+                adjustKey,
+                drafts.drafts.values
+                    .single()
+                    .clientRequestId,
+            )
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertNotNull(
+                drafts.drafts.values
+                    .single()
+                    .resultId,
+            )
+
+            repository.transferError = AppError.Unknown()
+            vm.createTransfer(
+                Location.WAREHOUSE,
+                Location.STORE,
+                listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+            )
+            advanceUntilIdle()
+            val transferKey =
+                drafts.drafts.values
+                    .first { it.operation == StockDraftOperation.TRANSFER_CREATE }
+                    .clientRequestId
+            repository.transferError = null
+            vm.createTransfer(
+                Location.WAREHOUSE,
+                Location.STORE,
+                listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+            )
+            advanceUntilIdle()
+            val transferDraft = drafts.drafts.values.first { it.operation == StockDraftOperation.TRANSFER_CREATE }
+            assertEquals(transferKey, transferDraft.clientRequestId)
+            assertEquals(StockDraftState.SENT, transferDraft.state)
+            assertNotNull(transferDraft.resultId)
+        }
+
+    @Test
+    fun `pending device retry returns to login with username and no password`() =
+        runTest {
+            val auth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val vm = StockViewModel(scope = this, authRepository = auth, delayMillis = 0)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.session)
+
+            vm.retryPendingDeviceApproval()
+
+            assertEquals(null, vm.uiState.value.session)
+            assertEquals("gudang", vm.uiState.value.lastUsername)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Masuk lagi"),
+            )
+        }
+
+    private fun draft(
+        localDraftId: String,
+        clientRequestId: String,
+        state: StockDraftState,
+    ) = StockDraft(
+        localDraftId = localDraftId,
+        userId = "user-1",
+        deviceId = "device-1",
+        operation = StockDraftOperation.RECEIVE,
+        clientRequestId = clientRequestId,
+        payloadJson = "{}",
+        notes = null,
+        reason = null,
+        step = StockDraftStep.CREATE,
+        state = state,
+        createdAt = 1L,
+        updatedAt = 1L,
+    )
+
+    @Test
     fun `exported Room schema contains the draft table and unique request index`() {
-        val schema = File("schemas/dev.hasino.tokojojo.stock.data.StockCacheDatabase/2.json")
+        val schema = File("schemas/dev.hasino.tokojojo.stock.data.StockCacheDatabase/3.json")
         assertTrue("Missing exported schema: ${schema.absolutePath}", schema.isFile)
         val text = schema.readText()
         assertTrue(text.contains("stock_drafts"))
         assertTrue(text.contains("index_stock_drafts_userId_deviceId_operation_clientRequestId"))
+        assertTrue(text.contains("resultNumber"))
     }
 }

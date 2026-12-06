@@ -13,6 +13,7 @@ class FakeStockServerRepository : StockRepository {
     override var opnames: List<Opname> = MockData.opnames
 
     var receiveError: AppError? = null
+    var receiveFailAfterCommit: Boolean = false
     var adjustError: AppError? = null
     var transferError: AppError? = null
     var opnameError: AppError? = null
@@ -74,6 +75,7 @@ class FakeStockServerRepository : StockRepository {
         receipts = listOf(receipt) + receipts
         ledger[key("RECEIVE", request.clientRequestId)] = request to receiptId
         check(receiptLines.isNotEmpty())
+        if (receiveFailAfterCommit) throw AppError.Unknown()
         return StockResult.Success(receipt)
     }
 
@@ -290,6 +292,24 @@ class FakeStockDraftStore : StockDraftStore {
     }
 
     override suspend fun get(localDraftId: String): StockDraft? = drafts[localDraftId]
+
+    override suspend fun delete(localDraftId: String) {
+        drafts.remove(localDraftId)
+    }
+
+    override suspend fun recoverSending() {
+        drafts.replaceAll { _, draft ->
+            if (draft.state == StockDraftState.SENDING) {
+                draft.copy(
+                    state = StockDraftState.UNKNOWN_OUTCOME,
+                    lastErrorCode = "PROCESS_INTERRUPTED",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            } else {
+                draft
+            }
+        }
+    }
 
     override suspend fun list(
         userId: String,
