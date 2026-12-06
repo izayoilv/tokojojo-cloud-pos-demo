@@ -180,10 +180,15 @@ mutation ReceiveStock($input: ReceiveStockInput!) {
       id
       purchaseNo
       notes
+      supplierName
+      receivedAt
+      createdAt
+      totalAmount
     }
     movements {
       id
       productId
+      createdAt
       qtyChange
       movementType
       location
@@ -199,9 +204,26 @@ mutation AdjustStock($input: AdjustStockInput!) {
     opname {
       id
       opnameNo
+      location
       status
       reason
       submittedAt
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        systemQty
+        physicalQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
     }
   }
 }
@@ -213,6 +235,11 @@ mutation CreateTransfer($input: CreateTransferInput!) {
     fromLocation
     toLocation
     status
+    createdAt
+    createdBy {
+      id
+      name
+    }
     items {
       id
       productId
@@ -226,16 +253,46 @@ mutation CreateTransfer($input: CreateTransferInput!) {
 mutation CompleteTransfer($id: ID!) {
   completeTransfer(id: $id) {
     id
+    transferNo
+    fromLocation
+    toLocation
     status
+    createdAt
     completedAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
   }
 }
 
 mutation CancelTransfer($id: ID!) {
   cancelTransfer(id: $id) {
     id
+    transferNo
+    fromLocation
+    toLocation
     status
+    createdAt
     cancelledAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
   }
 }
 
@@ -247,12 +304,21 @@ mutation CreateOpname($input: CreateOpnameInput!) {
     status
     reason
     submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
     items {
       id
       productId
       systemQty
       physicalQty
       diffQty
+      product {
+        id
+        name
+      }
     }
   }
 }
@@ -260,7 +326,134 @@ mutation CreateOpname($input: CreateOpnameInput!) {
 mutation SubmitOpname($id: ID!) {
   submitOpname(id: $id) {
     id
+    opnameNo
+    location
     status
+    reason
     submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+      product {
+        id
+        name
+      }
+    }
+  }
+}
+
+query Transfers($filter: TransferFilter, $page: PageInput, $sort: SortInput) {
+  transfers(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      transferNo
+      fromLocation
+      toLocation
+      status
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productUnitId
+        qty
+        qtyBase
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Transfer($id: ID!) {
+  transfer(id: $id) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+query Opnames($filter: OpnameFilter, $page: PageInput, $sort: SortInput) {
+  opnames(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      opnameNo
+      location
+      status
+      reason
+      submittedAt
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        systemQty
+        physicalQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Opname($id: ID!) {
+  opname(id: $id) {
+    id
+    opnameNo
+    location
+    status
+    reason
+    submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+      product {
+        id
+        name
+      }
+    }
   }
 }
