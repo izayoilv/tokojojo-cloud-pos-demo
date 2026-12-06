@@ -112,6 +112,41 @@ interface StockDraftDao {
         excludedIds: List<String>,
     )
 
+    @Query(
+        "UPDATE stock_drafts SET state = :state, lastErrorCode = :code, " +
+            "updatedAt = :now WHERE localDraftId = :localDraftId",
+    )
+    suspend fun updateState(
+        localDraftId: String,
+        state: String,
+        code: String?,
+        now: Long,
+    )
+
+    @Query(
+        "UPDATE stock_drafts SET step = 'SUBMIT', resultId = :resultId, " +
+            "resultNumber = :resultNumber, state = 'SENDING', lastErrorCode = NULL, " +
+            "updatedAt = :now WHERE localDraftId = :localDraftId",
+    )
+    suspend fun prepareSubmit(
+        localDraftId: String,
+        resultId: String,
+        resultNumber: String?,
+        now: Long,
+    )
+
+    @Query(
+        "UPDATE stock_drafts SET state = 'SENT', resultId = :resultId, " +
+            "resultNumber = :resultNumber, lastErrorCode = NULL, " +
+            "updatedAt = :now WHERE localDraftId = :localDraftId",
+    )
+    suspend fun updateSent(
+        localDraftId: String,
+        resultId: String?,
+        resultNumber: String?,
+        now: Long,
+    )
+
     @Query("DELETE FROM stock_drafts")
     suspend fun wipe()
 
@@ -230,6 +265,30 @@ class RoomStockDraftStore(
         } else {
             dao.recoverSendingExcept(now, inFlight)
         }
+    }
+
+    override suspend fun updateState(
+        localDraftId: String,
+        state: StockDraftState,
+        lastErrorCode: String?,
+    ) {
+        dao.updateState(localDraftId, state.name, lastErrorCode, System.currentTimeMillis())
+    }
+
+    override suspend fun prepareSubmit(
+        localDraftId: String,
+        resultId: String,
+        resultNumber: String?,
+    ) {
+        dao.prepareSubmit(localDraftId, resultId, resultNumber, System.currentTimeMillis())
+    }
+
+    override suspend fun updateSent(
+        localDraftId: String,
+        resultId: String?,
+        resultNumber: String?,
+    ) {
+        dao.updateSent(localDraftId, resultId, resultNumber, System.currentTimeMillis())
     }
 
     override suspend fun list(

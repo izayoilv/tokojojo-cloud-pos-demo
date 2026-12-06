@@ -1565,17 +1565,16 @@ class StockViewModel(
             refreshStockData(session)
             return
         }
-        val submitDraft =
+        draftStore.prepareSubmit(draft.localDraftId, opnameId, opnameNumber)
+        loadDrafts()
+        submitOpnameDraft(
             draft.copy(
                 step = StockDraftStep.SUBMIT,
                 resultId = opnameId,
                 resultNumber = opnameNumber,
-                state = StockDraftState.SENDING,
-                updatedAt = System.currentTimeMillis(),
-            )
-        draftStore.save(submitDraft)
-        loadDrafts()
-        submitOpnameDraft(submitDraft, session)
+            ),
+            session,
+        )
     }
 
     private suspend fun submitOpnameDraft(

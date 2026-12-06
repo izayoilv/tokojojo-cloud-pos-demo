@@ -9,6 +9,24 @@ interface StockDraftStore {
 
     suspend fun recoverSending()
 
+    suspend fun updateState(
+        localDraftId: String,
+        state: StockDraftState,
+        lastErrorCode: String?,
+    )
+
+    suspend fun prepareSubmit(
+        localDraftId: String,
+        resultId: String,
+        resultNumber: String?,
+    )
+
+    suspend fun updateSent(
+        localDraftId: String,
+        resultId: String?,
+        resultNumber: String?,
+    )
+
     suspend fun list(
         userId: String,
         deviceId: String,
@@ -30,6 +48,24 @@ object NoopStockDraftStore : StockDraftStore {
     override suspend fun delete(localDraftId: String) = Unit
 
     override suspend fun recoverSending() = Unit
+
+    override suspend fun updateState(
+        localDraftId: String,
+        state: StockDraftState,
+        lastErrorCode: String?,
+    ) = Unit
+
+    override suspend fun prepareSubmit(
+        localDraftId: String,
+        resultId: String,
+        resultNumber: String?,
+    ) = Unit
+
+    override suspend fun updateSent(
+        localDraftId: String,
+        resultId: String?,
+        resultNumber: String?,
+    ) = Unit
 
     override suspend fun list(
         userId: String,
