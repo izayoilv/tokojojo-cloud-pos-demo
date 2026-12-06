@@ -55,6 +55,7 @@ export interface PurchaseView {
   createdBy: ReturnType<typeof userRowToContextUser>;
   supplierInvoiceNo: string | null;
   dueDate: string | null;
+  notes: string | null;
   totalAmount: string;
   paid: string;
   outstanding: string;
@@ -97,6 +98,7 @@ interface PurchaseRow {
   created_by: string;
   supplier_invoice_no: string | null;
   due_date: string | null;
+  notes: string | null;
   total_amount: string;
   paid: string | null;
   outstanding: string | null;
@@ -218,6 +220,7 @@ async function buildPurchase(row: PurchaseRow): Promise<PurchaseView | null> {
     createdBy: userRowToContextUser(creator, null),
     supplierInvoiceNo: row.supplier_invoice_no,
     dueDate: row.due_date,
+    notes: row.notes,
     totalAmount: money(row.total_amount),
     paid,
     outstanding,
@@ -236,7 +239,7 @@ export async function getPurchase(id: string): Promise<PurchaseView | null> {
   const [row] = (await client`
     select
       p.id, p.purchase_no, p.supplier_id, p.supplier_name, p.created_by,
-      p.supplier_invoice_no, p.due_date::text as due_date,
+      p.supplier_invoice_no, p.due_date::text as due_date, p.notes,
       p.total_amount, p.received_at, p.status, p.created_at, p.updated_at,
       b.paid, b.outstanding, b.payment_status
     from purchases p
@@ -296,7 +299,7 @@ export async function listPurchases(input: {
   const rows = (await client`
     select
       p.id, p.purchase_no, p.supplier_id, p.supplier_name, p.created_by,
-      p.supplier_invoice_no, p.due_date::text as due_date,
+      p.supplier_invoice_no, p.due_date::text as due_date, p.notes,
       p.total_amount, p.received_at, p.status, p.created_at, p.updated_at,
       b.paid, b.outstanding, b.payment_status
     from purchases p
@@ -436,12 +439,13 @@ export async function createPurchaseRecord(
   const [purchase] = await client`
     insert into purchases (
       purchase_no, supplier_id, supplier_name, created_by,
-      supplier_invoice_no, due_date, total_amount, status
+      supplier_invoice_no, due_date, notes, total_amount, status
     )
     values (
       ${documentNumber("PO")}, ${input.supplierId}, ${supplier.name},
       ${context.user.id}, ${input.supplierInvoiceNo ?? null},
-      ${input.dueDate ?? null}, ${toMoney(total)}, 'OPEN'
+      ${input.dueDate ?? null}, ${options.notes ?? null}, ${toMoney(total)},
+      'OPEN'
     )
     returning id`;
 
@@ -725,7 +729,7 @@ export async function listPayables(input: {
   const rows = (await client`
     select
       p.id, p.purchase_no, p.supplier_id, p.supplier_name, p.created_by,
-      p.supplier_invoice_no, p.due_date::text as due_date,
+      p.supplier_invoice_no, p.due_date::text as due_date, p.notes,
       p.total_amount, p.received_at, p.status, p.created_at, p.updated_at,
       b.paid, b.outstanding, b.payment_status
     from purchases p

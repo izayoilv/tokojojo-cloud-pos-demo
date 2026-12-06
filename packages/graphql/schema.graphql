@@ -12,6 +12,7 @@ input AddPurchasePaymentInput {
 }
 
 input AdjustStockInput {
+  clientRequestId: ID!
   location: StockLocation!
   physicalQty: String!
   productId: ID!
@@ -182,6 +183,7 @@ input CreateCashFlowInput {
 }
 
 input CreateOpnameInput {
+  clientRequestId: ID!
   items: [OpnameItemInput!]!
   location: StockLocation!
 }
@@ -234,6 +236,7 @@ input CreateSaleReturnItemInput {
 }
 
 input CreateTransferInput {
+  clientRequestId: ID!
   fromLocation: StockLocation!
   items: [TransferItemInput!]!
   toLocation: StockLocation!
@@ -608,6 +611,7 @@ type Purchase {
   dueDate: String
   id: ID!
   items: [PurchaseItem!]!
+  notes: String
   outstanding: String!
   paid: String!
   paymentStatus: PaymentStatus!
@@ -749,6 +753,7 @@ type ReceivablePage {
 }
 
 input ReceiveStockInput {
+  clientRequestId: ID!
   dueDate: String
   items: [ReceiveStockItemInput!]!
   location: StockLocation
@@ -1077,6 +1082,7 @@ type StockOpname {
   items: [StockOpnameItem!]!
   location: StockLocation!
   opnameNo: String!
+  reason: String
   reviewedAt: DateTime
   reviewedBy: User
   status: OpnameStatus!

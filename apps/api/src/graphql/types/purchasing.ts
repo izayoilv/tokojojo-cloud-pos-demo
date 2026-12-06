@@ -165,6 +165,7 @@ PurchaseRef.implement({
     }),
     supplierInvoiceNo: t.exposeString("supplierInvoiceNo"),
     dueDate: t.exposeString("dueDate"),
+    notes: t.exposeString("notes"),
     totalAmount: t.exposeString("totalAmount", { nullable: false }),
     paid: t.exposeString("paid", { nullable: false }),
     outstanding: t.exposeString("outstanding", { nullable: false }),

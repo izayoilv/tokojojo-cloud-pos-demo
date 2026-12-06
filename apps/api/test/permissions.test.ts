@@ -71,6 +71,10 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "createTransfer",
     "createOpname",
     "submitOpname",
+    "transfers",
+    "transfer",
+    "opnames",
+    "opname",
     "stockBalances",
     "products",
     "suppliers",
@@ -149,7 +153,11 @@ test("role matrix matches the approved UI access", () => {
   assert.equal(hasPermission("CASHIER", "customers:write"), true);
   assert.equal(hasPermission("CASHIER", "dashboard:read"), true);
   assert.equal(hasPermission("CASHIER", "cost:read"), false);
+  assert.equal(hasPermission("CASHIER", "stock:read"), true);
+  assert.equal(hasPermission("CASHIER", "stock:documents:read"), false);
 
+  assert.equal(hasPermission("WAREHOUSE", "stock:read"), true);
+  assert.equal(hasPermission("WAREHOUSE", "stock:documents:read"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:receive"), true);
   assert.equal(hasPermission("WAREHOUSE", "cost:read"), true);
   assert.equal(hasPermission("WAREHOUSE", "stock:adjust"), true);
@@ -163,9 +171,31 @@ test("role matrix matches the approved UI access", () => {
   assert.equal(hasPermission("ADMIN", "settings:write"), true);
   assert.equal(hasPermission("ADMIN", "sales:discount"), true);
   assert.equal(hasPermission("ADMIN", "cost:read"), true);
+  assert.equal(hasPermission("ADMIN", "stock:documents:read"), true);
   assert.equal(hasPermission("OWNER", "settings:write"), true);
   assert.equal(hasPermission("OWNER", "cost:read"), true);
+  assert.equal(hasPermission("OWNER", "stock:documents:read"), true);
   assert.equal(ROLE_PERMISSIONS.OWNER.size, ROLE_PERMISSIONS.ADMIN.size);
+});
+
+test("stock document reads use their own permission", () => {
+  for (const operation of ["transfers", "transfer", "opnames", "opname"]) {
+    assert.deepEqual(policyForOperation(operation), {
+      kind: "permission",
+      permission: "stock:documents:read",
+    });
+  }
+  for (const operation of [
+    "stockBalances",
+    "stockMovements",
+    "lowStockProducts",
+    "stockSummary",
+  ]) {
+    assert.deepEqual(policyForOperation(operation), {
+      kind: "permission",
+      permission: "stock:read",
+    });
+  }
 });
 
 test("ADMIN cannot create, modify, deactivate, or reset an OWNER", () => {

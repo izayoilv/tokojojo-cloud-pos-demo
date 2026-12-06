@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -369,7 +370,16 @@ fun CameraScanner(
                                     }
                                 },
                             )
-                        setOnTouchListener { _, event ->
+                        setOnTouchListener { view, event ->
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN,
+                                MotionEvent.ACTION_POINTER_DOWN,
+                                -> view.parent?.requestDisallowInterceptTouchEvent(true)
+
+                                MotionEvent.ACTION_UP,
+                                MotionEvent.ACTION_CANCEL,
+                                -> view.parent?.requestDisallowInterceptTouchEvent(false)
+                            }
                             scaleDetector.onTouchEvent(event)
                             gestureDetector.onTouchEvent(event)
                             true

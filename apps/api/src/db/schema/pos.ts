@@ -135,6 +135,7 @@ export const sales = pgTable(
     clientOrderId: uuid("client_order_id"),
     clientSeq: bigint("client_seq", { mode: "number" }),
     clientCreatedAt: timestamp("client_created_at", { withTimezone: true }),
+    replayFingerprint: text("replay_fingerprint"),
     receivedAt: timestamp("received_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -204,6 +205,11 @@ export const sales = pgTable(
     check(
       "sales_client_order_requires_device",
       sql`${table.clientOrderId} IS NULL OR ${table.deviceId} IS NOT NULL`,
+    ),
+    check(
+      "sales_replay_fingerprint_format",
+      sql`${table.replayFingerprint} IS NULL
+        OR ${table.replayFingerprint} ~ '^[0-9a-f]{64}$'`,
     ),
   ],
 );
