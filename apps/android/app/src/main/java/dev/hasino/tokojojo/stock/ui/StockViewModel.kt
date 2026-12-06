@@ -963,6 +963,7 @@ class StockViewModel(
                         )
                     },
             )
+        if (guardUnknownDraft(StockDraftOperation.RECEIVE) { sameReceivePayload(it, request) }) return
         val draft =
             newDraft(
                 session = session,
@@ -1009,6 +1010,7 @@ class StockViewModel(
                 systemQty = StockWire.quantity(systemQty),
                 reason = reason.trim(),
             )
+        if (guardUnknownDraft(StockDraftOperation.ADJUST) { sameAdjustPayload(it, request) }) return
         val draft =
             newDraft(
                 session = session,
@@ -1064,6 +1066,7 @@ class StockViewModel(
                         )
                     },
             )
+        if (guardUnknownDraft(StockDraftOperation.TRANSFER_CREATE) { sameTransferPayload(it, request) }) return false
         val draft =
             newDraft(
                 session = session,
@@ -1165,6 +1168,7 @@ class StockViewModel(
                         )
                     },
             )
+        if (guardUnknownDraft(StockDraftOperation.OPNAME_CREATE) { sameOpnamePayload(it, request) }) return false
         val draft =
             newDraft(
                 session = session,
@@ -1229,6 +1233,59 @@ class StockViewModel(
             handleMutationFailure(error)
         }
     }
+
+    private fun guardUnknownDraft(
+        operation: StockDraftOperation,
+        samePayload: (StockDraft) -> Boolean,
+    ): Boolean {
+        val session = authSession ?: return false
+        val drafts =
+            _uiState.value.drafts.filter {
+                it.userId == session.user.id && it.deviceId == session.device.id && it.operation == operation
+            }
+        if (drafts.any { it.state == StockDraftState.SENDING }) {
+            _uiState.update { it.copy(message = "Draft operasi ini masih dikirim. Tunggu hasilnya.") }
+            return true
+        }
+        val unknown = drafts.firstOrNull { it.state == StockDraftState.UNKNOWN_OUTCOME } ?: return false
+        if (samePayload(unknown)) {
+            _uiState.update { it.copy(message = "Draft yang sama dikirim ulang.") }
+            resendDraft(unknown.localDraftId)
+        } else {
+            _uiState.update {
+                it.copy(message = "Ada draft dengan hasil belum diketahui. Kirim ulang atau buang draft itu dulu.")
+            }
+        }
+        return true
+    }
+
+    private fun sameReceivePayload(
+        draft: StockDraft,
+        request: ReceiveStockRequest,
+    ): Boolean =
+        StockDraftPayloadCodec.decode<ReceiveStockRequest>(draft.payloadJson).copy(clientRequestId = "") ==
+            request.copy(clientRequestId = "")
+
+    private fun sameAdjustPayload(
+        draft: StockDraft,
+        request: AdjustStockRequest,
+    ): Boolean =
+        StockDraftPayloadCodec.decode<AdjustStockRequest>(draft.payloadJson).copy(clientRequestId = "") ==
+            request.copy(clientRequestId = "")
+
+    private fun sameTransferPayload(
+        draft: StockDraft,
+        request: CreateTransferRequest,
+    ): Boolean =
+        StockDraftPayloadCodec.decode<CreateTransferRequest>(draft.payloadJson).copy(clientRequestId = "") ==
+            request.copy(clientRequestId = "")
+
+    private fun sameOpnamePayload(
+        draft: StockDraft,
+        request: CreateOpnameRequest,
+    ): Boolean =
+        StockDraftPayloadCodec.decode<CreateOpnameRequest>(draft.payloadJson).copy(clientRequestId = "") ==
+            request.copy(clientRequestId = "")
 
     fun resendDraft(localDraftId: String) {
         val draft = _uiState.value.drafts.firstOrNull { it.localDraftId == localDraftId } ?: return
