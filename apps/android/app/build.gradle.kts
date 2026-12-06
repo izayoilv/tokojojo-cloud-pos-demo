@@ -14,6 +14,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "dev.hasino.tokojojo.stock"
     compileSdk =

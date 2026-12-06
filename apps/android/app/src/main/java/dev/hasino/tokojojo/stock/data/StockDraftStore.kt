@@ -1,0 +1,37 @@
+package dev.hasino.tokojojo.stock.data
+
+interface StockDraftStore {
+    suspend fun save(draft: StockDraft)
+
+    suspend fun get(localDraftId: String): StockDraft?
+
+    suspend fun list(
+        userId: String,
+        deviceId: String,
+    ): List<StockDraft>
+
+    suspend fun wipe()
+
+    suspend fun wipeExcept(
+        userId: String,
+        deviceId: String,
+    )
+}
+
+object NoopStockDraftStore : StockDraftStore {
+    override suspend fun save(draft: StockDraft) = Unit
+
+    override suspend fun get(localDraftId: String): StockDraft? = null
+
+    override suspend fun list(
+        userId: String,
+        deviceId: String,
+    ): List<StockDraft> = emptyList()
+
+    override suspend fun wipe() = Unit
+
+    override suspend fun wipeExcept(
+        userId: String,
+        deviceId: String,
+    ) = Unit
+}

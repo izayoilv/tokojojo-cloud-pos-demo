@@ -6,24 +6,39 @@ import dev.hasino.tokojojo.stock.auth.AppError
 import dev.hasino.tokojojo.stock.auth.AuthRepository
 import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthSession
+import dev.hasino.tokojojo.stock.data.AdjustStockRequest
 import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.ConnectionState
+import dev.hasino.tokojojo.stock.data.CreateOpnameItemRequest
+import dev.hasino.tokojojo.stock.data.CreateOpnameRequest
+import dev.hasino.tokojojo.stock.data.CreateTransferItemRequest
+import dev.hasino.tokojojo.stock.data.CreateTransferRequest
 import dev.hasino.tokojojo.stock.data.DashboardData
 import dev.hasino.tokojojo.stock.data.DeviceInfo
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.NoOpStockPreferences
+import dev.hasino.tokojojo.stock.data.NoopStockDraftStore
 import dev.hasino.tokojojo.stock.data.Opname
+import dev.hasino.tokojojo.stock.data.OpnameItem
+import dev.hasino.tokojojo.stock.data.OpnameQuery
 import dev.hasino.tokojojo.stock.data.Paged
-import dev.hasino.tokojojo.stock.data.PendingReceipt
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.ProductQuery
 import dev.hasino.tokojojo.stock.data.Receipt
 import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.ReceiveStockItemRequest
+import dev.hasino.tokojojo.stock.data.ReceiveStockRequest
 import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.StockBalanceData
+import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
+import dev.hasino.tokojojo.stock.data.StockDraftPayloadCodec
+import dev.hasino.tokojojo.stock.data.StockDraftState
+import dev.hasino.tokojojo.stock.data.StockDraftStep
+import dev.hasino.tokojojo.stock.data.StockDraftStore
 import dev.hasino.tokojojo.stock.data.StockMovement
 import dev.hasino.tokojojo.stock.data.StockMovementData
 import dev.hasino.tokojojo.stock.data.StockMovementQuery
@@ -32,6 +47,7 @@ import dev.hasino.tokojojo.stock.data.StockRepository
 import dev.hasino.tokojojo.stock.data.StockResult
 import dev.hasino.tokojojo.stock.data.StockSession
 import dev.hasino.tokojojo.stock.data.StockSummaryData
+import dev.hasino.tokojojo.stock.data.StockWire
 import dev.hasino.tokojojo.stock.data.Supplier
 import dev.hasino.tokojojo.stock.data.SupplierData
 import dev.hasino.tokojojo.stock.data.SupplierQuery
@@ -39,9 +55,8 @@ import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
+import dev.hasino.tokojojo.stock.data.TransferQuery
 import dev.hasino.tokojojo.stock.data.UserSession
-import dev.hasino.tokojojo.stock.data.baseQuantity
-import dev.hasino.tokojojo.stock.data.receiptTotal
 import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.data.transferBaseQuantity
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +70,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 
 data class StockUiState(
     val session: UserSession? = null,
@@ -66,11 +82,13 @@ data class StockUiState(
     val movements: Map<String, List<StockMovement>> = emptyMap(),
     val suppliers: List<Supplier> = emptyList(),
     val receipts: List<Receipt> = emptyList(),
-    val pendingReceipts: List<PendingReceipt> = emptyList(),
     val receiveDraft: ReceiveDraft? = null,
     val adjustments: List<Adjustment> = emptyList(),
     val transfers: List<Transfer> = emptyList(),
     val opnames: List<Opname> = emptyList(),
+    val drafts: List<StockDraft> = emptyList(),
+    val canWriteStock: Boolean = false,
+    val logoutPrompt: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val textSize: TextSize = TextSize.NORMAL,
     val scannerSound: Boolean = true,
@@ -89,13 +107,13 @@ data class StockUiState(
     val catalogTotal: Int? = null,
 )
 
-private const val SERVER_WRITE_UNAVAILABLE =
-    "Belum tersambung ke server. Penerimaan, penyesuaian, mutasi, dan opname belum tersedia."
+private val STOCK_WRITE_ROLES = setOf("OWNER", "ADMIN", "WAREHOUSE")
 
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
     private val repository: StockRepository = MockStockRepository(),
     private val authRepository: AuthRepository? = null,
+    private val draftStore: StockDraftStore = NoopStockDraftStore,
     private val scope: CoroutineScope? = null,
     private val delayMillis: Long = 300,
 ) : ViewModel() {
@@ -193,6 +211,7 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
+                clearDrafts()
                 _uiState.update {
                     it.copy(
                         loginError = "Perangkat ini dicabut. Hubungi admin.",
@@ -205,6 +224,7 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
+                clearDrafts()
                 _uiState.update {
                     it.copy(
                         loginError = "Kunci perangkat hilang. Daftarkan ulang perangkat.",
@@ -217,6 +237,7 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
+                clearDrafts()
                 _uiState.update {
                     it.copy(loginLoading = false, loginError = "Sesi sudah berakhir. Masuk lagi.")
                 }
@@ -227,6 +248,7 @@ class StockViewModel(
                     authSession = null
                     clearLocalSession()
                     clearStockCache()
+                    clearDrafts()
                 }
                 _uiState.update {
                     it.copy(
@@ -259,7 +281,9 @@ class StockViewModel(
                 adjustments = emptyList(),
                 transfers = emptyList(),
                 opnames = emptyList(),
-                pendingReceipts = emptyList(),
+                drafts = emptyList(),
+                canWriteStock = false,
+                logoutPrompt = false,
                 receiveDraft = null,
                 lastUsername = result.user.username,
                 message = "Perangkat menunggu persetujuan admin.",
@@ -289,7 +313,9 @@ class StockViewModel(
                 adjustments = repository.adjustments,
                 transfers = repository.transfers,
                 opnames = repository.opnames,
-                pendingReceipts = emptyList(),
+                drafts = emptyList(),
+                canWriteStock = user.role in STOCK_WRITE_ROLES && (device ?: it.device).status == DeviceStatus.APPROVED,
+                logoutPrompt = false,
                 receiveDraft = null,
                 lastUsername = user.username,
                 message = null,
@@ -299,6 +325,11 @@ class StockViewModel(
                 staleData = false,
                 catalogTotal = null,
             )
+        }
+        val session = authSession ?: return
+        workScope.launch {
+            draftStore.wipeExcept(session.user.id, session.device.id)
+            loadDrafts()
         }
     }
 
@@ -313,7 +344,9 @@ class StockViewModel(
                 adjustments = emptyList(),
                 transfers = emptyList(),
                 opnames = emptyList(),
-                pendingReceipts = emptyList(),
+                drafts = emptyList(),
+                canWriteStock = false,
+                logoutPrompt = false,
                 receiveDraft = null,
                 message = null,
                 stockSummary = null,
@@ -325,7 +358,23 @@ class StockViewModel(
         }
     }
 
+    fun requestLogout() {
+        _uiState.update { it.copy(logoutPrompt = true) }
+    }
+
+    fun cancelLogoutConfirmation() {
+        _uiState.update { it.copy(logoutPrompt = false) }
+    }
+
+    fun confirmLogout(keepDrafts: Boolean) {
+        performLogout(discardDrafts = !keepDrafts)
+    }
+
     fun logout() {
+        performLogout(discardDrafts = true)
+    }
+
+    private fun performLogout(discardDrafts: Boolean) {
         authSession = null
         clearLocalSession()
         clearStockCache()
@@ -333,9 +382,11 @@ class StockViewModel(
             it.copy(
                 loginError = null,
                 loginLoading = false,
+                logoutPrompt = false,
             )
         }
         workScope.launch {
+            if (discardDrafts) draftStore.wipe()
             authRepository?.logout()
         }
     }
@@ -373,19 +424,13 @@ class StockViewModel(
                 }
 
                 ConnectionState.ONLINE -> {
-                    _uiState.update { current ->
-                        if (current.pendingReceipts.isNotEmpty()) {
-                            flushPendingReceipts(
-                                current.copy(loading = false, error = null),
-                            )
-                        } else {
-                            current.copy(
-                                loading = false,
-                                error = null,
-                                lastSync = "25 Nov 2026, 08:30 WIB",
-                                message = "Data diperbarui.",
-                            )
-                        }
+                    _uiState.update {
+                        it.copy(
+                            loading = false,
+                            error = null,
+                            lastSync = "25 Nov 2026, 08:30 WIB",
+                            message = "Data diperbarui.",
+                        )
                     }
                 }
             }
@@ -420,6 +465,10 @@ class StockViewModel(
                         SupplierQuery(page = 1, pageSize = 100),
                     ),
                 )
+                if (authSession !== session) return@launch
+                applyTransfers(repository.loadTransfers(stockSession, TransferQuery(page = 1, pageSize = 100)))
+                if (authSession !== session) return@launch
+                applyOpnames(repository.loadOpnames(stockSession, OpnameQuery(page = 1, pageSize = 100)))
             } catch (error: AppError) {
                 handleStockFailure(error)
             } catch (error: Throwable) {
@@ -692,6 +741,50 @@ class StockViewModel(
         }
     }
 
+    private fun applyTransfers(result: StockResult<Paged<Transfer>>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update { it.copy(transfers = result.data.items) }
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        transfers = result.data.items,
+                        connection = ConnectionState.OFFLINE,
+                        staleData = true,
+                    )
+                }
+            }
+
+            is StockResult.Failure -> {
+                if (result.error != AppError.Forbidden) handleStockFailure(result.error)
+            }
+        }
+    }
+
+    private fun applyOpnames(result: StockResult<Paged<Opname>>) {
+        when (result) {
+            is StockResult.Success -> {
+                _uiState.update { it.copy(opnames = result.data.items) }
+            }
+
+            is StockResult.Stale -> {
+                _uiState.update {
+                    it.copy(
+                        opnames = result.data.items,
+                        connection = ConnectionState.OFFLINE,
+                        staleData = true,
+                    )
+                }
+            }
+
+            is StockResult.Failure -> {
+                if (result.error != AppError.Forbidden) handleStockFailure(result.error)
+            }
+        }
+    }
+
     private fun handleStockFailure(error: AppError) {
         when (error) {
             AppError.Unauthenticated,
@@ -702,7 +795,10 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
-                workScope.launch { authRepository?.logout() }
+                workScope.launch {
+                    draftStore.wipe()
+                    authRepository?.logout()
+                }
                 _uiState.update {
                     it.copy(
                         loginError =
@@ -731,6 +827,10 @@ class StockViewModel(
         workScope.launch { repository.clearCache() }
     }
 
+    private fun clearDrafts() {
+        workScope.launch { draftStore.wipe() }
+    }
+
     private fun Product.toScanMatch(code: String): ScanMatch {
         val unit =
             units.firstOrNull { it.barcode.equals(code.trim(), ignoreCase = true) }
@@ -749,27 +849,21 @@ class StockViewModel(
 
     fun setConnection(state: ConnectionState) {
         _uiState.update { current ->
-            val next =
-                current.copy(
-                    connection = state,
-                    error =
-                        if (state == ConnectionState.ERROR) {
-                            "Koneksi terputus. Data mungkin tertinggal."
-                        } else {
-                            null
-                        },
-                    message =
-                        when (state) {
-                            ConnectionState.ONLINE -> "Koneksi pulih."
-                            ConnectionState.OFFLINE -> "Mode offline — draft disimpan di perangkat."
-                            ConnectionState.ERROR -> "Mode error — coba lagi untuk memulihkan."
-                        },
-                )
-            if (state == ConnectionState.ONLINE) {
-                flushPendingReceipts(next)
-            } else {
-                next
-            }
+            current.copy(
+                connection = state,
+                error =
+                    if (state == ConnectionState.ERROR) {
+                        "Koneksi terputus. Data mungkin tertinggal."
+                    } else {
+                        null
+                    },
+                message =
+                    when (state) {
+                        ConnectionState.ONLINE -> "Koneksi pulih."
+                        ConnectionState.OFFLINE -> "Mode offline — draft dapat dikirim saat online."
+                        ConnectionState.ERROR -> "Mode error — coba lagi untuk memulihkan."
+                    },
+            )
         }
     }
 
@@ -807,6 +901,7 @@ class StockViewModel(
         _uiState.update {
             it.copy(
                 device = it.device.copy(status = status),
+                canWriteStock = status == DeviceStatus.APPROVED && it.session?.role in STOCK_WRITE_ROLES,
                 message =
                     when (status) {
                         DeviceStatus.APPROVED -> "Perangkat disetujui (demo)."
@@ -817,13 +912,22 @@ class StockViewModel(
         }
     }
 
+    fun saveReceiveDraft(draft: ReceiveDraft) {
+        _uiState.update { it.copy(receiveDraft = draft, message = "Draft formulir penerimaan disimpan untuk sesi ini.") }
+    }
+
+    fun clearReceiveDraft() {
+        _uiState.update { it.copy(receiveDraft = null) }
+    }
+
     fun submitReceipt(
         supplierId: String,
         reference: String,
         notes: String,
         lines: List<ReceiveLine>,
     ) {
-        val supplier = repository.suppliers.firstOrNull { it.id == supplierId }
+        val session = writableSession() ?: return
+        val supplier = _uiState.value.suppliers.firstOrNull { it.id == supplierId }
         if (supplier == null) {
             _uiState.update { it.copy(message = "Supplier wajib dipilih.") }
             return
@@ -841,115 +945,35 @@ class StockViewModel(
             return
         }
 
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        return
-
-        @Suppress("UNREACHABLE_CODE")
-        workScope.launch {
-            delay(delayMillis)
-            val queued = _uiState.value.connection != ConnectionState.ONLINE
-            val receipt =
-                Receipt(
-                    id = "RCV-${_uiState.value.receipts.size + 1}",
-                    number = "PB/2026/11/${String.format("%03d", _uiState.value.receipts.size + 17)}",
-                    supplierName = supplier.name,
-                    time = "25 Nov 2026, 08:42 WIB",
-                    total = receiptTotal(lines),
-                    status = if (queued) "Draft lokal" else "Tersinkron",
-                    queued = queued,
-                )
-            val pending =
-                PendingReceipt(
-                    receiptId = receipt.id,
-                    supplierName = supplier.name,
-                    reference = reference.ifBlank { receipt.number },
-                    notes = notes,
-                    lines = lines,
-                    time = receipt.time,
-                )
-
-            _uiState.update { state ->
-                if (queued) {
-                    state.copy(
-                        receipts = listOf(receipt) + state.receipts,
-                        pendingReceipts = state.pendingReceipts + pending,
-                        receiveDraft = null,
-                        message = "Draft penerimaan tersimpan. Stok berubah setelah sinkronisasi.",
-                    )
-                } else {
-                    val applied = applyReceipt(state, pending)
-                    applied.copy(
-                        receipts = listOf(receipt) + applied.receipts,
-                        receiveDraft = null,
-                        message = "Penerimaan ${receipt.number} tersimpan.",
-                    )
-                }
-            }
-        }
-    }
-
-    private fun applyReceipt(
-        state: StockUiState,
-        pending: PendingReceipt,
-    ): StockUiState {
-        var products = state.products
-        val movements = state.movements.toMutableMap()
-
-        pending.lines.forEach { line ->
-            val product =
-                products.find { it.id == line.productId } ?: return@forEach
-            val received = baseQuantity(product, line)
-            products =
-                products.map {
-                    if (it.id == product.id) {
-                        it.copy(warehouseStock = it.warehouseStock + received)
-                    } else {
-                        it
-                    }
-                }
-            movements[product.id] =
-                listOf(
-                    StockMovement(
-                        time = pending.time,
-                        type = "PURCHASE",
-                        location = Location.WAREHOUSE,
-                        quantity = received,
-                        reference = pending.reference,
-                    ),
-                ) + (movements[product.id] ?: emptyList())
-        }
-
-        return state.copy(products = products, movements = movements)
-    }
-
-    internal fun flushPendingReceipts(state: StockUiState): StockUiState {
-        if (state.session == null || state.products.isEmpty()) return state
-        if (state.pendingReceipts.isEmpty()) return state
-        var next = state
-        state.pendingReceipts.forEach { next = applyReceipt(next, it) }
-        val ids = state.pendingReceipts.map { it.receiptId }.toSet()
-
-        return next.copy(
-            receipts =
-                next.receipts.map { receipt ->
-                    if (receipt.id in ids) {
-                        receipt.copy(status = "Tersinkron", queued = false)
-                    } else {
-                        receipt
-                    }
-                },
-            pendingReceipts = emptyList(),
-            lastSync = "25 Nov 2026, 08:30 WIB",
-            message = "Sinkronisasi selesai. Draft penerimaan diterapkan.",
-        )
-    }
-
-    fun saveReceiveDraft(draft: ReceiveDraft) {
-        _uiState.update { it.copy(receiveDraft = draft, message = "Draft penerimaan disimpan untuk sesi ini.") }
-    }
-
-    fun clearReceiveDraft() {
-        _uiState.update { it.copy(receiveDraft = null) }
+        val clientRequestId = UUID.randomUUID().toString()
+        val request =
+            ReceiveStockRequest(
+                clientRequestId = clientRequestId,
+                supplierId = supplierId,
+                supplierInvoiceNo = reference.trim().takeIf { it.isNotEmpty() },
+                location = _uiState.value.defaultLocation.name,
+                notes = notes.trim().takeIf { it.isNotEmpty() },
+                items =
+                    lines.map {
+                        ReceiveStockItemRequest(
+                            productId = it.productId,
+                            productUnitId = it.unitId,
+                            qty = StockWire.quantity(it.quantity),
+                            unitCost = StockWire.money(it.unitCost),
+                        )
+                    },
+            )
+        val draft =
+            newDraft(
+                session = session,
+                operation = StockDraftOperation.RECEIVE,
+                clientRequestId = clientRequestId,
+                payloadJson = StockDraftPayloadCodec.encode(request),
+                notes = request.notes,
+                reason = null,
+                step = StockDraftStep.CREATE,
+            )
+        persistAndDispatch(draft)
     }
 
     fun submitAdjustment(
@@ -958,6 +982,7 @@ class StockViewModel(
         physicalQty: java.math.BigDecimal,
         reason: String,
     ) {
+        val session = writableSession() ?: return
         val product = _uiState.value.products.firstOrNull { it.id == productId }
         if (product == null) {
             _uiState.update { it.copy(message = "Produk wajib dipilih.") }
@@ -972,30 +997,29 @@ class StockViewModel(
             return
         }
 
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        return
-
-        @Suppress("UNREACHABLE_CODE")
         val systemQty =
             if (location == Location.WAREHOUSE) product.warehouseStock else product.storeStock
-        val adjustment =
-            Adjustment(
-                id = "ADJ-${_uiState.value.adjustments.size + 1}",
-                productId = product.id,
-                productName = product.name,
-                location = location,
-                systemQty = systemQty,
-                physicalQty = physicalQty,
+        val clientRequestId = UUID.randomUUID().toString()
+        val request =
+            AdjustStockRequest(
+                clientRequestId = clientRequestId,
+                location = location.name,
+                productId = productId,
+                physicalQty = StockWire.quantity(physicalQty),
+                systemQty = StockWire.quantity(systemQty),
                 reason = reason.trim(),
-                time = "25 Nov 2026, 08:45 WIB",
             )
-
-        _uiState.update {
-            it.copy(
-                adjustments = listOf(adjustment) + it.adjustments,
-                message = "Menunggu persetujuan OWNER/ADMIN.",
+        val draft =
+            newDraft(
+                session = session,
+                operation = StockDraftOperation.ADJUST,
+                clientRequestId = clientRequestId,
+                payloadJson = StockDraftPayloadCodec.encode(request),
+                notes = null,
+                reason = request.reason,
+                step = StockDraftStep.CREATE,
             )
-        }
+        persistAndDispatch(draft)
     }
 
     fun createTransfer(
@@ -1003,6 +1027,7 @@ class StockViewModel(
         to: Location,
         lines: List<TransferLine>,
     ): Boolean {
+        val session = writableSession() ?: return false
         if (from == to) {
             _uiState.update { it.copy(message = "Lokasi asal dan tujuan harus berbeda.") }
             return false
@@ -1011,155 +1036,97 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Tambahkan minimal satu barang.") }
             return false
         }
-
         if (lines.map { it.productId }.toSet().size != lines.size) {
             _uiState.update { it.copy(message = "Produk tidak boleh duplikat dalam satu mutasi.") }
             return false
         }
-
-        for (line in lines) {
-            if (line.quantity.compareTo(java.math.BigDecimal.ZERO) <= 0) {
-                _uiState.update { it.copy(message = "Jumlah setiap barang harus lebih dari nol.") }
-                return false
-            }
-            val product = _uiState.value.products.find { it.id == line.productId }
-            if (product == null) {
-                _uiState.update { it.copy(message = "Produk tidak ditemukan.") }
-                return false
-            }
-            val available =
-                if (from == Location.WAREHOUSE) {
-                    product.warehouseStock
-                } else {
-                    product.storeStock
-                }
-            if (transferBaseQuantity(product, line) > available) {
-                _uiState.update {
-                    it.copy(
-                        message =
-                            if (from == Location.WAREHOUSE) {
-                                "Stok gudang tidak cukup."
-                            } else {
-                                "Stok toko tidak cukup."
-                            },
-                    )
-                }
-                return false
-            }
+        if (lines.any { it.quantity.compareTo(java.math.BigDecimal.ZERO) <= 0 }) {
+            _uiState.update { it.copy(message = "Jumlah setiap barang harus lebih dari nol.") }
+            return false
+        }
+        if (lines.any { line -> _uiState.value.products.none { it.id == line.productId } }) {
+            _uiState.update { it.copy(message = "Produk tidak ditemukan.") }
+            return false
         }
 
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        return false
-
-        @Suppress("UNREACHABLE_CODE")
-        val transfer =
-            Transfer(
-                id = "TRF-${_uiState.value.transfers.size + 1}",
-                number = "MUT/2026/11/${String.format("%03d", _uiState.value.transfers.size + 14)}",
-                from = from,
-                to = to,
-                status = "PENDING",
-                createdBy = _uiState.value.session?.name ?: "Hendra Saputra",
-                time = "25 Nov 2026, 08:47 WIB",
-                lines = lines,
+        val clientRequestId = UUID.randomUUID().toString()
+        val request =
+            CreateTransferRequest(
+                clientRequestId = clientRequestId,
+                fromLocation = from.name,
+                toLocation = to.name,
+                items =
+                    lines.map {
+                        CreateTransferItemRequest(
+                            productId = it.productId,
+                            productUnitId = it.unitId,
+                            qty = StockWire.quantity(it.quantity),
+                        )
+                    },
             )
-
-        _uiState.update {
-            it.copy(
-                transfers = listOf(transfer) + it.transfers,
-                message = "Mutasi dibuat — menunggu serah terima.",
+        val draft =
+            newDraft(
+                session = session,
+                operation = StockDraftOperation.TRANSFER_CREATE,
+                clientRequestId = clientRequestId,
+                payloadJson = StockDraftPayloadCodec.encode(request),
+                notes = null,
+                reason = null,
+                step = StockDraftStep.CREATE,
             )
-        }
+        persistAndDispatch(draft)
         return true
     }
 
     fun completeTransfer(id: String) {
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        if (id.isEmpty()) return
-        return
-
-        @Suppress("UNREACHABLE_CODE")
-        val state = _uiState.value
-        if (state.connection != ConnectionState.ONLINE) {
+        val session = writableSession() ?: return
+        if (id.isBlank()) return
+        if (_uiState.value.connection != ConnectionState.ONLINE) {
             _uiState.update { it.copy(message = "Selesaikan mutasi saat online.") }
             return
         }
-        val transfer = state.transfers.firstOrNull { it.id == id } ?: return
-        if (transfer.status == "COMPLETED") return
+        workScope.launch {
+            when (val result = repository.completeTransfer(stockSession(session), id)) {
+                is StockResult.Success -> {
+                    applyTransferResult(result.data)
+                    _uiState.update { it.copy(message = "Mutasi selesai. Stok dan pergerakan tercatat.") }
+                    refreshStockData(session)
+                }
 
-        for (line in transfer.lines) {
-            val product = state.products.find { it.id == line.productId } ?: return
-            val available =
-                if (transfer.from == Location.WAREHOUSE) {
-                    product.warehouseStock
-                } else {
-                    product.storeStock
+                is StockResult.Failure -> {
+                    handleMutationFailure(result.error)
                 }
-            if (transferBaseQuantity(product, line) > available) {
-                _uiState.update {
-                    it.copy(
-                        message =
-                            if (transfer.from == Location.WAREHOUSE) {
-                                "Stok gudang tidak cukup."
-                            } else {
-                                "Stok toko tidak cukup."
-                            },
-                    )
+
+                is StockResult.Stale -> {
+                    handleMutationFailure(AppError.Unknown())
                 }
-                return
             }
         }
+    }
 
-        var products = state.products
-        val movements = state.movements.toMutableMap()
-        transfer.lines.forEach { line ->
-            val product = products.find { it.id == line.productId } ?: return@forEach
-            val moved = transferBaseQuantity(product, line)
-            products =
-                products.map {
-                    if (it.id != product.id) {
-                        it
-                    } else if (transfer.from == Location.WAREHOUSE) {
-                        it.copy(
-                            warehouseStock = it.warehouseStock - moved,
-                            storeStock = it.storeStock + moved,
-                        )
-                    } else {
-                        it.copy(
-                            warehouseStock = it.warehouseStock + moved,
-                            storeStock = it.storeStock - moved,
-                        )
-                    }
-                }
-            movements[product.id] =
-                listOf(
-                    StockMovement(
-                        time = transfer.time,
-                        type = "TRANSFER_OUT",
-                        location = transfer.from,
-                        quantity = -moved,
-                        reference = transfer.number,
-                    ),
-                    StockMovement(
-                        time = transfer.time,
-                        type = "TRANSFER_IN",
-                        location = transfer.to,
-                        quantity = moved,
-                        reference = transfer.number,
-                    ),
-                ) + (movements[product.id] ?: emptyList())
+    fun cancelTransfer(id: String) {
+        val session = writableSession() ?: return
+        if (id.isBlank()) return
+        if (_uiState.value.connection != ConnectionState.ONLINE) {
+            _uiState.update { it.copy(message = "Batalkan mutasi saat online.") }
+            return
         }
+        workScope.launch {
+            when (val result = repository.cancelTransfer(stockSession(session), id)) {
+                is StockResult.Success -> {
+                    applyTransferResult(result.data)
+                    _uiState.update { it.copy(message = "Mutasi dibatalkan.") }
+                    refreshStockData(session)
+                }
 
-        _uiState.update {
-            it.copy(
-                products = products,
-                movements = movements,
-                transfers =
-                    it.transfers.map { item ->
-                        if (item.id == id) item.copy(status = "COMPLETED") else item
-                    },
-                message = "Mutasi selesai. Stok dan pergerakan tercatat.",
-            )
+                is StockResult.Failure -> {
+                    handleMutationFailure(result.error)
+                }
+
+                is StockResult.Stale -> {
+                    handleMutationFailure(AppError.Unknown())
+                }
+            }
         }
     }
 
@@ -1167,6 +1134,7 @@ class StockViewModel(
         location: Location,
         items: List<dev.hasino.tokojojo.stock.data.OpnameItem>,
     ): Boolean {
+        val session = writableSession() ?: return false
         if (items.isEmpty()) {
             _uiState.update { it.copy(message = "Tambahkan minimal satu produk.") }
             return false
@@ -1184,42 +1152,439 @@ class StockViewModel(
             return false
         }
 
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        return false
-
-        @Suppress("UNREACHABLE_CODE")
-        val opname =
-            Opname(
-                id = "OPN-${_uiState.value.opnames.size + 1}",
-                number = "OPN/2026/11/${String.format("%03d", _uiState.value.opnames.size + 2)}",
-                location = location,
-                status = "PENDING_REVIEW",
-                createdBy = _uiState.value.session?.name ?: "Hendra Saputra",
-                time = "25 Nov 2026, 08:50 WIB",
-                items = items,
+        val clientRequestId = UUID.randomUUID().toString()
+        val request =
+            CreateOpnameRequest(
+                clientRequestId = clientRequestId,
+                location = location.name,
+                items =
+                    items.map {
+                        CreateOpnameItemRequest(
+                            productId = it.productId,
+                            physicalQty = StockWire.quantity(it.physicalQty),
+                        )
+                    },
             )
-
-        _uiState.update {
-            it.copy(
-                opnames = listOf(opname) + it.opnames,
-                message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.",
+        val draft =
+            newDraft(
+                session = session,
+                operation = StockDraftOperation.OPNAME_CREATE,
+                clientRequestId = clientRequestId,
+                payloadJson = StockDraftPayloadCodec.encode(request),
+                notes = null,
+                reason = null,
+                step = StockDraftStep.CREATE,
             )
-        }
+        persistAndDispatch(draft)
         return true
     }
 
     fun submitOpname(id: String) {
-        _uiState.update { it.copy(message = SERVER_WRITE_UNAVAILABLE) }
-        if (id.isEmpty()) return
-        return
+        val session = writableSession() ?: return
+        if (id.isBlank()) return
+        if (_uiState.value.connection != ConnectionState.ONLINE) {
+            _uiState.update { it.copy(message = "Kirim opname saat online.") }
+            return
+        }
+        workScope.launch {
+            try {
+                when (val result = repository.submitOpname(stockSession(session), id)) {
+                    is StockResult.Success -> {
+                        applyOpnameResult(result.data)
+                        _uiState.update { it.copy(message = "Opname terkirim untuk persetujuan.") }
+                        refreshStockData(session)
+                    }
+
+                    is StockResult.Failure -> {
+                        handleSubmitOpnameFailure(session, id, result.error)
+                    }
+
+                    is StockResult.Stale -> {
+                        handleMutationFailure(AppError.Unknown())
+                    }
+                }
+            } catch (error: AppError) {
+                handleSubmitOpnameFailure(session, id, error)
+            } catch (error: Throwable) {
+                handleMutationFailure(AppError.Unknown(cause = error))
+            }
+        }
+    }
+
+    private suspend fun handleSubmitOpnameFailure(
+        session: AuthSession,
+        id: String,
+        error: AppError,
+    ) {
+        if (error == AppError.Conflict) {
+            val current = (repository.loadOpname(stockSession(session), id) as? StockResult.Success)?.data
+            if (current != null && (current.status != "PENDING" || current.submittedAt != null)) {
+                applyOpnameResult(current)
+                _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
+                refreshStockData(session)
+            } else {
+                handleMutationFailure(error)
+            }
+        } else {
+            handleMutationFailure(error)
+        }
+    }
+
+    fun resendDraft(localDraftId: String) {
+        val draft = _uiState.value.drafts.firstOrNull { it.localDraftId == localDraftId } ?: return
+        if (draft.state != StockDraftState.DRAFT && draft.state != StockDraftState.UNKNOWN_OUTCOME) {
+            _uiState.update { it.copy(message = "Draft ini tidak dapat dikirim ulang.") }
+            return
+        }
+        if (_uiState.value.connection != ConnectionState.ONLINE) {
+            _uiState.update { it.copy(message = "Draft akan dikirim saat online.") }
+            return
+        }
+        workScope.launch { sendDraft(localDraftId) }
+    }
+
+    private fun writableSession(): AuthSession? {
+        val session = authSession
+        if (session == null) {
+            _uiState.update { it.copy(message = "Sesi sudah berakhir. Masuk lagi.") }
+            return null
+        }
+        if (_uiState.value.device.status != DeviceStatus.APPROVED) {
+            _uiState.update { it.copy(message = "Perangkat belum disetujui untuk menulis stok.") }
+            return null
+        }
+        if (session.user.role !in STOCK_WRITE_ROLES) {
+            _uiState.update { it.copy(message = "Akses tulis stok ditolak.", canWriteStock = false) }
+            return null
+        }
+        return session
+    }
+
+    private fun stockSession(session: AuthSession): StockSession = StockSession(session.user.id, session.device.id, session.user.role)
+
+    private fun newDraft(
+        session: AuthSession,
+        operation: StockDraftOperation,
+        clientRequestId: String,
+        payloadJson: String,
+        notes: String?,
+        reason: String?,
+        step: StockDraftStep,
+    ): StockDraft {
+        val now = System.currentTimeMillis()
+        return StockDraft(
+            localDraftId = UUID.randomUUID().toString(),
+            userId = session.user.id,
+            deviceId = session.device.id,
+            operation = operation,
+            clientRequestId = clientRequestId,
+            payloadJson = payloadJson,
+            notes = notes,
+            reason = reason,
+            step = step,
+            state = StockDraftState.DRAFT,
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    private fun persistAndDispatch(draft: StockDraft) {
+        workScope.launch {
+            draftStore.save(draft)
+            loadDrafts()
+            if (_uiState.value.connection != ConnectionState.ONLINE) {
+                _uiState.update { it.copy(message = "Draft tersimpan. Kirim ulang saat online.") }
+                return@launch
+            }
+            sendDraft(draft.localDraftId)
+        }
+    }
+
+    private suspend fun sendDraft(localDraftId: String) {
+        val session = authSession ?: return
+        val draft = draftStore.get(localDraftId) ?: return
+        if (draft.state == StockDraftState.SENDING) return
+        val sending =
+            draft.copy(
+                state = StockDraftState.SENDING,
+                updatedAt = System.currentTimeMillis(),
+                lastErrorCode = null,
+            )
+        draftStore.save(sending)
+        loadDrafts()
+
+        try {
+            when (draft.operation) {
+                StockDraftOperation.RECEIVE -> {
+                    val request = StockDraftPayloadCodec.decode<ReceiveStockRequest>(draft.payloadJson)
+                    when (val result = repository.receiveStock(stockSession(session), request)) {
+                        is StockResult.Success -> {
+                            _uiState.update { state ->
+                                state.copy(
+                                    receipts =
+                                        listOf(result.data) +
+                                            state.receipts.filterNot { it.id == result.data.id },
+                                )
+                            }
+                            markSent(draft)
+                            _uiState.update { it.copy(message = "Penerimaan ${result.data.number} tersimpan.") }
+                            refreshStockData(session)
+                        }
+
+                        is StockResult.Failure -> {
+                            throw result.error
+                        }
+
+                        is StockResult.Stale -> {
+                            throw AppError.Unknown()
+                        }
+                    }
+                }
+
+                StockDraftOperation.ADJUST -> {
+                    val request = StockDraftPayloadCodec.decode<AdjustStockRequest>(draft.payloadJson)
+                    when (val result = repository.adjustStock(stockSession(session), request)) {
+                        is StockResult.Success -> {
+                            applyAdjustmentResult(result.data)
+                            continueOpnameDraft(draft, result.data.id, result.data.status, result.data.submittedAt, session)
+                        }
+
+                        is StockResult.Failure -> {
+                            throw result.error
+                        }
+
+                        is StockResult.Stale -> {
+                            throw AppError.Unknown()
+                        }
+                    }
+                }
+
+                StockDraftOperation.TRANSFER_CREATE -> {
+                    val request = StockDraftPayloadCodec.decode<CreateTransferRequest>(draft.payloadJson)
+                    when (val result = repository.createTransfer(stockSession(session), request)) {
+                        is StockResult.Success -> {
+                            applyTransferResult(result.data)
+                            markSent(draft, result.data.id)
+                            _uiState.update { it.copy(message = "Mutasi dibuat — menunggu serah terima.") }
+                            refreshStockData(session)
+                        }
+
+                        is StockResult.Failure -> {
+                            throw result.error
+                        }
+
+                        is StockResult.Stale -> {
+                            throw AppError.Unknown()
+                        }
+                    }
+                }
+
+                StockDraftOperation.OPNAME_CREATE -> {
+                    val request = StockDraftPayloadCodec.decode<CreateOpnameRequest>(draft.payloadJson)
+                    when (val result = repository.createOpname(stockSession(session), request)) {
+                        is StockResult.Success -> {
+                            applyOpnameResult(result.data)
+                            continueOpnameDraft(draft, result.data.id, result.data.status, result.data.submittedAt, session)
+                        }
+
+                        is StockResult.Failure -> {
+                            throw result.error
+                        }
+
+                        is StockResult.Stale -> {
+                            throw AppError.Unknown()
+                        }
+                    }
+                }
+            }
+        } catch (error: AppError) {
+            handleDraftFailure(draft, error)
+        } catch (error: Throwable) {
+            handleDraftFailure(draft, AppError.Unknown(cause = error))
+        }
+    }
+
+    private suspend fun continueOpnameDraft(
+        draft: StockDraft,
+        opnameId: String,
+        status: String,
+        submittedAt: String?,
+        session: AuthSession,
+    ) {
+        if (status != "PENDING" || submittedAt != null) {
+            markSent(draft, opnameId)
+            _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
+            refreshStockData(session)
+            return
+        }
+        val submitDraft =
+            draft.copy(
+                step = StockDraftStep.SUBMIT,
+                resultId = opnameId,
+                state = StockDraftState.SENDING,
+                updatedAt = System.currentTimeMillis(),
+            )
+        draftStore.save(submitDraft)
+        loadDrafts()
+        try {
+            when (val result = repository.submitOpname(stockSession(session), opnameId)) {
+                is StockResult.Success -> {
+                    applyOpnameResult(result.data)
+                    markSent(submitDraft, result.data.id)
+                    _uiState.update { it.copy(message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.") }
+                    refreshStockData(session)
+                }
+
+                is StockResult.Failure -> {
+                    if (result.error == AppError.Conflict) {
+                        val current = (repository.loadOpname(stockSession(session), opnameId) as? StockResult.Success)?.data
+                        if (current != null && (current.status != "PENDING" || current.submittedAt != null)) {
+                            applyOpnameResult(current)
+                            markSent(submitDraft, current.id)
+                            _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
+                            refreshStockData(session)
+                        } else {
+                            handleDraftFailure(submitDraft, result.error)
+                        }
+                    } else {
+                        handleDraftFailure(submitDraft, result.error)
+                    }
+                }
+
+                is StockResult.Stale -> {
+                    handleDraftFailure(submitDraft, AppError.Unknown())
+                }
+            }
+        } catch (error: AppError) {
+            if (error == AppError.Conflict) {
+                val current = (repository.loadOpname(stockSession(session), opnameId) as? StockResult.Success)?.data
+                if (current != null && (current.status != "PENDING" || current.submittedAt != null)) {
+                    applyOpnameResult(current)
+                    markSent(submitDraft, current.id)
+                    _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
+                    refreshStockData(session)
+                } else {
+                    handleDraftFailure(submitDraft, error)
+                }
+            } else {
+                handleDraftFailure(submitDraft, error)
+            }
+        } catch (error: Throwable) {
+            handleDraftFailure(submitDraft, AppError.Unknown(cause = error))
+        }
+    }
+
+    private suspend fun markSent(
+        draft: StockDraft,
+        resultId: String? = draft.resultId,
+    ) {
+        draftStore.save(
+            draft.copy(
+                state = StockDraftState.SENT,
+                resultId = resultId,
+                updatedAt = System.currentTimeMillis(),
+                lastErrorCode = null,
+            ),
+        )
+        loadDrafts()
+    }
+
+    private suspend fun handleDraftFailure(
+        draft: StockDraft,
+        error: AppError,
+    ) {
+        if (
+            error == AppError.Unauthenticated ||
+            error == AppError.UserDisabled ||
+            error == AppError.DeviceRevoked ||
+            error == AppError.DeviceKeyLost
+        ) {
+            draftStore.wipe()
+            handleStockFailure(error)
+            return
+        }
+        if (error == AppError.Forbidden) {
+            _uiState.update { it.copy(canWriteStock = false) }
+        }
+        val state =
+            if (error is AppError.Unknown) {
+                StockDraftState.UNKNOWN_OUTCOME
+            } else {
+                StockDraftState.REJECTED
+            }
+        draftStore.save(
+            draft.copy(
+                state = state,
+                lastErrorCode = error.code(),
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        loadDrafts()
         _uiState.update {
             it.copy(
-                opnames =
-                    it.opnames.map { opname ->
-                        if (opname.id == id) opname.copy(status = "PENDING_REVIEW") else opname
+                message =
+                    if (state == StockDraftState.UNKNOWN_OUTCOME) {
+                        "Hasil belum diketahui. Kirim ulang draft yang sama atau simpan."
+                    } else {
+                        error.toStockMessage()
                     },
-                message = "Opname terkirim untuk persetujuan.",
             )
+        }
+    }
+
+    private suspend fun loadDrafts() {
+        val session = authSession ?: return
+        val drafts = draftStore.list(session.user.id, session.device.id)
+        _uiState.update { it.copy(drafts = drafts) }
+    }
+
+    private fun applyTransferResult(transfer: Transfer) {
+        _uiState.update {
+            it.copy(transfers = listOf(transfer) + it.transfers.filterNot { item -> item.id == transfer.id })
+        }
+    }
+
+    private fun applyAdjustmentResult(adjustment: Adjustment) {
+        _uiState.update {
+            it.copy(adjustments = listOf(adjustment) + it.adjustments.filterNot { item -> item.id == adjustment.id })
+        }
+    }
+
+    private fun applyOpnameResult(opname: Opname) {
+        _uiState.update {
+            it.copy(
+                opnames = listOf(opname) + it.opnames.filterNot { item -> item.id == opname.id },
+                adjustments =
+                    it.adjustments.map { adjustment ->
+                        if (adjustment.id == opname.id) {
+                            adjustment.copy(status = opname.status, submittedAt = opname.submittedAt)
+                        } else {
+                            adjustment
+                        }
+                    },
+            )
+        }
+    }
+
+    private fun refreshStockData(session: AuthSession) {
+        loadStockData(session)
+    }
+
+    private fun handleMutationFailure(error: AppError) {
+        if (
+            error == AppError.Unauthenticated ||
+            error == AppError.UserDisabled ||
+            error == AppError.DeviceRevoked ||
+            error == AppError.DeviceKeyLost
+        ) {
+            handleStockFailure(error)
+        } else {
+            _uiState.update {
+                it.copy(
+                    message = error.toStockMessage(),
+                    canWriteStock = if (error == AppError.Forbidden) false else it.canWriteStock,
+                )
+            }
         }
     }
 
@@ -1320,6 +1685,26 @@ private fun AppError.toStockMessage(): String =
         AppError.DeviceKeySigning -> "Tanda tangan perangkat gagal. Coba lagi."
 
         is AppError.Unknown -> "Data stok tidak dapat dimuat. Periksa koneksi."
+    }
+
+private fun AppError.code(): String =
+    when (this) {
+        AppError.Unauthenticated -> "UNAUTHENTICATED"
+        AppError.UserDisabled -> "USER_DISABLED"
+        AppError.Forbidden -> "FORBIDDEN"
+        is AppError.RateLimited -> "RATE_LIMITED"
+        AppError.DevicePending -> "DEVICE_PENDING"
+        AppError.DeviceRevoked -> "DEVICE_REVOKED"
+        AppError.InvalidNonce -> "INVALID_NONCE"
+        AppError.ClockSkew -> "CLOCK_SKEW"
+        AppError.InvalidSignature -> "INVALID_SIGNATURE"
+        AppError.ValidationFailed -> "VALIDATION_FAILED"
+        AppError.Conflict -> "CONFLICT"
+        AppError.NotFound -> "NOT_FOUND"
+        AppError.PendingApproval -> "PENDING_APPROVAL"
+        AppError.DeviceKeyLost -> "DEVICE_KEY_LOST"
+        AppError.DeviceKeySigning -> "DEVICE_KEY_SIGNING"
+        is AppError.Unknown -> code ?: "UNKNOWN"
     }
 
 private val STOCK_AS_OF_FORMAT: DateTimeFormatter =
