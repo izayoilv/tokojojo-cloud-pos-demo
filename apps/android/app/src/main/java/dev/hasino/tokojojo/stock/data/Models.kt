@@ -115,6 +115,7 @@ data class Adjustment(
     val time: String,
     val status: String = "PENDING",
     val submittedAt: String? = null,
+    val number: String = "",
 )
 
 data class TransferLine(

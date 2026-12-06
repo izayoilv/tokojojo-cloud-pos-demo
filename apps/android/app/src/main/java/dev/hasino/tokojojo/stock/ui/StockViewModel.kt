@@ -34,6 +34,7 @@ import dev.hasino.tokojojo.stock.data.ReceiveStockRequest
 import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.StockBalanceData
 import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftInFlightRegistry
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.StockDraftPayloadCodec
 import dev.hasino.tokojojo.stock.data.StockDraftState
@@ -59,13 +60,18 @@ import dev.hasino.tokojojo.stock.data.TransferQuery
 import dev.hasino.tokojojo.stock.data.UserSession
 import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.data.transferBaseQuantity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -122,6 +128,8 @@ class StockViewModel(
 
     @Volatile
     private var authSession: AuthSession? = null
+
+    private val sendJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     private val _uiState =
         MutableStateFlow(
@@ -391,6 +399,7 @@ class StockViewModel(
             )
         }
         workScope.launch {
+            sendJobs.values.toList().forEach { it.cancelAndJoin() }
             if (discardDrafts) draftStore.wipe()
             authRepository?.logout()
         }
@@ -1317,7 +1326,18 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Draft akan dikirim saat online.") }
             return
         }
-        workScope.launch { sendDraft(localDraftId) }
+        launchSend(localDraftId)
+    }
+
+    private fun launchSend(localDraftId: String) {
+        val job =
+            workScope.launch {
+                sendDraft(localDraftId)
+            }
+        sendJobs[localDraftId] = job
+        job.invokeOnCompletion {
+            sendJobs.remove(localDraftId, job)
+        }
     }
 
     fun discardDraft(localDraftId: String) {
@@ -1398,7 +1418,7 @@ class StockViewModel(
                 _uiState.update { it.copy(message = "Draft tersimpan. Kirim ulang saat online.") }
                 return@launch
             }
-            sendDraft(draft.localDraftId)
+            launchSend(draft.localDraftId)
         }
     }
 
@@ -1406,16 +1426,17 @@ class StockViewModel(
         val session = authSession ?: return
         val draft = draftStore.get(localDraftId) ?: return
         if (draft.state == StockDraftState.SENDING) return
-        val sending =
-            draft.copy(
-                state = StockDraftState.SENDING,
-                updatedAt = System.currentTimeMillis(),
-                lastErrorCode = null,
-            )
-        draftStore.save(sending)
-        loadDrafts()
-
+        StockDraftInFlightRegistry.mark(localDraftId)
         try {
+            val sending =
+                draft.copy(
+                    state = StockDraftState.SENDING,
+                    updatedAt = System.currentTimeMillis(),
+                    lastErrorCode = null,
+                )
+            draftStore.save(sending)
+            loadDrafts()
+
             when (draft.operation) {
                 StockDraftOperation.RECEIVE -> {
                     val request = StockDraftPayloadCodec.decode<ReceiveStockRequest>(draft.payloadJson)
@@ -1444,19 +1465,29 @@ class StockViewModel(
                 }
 
                 StockDraftOperation.ADJUST -> {
-                    val request = StockDraftPayloadCodec.decode<AdjustStockRequest>(draft.payloadJson)
-                    when (val result = repository.adjustStock(stockSession(session), request)) {
-                        is StockResult.Success -> {
-                            applyAdjustmentResult(result.data)
-                            continueOpnameDraft(draft, result.data.id, result.data.status, result.data.submittedAt, session)
-                        }
+                    if (draft.step == StockDraftStep.SUBMIT) {
+                        submitOpnameDraft(draft, session)
+                    } else {
+                        val request = StockDraftPayloadCodec.decode<AdjustStockRequest>(draft.payloadJson)
+                        when (val result = repository.adjustStock(stockSession(session), request)) {
+                            is StockResult.Success -> {
+                                applyAdjustmentResult(result.data)
+                                handleCreatedOpname(
+                                    draft,
+                                    result.data.id,
+                                    result.data.number,
+                                    result.data.submittedAt,
+                                    session,
+                                )
+                            }
 
-                        is StockResult.Failure -> {
-                            throw result.error
-                        }
+                            is StockResult.Failure -> {
+                                throw result.error
+                            }
 
-                        is StockResult.Stale -> {
-                            throw AppError.Unknown()
+                            is StockResult.Stale -> {
+                                throw AppError.Unknown()
+                            }
                         }
                     }
                 }
@@ -1482,39 +1513,54 @@ class StockViewModel(
                 }
 
                 StockDraftOperation.OPNAME_CREATE -> {
-                    val request = StockDraftPayloadCodec.decode<CreateOpnameRequest>(draft.payloadJson)
-                    when (val result = repository.createOpname(stockSession(session), request)) {
-                        is StockResult.Success -> {
-                            applyOpnameResult(result.data)
-                            continueOpnameDraft(draft, result.data.id, result.data.status, result.data.submittedAt, session)
-                        }
+                    if (draft.step == StockDraftStep.SUBMIT) {
+                        submitOpnameDraft(draft, session)
+                    } else {
+                        val request = StockDraftPayloadCodec.decode<CreateOpnameRequest>(draft.payloadJson)
+                        when (val result = repository.createOpname(stockSession(session), request)) {
+                            is StockResult.Success -> {
+                                applyOpnameResult(result.data)
+                                handleCreatedOpname(
+                                    draft,
+                                    result.data.id,
+                                    result.data.number,
+                                    result.data.submittedAt,
+                                    session,
+                                )
+                            }
 
-                        is StockResult.Failure -> {
-                            throw result.error
-                        }
+                            is StockResult.Failure -> {
+                                throw result.error
+                            }
 
-                        is StockResult.Stale -> {
-                            throw AppError.Unknown()
+                            is StockResult.Stale -> {
+                                throw AppError.Unknown()
+                            }
                         }
                     }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { handleCancelledDraft(draft) }
+            throw cancelled
         } catch (error: AppError) {
             handleDraftFailure(draft, error)
         } catch (error: Throwable) {
             handleDraftFailure(draft, AppError.Unknown(cause = error))
+        } finally {
+            StockDraftInFlightRegistry.clear(localDraftId)
         }
     }
 
-    private suspend fun continueOpnameDraft(
+    private suspend fun handleCreatedOpname(
         draft: StockDraft,
         opnameId: String,
-        status: String,
+        opnameNumber: String?,
         submittedAt: String?,
         session: AuthSession,
     ) {
-        if (status != "PENDING" || submittedAt != null) {
-            markSent(draft, opnameId)
+        if (submittedAt != null) {
+            markSent(draft, opnameId, opnameNumber)
             _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
             refreshStockData(session)
             return
@@ -1523,57 +1569,82 @@ class StockViewModel(
             draft.copy(
                 step = StockDraftStep.SUBMIT,
                 resultId = opnameId,
+                resultNumber = opnameNumber,
                 state = StockDraftState.SENDING,
                 updatedAt = System.currentTimeMillis(),
             )
         draftStore.save(submitDraft)
         loadDrafts()
+        submitOpnameDraft(submitDraft, session)
+    }
+
+    private suspend fun submitOpnameDraft(
+        draft: StockDraft,
+        session: AuthSession,
+    ) {
+        val opnameId = draft.resultId
+        if (opnameId.isNullOrBlank()) {
+            handleDraftFailure(draft, AppError.ValidationFailed)
+            return
+        }
         try {
             when (val result = repository.submitOpname(stockSession(session), opnameId)) {
-                is StockResult.Success -> {
-                    applyOpnameResult(result.data)
-                    markSent(submitDraft, result.data.id)
-                    _uiState.update { it.copy(message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.") }
-                    refreshStockData(session)
-                }
-
-                is StockResult.Failure -> {
-                    if (result.error == AppError.Conflict) {
-                        val current = (repository.loadOpname(stockSession(session), opnameId) as? StockResult.Success)?.data
-                        if (current != null && (current.status != "PENDING" || current.submittedAt != null)) {
-                            applyOpnameResult(current)
-                            markSent(submitDraft, current.id)
-                            _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
-                            refreshStockData(session)
-                        } else {
-                            handleDraftFailure(submitDraft, result.error)
-                        }
-                    } else {
-                        handleDraftFailure(submitDraft, result.error)
-                    }
-                }
-
-                is StockResult.Stale -> {
-                    handleDraftFailure(submitDraft, AppError.Unknown())
-                }
+                is StockResult.Success -> completeOpnameSubmit(draft, result.data, session)
+                is StockResult.Failure -> handleSubmitConflictOrFailure(draft, opnameId, result.error, session)
+                is StockResult.Stale -> handleDraftFailure(draft, AppError.Unknown())
             }
         } catch (error: AppError) {
-            if (error == AppError.Conflict) {
-                val current = (repository.loadOpname(stockSession(session), opnameId) as? StockResult.Success)?.data
-                if (current != null && (current.status != "PENDING" || current.submittedAt != null)) {
-                    applyOpnameResult(current)
-                    markSent(submitDraft, current.id)
-                    _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
-                    refreshStockData(session)
-                } else {
-                    handleDraftFailure(submitDraft, error)
-                }
-            } else {
-                handleDraftFailure(submitDraft, error)
-            }
-        } catch (error: Throwable) {
-            handleDraftFailure(submitDraft, AppError.Unknown(cause = error))
+            handleSubmitConflictOrFailure(draft, opnameId, error, session)
         }
+    }
+
+    private suspend fun completeOpnameSubmit(
+        draft: StockDraft,
+        opname: Opname,
+        session: AuthSession,
+    ) {
+        applyOpnameResult(opname)
+        if (opname.submittedAt == null) {
+            handleDraftFailure(draft, AppError.ValidationFailed)
+            return
+        }
+        markSent(draft, opname.id, opname.number)
+        _uiState.update { it.copy(message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.") }
+        refreshStockData(session)
+    }
+
+    private suspend fun handleSubmitConflictOrFailure(
+        draft: StockDraft,
+        opnameId: String,
+        error: AppError,
+        session: AuthSession,
+    ) {
+        if (error != AppError.Conflict) {
+            handleDraftFailure(draft, error)
+            return
+        }
+        val current = (repository.loadOpname(stockSession(session), opnameId) as? StockResult.Success)?.data
+        if (current != null && (current.submittedAt != null || current.status != "PENDING")) {
+            applyOpnameResult(current)
+            markSent(draft, current.id, current.number)
+            _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
+            refreshStockData(session)
+        } else {
+            handleDraftFailure(draft, error)
+        }
+    }
+
+    private suspend fun handleCancelledDraft(draft: StockDraft) {
+        val current = draftStore.get(draft.localDraftId) ?: draft
+        if (current.state == StockDraftState.SENT) return
+        draftStore.save(
+            current.copy(
+                state = StockDraftState.UNKNOWN_OUTCOME,
+                lastErrorCode = "PROCESS_INTERRUPTED",
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+        loadDrafts()
     }
 
     private suspend fun markSent(

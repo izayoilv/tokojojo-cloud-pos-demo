@@ -1029,6 +1029,7 @@ class RemoteStockRepository(
             time = createdAt,
             status = status.name,
             submittedAt = submittedAt,
+            number = opnameNo,
         )
     }
 
