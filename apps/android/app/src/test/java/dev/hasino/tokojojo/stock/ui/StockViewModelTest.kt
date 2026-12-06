@@ -15,6 +15,10 @@ import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.Paged
 import dev.hasino.tokojojo.stock.data.ProductQuery
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
+import dev.hasino.tokojojo.stock.data.StockDraftState
+import dev.hasino.tokojojo.stock.data.StockDraftStep
 import dev.hasino.tokojojo.stock.data.StockPreferences
 import dev.hasino.tokojojo.stock.data.StockProduct
 import dev.hasino.tokojojo.stock.data.StockRepository
@@ -722,6 +726,111 @@ class StockViewModelTest {
                     .contains("dicabut"),
             )
         }
+
+    @Test
+    fun `failed refresh retains drafts for the same user and device`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-refresh"))
+            val vm =
+                StockViewModel(
+                    repository = UnauthenticatedStockRepository(),
+                    draftStore = drafts,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Sesi sudah berakhir"),
+            )
+        }
+
+    @Test
+    fun `user disabled wipes drafts and shows a warning`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-disabled"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.Failure(AppError.UserDisabled) }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(0, drafts.drafts.size)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Draft yang belum terkirim telah dihapus"),
+            )
+        }
+
+    @Test
+    fun `logged out session keeps drafts on disk`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-expired"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.LoggedOut }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+        }
+
+    @Test
+    fun `revoked device wipes drafts`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-revoked"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(0, drafts.drafts.size)
+        }
+
+    private fun draft(id: String) =
+        StockDraft(
+            localDraftId = id,
+            userId = "user-1",
+            deviceId = "device-1",
+            operation = StockDraftOperation.RECEIVE,
+            clientRequestId = "key-$id",
+            payloadJson = "{}",
+            notes = null,
+            reason = null,
+            step = StockDraftStep.CREATE,
+            state = StockDraftState.UNKNOWN_OUTCOME,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
 
     @Test
     fun `pending device status is exposed to the app`() =

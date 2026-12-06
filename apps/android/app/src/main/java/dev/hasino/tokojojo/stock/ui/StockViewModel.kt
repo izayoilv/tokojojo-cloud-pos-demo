@@ -235,7 +235,6 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
-                clearDrafts()
                 _uiState.update {
                     it.copy(
                         loginError = "Kunci perangkat hilang. Daftarkan ulang perangkat.",
@@ -248,23 +247,33 @@ class StockViewModel(
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
-                clearDrafts()
                 _uiState.update {
                     it.copy(loginLoading = false, loginError = "Sesi sudah berakhir. Masuk lagi.")
                 }
             }
 
             is AuthResult.Failure -> {
-                if (result.error == AppError.UserDisabled || result.error == AppError.Unauthenticated) {
+                if (
+                    result.error == AppError.UserDisabled ||
+                    result.error == AppError.Unauthenticated ||
+                    result.error == AppError.DeviceRevoked
+                ) {
                     authSession = null
                     clearLocalSession()
                     clearStockCache()
-                    clearDrafts()
+                    if (result.error == AppError.UserDisabled || result.error == AppError.DeviceRevoked) {
+                        clearDrafts()
+                    }
                 }
                 _uiState.update {
                     it.copy(
                         loginLoading = false,
-                        loginError = result.error.toLoginMessage(),
+                        loginError =
+                            if (result.error == AppError.UserDisabled) {
+                                "Akun dinonaktifkan. Draft yang belum terkirim telah dihapus."
+                            } else {
+                                result.error.toLoginMessage()
+                            },
                     )
                 }
             }
@@ -815,28 +824,44 @@ class StockViewModel(
 
     private fun handleStockFailure(error: AppError) {
         when (error) {
-            AppError.Unauthenticated,
+            AppError.Unauthenticated -> {
+                authSession = null
+                clearLocalSession()
+                clearStockCache()
+                workScope.launch { authRepository?.logout() }
+                _uiState.update {
+                    it.copy(loginError = "Sesi sudah berakhir. Masuk lagi.", loginLoading = false)
+                }
+            }
+
             AppError.UserDisabled,
             AppError.DeviceRevoked,
-            AppError.DeviceKeyLost,
             -> {
                 authSession = null
                 clearLocalSession()
                 clearStockCache()
-                workScope.launch {
-                    draftStore.wipe()
-                    authRepository?.logout()
-                }
+                clearDrafts()
+                workScope.launch { authRepository?.logout() }
                 _uiState.update {
                     it.copy(
                         loginError =
-                            if (error == AppError.Unauthenticated) {
-                                "Sesi sudah berakhir. Masuk lagi."
+                            if (error == AppError.UserDisabled) {
+                                "Akun dinonaktifkan. Draft yang belum terkirim telah dihapus."
                             } else {
                                 error.toLoginMessage()
                             },
                         loginLoading = false,
                     )
+                }
+            }
+
+            AppError.DeviceKeyLost -> {
+                authSession = null
+                clearLocalSession()
+                clearStockCache()
+                workScope.launch { authRepository?.logout() }
+                _uiState.update {
+                    it.copy(loginError = error.toLoginMessage(), loginLoading = false)
                 }
             }
 
@@ -1637,7 +1662,11 @@ class StockViewModel(
             error == AppError.DeviceRevoked ||
             error == AppError.DeviceKeyLost
         ) {
-            draftStore.wipe()
+            if (error == AppError.UserDisabled || error == AppError.DeviceRevoked) {
+                draftStore.wipe()
+            } else {
+                draftStore.updateState(draft.localDraftId, StockDraftState.UNKNOWN_OUTCOME, error.code())
+            }
             handleStockFailure(error)
             return
         }
