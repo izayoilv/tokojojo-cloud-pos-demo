@@ -3057,6 +3057,87 @@ test("CASHIER cannot read transfer or opname documents", async () => {
     assert.equal(opname.body.errors, undefined, JSON.stringify(opname.body));
     const opnameId = (opname.body.data!.createOpname as { id: string }).id;
 
+    const dashboardQuery = `
+      {
+        dashboardSummary {
+          asOf
+          salesTotal
+          cogsTotal
+          grossProfit
+          marginPercent
+          salesSeries { date saleCount total }
+          stockStatus { ok low out }
+          lowStock { productId }
+          payablesDue { purchaseNo }
+          recentSales { id }
+          pendingTransfers { id }
+          pendingOpnames { id }
+        }
+      }
+    `;
+    for (const [role, auth] of [
+      ["OWNER", ownerWeb],
+      ["ADMIN", adminWeb],
+      ["WAREHOUSE", warehouseWeb],
+      ["CASHIER", cashierWeb],
+    ] as const) {
+      const result = await graphql(server, dashboardQuery, {
+        headers: auth.headers,
+      });
+      assert.equal(
+        result.body.errors,
+        undefined,
+        `${role}: ${JSON.stringify(result.body.errors)}`,
+      );
+      const dashboard = result.body.data!.dashboardSummary as {
+        asOf: string;
+        salesTotal: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
+        salesSeries: unknown[];
+        stockStatus: { ok: number; low: number; out: number };
+        lowStock: unknown[];
+        payablesDue: unknown[];
+        recentSales: unknown[];
+        pendingTransfers: Array<{ id: string }>;
+        pendingOpnames: Array<{ id: string }>;
+      };
+      assert.equal(typeof dashboard.asOf, "string", `${role} asOf`);
+      assert.equal(typeof dashboard.salesTotal, "string", `${role} salesTotal`);
+      assert.ok(Array.isArray(dashboard.salesSeries), `${role} salesSeries`);
+      assert.ok(Array.isArray(dashboard.lowStock), `${role} lowStock`);
+      assert.ok(Array.isArray(dashboard.payablesDue), `${role} payablesDue`);
+      assert.ok(Array.isArray(dashboard.recentSales), `${role} recentSales`);
+      assert.ok(
+        Number.isInteger(dashboard.stockStatus.ok) &&
+          Number.isInteger(dashboard.stockStatus.low) &&
+          Number.isInteger(dashboard.stockStatus.out),
+        `${role} stockStatus`,
+      );
+      if (role === "CASHIER") {
+        assert.deepEqual(
+          dashboard.pendingTransfers,
+          [],
+          `${role} pending transfers`,
+        );
+        assert.deepEqual(
+          dashboard.pendingOpnames,
+          [],
+          `${role} pending opnames`,
+        );
+      } else {
+        assert.ok(
+          dashboard.pendingTransfers.some((item) => item.id === transferId),
+          `${role} pending transfers`,
+        );
+        assert.ok(
+          dashboard.pendingOpnames.some((item) => item.id === opnameId),
+          `${role} pending opnames`,
+        );
+      }
+    }
+
     const documentsQuery = `
       query ($transferId: ID!, $opnameId: ID!) {
         transfers { items { id } }
