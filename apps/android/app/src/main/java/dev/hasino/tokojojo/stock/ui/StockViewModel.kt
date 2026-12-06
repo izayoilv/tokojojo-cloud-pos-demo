@@ -17,7 +17,6 @@ import dev.hasino.tokojojo.stock.data.DashboardData
 import dev.hasino.tokojojo.stock.data.DeviceInfo
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
-import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.NoOpStockPreferences
 import dev.hasino.tokojojo.stock.data.NoopStockDraftStore
 import dev.hasino.tokojojo.stock.data.Opname
@@ -117,7 +116,7 @@ private val STOCK_WRITE_ROLES = setOf("OWNER", "ADMIN", "WAREHOUSE")
 
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
-    private val repository: StockRepository = MockStockRepository(),
+    private val repository: StockRepository,
     private val authRepository: AuthRepository? = null,
     private val draftStore: StockDraftStore = NoopStockDraftStore,
     private val scope: CoroutineScope? = null,
@@ -924,21 +923,6 @@ class StockViewModel(
     fun setBiometricEnabled(enabled: Boolean) {
         preferences.setBiometricEnabled(enabled)
         _uiState.update { it.copy(biometricEnabled = enabled) }
-    }
-
-    fun setDeviceStatus(status: DeviceStatus) {
-        _uiState.update {
-            it.copy(
-                device = it.device.copy(status = status),
-                canWriteStock = status == DeviceStatus.APPROVED && it.session?.role in STOCK_WRITE_ROLES,
-                message =
-                    when (status) {
-                        DeviceStatus.APPROVED -> "Perangkat disetujui (demo)."
-                        DeviceStatus.PENDING -> "Perangkat menunggu persetujuan admin."
-                        DeviceStatus.REVOKED -> "Perangkat dicabut. Hubungi admin."
-                    },
-            )
-        }
     }
 
     fun saveReceiveDraft(draft: ReceiveDraft) {

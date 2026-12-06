@@ -71,7 +71,7 @@ class StockViewModelTest {
     fun `repeated login taps while loading launch one request`() =
         runTest {
             val auth = SlowAuthRepository()
-            val vm = StockViewModel(scope = this, authRepository = auth, delayMillis = 0)
+            val vm = StockViewModel(repository = MockStockRepository(), scope = this, authRepository = auth, delayMillis = 0)
 
             vm.login("gudang", "password")
             vm.login("gudang", "password")
@@ -508,6 +508,7 @@ class StockViewModelTest {
             val preferences = FakeStockPreferences()
             val first =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -518,6 +519,7 @@ class StockViewModelTest {
 
             val second =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -534,6 +536,7 @@ class StockViewModelTest {
             val preferences = FakeStockPreferences()
             val first =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -545,6 +548,7 @@ class StockViewModelTest {
 
             val second =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -566,6 +570,7 @@ class StockViewModelTest {
             val preferences = FakeStockPreferences()
             val first =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -578,6 +583,7 @@ class StockViewModelTest {
 
             val second =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -603,6 +609,7 @@ class StockViewModelTest {
             val preferences = FakeStockPreferences()
             val enabled =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     preferences = preferences,
                     authRepository = FakeAuthRepository(),
                     scope = this,
@@ -682,6 +689,7 @@ class StockViewModelTest {
                 }
             val vm =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     authRepository = auth,
                     scope = this,
                     delayMillis = 0,
@@ -699,6 +707,7 @@ class StockViewModelTest {
             val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
             val vm =
                 StockViewModel(
+                    repository = MockStockRepository(),
                     authRepository = auth,
                     scope = this,
                     delayMillis = 0,
@@ -717,10 +726,18 @@ class StockViewModelTest {
     @Test
     fun `pending device status is exposed to the app`() =
         runTest {
-            val vm = viewModel(this)
+            val auth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val vm = StockViewModel(repository = MockStockRepository(), authRepository = auth, scope = this, delayMillis = 0)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
-            vm.setDeviceStatus(DeviceStatus.PENDING)
 
             assertEquals(DeviceStatus.PENDING, vm.uiState.value.device.status)
             assertNotNull(vm.uiState.value.message)

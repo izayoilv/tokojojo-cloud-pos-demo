@@ -26,8 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.hasino.tokojojo.stock.data.ConnectionState
-import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
@@ -55,8 +53,6 @@ fun MoreScreen(
     onScannerVibrate: (Boolean) -> Unit,
     onDefaultLocation: (Location) -> Unit,
     onBiometric: (Boolean) -> Unit,
-    onConnection: (ConnectionState) -> Unit,
-    onDeviceStatus: (DeviceStatus) -> Unit,
     onRefresh: () -> Unit,
     onTransfers: () -> Unit,
     onOpname: () -> Unit,
@@ -204,12 +200,7 @@ fun MoreScreen(
             SettingsRow(
                 label = "Perangkat & sesi",
                 description = "${state.device.name} · ${state.device.status.name}",
-                onClick =
-                    if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
-                        { onDeviceStatus(DeviceStatus.PENDING) }
-                    } else {
-                        null
-                    },
+                onClick = null,
                 control = { Icon(TokoIcons.Rounded.Devices, contentDescription = null, tint = colors.inkMuted) },
             )
         }
@@ -223,55 +214,9 @@ fun MoreScreen(
             }
         }
 
-        if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
-            InfoBanner(
-                title = "Mode demo",
-                body = "Kontrol state untuk presentasi.",
-                tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
-            )
-            SettingsSection("Mode demo") {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    SegmentedControl(
-                        options =
-                            listOf(
-                                ConnectionState.ONLINE to "Online",
-                                ConnectionState.OFFLINE to "Offline",
-                                ConnectionState.ERROR to "Error",
-                            ),
-                        selected = state.connection,
-                        onSelect = onConnection,
-                    )
-                    Text(
-                        "Status perangkat",
-                        color = colors.ink,
-                        fontFamily = PlusJakarta,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    SegmentedControl(
-                        options =
-                            listOf(
-                                DeviceStatus.APPROVED to "Disetujui",
-                                DeviceStatus.PENDING to "Pending",
-                                DeviceStatus.REVOKED to "Dicabut",
-                            ),
-                        selected = state.device.status,
-                        onSelect = onDeviceStatus,
-                    )
-                    Text(
-                        "Pending/dicabut akan menampilkan layar Perangkat Pending.",
-                        color = colors.inkMuted,
-                        fontFamily = PlusJakarta,
-                        fontSize = 14.sp,
-                    )
-                }
-            }
-        }
-
         SoftDangerButton(text = "Keluar", onClick = onLogout, icon = TokoIcons.Rounded.Logout)
         Text(
-            text = "TokoJoJo Stock · UI mock v0.1.0",
+            text = "TokoJoJo Stock · v0.1.0",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
             fontSize = 14.sp,

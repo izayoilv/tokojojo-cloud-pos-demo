@@ -12,6 +12,7 @@ import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.FakeStockDraftStore
 import dev.hasino.tokojojo.stock.data.FakeStockServerRepository
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockDraft
@@ -334,12 +335,26 @@ class StockMutationDraftTest {
         runTest {
             val repository = FakeStockServerRepository()
             val drafts = FakeStockDraftStore()
-            val vm = viewModel(this, repository, drafts)
-            vm.login("gudang", "tokojojo123")
+            val pendingAuth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val pendingVm =
+                StockViewModel(
+                    scope = this,
+                    repository = repository,
+                    draftStore = drafts,
+                    authRepository = pendingAuth,
+                    delayMillis = 0,
+                )
+            pendingVm.login("gudang", "tokojojo123")
             advanceUntilIdle()
-
-            vm.setDeviceStatus(DeviceStatus.PENDING)
-            vm.submitReceipt(
+            pendingVm.submitReceipt(
                 supplierId = "SUP-01",
                 reference = "INV-PENDING",
                 notes = "",
@@ -349,8 +364,18 @@ class StockMutationDraftTest {
             assertEquals(0, drafts.drafts.size)
             assertEquals(0, repository.receiveCalls)
 
-            vm.setDeviceStatus(DeviceStatus.REVOKED)
-            vm.createTransfer(
+            val revokedAuth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val revokedVm =
+                StockViewModel(
+                    scope = this,
+                    repository = repository,
+                    draftStore = drafts,
+                    authRepository = revokedAuth,
+                    delayMillis = 0,
+                )
+            revokedVm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            revokedVm.createTransfer(
                 Location.WAREHOUSE,
                 Location.STORE,
                 listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
@@ -612,7 +637,7 @@ class StockMutationDraftTest {
                             deviceId = "device-1",
                         )
                 }
-            val vm = StockViewModel(scope = this, authRepository = auth, delayMillis = 0)
+            val vm = StockViewModel(repository = MockStockRepository(), scope = this, authRepository = auth, delayMillis = 0)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.session)

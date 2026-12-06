@@ -80,7 +80,6 @@ fun TokoJojoApp(viewModel: StockViewModel) {
                 DevicePendingScreen(
                     state = state,
                     onRetry = viewModel::retryPendingDeviceApproval,
-                    onDemoApprove = { viewModel.setDeviceStatus(DeviceStatus.APPROVED) },
                     onLogout = viewModel::logout,
                 )
             }
@@ -258,8 +257,6 @@ private fun MainShell(
                                 onScannerVibrate = viewModel::setScannerVibrate,
                                 onDefaultLocation = viewModel::setDefaultLocation,
                                 onBiometric = viewModel::setBiometricEnabled,
-                                onConnection = viewModel::setConnection,
-                                onDeviceStatus = viewModel::setDeviceStatus,
                                 onRefresh = viewModel::refresh,
                                 onTransfers = { backStack.add(TransferKey) },
                                 onOpname = { backStack.add(OpnameKey) },

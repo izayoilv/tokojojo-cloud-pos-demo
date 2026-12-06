@@ -25,7 +25,6 @@ import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.InfoBanner
 import dev.hasino.tokojojo.stock.ui.components.PrimaryButton
-import dev.hasino.tokojojo.stock.ui.components.SecondaryButton
 import dev.hasino.tokojojo.stock.ui.components.SoftDangerButton
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
@@ -37,7 +36,6 @@ import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 fun DevicePendingScreen(
     state: StockUiState,
     onRetry: () -> Unit,
-    onDemoApprove: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
@@ -122,13 +120,6 @@ fun DevicePendingScreen(
             onClick = onRetry,
             modifier = Modifier.padding(top = 16.dp),
         )
-        if (dev.hasino.tokojojo.stock.BuildConfig.DEBUG) {
-            SecondaryButton(
-                text = "Setujui perangkat (demo)",
-                onClick = onDemoApprove,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
         SoftDangerButton(
             text = "Keluar",
             onClick = onLogout,
