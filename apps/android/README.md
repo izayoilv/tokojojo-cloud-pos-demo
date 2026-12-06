@@ -134,8 +134,10 @@ Device evidence so far:
   `KEYSTORE_SOFTWARE`, receive with notes, lost-response replay, kill during
   SENDING, migration v2→v3 with an old draft, adjust/opname lost-request and
   lost-response, logout during send, and instrumented suite isolation.
-- Slice 4 JVM tests and the instrumented test APK compile locally; the new
-  instrumented replay/migration tests still need an owner-run device pass.
+- At `8c704f5`, the full instrumented suite passed on the Infinix X6731B:
+  12 tests, 0 failures, including the Room replay and v2→v3 migration tests.
+  It was run with `adb shell am instrument` after `adb install -r`, so existing
+  app data was preserved.
 - Still unverified: policy decision on software-level Keystore, and anything on
   hardware other than the Infinix. TRANSFER_CREATE with a lost response is JVM
   only (the same send/replay path is used).
