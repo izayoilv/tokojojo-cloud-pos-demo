@@ -1428,13 +1428,7 @@ class StockViewModel(
         if (draft.state == StockDraftState.SENDING) return
         StockDraftInFlightRegistry.mark(localDraftId)
         try {
-            val sending =
-                draft.copy(
-                    state = StockDraftState.SENDING,
-                    updatedAt = System.currentTimeMillis(),
-                    lastErrorCode = null,
-                )
-            draftStore.save(sending)
+            draftStore.updateState(localDraftId, StockDraftState.SENDING, null)
             loadDrafts()
 
             when (draft.operation) {
@@ -1651,15 +1645,7 @@ class StockViewModel(
         resultId: String? = draft.resultId,
         resultNumber: String? = draft.resultNumber,
     ) {
-        draftStore.save(
-            draft.copy(
-                state = StockDraftState.SENT,
-                resultId = resultId,
-                resultNumber = resultNumber,
-                updatedAt = System.currentTimeMillis(),
-                lastErrorCode = null,
-            ),
-        )
+        draftStore.updateSent(draft.localDraftId, resultId, resultNumber)
         loadDrafts()
     }
 
@@ -1686,13 +1672,7 @@ class StockViewModel(
             } else {
                 StockDraftState.REJECTED
             }
-        draftStore.save(
-            draft.copy(
-                state = state,
-                lastErrorCode = error.code(),
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        draftStore.updateState(draft.localDraftId, state, error.code())
         loadDrafts()
         _uiState.update {
             it.copy(
