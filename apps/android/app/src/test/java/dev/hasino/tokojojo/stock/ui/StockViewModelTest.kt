@@ -7,6 +7,8 @@ import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
+import dev.hasino.tokojojo.stock.data.FakeStockDraftStore
+import dev.hasino.tokojojo.stock.data.FakeStockServerRepository
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.OpnameItem
@@ -36,8 +38,17 @@ import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StockViewModelTest {
-    private fun viewModel(scope: kotlinx.coroutines.CoroutineScope) =
-        StockViewModel(scope = scope, authRepository = FakeAuthRepository(), delayMillis = 0)
+    private fun viewModel(
+        scope: kotlinx.coroutines.CoroutineScope,
+        repository: StockRepository = FakeStockServerRepository(),
+        draftStore: dev.hasino.tokojojo.stock.data.StockDraftStore = FakeStockDraftStore(),
+    ) = StockViewModel(
+        scope = scope,
+        repository = repository,
+        authRepository = FakeAuthRepository(),
+        draftStore = draftStore,
+        delayMillis = 0,
+    )
 
     @Test
     fun `login loads warehouse data`() =
@@ -82,16 +93,18 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `receipt converts selected unit and increments warehouse`() =
+    fun `receipt sends normalized multi-unit line and refreshes server stock`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
+            val receiptsBefore = vm.uiState.value.receipts.size
 
             vm.submitReceipt(
                 supplierId = "SUP-01",
                 reference = "INV-001",
-                notes = "",
+                notes = "Catatan supplier",
                 lines = listOf(ReceiveLine("PRD-003", "U-013", quantity = 2.toBigDecimal(), unitCost = 110_000)),
             )
             advanceUntilIdle()
@@ -99,12 +112,17 @@ class StockViewModelTest {
             val product =
                 vm.uiState.value.products
                     .first { it.id == "PRD-003" }
-            assertEquals(BigDecimal("320"), product.warehouseStock)
-            assertEquals(2, vm.uiState.value.receipts.size)
+            assertEquals(0, product.warehouseStock.compareTo(BigDecimal("400")))
+            assertEquals(receiptsBefore + 1, vm.uiState.value.receipts.size)
+            val request = repository.lastReceiveRequest
+            assertNotNull(request)
+            assertEquals("2.000", request?.items?.single()?.qty)
+            assertEquals("110000.00", request?.items?.single()?.unitCost)
+            assertEquals("Catatan supplier", request?.notes)
             assertTrue(
                 vm.uiState.value.message
                     .orEmpty()
-                    .contains("Belum tersambung ke server"),
+                    .contains("Penerimaan"),
             )
         }
 
@@ -129,18 +147,17 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `offline receipt is queued`() =
+    fun `offline receipt persists a draft and sends only on explicit resend`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val before =
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock
-            val movementsBefore =
-                vm.uiState.value.movements["PRD-001"]
-                    ?.size ?: 0
             vm.setConnection(ConnectionState.OFFLINE)
 
             vm.submitReceipt(
@@ -151,26 +168,38 @@ class StockViewModelTest {
             )
             advanceUntilIdle()
 
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            val draft =
+                vm.uiState.value.drafts
+                    .single()
+            assertEquals(dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT, draft.state)
+            assertEquals(0, repository.receiveCalls)
             assertEquals(
                 before,
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock,
             )
-            assertEquals(
-                movementsBefore,
-                vm.uiState.value.movements["PRD-001"]
-                    ?.size ?: 0,
-            )
-            assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("Belum tersambung ke server"),
-            )
 
             vm.setConnection(ConnectionState.ONLINE)
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(0, repository.receiveCalls)
+            vm.resendDraft(draft.localDraftId)
+            advanceUntilIdle()
+
+            assertEquals(1, repository.receiveCalls)
+            assertEquals(
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
+            )
+            assertEquals(draft.clientRequestId, repository.lastReceiveRequest?.clientRequestId)
+            assertEquals(
+                0,
+                vm.uiState.value.products
+                    .first { it.id == "PRD-001" }
+                    .warehouseStock
+                    .compareTo(before + BigDecimal.ONE),
+            )
         }
 
     @Test
@@ -186,12 +215,15 @@ class StockViewModelTest {
             val adjustment =
                 vm.uiState.value.adjustments
                     .first()
-            assertEquals(BigDecimal("-2"), adjustment.physicalQty - adjustment.systemQty)
+            assertEquals(0, (adjustment.physicalQty - adjustment.systemQty).compareTo(BigDecimal("-2")))
+            assertEquals("PENDING", adjustment.status)
+            assertNotNull(adjustment.submittedAt)
             assertEquals(
-                BigDecimal("85"),
+                0,
                 vm.uiState.value.products
                     .first { it.id == "PRD-003" }
-                    .storeStock,
+                    .storeStock
+                    .compareTo(BigDecimal("85")),
             )
         }
 
@@ -221,17 +253,18 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `multi-line transfer validates quantity duplicates and stock`() =
+    fun `multi-line transfer validates quantity and duplicates then creates a draft`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val products = vm.uiState.value.products
             val first = products.first { it.id == "PRD-001" }
             val second = products.first { it.id == "PRD-002" }
             val transfersBefore = vm.uiState.value.transfers.size
-            val firstUnit = first.baseUnit!!.id
-            val secondUnit = second.baseUnit!!.id
+            val firstUnit = first.baseUnit.id
+            val secondUnit = second.baseUnit.id
 
             assertFalse(
                 vm.createTransfer(
@@ -262,20 +295,7 @@ class StockViewModelTest {
                     .contains("duplikat"),
             )
 
-            assertFalse(
-                vm.createTransfer(
-                    Location.WAREHOUSE,
-                    Location.STORE,
-                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999.toBigDecimal())),
-                ),
-            )
             assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("tidak cukup"),
-            )
-
-            assertFalse(
                 vm.createTransfer(
                     Location.WAREHOUSE,
                     Location.STORE,
@@ -285,12 +305,16 @@ class StockViewModelTest {
                     ),
                 ),
             )
-            assertEquals(transfersBefore, vm.uiState.value.transfers.size)
-            assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("Belum tersambung ke server"),
+            advanceUntilIdle()
+
+            assertEquals(transfersBefore + 1, vm.uiState.value.transfers.size)
+            assertEquals(
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
             )
+            assertEquals(2, repository.lastTransferRequest?.items?.size)
         }
 
     @Test
@@ -328,7 +352,7 @@ class StockViewModelTest {
                     .contains("duplikat"),
             )
 
-            assertFalse(
+            assertTrue(
                 vm.createOpname(
                     Location.WAREHOUSE,
                     listOf(
@@ -337,18 +361,27 @@ class StockViewModelTest {
                     ),
                 ),
             )
-            assertEquals(opnamesBefore, vm.uiState.value.opnames.size)
-            assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("Belum tersambung ke server"),
+            advanceUntilIdle()
+
+            assertEquals(opnamesBefore + 1, vm.uiState.value.opnames.size)
+            assertNotNull(
+                vm.uiState.value.opnames
+                    .first()
+                    .submittedAt,
+            )
+            assertEquals(
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
             )
         }
 
     @Test
-    fun `completing a transfer moves stock between locations`() =
+    fun `completing a transfer uses server state and refresh`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val transfersBefore = vm.uiState.value.transfers.size
@@ -360,23 +393,27 @@ class StockViewModelTest {
                 )
             advanceUntilIdle()
 
-            assertFalse(created)
-            assertEquals(transfersBefore, vm.uiState.value.transfers.size)
-            val product =
-                vm.uiState.value.products
-                    .first { it.id == "PRD-001" }
-            assertEquals(BigDecimal("45"), product.warehouseStock)
-            assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("Belum tersambung ke server"),
+            assertTrue(created)
+            assertEquals(transfersBefore + 1, vm.uiState.value.transfers.size)
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.id.startsWith("TRF-") }
+            vm.completeTransfer(transfer.id)
+            advanceUntilIdle()
+
+            assertEquals(
+                "COMPLETED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
             )
         }
 
     @Test
-    fun `logout clears queued receipts and drafts before retry`() =
+    fun `logout discard wipes drafts and keeps stock unchanged`() =
         runTest {
-            val vm = viewModel(this)
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, draftStore = drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val stockBefore =
@@ -391,36 +428,28 @@ class StockViewModelTest {
                 lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
-            vm.saveReceiveDraft(
-                dev.hasino.tokojojo.stock.data.ReceiveDraft(
-                    supplierId = "SUP-01",
-                    reference = "DRAFT",
-                    notes = "",
-                    lines = emptyList(),
-                ),
-            )
-
-            vm.logout()
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
-            assertEquals(null, vm.uiState.value.receiveDraft)
-
-            vm.setConnection(ConnectionState.ONLINE)
-            vm.login("admin", "tokojojo123")
-            advanceUntilIdle()
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
-            assertNull(vm.uiState.value.receiveDraft)
+            assertEquals(1, drafts.drafts.size)
             assertEquals(
                 stockBefore,
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock,
             )
+
+            vm.logout()
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.drafts.size)
+            assertEquals(0, drafts.drafts.size)
+            assertEquals(1, drafts.wipes)
         }
 
     @Test
-    fun `pending receipts are not flushed without a session`() =
+    fun `offline draft is not sent in the background and keeps its key`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             vm.setConnection(ConnectionState.OFFLINE)
@@ -431,22 +460,19 @@ class StockViewModelTest {
                 lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
-            val queued = vm.uiState.value
-            assertTrue(queued.pendingReceipts.isEmpty())
-            assertTrue(queued.message.orEmpty().contains("Belum tersambung ke server"))
 
-            val withoutSession = queued.copy(session = null)
-            val guarded = vm.flushPendingReceipts(withoutSession)
-
-            assertEquals(withoutSession.pendingReceipts, guarded.pendingReceipts)
-            assertEquals(withoutSession.products, guarded.products)
-            assertEquals(withoutSession.receipts, guarded.receipts)
+            val draft = drafts.drafts.values.single()
+            assertEquals(0, repository.receiveCalls)
+            assertEquals(dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT, draft.state)
+            assertEquals(draft.clientRequestId, draft.payloadJson.substringAfter("\"clientRequestId\":\"").substringBefore("\""))
         }
 
     @Test
-    fun `offline transfer completion leaves stock unchanged`() =
+    fun `offline transfer create stores a draft and completion is blocked`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             vm.setConnection(ConnectionState.OFFLINE)
@@ -458,18 +484,21 @@ class StockViewModelTest {
                     lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2.toBigDecimal())),
                 )
             advanceUntilIdle()
-            assertFalse(created)
+
+            assertTrue(created)
             assertEquals(transfersBefore, vm.uiState.value.transfers.size)
+            assertEquals(1, drafts.drafts.size)
             assertEquals(
-                BigDecimal("45"),
-                vm.uiState.value.products
-                    .first { it.id == "PRD-001" }
-                    .warehouseStock,
+                dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT,
+                drafts.drafts.values
+                    .single()
+                    .state,
             )
+            vm.completeTransfer("TRF-missing")
             assertTrue(
                 vm.uiState.value.message
                     .orEmpty()
-                    .contains("Belum tersambung ke server"),
+                    .contains("saat online"),
             )
         }
 
