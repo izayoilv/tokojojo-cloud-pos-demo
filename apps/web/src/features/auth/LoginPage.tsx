@@ -4,6 +4,7 @@ import { Eye, EyeOff, LogIn, ShieldCheck } from "lucide-solid";
 import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { isMockDataSource } from "../../app/dataSource";
 import {
   demoAccountLabel,
   demoHideAccountLabel,
@@ -25,6 +26,7 @@ export function LoginPage() {
   const [showDemo, setShowDemo] = createSignal(false);
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
+  const mockMode = isMockDataSource();
 
   createEffect(() => {
     if (auth.user()) {
@@ -79,13 +81,12 @@ export function LoginPage() {
           <h2 class="text-xl font-bold text-ink">Masuk ke TokoJoJo</h2>
           <p class="mt-1 text-sm text-ink-muted">Gunakan akun karyawan toko.</p>
 
-          <Show when={!import.meta.env.DEV}>
+          <Show when={auth.notice()}>
             <div
               role="status"
-              class="mt-4 rounded-[6px] border border-line bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary"
+              class="mt-4 rounded-[6px] border border-warning/20 bg-warning-soft px-3 py-2 text-sm font-semibold text-warning"
             >
-              Build produksi belum terhubung ke API. Login memerlukan integrasi
-              #12; kredensial demo tidak diterima.
+              {auth.notice()}
             </div>
           </Show>
 
@@ -145,7 +146,7 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <Show when={import.meta.env.DEV}>
+          <Show when={mockMode}>
             <button
               type="button"
               class="mt-4 flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink"
@@ -156,7 +157,7 @@ export function LoginPage() {
             </button>
           </Show>
 
-          <Show when={import.meta.env.DEV && showDemo()}>
+          <Show when={mockMode && showDemo()}>
             <div class="mt-3 rounded-[6px] border border-line bg-subtle p-3">
               <p class="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">
                 {demoRoleHeading}
