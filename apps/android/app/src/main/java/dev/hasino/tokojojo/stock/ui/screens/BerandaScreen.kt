@@ -34,6 +34,7 @@ import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
+import dev.hasino.tokojojo.stock.data.toRupiahLong
 import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.ApprovalBanner
@@ -126,7 +127,7 @@ fun BerandaScreen(
                         )
                         StatCard(
                             label = "Nilai stok",
-                            value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
+                            value = stockValue?.let { formatCompactRupiah(it.toRupiahLong()) } ?: "—",
                             hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
                             accent = colors.primary,
                             modifier = Modifier.weight(1f).padding(top = 8.dp),
