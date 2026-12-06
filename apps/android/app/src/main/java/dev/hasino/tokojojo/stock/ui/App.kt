@@ -244,6 +244,9 @@ private fun MainShell(
                                 onSubmit = viewModel::submitReceipt,
                                 onSaveDraft = viewModel::saveReceiveDraft,
                                 onClearDraft = viewModel::clearReceiveDraft,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<MoreKey> {
@@ -280,6 +283,9 @@ private fun MainShell(
                                 onLookup = viewModel::lookupBarcode,
                                 initialProductId = key.productId,
                                 onSubmit = viewModel::submitAdjustment,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<TransferKey> {
@@ -288,12 +294,18 @@ private fun MainShell(
                                 onCreate = viewModel::createTransfer,
                                 onComplete = viewModel::completeTransfer,
                                 onCancel = viewModel::cancelTransfer,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<OpnameKey> {
                             OpnameScreen(
                                 state = state,
                                 onCreate = viewModel::createOpname,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                     },

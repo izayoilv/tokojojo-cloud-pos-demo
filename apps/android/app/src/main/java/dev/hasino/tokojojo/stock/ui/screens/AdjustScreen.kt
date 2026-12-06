@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.adjustmentValue
 import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
@@ -69,6 +70,9 @@ fun AdjustScreen(
     initialProductId: String?,
     onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
     onSubmit: (productId: String, location: Location, physicalQty: BigDecimal, reason: String) -> Unit,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var productId by remember { mutableStateOf(initialProductId) }
@@ -113,6 +117,13 @@ fun AdjustScreen(
             title = "Sesuaikan stok",
             body = "Ajukan selisih untuk persetujuan OWNER/ADMIN. Stok tidak berubah sebelum disetujui.",
             tone = BannerTone.INFO,
+        )
+        DraftActions(
+            operation = StockDraftOperation.ADJUST,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
         )
 
         FieldLabel("Lokasi")

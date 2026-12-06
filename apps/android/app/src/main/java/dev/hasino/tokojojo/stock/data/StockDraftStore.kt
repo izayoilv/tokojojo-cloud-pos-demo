@@ -5,6 +5,10 @@ interface StockDraftStore {
 
     suspend fun get(localDraftId: String): StockDraft?
 
+    suspend fun delete(localDraftId: String)
+
+    suspend fun recoverSending()
+
     suspend fun list(
         userId: String,
         deviceId: String,
@@ -22,6 +26,10 @@ object NoopStockDraftStore : StockDraftStore {
     override suspend fun save(draft: StockDraft) = Unit
 
     override suspend fun get(localDraftId: String): StockDraft? = null
+
+    override suspend fun delete(localDraftId: String) = Unit
+
+    override suspend fun recoverSending() = Unit
 
     override suspend fun list(
         userId: String,

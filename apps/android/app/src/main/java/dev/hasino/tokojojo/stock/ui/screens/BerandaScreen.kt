@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
+import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
 import dev.hasino.tokojojo.stock.data.formatQuantity
@@ -67,6 +68,10 @@ fun BerandaScreen(
     val lowStock = state.lowStock.map { it.product.toUiProduct() }.distinctBy { it.id }
     val priority = lowStock.take(3)
     val stockValue = state.stockSummary?.totalValue
+    val draftAttention =
+        state.drafts.count {
+            it.state == StockDraftState.UNKNOWN_OUTCOME || it.state == StockDraftState.REJECTED
+        }
 
     if (state.loading && state.products.isEmpty()) {
         BerandaSkeleton()
@@ -95,6 +100,15 @@ fun BerandaScreen(
                         tone = if (state.connection == ConnectionState.ERROR) BannerTone.DANGER else BannerTone.WARNING,
                         actionLabel = "Coba lagi",
                         onAction = onRefresh,
+                    )
+                }
+            }
+            if (draftAttention > 0) {
+                item {
+                    InfoBanner(
+                        title = "Draft perlu perhatian",
+                        body = "$draftAttention draft menunggu kirim ulang atau edit. Buka layar operasinya.",
+                        tone = BannerTone.WARNING,
                     )
                 }
             }

@@ -1243,6 +1243,31 @@ class StockViewModel(
         workScope.launch { sendDraft(localDraftId) }
     }
 
+    fun discardDraft(localDraftId: String) {
+        val draft = _uiState.value.drafts.firstOrNull { it.localDraftId == localDraftId } ?: return
+        if (draft.state == StockDraftState.SENDING || draft.state == StockDraftState.SENT) {
+            _uiState.update { it.copy(message = "Draft ini tidak dapat dibuang.") }
+            return
+        }
+        workScope.launch {
+            draftStore.delete(localDraftId)
+            loadDrafts()
+            _uiState.update { it.copy(message = "Draft dibuang.") }
+        }
+    }
+
+    fun editRejectedDraft(localDraftId: String) {
+        val draft = _uiState.value.drafts.firstOrNull { it.localDraftId == localDraftId } ?: return
+        if (draft.state != StockDraftState.REJECTED) return
+        workScope.launch {
+            draftStore.delete(localDraftId)
+            loadDrafts()
+            _uiState.update {
+                it.copy(message = "Draft lama dibuang. Kirim formulir yang sudah diubah untuk membuat key baru.")
+            }
+        }
+    }
+
     private fun writableSession(): AuthSession? {
         val session = authSession
         if (session == null) {

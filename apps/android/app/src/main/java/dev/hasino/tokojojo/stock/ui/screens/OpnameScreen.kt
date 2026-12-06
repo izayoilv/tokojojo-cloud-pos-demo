@@ -36,6 +36,7 @@ import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.parseQuantity
@@ -61,6 +62,9 @@ import java.math.BigDecimal
 fun OpnameScreen(
     state: StockUiState,
     onCreate: (Location, List<OpnameItem>) -> Boolean,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var showCreate by remember { mutableStateOf(false) }
@@ -87,6 +91,13 @@ fun OpnameScreen(
             title = "Opname",
             body = "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web. Item opname terkunci setelah dikirim.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
+        )
+        DraftActions(
+            operation = StockDraftOperation.OPNAME_CREATE,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
         )
         PrimaryButton(text = "Buat Opname", onClick = { showCreate = true }, enabled = state.canWriteStock)
         Text("Sesi opname", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)

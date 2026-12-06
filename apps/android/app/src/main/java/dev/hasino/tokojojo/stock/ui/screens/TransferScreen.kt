@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
 import dev.hasino.tokojojo.stock.data.formatQuantity
@@ -59,6 +60,9 @@ fun TransferScreen(
     onCreate: (Location, Location, List<TransferLine>) -> Boolean,
     onComplete: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var showCreate by remember { mutableStateOf(false) }
@@ -85,6 +89,13 @@ fun TransferScreen(
             title = "Mutasi stok",
             body = "Pindahkan stok dari Gudang Belakang ke Area Toko. Stok tujuan diperiksa ulang saat mutasi diselesaikan.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
+        )
+        DraftActions(
+            operation = StockDraftOperation.TRANSFER_CREATE,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
         )
         PrimaryButton(text = "Buat Mutasi", onClick = { showCreate = true }, enabled = state.canWriteStock)
         Text("Riwayat mutasi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)

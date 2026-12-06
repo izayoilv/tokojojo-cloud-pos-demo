@@ -42,6 +42,7 @@ import dev.hasino.tokojojo.stock.data.ProductUnit
 import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.ScanMatch
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.convertUnitCost
 import dev.hasino.tokojojo.stock.data.formatQuantity
@@ -75,6 +76,9 @@ fun ReceiveScreen(
     onSubmit: (supplierId: String, reference: String, notes: String, lines: List<ReceiveLine>) -> Unit,
     onSaveDraft: (ReceiveDraft) -> Unit,
     onClearDraft: () -> Unit,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var supplierId by remember {
@@ -152,6 +156,13 @@ fun ReceiveScreen(
             title = "Penerimaan barang",
             body = "Pastikan supplier, satuan, dan jumlah sesuai faktur supplier.",
             tone = BannerTone.INFO,
+        )
+        DraftActions(
+            operation = StockDraftOperation.RECEIVE,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
         )
 
         FieldLabel("Supplier", required = true)
