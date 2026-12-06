@@ -1413,7 +1413,7 @@ class StockViewModel(
                                             state.receipts.filterNot { it.id == result.data.id },
                                 )
                             }
-                            markSent(draft)
+                            markSent(draft, result.data.id, result.data.number)
                             _uiState.update { it.copy(message = "Penerimaan ${result.data.number} tersimpan.") }
                             refreshStockData(session)
                         }
@@ -1451,7 +1451,7 @@ class StockViewModel(
                     when (val result = repository.createTransfer(stockSession(session), request)) {
                         is StockResult.Success -> {
                             applyTransferResult(result.data)
-                            markSent(draft, result.data.id)
+                            markSent(draft, result.data.id, result.data.number)
                             _uiState.update { it.copy(message = "Mutasi dibuat — menunggu serah terima.") }
                             refreshStockData(session)
                         }
@@ -1564,11 +1564,13 @@ class StockViewModel(
     private suspend fun markSent(
         draft: StockDraft,
         resultId: String? = draft.resultId,
+        resultNumber: String? = draft.resultNumber,
     ) {
         draftStore.save(
             draft.copy(
                 state = StockDraftState.SENT,
                 resultId = resultId,
+                resultNumber = resultNumber,
                 updatedAt = System.currentTimeMillis(),
                 lastErrorCode = null,
             ),
