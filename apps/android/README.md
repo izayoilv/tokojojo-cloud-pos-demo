@@ -40,9 +40,10 @@ that is not an authorization to sell offline. Android cannot call
 | Auth        | PASETO v4.public + opaque refresh                           |
 
 The app wires Apollo codegen, native auth/device enrollment, and stock reads
-(list, detail, and dashboard) from the GraphQL API. Room caches stock reads
-only; receive/adjust/transfer/opname mutations and drafts remain slices 3–4.
-#21 owns platform work.
+(list, detail, and dashboard) from the GraphQL API. The stock mutation
+operations and generated types are in place; repository wiring, Room drafts,
+and ViewModel/UI integration remain slice 3 work. Room currently caches stock
+reads only. #21 owns platform work.
 
 ## Full-UI #21
 
@@ -109,9 +110,9 @@ Device evidence so far:
 - StrongBox does not support EC `ed25519` on this device.
 - I2407 (Android 16, SDK 36): PR #25 verified the PASETO v4.public library only.
   It did not exercise this app's device-key probe or signer selection.
-- Six of seven instrumented tests passed on the Infinix. The alias-cleanup test
-  was corrected to force a VERIFY failure through BouncyCastle signing; the
-  corrected seven-test run has not been repeated here.
+- The seven-test instrumented package passed on the Infinix X6731B at
+  `197a4ce` (full log). At `0a39f0d`, the owner-run Gradle task was
+  BUILD SUCCESSFUL; the instrumented count line was not captured.
 - Still unverified: policy decision on software-level Keystore, and anything on
   hardware other than the Infinix.
 
