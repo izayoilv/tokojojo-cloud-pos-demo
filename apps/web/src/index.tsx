@@ -1,18 +1,12 @@
 import "./styles.css";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "solid-js/web";
 
 import App from "./App";
+import { createAppQueryClient } from "./app/queryClient";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
+const queryClient = createAppQueryClient();
 
 const root = document.getElementById("root");
 

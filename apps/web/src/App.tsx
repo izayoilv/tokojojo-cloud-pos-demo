@@ -38,9 +38,17 @@ function RootLayout(props: { children?: JSX.Element }) {
   const onLogin = () => location.pathname === "/login";
 
   return (
-    <Show when={onLogin() || auth.user()} fallback={<Navigate href="/login" />}>
-      <Show when={onLogin()} fallback={<AppLayout>{props.children}</AppLayout>}>
-        {props.children}
+    <Show when={auth.ready()} fallback={null}>
+      <Show
+        when={onLogin() || auth.user()}
+        fallback={<Navigate href="/login" />}
+      >
+        <Show
+          when={onLogin()}
+          fallback={<AppLayout>{props.children}</AppLayout>}
+        >
+          {props.children}
+        </Show>
       </Show>
     </Show>
   );
