@@ -15,6 +15,7 @@ import {
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
 import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { purgeExpiredStockRequests } from "../src/stock/idempotency.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -591,6 +592,7 @@ test("receive creates qty_base, purchase, movements, and negative stock flags", 
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: supplier.id,
             location: "WAREHOUSE",
             items: [
@@ -705,6 +707,7 @@ test("receive creates qty_base, purchase, movements, and negative stock flags", 
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             fromLocation: "WAREHOUSE",
             toLocation: "STORE",
             items: [
@@ -849,6 +852,7 @@ test("adjust and opname submit/approve/reject follow the review workflow", async
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "STORE",
             productId: product.id,
             physicalQty: "20",
@@ -978,6 +982,7 @@ test("adjust and opname submit/approve/reject follow the review workflow", async
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "STORE",
             items: [{ productId: product.id, physicalQty: "15" }],
           },
@@ -1062,6 +1067,7 @@ test("transfer completion and cancellation only append movements when completed"
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: supplier.id,
             location: "WAREHOUSE",
             items: [
@@ -1093,6 +1099,7 @@ test("transfer completion and cancellation only append movements when completed"
           {
             variables: {
               input: {
+                clientRequestId: crypto.randomUUID(),
                 fromLocation: "WAREHOUSE",
                 toLocation: "STORE",
                 items: [
@@ -1632,6 +1639,7 @@ test("WAREHOUSE can receive and adjust through native auth but cannot approve op
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: supplier.id,
             location: "WAREHOUSE",
             items: [
@@ -1668,6 +1676,7 @@ test("WAREHOUSE can receive and adjust through native auth but cannot approve op
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "WAREHOUSE",
             productId: product.id,
             physicalQty: "8",
@@ -1712,6 +1721,7 @@ test("WAREHOUSE can receive and adjust through native auth but cannot approve op
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             fromLocation: "WAREHOUSE",
             toLocation: "STORE",
             items: [
@@ -1734,4 +1744,726 @@ test("WAREHOUSE can receive and adjust through native auth but cannot approve op
   } finally {
     await server.close();
   }
+});
+
+test("receiveStock replays the same purchase and rejects a changed payload", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const clientRequestId = crypto.randomUUID();
+    const mutation = `
+      mutation Receive($input: ReceiveStockInput!) {
+        receiveStock(input: $input) {
+          purchase {
+            id
+            purchaseNo
+            totalAmount
+          }
+          movements {
+            id
+          }
+        }
+      }
+    `;
+
+    const input = {
+      clientRequestId,
+      supplierId: supplier.id,
+      location: "WAREHOUSE",
+      notes: "idempotent receive",
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitCost: "1000",
+        },
+      ],
+    };
+
+    const first = await graphql(server, mutation, {
+      variables: { input },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstPurchase = (
+      first.body.data?.receiveStock as {
+        purchase: { id: string; purchaseNo: string; totalAmount: string };
+        movements: Array<{ id: string }>;
+      }
+    ).purchase;
+
+    const second = await graphql(server, mutation, {
+      variables: { input },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(second.body.errors, undefined, JSON.stringify(second.body));
+    const secondPurchase = (
+      second.body.data?.receiveStock as {
+        purchase: { id: string; purchaseNo: string; totalAmount: string };
+        movements: Array<{ id: string }>;
+      }
+    ).purchase;
+    assert.equal(secondPurchase.id, firstPurchase.id);
+    assert.equal(secondPurchase.purchaseNo, firstPurchase.purchaseNo);
+
+    const [counts] = await testSql`
+      select
+        (select count(*)::int from purchases
+          where supplier_id = ${supplier.id}) as purchases,
+        (select count(*)::int from stock_movements
+          where reference_type = 'PURCHASE' and reference_id = ${firstPurchase.id}) as movements`;
+    assert.equal(counts.purchases, 1);
+    assert.equal(counts.movements, 1);
+
+    const changed = await graphql(server, mutation, {
+      variables: {
+        input: {
+          ...input,
+          items: [{ ...input.items[0], qty: "3" }],
+        },
+      },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(errorCode(changed.body), "CONFLICT");
+
+    const invalid = await graphql(server, mutation, {
+      variables: {
+        input: { ...input, clientRequestId: "not-a-uuid" },
+      },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(errorCode(invalid.body), "VALIDATION_FAILED");
+  } finally {
+    await server.close();
+  }
+});
+
+test("adjust, transfer, and opname replay the same entity and current state", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const product = await createProduct(ownerAuth, server);
+    const productUnitId = unit(product, "pcs").id;
+
+    const adjustInput = {
+      clientRequestId: crypto.randomUUID(),
+      location: "STORE",
+      productId: product.id,
+      physicalQty: "5",
+      systemQty: "0",
+      reason: "cycle count",
+    };
+    const adjustMutation = `
+      mutation Adjust($input: AdjustStockInput!) {
+        adjustStock(input: $input) {
+          opname {
+            id
+            status
+            submittedAt
+          }
+        }
+      }
+    `;
+    const adjustFirst = await graphql(server, adjustMutation, {
+      variables: { input: adjustInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      adjustFirst.body.errors,
+      undefined,
+      JSON.stringify(adjustFirst.body),
+    );
+    const adjustId = (
+      adjustFirst.body.data?.adjustStock as {
+        opname: { id: string; status: string; submittedAt: string | null };
+      }
+    ).opname.id;
+
+    const adjustReplay = await graphql(server, adjustMutation, {
+      variables: { input: adjustInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      (adjustReplay.body.data?.adjustStock as { opname: { id: string } }).opname
+        .id,
+      adjustId,
+    );
+
+    const adjustConflict = await graphql(server, adjustMutation, {
+      variables: {
+        input: { ...adjustInput, physicalQty: "6" },
+      },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(errorCode(adjustConflict.body), "CONFLICT");
+
+    const approved = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          approveOpname(id: $id) {
+            id
+            status
+          }
+        }
+      `,
+      { variables: { id: adjustId }, headers: ownerAuth.headers },
+    );
+    assert.equal(
+      approved.body.errors,
+      undefined,
+      JSON.stringify(approved.body),
+    );
+    const adjustAfterApproval = await graphql(server, adjustMutation, {
+      variables: { input: adjustInput },
+      headers: warehouseAuth.headers,
+    });
+    const approvedOpname = (
+      adjustAfterApproval.body.data?.adjustStock as {
+        opname: { id: string; status: string };
+      }
+    ).opname;
+    assert.equal(approvedOpname.id, adjustId);
+    assert.equal(approvedOpname.status, "APPROVED");
+
+    const transferInput = {
+      clientRequestId: crypto.randomUUID(),
+      fromLocation: "WAREHOUSE",
+      toLocation: "STORE",
+      items: [
+        {
+          productId: product.id,
+          productUnitId,
+          qty: "2",
+        },
+      ],
+    };
+    const transferMutation = `
+      mutation Transfer($input: CreateTransferInput!) {
+        createTransfer(input: $input) {
+          id
+          status
+        }
+      }
+    `;
+    const transferFirst = await graphql(server, transferMutation, {
+      variables: { input: transferInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      transferFirst.body.errors,
+      undefined,
+      JSON.stringify(transferFirst.body),
+    );
+    const transferId = (
+      transferFirst.body.data?.createTransfer as { id: string }
+    ).id;
+
+    const transferReplay = await graphql(server, transferMutation, {
+      variables: { input: transferInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      (transferReplay.body.data?.createTransfer as { id: string }).id,
+      transferId,
+    );
+
+    const completed = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          completeTransfer(id: $id) {
+            id
+            status
+          }
+        }
+      `,
+      { variables: { id: transferId }, headers: warehouseAuth.headers },
+    );
+    assert.equal(
+      completed.body.errors,
+      undefined,
+      JSON.stringify(completed.body),
+    );
+    const transferAfterCompletion = await graphql(server, transferMutation, {
+      variables: { input: transferInput },
+      headers: warehouseAuth.headers,
+    });
+    const completedTransfer = transferAfterCompletion.body.data
+      ?.createTransfer as {
+      id: string;
+      status: string;
+    };
+    assert.equal(completedTransfer.id, transferId);
+    assert.equal(completedTransfer.status, "COMPLETED");
+
+    const opnameInput = {
+      clientRequestId: crypto.randomUUID(),
+      location: "STORE",
+      items: [{ productId: product.id, physicalQty: "9" }],
+    };
+    const opnameMutation = `
+      mutation Opname($input: CreateOpnameInput!) {
+        createOpname(input: $input) {
+          id
+          status
+          submittedAt
+        }
+      }
+    `;
+    const opnameFirst = await graphql(server, opnameMutation, {
+      variables: { input: opnameInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      opnameFirst.body.errors,
+      undefined,
+      JSON.stringify(opnameFirst.body),
+    );
+    const opnameId = (opnameFirst.body.data?.createOpname as { id: string }).id;
+
+    const opnameReplay = await graphql(server, opnameMutation, {
+      variables: { input: opnameInput },
+      headers: warehouseAuth.headers,
+    });
+    assert.equal(
+      (opnameReplay.body.data?.createOpname as { id: string }).id,
+      opnameId,
+    );
+
+    const submitted = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          submitOpname(id: $id) {
+            id
+            status
+            submittedAt
+          }
+        }
+      `,
+      { variables: { id: opnameId }, headers: warehouseAuth.headers },
+    );
+    assert.equal(
+      submitted.body.errors,
+      undefined,
+      JSON.stringify(submitted.body),
+    );
+    const opnameAfterSubmit = await graphql(server, opnameMutation, {
+      variables: { input: opnameInput },
+      headers: warehouseAuth.headers,
+    });
+    const submittedOpname = opnameAfterSubmit.body.data?.createOpname as {
+      id: string;
+      status: string;
+      submittedAt: string | null;
+    };
+    assert.equal(submittedOpname.id, opnameId);
+    assert.equal(submittedOpname.status, "PENDING");
+    assert.ok(submittedOpname.submittedAt);
+  } finally {
+    await server.close();
+  }
+});
+
+test("concurrent receiveStock retries produce one purchase", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const input = {
+      clientRequestId: crypto.randomUUID(),
+      supplierId: supplier.id,
+      location: "WAREHOUSE",
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "4",
+          unitCost: "1200",
+        },
+      ],
+    };
+    const mutation = `
+      mutation Receive($input: ReceiveStockInput!) {
+        receiveStock(input: $input) {
+          purchase {
+            id
+          }
+        }
+      }
+    `;
+
+    const [first, second] = await Promise.all([
+      graphql(server, mutation, {
+        variables: { input },
+        headers: warehouseAuth.headers,
+      }),
+      graphql(server, mutation, {
+        variables: { input },
+        headers: warehouseAuth.headers,
+      }),
+    ]);
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    assert.equal(second.body.errors, undefined, JSON.stringify(second.body));
+    const firstId = (
+      first.body.data?.receiveStock as { purchase: { id: string } }
+    ).purchase.id;
+    const secondId = (
+      second.body.data?.receiveStock as { purchase: { id: string } }
+    ).purchase.id;
+    assert.equal(firstId, secondId);
+
+    const [counts] = await testSql`
+      select count(*)::int as purchases
+      from purchases where supplier_id = ${supplier.id}`;
+    assert.equal(counts.purchases, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("stock request keys isolate principals and roll back failed writes", async () => {
+  const owner = await createUser("OWNER");
+  const firstWarehouse = await createUser("WAREHOUSE");
+  const secondWarehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const firstAuth = await webLogin(server, firstWarehouse);
+    const secondAuth = await webLogin(server, secondWarehouse);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const clientRequestId = crypto.randomUUID();
+    const mutation = `
+      mutation Receive($input: ReceiveStockInput!) {
+        receiveStock(input: $input) {
+          purchase {
+            id
+          }
+        }
+      }
+    `;
+    const baseInput = {
+      clientRequestId,
+      supplierId: supplier.id,
+      location: "WAREHOUSE",
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitCost: "1000",
+        },
+      ],
+    };
+
+    const failed = await graphql(server, mutation, {
+      variables: {
+        input: { ...baseInput, supplierId: crypto.randomUUID() },
+      },
+      headers: firstAuth.headers,
+    });
+    assert.equal(errorCode(failed.body), "NOT_FOUND");
+
+    const first = await graphql(server, mutation, {
+      variables: { input: baseInput },
+      headers: firstAuth.headers,
+    });
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstId = (
+      first.body.data?.receiveStock as { purchase: { id: string } }
+    ).purchase.id;
+
+    const second = await graphql(server, mutation, {
+      variables: { input: baseInput },
+      headers: secondAuth.headers,
+    });
+    assert.equal(second.body.errors, undefined, JSON.stringify(second.body));
+    const secondId = (
+      second.body.data?.receiveStock as { purchase: { id: string } }
+    ).purchase.id;
+    assert.notEqual(secondId, firstId);
+
+    const [counts] = await testSql`
+      select count(*)::int as purchases
+      from purchases where supplier_id = ${supplier.id}`;
+    assert.equal(counts.purchases, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test("stock metadata persists adjustment reasons and purchase notes", async () => {
+  const owner = await createUser("OWNER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const productUnitId = unit(product, "pcs").id;
+    const reason = "cycle count reason";
+
+    const adjusted = await graphql(
+      server,
+      `
+        mutation ($input: AdjustStockInput!) {
+          adjustStock(input: $input) {
+            opname {
+              id
+              status
+              reason
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            location: "STORE",
+            productId: product.id,
+            physicalQty: "5",
+            reason,
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      adjusted.body.errors,
+      undefined,
+      JSON.stringify(adjusted.body),
+    );
+    const adjustedOpname = (
+      adjusted.body.data?.adjustStock as {
+        opname: { id: string; status: string; reason: string | null };
+      }
+    ).opname;
+    assert.equal(adjustedOpname.reason, reason);
+
+    const fetched = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          opname(id: $id) {
+            id
+            status
+            reason
+          }
+        }
+      `,
+      { variables: { id: adjustedOpname.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(fetched.body.errors, undefined, JSON.stringify(fetched.body));
+    assert.equal(
+      (fetched.body.data?.opname as { reason: string | null }).reason,
+      reason,
+    );
+
+    const approved = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          approveOpname(id: $id) {
+            id
+            status
+            reason
+          }
+        }
+      `,
+      { variables: { id: adjustedOpname.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(
+      approved.body.errors,
+      undefined,
+      JSON.stringify(approved.body),
+    );
+    const approvedOpname = approved.body.data?.approveOpname as {
+      status: string;
+      reason: string | null;
+    };
+    assert.equal(approvedOpname.status, "APPROVED");
+    assert.equal(approvedOpname.reason, reason);
+
+    const notes = "supplier delivery note";
+    const received = await graphql(
+      server,
+      `
+        mutation ($input: ReceiveStockInput!) {
+          receiveStock(input: $input) {
+            purchase {
+              id
+              notes
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            supplierId: supplier.id,
+            location: "WAREHOUSE",
+            notes,
+            items: [
+              {
+                productId: product.id,
+                productUnitId,
+                qty: "2",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      received.body.errors,
+      undefined,
+      JSON.stringify(received.body),
+    );
+    const receivedPurchase = (
+      received.body.data?.receiveStock as {
+        purchase: { id: string; notes: string | null };
+      }
+    ).purchase;
+    assert.equal(receivedPurchase.notes, notes);
+
+    const purchaseQuery = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          purchase(id: $id) {
+            id
+            notes
+          }
+        }
+      `,
+      { variables: { id: receivedPurchase.id }, headers: ownerAuth.headers },
+    );
+    assert.equal(
+      purchaseQuery.body.errors,
+      undefined,
+      JSON.stringify(purchaseQuery.body),
+    );
+    assert.equal(
+      (purchaseQuery.body.data?.purchase as { notes: string | null }).notes,
+      notes,
+    );
+
+    const opnameCreated = await graphql(
+      server,
+      `
+        mutation ($input: CreateOpnameInput!) {
+          createOpname(input: $input) {
+            id
+            reason
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            location: "STORE",
+            items: [{ productId: product.id, physicalQty: "7" }],
+          },
+        },
+        headers: warehouseAuth.headers,
+      },
+    );
+    assert.equal(
+      opnameCreated.body.errors,
+      undefined,
+      JSON.stringify(opnameCreated.body),
+    );
+    assert.equal(
+      (opnameCreated.body.data?.createOpname as { reason: string | null })
+        .reason,
+      null,
+    );
+
+    const purchaseCreated = await graphql(
+      server,
+      `
+        mutation ($input: CreatePurchaseInput!) {
+          createPurchase(input: $input) {
+            id
+            notes
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            supplierId: supplier.id,
+            items: [
+              {
+                productId: product.id,
+                productUnitId,
+                qty: "1",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: ownerAuth.headers,
+      },
+    );
+    assert.equal(
+      purchaseCreated.body.errors,
+      undefined,
+      JSON.stringify(purchaseCreated.body),
+    );
+    assert.equal(
+      (purchaseCreated.body.data?.createPurchase as { notes: string | null })
+        .notes,
+      null,
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("stock request ledger retention removes old rows", async () => {
+  const warehouse = await createUser("WAREHOUSE");
+  const requestId = crypto.randomUUID();
+  await testSql`
+    insert into stock_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+    )
+    values (
+      ${warehouse.id}, 'receiveStock', ${requestId},
+      ${"a".repeat(64)}, now() - interval '91 days'
+    )`;
+
+  const deleted = await purgeExpiredStockRequests(90);
+  assert.ok(deleted >= 1);
+  const [remaining] = await testSql`
+    select count(*)::int as count
+    from stock_request_ledger
+    where client_request_id = ${requestId}`;
+  assert.equal(remaining.count, 0);
 });

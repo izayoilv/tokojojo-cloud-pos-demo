@@ -923,6 +923,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             supplierId: fixture.supplierId,
             location: "WAREHOUSE",
             items: [
@@ -959,6 +960,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "WAREHOUSE",
             productId: fixture.productId,
             physicalQty: "8",
@@ -983,6 +985,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             fromLocation: "WAREHOUSE",
             toLocation: "STORE",
             items: [
@@ -1015,6 +1018,7 @@ test("Android tokens are limited to stock and read scopes", async () => {
       {
         variables: {
           input: {
+            clientRequestId: crypto.randomUUID(),
             location: "WAREHOUSE",
             items: [{ productId: fixture.productId, physicalQty: "6" }],
           },
@@ -2682,6 +2686,7 @@ test("Android opnames can be created and submitted but not reviewed", async () =
         {
           variables: {
             input: {
+              clientRequestId: crypto.randomUUID(),
               location: "WAREHOUSE",
               items: [{ productId: fixture.productId, physicalQty: "1" }],
             },
@@ -2975,6 +2980,161 @@ test("cost fields follow the effective principal", async () => {
       assert.equal(data.product.avgCost, "1234");
       assert.notEqual(data.stockSummary.totalValue, null);
     }
+  } finally {
+    await server.close();
+  }
+});
+
+test("CASHIER cannot read transfer or opname documents", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const warehouseWeb = await webLogin(server, warehouse);
+    const cashierWeb = await webLogin(server, cashier);
+    const fixture = await createStockFixture(server, ownerWeb);
+
+    const transfer = await graphql(
+      server,
+      `
+        mutation ($input: CreateTransferInput!) {
+          createTransfer(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            fromLocation: "WAREHOUSE",
+            toLocation: "STORE",
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+              },
+            ],
+          },
+        },
+        headers: warehouseWeb.headers,
+      },
+    );
+    assert.equal(
+      transfer.body.errors,
+      undefined,
+      JSON.stringify(transfer.body),
+    );
+    const transferId = (transfer.body.data!.createTransfer as { id: string })
+      .id;
+
+    const opname = await graphql(
+      server,
+      `
+        mutation ($input: CreateOpnameInput!) {
+          createOpname(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            clientRequestId: crypto.randomUUID(),
+            location: "STORE",
+            items: [{ productId: fixture.productId, physicalQty: "5" }],
+          },
+        },
+        headers: warehouseWeb.headers,
+      },
+    );
+    assert.equal(opname.body.errors, undefined, JSON.stringify(opname.body));
+    const opnameId = (opname.body.data!.createOpname as { id: string }).id;
+
+    const documentsQuery = `
+      query ($transferId: ID!, $opnameId: ID!) {
+        transfers { items { id } }
+        transfer(id: $transferId) { id }
+        opnames { items { id } }
+        opname(id: $opnameId) { id }
+      }
+    `;
+    const variables = { transferId, opnameId };
+
+    const allowed = [
+      ["OWNER", ownerWeb],
+      ["ADMIN", adminWeb],
+      ["WAREHOUSE", warehouseWeb],
+    ] as const;
+    for (const [role, auth] of allowed) {
+      const result = await graphql(server, documentsQuery, {
+        variables,
+        headers: auth.headers,
+      });
+      assert.equal(
+        result.body.errors,
+        undefined,
+        `${role}: ${JSON.stringify(result.body.errors)}`,
+      );
+      const data = result.body.data as {
+        transfers: { items: Array<{ id: string }> };
+        transfer: { id: string };
+        opnames: { items: Array<{ id: string }> };
+        opname: { id: string };
+      };
+      assert.ok(
+        data.transfers.items.some((item) => item.id === transferId),
+        role,
+      );
+      assert.equal(data.transfer.id, transferId, role);
+      assert.ok(
+        data.opnames.items.some((item) => item.id === opnameId),
+        role,
+      );
+      assert.equal(data.opname.id, opnameId, role);
+    }
+
+    const denied = await graphql(server, documentsQuery, {
+      variables,
+      headers: cashierWeb.headers,
+    });
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+
+    const stockReads = await graphql(
+      server,
+      `
+        {
+          stockBalances {
+            items {
+              productId
+            }
+          }
+          stockMovements {
+            items {
+              id
+            }
+          }
+          lowStockProducts {
+            productId
+          }
+          stockSummary {
+            okCount
+          }
+        }
+      `,
+      { headers: cashierWeb.headers },
+    );
+    assert.equal(
+      stockReads.body.errors,
+      undefined,
+      JSON.stringify(stockReads.body),
+    );
   } finally {
     await server.close();
   }

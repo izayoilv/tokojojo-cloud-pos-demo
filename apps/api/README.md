@@ -153,11 +153,13 @@ unless `SEED_ALLOW=1` is set.
 ### Fresh database
 
 The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
-adds `0005`, store/receipt settings and auth nonces add `0006`, and
-credential-version token columns add `0007_credential_version_tokens`. They are
-intended for a new database. A pre-merge dev database that applied the earlier
-incremental chain must be reset with the compose `down -v` flow before
-`pnpm db:migrate`.
+adds `0005`, store/receipt settings and auth nonces add `0006`,
+credential-version token columns add `0007_credential_version_tokens`, and stock
+request idempotency adds `0008_stock_request_idempotency`, stock metadata adds
+`0009_stock_metadata`, and the sale replay fingerprint adds
+`0010_sale_replay_fingerprint`. They are intended for a new database. A pre-merge
+dev database that applied the earlier incremental chain must be reset with the
+compose `down -v` flow before `pnpm db:migrate`.
 
 Tests expect the migrations to be applied. To replay from scratch on the
 disposable local compose database:
@@ -180,12 +182,12 @@ against a shared or production database.
 One database represents one store. There is **no `tenant_id`**; a second store
 is a separate database/deployment.
 
-| Group              | Tables                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Identity / masters | `users`, `customers`, `categories`, `products`, `product_units`, `product_stock_thresholds`, `suppliers`    |
-| Purchasing         | `purchases`, `purchase_items`, `purchase_payments`                                                          |
-| Stock              | `stock_movements`, `stock_transfers`, `stock_transfer_items`, `stock_opnames`, `stock_opname_items`         |
-| POS / finance      | `cashier_shifts`, `sales`, `sale_items`, `sale_payments`, `sale_returns`, `sale_return_items`, `cash_flows` |
+| Group              | Tables                                                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Identity / masters | `users`, `customers`, `categories`, `products`, `product_units`, `product_stock_thresholds`, `suppliers`                    |
+| Purchasing         | `purchases`, `purchase_items`, `purchase_payments`                                                                          |
+| Stock              | `stock_movements`, `stock_transfers`, `stock_transfer_items`, `stock_opnames`, `stock_opname_items`, `stock_request_ledger` |
+| POS / finance      | `cashier_shifts`, `sales`, `sale_items`, `sale_payments`, `sale_returns`, `sale_return_items`, `cash_flows`                 |
 
 Conventions:
 
@@ -244,20 +246,26 @@ server and client implementation.
 The static matrix is `apps/api/src/auth/permissions.ts`. A test asserts that every
 SDL operation has exactly one policy. Summary:
 
-| Role        | Access                                                                                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `OWNER`     | All operations                                                                                                                            |
-| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                          |
-| `CASHIER`   | Catalog read, customer read/write, stock read, sales read/create, shifts read/write, dashboard read, settings read                        |
-| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read/receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
+| Role        | Access                                                                                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`     | All operations                                                                                                                                                  |
+| `ADMIN`     | All operations except creating, modifying, deactivating, or resetting an `OWNER`                                                                                |
+| `CASHIER`   | Catalog read, customer read/write, stock balance/movement/low-stock/summary read, sales read/create, shifts read/write, dashboard read, settings read           |
+| `WAREHOUSE` | Catalog/cost read, supplier read/write, stock read, stock document read, receive/adjust/transfer/opname, purchase read/write/pay, dashboard read, settings read |
 
 OWNER/ADMIN only: discounts, returns, voids, opname approval, finance, reports,
 user management, audit, device/session management, and server settings writes.
 
+`stock:read` covers balances, movements, low stock, and summary.
+`stock:documents:read` covers the `transfers`/`transfer`/`opnames`/`opname`
+documents and is granted to OWNER/ADMIN/WAREHOUSE only; CASHIER does not receive
+it.
+
 Android is restricted by a separate server-side allowlist:
 `ANDROID_ALLOWED_OPERATIONS` in `apps/api/src/auth/permissions.ts`. It allows
 auth/session operations, product/category catalog reads, supplier reads for the
-receive picker, stock reads, receive/adjust/transfer/opname writes
+receive picker, stock reads (`stock:read` and `stock:documents:read`),
+receive/adjust/transfer/opname writes
 (createOpname/submitOpname only; update/review are web-only), store and receipt
 settings reads, and `dashboardSummary`. It does not allow supplier or customer
 writes, customer reads, opname update/approval/rejection, shifts,
@@ -477,6 +485,46 @@ order; keep money, quantity, and sequence values as strings.
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
   require a web session.
+
+### Stock mutation request idempotency
+
+`receiveStock`, `adjustStock`, `createTransfer`, and `createOpname` require a
+client-generated `clientRequestId` UUID. The server records the effective
+principal, the device when present, the operation, the request ID, and a
+canonical payload fingerprint in `stock_request_ledger` inside the same
+transaction as the domain write. The unique key covers actor, device (with a
+sentinel for web requests), operation, and request ID. An invalid UUID returns
+`VALIDATION_FAILED` before any database work.
+
+A replay with the same key and fingerprint returns the same entity in its current
+state; a key reused with a different payload returns `CONFLICT` and writes
+nothing. `completeTransfer` and `cancelTransfer` are status-idempotent and do not
+take a request ID.
+
+Clients generate one ID per logical stock command and persist it with the draft
+until the outcome is known. Do not reuse `clientOrderId`; that key belongs to
+sales. Ledger rows are kept for 90 days by default; `purgeExpiredStockRequests`
+is the cleanup hook.
+
+`adjustStock` stores its reason on `StockOpname.reason`; `receiveStock` stores
+`notes` on `Purchase.notes` and on the stock movements. `createOpname` and
+`createPurchase` leave those fields null.
+
+### Sale replay fingerprint
+
+`createSale` keeps `(device_id, client_order_id)` as the race guard and stores a
+canonical fingerprint of the validated sale payload on
+`sales.replay_fingerprint`. The fingerprint covers the shift, customer, items,
+payments, `clientSeq`, and `clientCreatedAt`; it excludes the request key and the
+device signature. A replay with the same key and fingerprint returns
+`{ sale, duplicate: true }`. A key reused with a different payload returns
+`CONFLICT` and creates nothing.
+
+`syncOfflineBatch` applies the same rule to per-order and batch replay: a change
+under an existing `clientOrderId` is `REJECTED` with code `CONFLICT`. A duplicate
+outside the viewer's shift scope still returns the generic `CONFLICT` and does not
+disclose the sale. A sale with a client order key but no stored fingerprint is
+treated as a mismatch; there is no legacy compatibility or backfill.
 
 ### Store and receipt settings
 
