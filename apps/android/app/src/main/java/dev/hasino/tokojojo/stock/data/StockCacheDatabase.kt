@@ -76,6 +76,7 @@ data class StockDraftEntity(
     val updatedAt: Long,
     val lastErrorCode: String?,
     val resultId: String?,
+    val resultNumber: String?,
 )
 
 @Dao
@@ -95,6 +96,12 @@ interface StockDraftDao {
     @Query("DELETE FROM stock_drafts WHERE localDraftId = :localDraftId")
     suspend fun delete(localDraftId: String)
 
+    @Query(
+        "UPDATE stock_drafts SET state = 'UNKNOWN_OUTCOME', " +
+            "lastErrorCode = 'PROCESS_INTERRUPTED', updatedAt = :now WHERE state = 'SENDING'",
+    )
+    suspend fun recoverSending(now: Long)
+
     @Query("DELETE FROM stock_drafts")
     suspend fun wipe()
 
@@ -107,7 +114,7 @@ interface StockDraftDao {
 
 @Database(
     entities = [StockCacheEntity::class, StockDraftEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class StockCacheDatabase : RoomDatabase() {
@@ -153,6 +160,13 @@ abstract class StockCacheDatabase : RoomDatabase() {
                 }
             }
 
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `stock_drafts` ADD COLUMN `resultNumber` TEXT")
+                }
+            }
+
         fun create(context: Context): StockCacheDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room
@@ -160,7 +174,7 @@ abstract class StockCacheDatabase : RoomDatabase() {
                         context.applicationContext,
                         StockCacheDatabase::class.java,
                         "stock-cache.db",
-                    ).addMigrations(MIGRATION_1_2)
+                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }
@@ -187,11 +201,20 @@ class RoomStockDraftStore(
                 updatedAt = draft.updatedAt,
                 lastErrorCode = draft.lastErrorCode,
                 resultId = draft.resultId,
+                resultNumber = draft.resultNumber,
             ),
         )
     }
 
     override suspend fun get(localDraftId: String): StockDraft? = dao.get(localDraftId)?.toDomain()
+
+    override suspend fun delete(localDraftId: String) {
+        dao.delete(localDraftId)
+    }
+
+    override suspend fun recoverSending() {
+        dao.recoverSending(System.currentTimeMillis())
+    }
 
     override suspend fun list(
         userId: String,
@@ -226,6 +249,7 @@ private fun StockDraftEntity.toDomain(): StockDraft =
         updatedAt = updatedAt,
         lastErrorCode = lastErrorCode,
         resultId = resultId,
+        resultNumber = resultNumber,
     )
 
 class RoomStockCache(

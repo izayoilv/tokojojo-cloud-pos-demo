@@ -116,4 +116,5 @@ data class StockDraft(
     val updatedAt: Long,
     val lastErrorCode: String? = null,
     val resultId: String? = null,
+    val resultNumber: String? = null,
 )

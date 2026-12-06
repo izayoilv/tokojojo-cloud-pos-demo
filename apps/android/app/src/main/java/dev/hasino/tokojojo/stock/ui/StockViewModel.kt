@@ -137,6 +137,10 @@ class StockViewModel(
         )
     val uiState: StateFlow<StockUiState> = _uiState.asStateFlow()
 
+    init {
+        workScope.launch { draftStore.recoverSending() }
+    }
+
     fun login(
         username: String,
         password: String,
@@ -328,6 +332,7 @@ class StockViewModel(
         }
         val session = authSession ?: return
         workScope.launch {
+            draftStore.recoverSending()
             draftStore.wipeExcept(session.user.id, session.device.id)
             loadDrafts()
         }
