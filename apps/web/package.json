@@ -15,10 +15,10 @@
     "check:demo-bundle": "node scripts/check-demo-bundle.mjs"
   },
   "dependencies": {
+    "@tokojojo/ui": "workspace:*",
     "@kobalte/core": "0.13.14",
     "@solidjs/router": "1.0.3",
     "@tanstack/solid-query": "5.108.4",
-    "@tokojojo/ui": "workspace:*",
     "graphql": "16.14.2",
     "graphql-request": "7.4.0",
     "lucide-solid": "1.84.0",
