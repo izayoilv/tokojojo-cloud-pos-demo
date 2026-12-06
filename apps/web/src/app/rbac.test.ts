@@ -4,6 +4,7 @@ import {
   assignableRoles,
   canAccess,
   canAssignRole,
+  canManageSettings,
   canReverseSales,
   canReviewOpname,
   canViewCost,
@@ -67,5 +68,29 @@ describe("dashboard visibility", () => {
     expect(canViewSales("CASHIER")).toBe(true);
     expect(canViewSales("WAREHOUSE")).toBe(false);
     expect(canAccess("WAREHOUSE", "PENJUALAN")).toBe(false);
+  });
+});
+
+describe("route guard table", () => {
+  it("limits admin modules to OWNER and ADMIN", () => {
+    for (const module of ["PENGGUNA", "KEUANGAN", "LAPORAN"] as const) {
+      expect(canAccess("OWNER", module)).toBe(true);
+      expect(canAccess("ADMIN", module)).toBe(true);
+      expect(canAccess("CASHIER", module)).toBe(false);
+      expect(canAccess("WAREHOUSE", module)).toBe(false);
+    }
+  });
+
+  it("hides stock document routes from CASHIER", () => {
+    expect(canAccess("CASHIER", "GUDANG")).toBe(false);
+    expect(canAccess("WAREHOUSE", "GUDANG")).toBe(true);
+    expect(canAccess("OWNER", "GUDANG")).toBe(true);
+  });
+
+  it("keeps settings writes to OWNER and ADMIN", () => {
+    expect(canManageSettings("OWNER")).toBe(true);
+    expect(canManageSettings("ADMIN")).toBe(true);
+    expect(canManageSettings("CASHIER")).toBe(false);
+    expect(canManageSettings("WAREHOUSE")).toBe(false);
   });
 });
