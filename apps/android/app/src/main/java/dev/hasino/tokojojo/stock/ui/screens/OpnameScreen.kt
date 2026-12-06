@@ -37,6 +37,7 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.formatQuantity
+import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -84,12 +85,10 @@ fun OpnameScreen(
     ) {
         InfoBanner(
             title = "Opname",
-            body =
-                "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web. " +
-                    "Belum tersambung ke server; opname aktif pada slice berikutnya.",
+            body = "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web. Item opname terkunci setelah dikirim.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
         )
-        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true }, enabled = false)
+        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true }, enabled = state.canWriteStock)
         Text("Sesi opname", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (state.opnames.isEmpty()) {
             TokoCard { EmptyState(title = "Belum ada opname", body = "Buat sesi hitung fisik pertama.") }
@@ -113,26 +112,18 @@ private fun OpnameRow(opname: Opname) {
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
+                val badge =
+                    when {
+                        opname.status == "APPROVED" -> "DISETUJUI" to (colors.success to colors.successSoft)
+                        opname.status == "REJECTED" -> "DITOLAK" to (colors.danger to colors.dangerSoft)
+                        opname.isReviewPending -> "MENUNGGU REVIEW" to (colors.warning to colors.warningSoft)
+                        opname.status == "PENDING" -> "DRAFT" to (colors.inkMuted to colors.subtle)
+                        else -> opname.status to (colors.warning to colors.warningSoft)
+                    }
                 TextBadge(
-                    label =
-                        when (opname.status) {
-                            "PENDING_REVIEW" -> "PENDING"
-                            "APPROVED" -> "DISETUJUI"
-                            "REJECTED" -> "DITOLAK"
-                            else -> opname.status
-                        },
-                    foreground =
-                        when (opname.status) {
-                            "APPROVED" -> colors.success
-                            "REJECTED" -> colors.danger
-                            else -> colors.warning
-                        },
-                    background =
-                        when (opname.status) {
-                            "APPROVED" -> colors.successSoft
-                            "REJECTED" -> colors.dangerSoft
-                            else -> colors.warningSoft
-                        },
+                    label = badge.first,
+                    foreground = badge.second.first,
+                    background = badge.second.second,
                 )
             }
             Text(
@@ -335,7 +326,7 @@ private fun OpnameCreateDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
-                        enabled = false,
+                        enabled = state.canWriteStock,
                     )
                 }
             }

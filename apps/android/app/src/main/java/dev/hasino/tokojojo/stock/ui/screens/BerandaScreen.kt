@@ -32,6 +32,7 @@ import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
 import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
 import dev.hasino.tokojojo.stock.data.toRupiahLong
@@ -187,7 +188,7 @@ fun BerandaScreen(
                 }
             }
 
-            item { ApprovalBanner(count = state.adjustments.count { it.status == "PENDING_REVIEW" }) }
+            item { ApprovalBanner(count = state.adjustments.count { it.isReviewPending }) }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -225,6 +226,15 @@ fun BerandaScreen(
                                             fontFamily = PlusJakarta,
                                             fontSize = 14.sp,
                                         )
+                                        receipt.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                                            Text(
+                                                text = notes,
+                                                color = colors.inkMuted,
+                                                fontFamily = PlusJakarta,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = formatRupiah(receipt.total),

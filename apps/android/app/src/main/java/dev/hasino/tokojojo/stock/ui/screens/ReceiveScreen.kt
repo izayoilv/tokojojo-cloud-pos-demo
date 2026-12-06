@@ -262,7 +262,7 @@ fun ReceiveScreen(
         if (draftSaved) {
             InfoBanner(
                 title = "Draft tersimpan",
-                body = "Draft penerimaan disimpan untuk sesi ini.",
+                body = "Draft formulir penerimaan disimpan untuk sesi ini.",
                 tone = BannerTone.SUCCESS,
             )
         }
@@ -284,7 +284,7 @@ fun ReceiveScreen(
                 modifier = Modifier.weight(1f),
             )
             Button(
-                enabled = false,
+                enabled = state.canWriteStock,
                 onClick = {
                     when {
                         supplierId.isBlank() -> {
@@ -313,13 +313,6 @@ fun ReceiveScreen(
                 Text(" Simpan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text(
-            text = "Belum tersambung ke server. Penerimaan aktif pada slice berikutnya; draft lokal tetap tersedia.",
-            color = colors.inkMuted,
-            fontFamily = PlusJakarta,
-            fontSize = 14.sp,
-            lineHeight = 16.sp,
-        )
     }
 }
 

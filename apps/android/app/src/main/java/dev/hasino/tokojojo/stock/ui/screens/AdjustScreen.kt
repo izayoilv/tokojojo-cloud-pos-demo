@@ -41,6 +41,7 @@ import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.adjustmentValue
 import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockVariance
@@ -288,14 +289,7 @@ fun AdjustScreen(
         PrimaryButton(
             text = "Kirim untuk persetujuan",
             onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) } },
-            enabled = false,
-        )
-        Text(
-            text = "Belum tersambung ke server. Penyesuaian stok aktif pada slice berikutnya.",
-            color = colors.inkMuted,
-            fontFamily = PlusJakarta,
-            fontSize = 14.sp,
-            lineHeight = 16.sp,
+            enabled = state.canWriteStock && product != null && physicalQty != null && reason.isNotBlank(),
         )
 
         if (state.adjustments.isNotEmpty()) {
@@ -338,10 +332,18 @@ private fun AdjustmentRow(adjustment: Adjustment) {
                     fontSize = 14.sp,
                 )
             }
+            val badge =
+                when {
+                    adjustment.status == "APPROVED" -> "DISETUJUI" to (colors.success to colors.successSoft)
+                    adjustment.status == "REJECTED" -> "DITOLAK" to (colors.danger to colors.dangerSoft)
+                    adjustment.isReviewPending -> "MENUNGGU PERSETUJUAN" to (colors.warning to colors.warningSoft)
+                    adjustment.status == "PENDING" -> "DRAFT" to (colors.inkMuted to colors.subtle)
+                    else -> adjustment.status to (colors.warning to colors.warningSoft)
+                }
             dev.hasino.tokojojo.stock.ui.components.TextBadge(
-                label = "PENDING",
-                foreground = colors.warning,
-                background = colors.warningSoft,
+                label = badge.first,
+                foreground = badge.second.first,
+                background = badge.second.second,
             )
         }
     }
