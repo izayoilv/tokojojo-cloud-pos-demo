@@ -274,20 +274,28 @@ export async function getDashboardSummary(input: {
     input.role !== null &&
     input.role !== undefined &&
     hasPermission(input.role, "finance:read");
+  const canReadStockDocuments =
+    input.role !== null &&
+    input.role !== undefined &&
+    hasPermission(input.role, "stock:documents:read");
 
   const [summary, lowStock, transfers, opnames] = await Promise.all([
     stockSummary(location, false),
     lowStockProducts(location),
-    listTransfers({
-      filter: { status: "PENDING" },
-      page: { page: 1, pageSize: 5 },
-      sort: { field: "createdAt", direction: "DESC" },
-    }),
-    listOpnames({
-      filter: { status: "PENDING" },
-      page: { page: 1, pageSize: 5 },
-      sort: { field: "createdAt", direction: "DESC" },
-    }),
+    canReadStockDocuments
+      ? listTransfers({
+          filter: { status: "PENDING" },
+          page: { page: 1, pageSize: 5 },
+          sort: { field: "createdAt", direction: "DESC" },
+        })
+      : Promise.resolve(null),
+    canReadStockDocuments
+      ? listOpnames({
+          filter: { status: "PENDING" },
+          page: { page: 1, pageSize: 5 },
+          sort: { field: "createdAt", direction: "DESC" },
+        })
+      : Promise.resolve(null),
   ]);
 
   let aggregates: {
@@ -368,8 +376,8 @@ export async function getDashboardSummary(input: {
     lowStock,
     payablesDue,
     recentSales,
-    pendingTransfers: transfers.items,
-    pendingOpnames: opnames.items,
+    pendingTransfers: transfers?.items ?? [],
+    pendingOpnames: opnames?.items ?? [],
   };
 }
 
