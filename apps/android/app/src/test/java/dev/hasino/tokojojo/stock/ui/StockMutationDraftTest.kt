@@ -40,6 +40,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -854,6 +855,170 @@ class StockMutationDraftTest {
         assertTrue(text.contains("index_stock_drafts_userId_deviceId_operation_clientRequestId"))
         assertTrue(text.contains("resultNumber"))
     }
+
+    @Test
+    fun `ADJUST create success then submit IOException preserves SUBMIT and result ids`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            repository.submitOpnameThrowable = IOException("dropped submit")
+
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            advanceUntilIdle()
+
+            val unknown = drafts.drafts.values.single()
+            assertEquals(StockDraftStep.SUBMIT, unknown.step)
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, unknown.state)
+            assertNotNull(unknown.resultId)
+            assertNotNull(unknown.resultNumber)
+            assertEquals(listOf("adjustStock", "submitOpname"), repository.sentOperations)
+
+            repository.submitOpnameThrowable = null
+            repository.sentOperations.clear()
+            vm.resendDraft(unknown.localDraftId)
+            advanceUntilIdle()
+
+            assertEquals(listOf("submitOpname"), repository.sentOperations)
+            val sent = drafts.drafts.values.single()
+            assertEquals(StockDraftState.SENT, sent.state)
+            assertEquals(unknown.resultId, sent.resultId)
+            assertNotNull(sent.resultNumber)
+        }
+
+    @Test
+    fun `OPNAME_CREATE create success then submit IOException preserves SUBMIT`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            repository.submitOpnameThrowable = IOException("dropped submit")
+
+            vm.createOpname(
+                Location.WAREHOUSE,
+                listOf(OpnameItem("PRD-001", BigDecimal("45"), BigDecimal("44"))),
+            )
+            advanceUntilIdle()
+
+            val unknown = drafts.drafts.values.single()
+            assertEquals(StockDraftStep.SUBMIT, unknown.step)
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, unknown.state)
+            assertNotNull(unknown.resultId)
+            assertEquals(listOf("createOpname", "submitOpname"), repository.sentOperations)
+
+            repository.submitOpnameThrowable = null
+            repository.sentOperations.clear()
+            vm.resendDraft(unknown.localDraftId)
+            advanceUntilIdle()
+
+            assertEquals(listOf("submitOpname"), repository.sentOperations)
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+        }
+
+    @Test
+    fun `ADJUST and OPNAME_CREATE IOException keep CREATE step and replay`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { adjustThrowable = IOException("create") }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            advanceUntilIdle()
+            val adjustDraft = drafts.drafts.values.single()
+            assertEquals(StockDraftStep.CREATE, adjustDraft.step)
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, adjustDraft.state)
+            repository.adjustThrowable = null
+            repository.sentOperations.clear()
+            vm.resendDraft(adjustDraft.localDraftId)
+            advanceUntilIdle()
+            assertEquals(listOf("adjustStock", "submitOpname"), repository.sentOperations)
+
+            repository.opnameCreateThrowable = IOException("create")
+            vm.createOpname(
+                Location.WAREHOUSE,
+                listOf(OpnameItem("PRD-001", BigDecimal("45"), BigDecimal("44"))),
+            )
+            advanceUntilIdle()
+            val opnameDraft = drafts.drafts.values.first { it.operation == StockDraftOperation.OPNAME_CREATE }
+            assertEquals(StockDraftStep.CREATE, opnameDraft.step)
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, opnameDraft.state)
+            repository.opnameCreateThrowable = null
+            repository.sentOperations.clear()
+            vm.resendDraft(opnameDraft.localDraftId)
+            advanceUntilIdle()
+            assertEquals(listOf("createOpname", "submitOpname"), repository.sentOperations)
+        }
+
+    @Test
+    fun `RECEIVE and TRANSFER_CREATE IOException keep key and payload`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { receiveThrowable = IOException("receive") }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitReceipt(
+                supplierId = "SUP-01",
+                reference = "INV-IO",
+                notes = "catatan",
+                lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+            )
+            advanceUntilIdle()
+            val receiveDraft = drafts.drafts.values.single()
+            val receiveKey = receiveDraft.clientRequestId
+            val receivePayload = receiveDraft.payloadJson
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, receiveDraft.state)
+
+            repository.receiveThrowable = null
+            repository.sentOperations.clear()
+            vm.resendDraft(receiveDraft.localDraftId)
+            advanceUntilIdle()
+            assertEquals(receiveKey, repository.lastReceiveRequest?.clientRequestId)
+            assertEquals(
+                receivePayload,
+                drafts.drafts.values
+                    .single()
+                    .payloadJson,
+            )
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+
+            repository.transferThrowable = IOException("transfer")
+            vm.createTransfer(
+                Location.WAREHOUSE,
+                Location.STORE,
+                listOf(TransferLine("PRD-002", "U-002", BigDecimal.ONE)),
+            )
+            advanceUntilIdle()
+            val transferDraft = drafts.drafts.values.first { it.operation == StockDraftOperation.TRANSFER_CREATE }
+            val transferKey = transferDraft.clientRequestId
+            val transferPayload = transferDraft.payloadJson
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, transferDraft.state)
+            repository.transferThrowable = null
+            vm.resendDraft(transferDraft.localDraftId)
+            advanceUntilIdle()
+            assertEquals(transferKey, repository.lastTransferRequest?.clientRequestId)
+            assertEquals(
+                transferPayload,
+                drafts.drafts.values
+                    .first { it.operation == StockDraftOperation.TRANSFER_CREATE }
+                    .payloadJson,
+            )
+        }
 
     private fun draft(
         localDraftId: String,

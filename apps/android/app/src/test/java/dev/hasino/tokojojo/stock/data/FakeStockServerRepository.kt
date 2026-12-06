@@ -14,17 +14,22 @@ class FakeStockServerRepository : StockRepository {
     override var opnames: List<Opname> = MockData.opnames
 
     var receiveError: AppError? = null
+    var receiveThrowable: Throwable? = null
     var receiveFailAfterCommit: Boolean = false
     var adjustError: AppError? = null
+    var adjustThrowable: Throwable? = null
     var blockAdjust: CompletableDeferred<Unit>? = null
     var transferError: AppError? = null
+    var transferThrowable: Throwable? = null
     var opnameError: AppError? = null
+    var opnameCreateThrowable: Throwable? = null
     var completeError: AppError? = null
     var cancelError: AppError? = null
     var submitConflict: Boolean = false
     var submitConflictOpname: Opname? = null
     var conflictAfterApproval: Boolean = false
     var submitOpnameError: AppError? = null
+    var submitOpnameThrowable: Throwable? = null
 
     var receiveCalls: Int = 0
         private set
@@ -50,6 +55,7 @@ class FakeStockServerRepository : StockRepository {
         sentOperations += "receiveStock"
         receiveCalls += 1
         lastReceiveRequest = request
+        receiveThrowable?.let { throw it }
         receiveError?.let { throw it }
         replay("RECEIVE", request.clientRequestId, request) { id ->
             receipts.firstOrNull { it.id == id }
@@ -91,6 +97,7 @@ class FakeStockServerRepository : StockRepository {
         sentOperations += "adjustStock"
         blockAdjust?.await()
         lastAdjustRequest = request
+        adjustThrowable?.let { throw it }
         adjustError?.let { throw it }
         replay("ADJUST", request.clientRequestId, request) { id ->
             adjustments.firstOrNull { it.id == id }
@@ -146,6 +153,7 @@ class FakeStockServerRepository : StockRepository {
     ): StockResult<Transfer> {
         sentOperations += "createTransfer"
         lastTransferRequest = request
+        transferThrowable?.let { throw it }
         transferError?.let { throw it }
         replay("TRANSFER", request.clientRequestId, request) { id ->
             transfers.firstOrNull { it.id == id }
@@ -209,6 +217,7 @@ class FakeStockServerRepository : StockRepository {
     ): StockResult<Opname> {
         sentOperations += "createOpname"
         lastOpnameRequest = request
+        opnameCreateThrowable?.let { throw it }
         opnameError?.let { throw it }
         replay("OPNAME", request.clientRequestId, request) { id ->
             opnames.firstOrNull { it.id == id }
@@ -250,6 +259,7 @@ class FakeStockServerRepository : StockRepository {
         id: String,
     ): StockResult<Opname> {
         sentOperations += "submitOpname"
+        submitOpnameThrowable?.let { throw it }
         submitOpnameError?.let { throw it }
         lastSubmittedOpnameId = id
         submitConflictOpname?.let { approved ->
@@ -324,6 +334,53 @@ class FakeStockDraftStore : StockDraftStore {
                 draft
             }
         }
+    }
+
+    override suspend fun updateState(
+        localDraftId: String,
+        state: StockDraftState,
+        lastErrorCode: String?,
+    ) {
+        val draft = drafts[localDraftId] ?: return
+        drafts[localDraftId] =
+            draft.copy(
+                state = state,
+                lastErrorCode = lastErrorCode,
+                updatedAt = System.currentTimeMillis(),
+            )
+    }
+
+    override suspend fun prepareSubmit(
+        localDraftId: String,
+        resultId: String,
+        resultNumber: String?,
+    ) {
+        val draft = drafts[localDraftId] ?: return
+        drafts[localDraftId] =
+            draft.copy(
+                step = StockDraftStep.SUBMIT,
+                resultId = resultId,
+                resultNumber = resultNumber,
+                state = StockDraftState.SENDING,
+                lastErrorCode = null,
+                updatedAt = System.currentTimeMillis(),
+            )
+    }
+
+    override suspend fun updateSent(
+        localDraftId: String,
+        resultId: String?,
+        resultNumber: String?,
+    ) {
+        val draft = drafts[localDraftId] ?: return
+        drafts[localDraftId] =
+            draft.copy(
+                state = StockDraftState.SENT,
+                resultId = resultId,
+                resultNumber = resultNumber,
+                lastErrorCode = null,
+                updatedAt = System.currentTimeMillis(),
+            )
     }
 
     override suspend fun list(
