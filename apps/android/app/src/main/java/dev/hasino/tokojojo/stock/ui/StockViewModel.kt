@@ -1628,15 +1628,9 @@ class StockViewModel(
     }
 
     private suspend fun handleCancelledDraft(draft: StockDraft) {
-        val current = draftStore.get(draft.localDraftId) ?: draft
+        val current = draftStore.get(draft.localDraftId) ?: return
         if (current.state == StockDraftState.SENT) return
-        draftStore.save(
-            current.copy(
-                state = StockDraftState.UNKNOWN_OUTCOME,
-                lastErrorCode = "PROCESS_INTERRUPTED",
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        draftStore.updateState(draft.localDraftId, StockDraftState.UNKNOWN_OUTCOME, "PROCESS_INTERRUPTED")
         loadDrafts()
     }
 
