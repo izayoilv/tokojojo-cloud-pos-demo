@@ -67,7 +67,23 @@ platform work.
   request keys, and server-returned state. Transfer completion waits for
   connectivity and rechecks stock on the server.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
-  demo credentials/UI strings.
+  demo credentials/UI strings. No demo/mock data or demo approval controls ship
+  in `src/main`; test doubles live only under `src/test` and `src/androidTest`.
+
+## Auth flow
+
+1. The app enrolls the device key with `enrollDevice`, then signs the login
+   request with the device key and nonce. A first login returns `PENDING` with
+   null tokens and no write access.
+2. An OWNER/ADMIN approves the device from the web UI. The app does not poll or
+   retry in the background; “Kembali ke login” returns to the login screen with
+   the username prefilled and no stored password.
+3. A successful login stores the PASETO access token and opaque refresh token in
+   Keystore-encrypted files. Refresh is single-flight and rotates the opaque
+   token. `UNAUTHENTICATED` triggers a refresh; failures return to login.
+4. Drafts are retained across a failed refresh/session expiry for the same user
+   and device; `USER_DISABLED` wipes them with a warning, and `DEVICE_REVOKED`
+   wipes them. User switch wipes other users’ drafts.
 
 ## Device key decision (pending owner confirmation)
 
@@ -114,8 +130,15 @@ Device evidence so far:
 - The seven-test instrumented package passed on the Infinix X6731B at
   `197a4ce` (full log). At `0a39f0d`, the owner-run Gradle task was
   BUILD SUCCESSFUL; the instrumented count line was not captured.
+- At `e6ed5d2`, the owner-verified device matrix covered signed login with
+  `KEYSTORE_SOFTWARE`, receive with notes, lost-response replay, kill during
+  SENDING, migration v2→v3 with an old draft, adjust/opname lost-request and
+  lost-response, logout during send, and instrumented suite isolation.
+- Slice 4 JVM tests and the instrumented test APK compile locally; the new
+  instrumented replay/migration tests still need an owner-run device pass.
 - Still unverified: policy decision on software-level Keystore, and anything on
-  hardware other than the Infinix.
+  hardware other than the Infinix. TRANSFER_CREATE with a lost response is JVM
+  only (the same send/replay path is used).
 
 ## Local API testing
 
@@ -129,7 +152,8 @@ The app is online-only. For local development:
    generate an ephemeral PASETO key, but restarts invalidate issued tokens.
 3. Run the debug app on an emulator. The debug build uses
    `http://10.0.2.2:3000` and permits cleartext HTTP only in the debug manifest;
-   release uses HTTPS and keeps cleartext disabled.
+   release uses HTTPS and keeps cleartext disabled. For a physical phone, run
+   `adb reverse tcp:3000 tcp:3000` and use `http://127.0.0.1:3000`.
 4. The first login enrolls the device and returns `PENDING` with no tokens. An
    OWNER/ADMIN web login is required to approve it. Open GraphiQL at `/graphql`
    or Altair at `/altair/` (both available only in explicit development/test),
@@ -139,6 +163,46 @@ The app is online-only. For local development:
 5. Retry login explicitly in the app after approval. Pending retries are never
    background loops.
 
+## Drafts, replay, and stock
+
+- Stock is server-authoritative and the app is online-only. No sale, shift,
+  purchase/payment, finance, supplier write, offline token, or opname approval
+  mutation exists in the Android client.
+- Every receive/adjust/transfer/opname create command generates a UUID
+  `clientRequestId`, normalizes quantities to three decimals and money to the
+  wire format, and writes a frozen Room outbox row before sending. A replay uses
+  the same key and payload.
+- Duplicate guard scope is user + device + operation. An `UNKNOWN_OUTCOME` blocks
+  a new key; identical normalized content reuses the frozen draft, different
+  content is rejected until the user resends or discards it. `RESEND` is explicit
+  only; there is no background loop.
+- `ADJUST` and `OPNAME_CREATE` are step-aware: `CREATE` persists `SUBMIT` and the
+  result id/number before calling `submitOpname`; `SUBMIT` calls `submitOpname`
+  only. A draft becomes `SENT` only when the server opname has `submittedAt`.
+- `receiveStock`/`createTransfer` `SENT` drafts store `resultId` and
+  `resultNumber`. Transport failures (IOException/timeouts/network) become
+  `UNKNOWN_OUTCOME` with the current step preserved; only server `AppError`
+  responses become `REJECTED`.
+- Cost fields are nullable: null renders “Tidak tersedia”/“—”, never zero.
+  Stock list loads the first 100 products from the server and displays
+  “Menampilkan 100 dari N produk”; search/status/location filters operate on that
+  loaded page.
+
+## Test coverage
+
+- JVM tests cover auth request signing (including the literal vector from
+  `apps/api/src/auth/device-signature.ts`), repository error mapping, draft
+  retention, step-aware resend, and replay with the same key and payload.
+- `StockIntegrationMockServerTest` runs the real Apollo client against MockServer
+  for pending→active login with null first tokens, product pagination, receive
+  timeout/503 replay, and transfer lost-response replay.
+- `StockDraftRoomReplayTest` (instrumented) persists a draft, closes and reopens
+  Room, then resends it and checks the same key and payload reached the server.
+- `StockCacheMigrationTest` (instrumented) creates a v2 database and validates
+  the v2→v3 migration with an existing draft. The exported v1 schema is missing,
+  so v1→v2/v1→v3 stay on the manual upgrade checklist instead of using a
+  fabricated schema.
+
 ## Commands
 
 ```bash
@@ -147,8 +211,17 @@ cd apps/android
 ./gradlew :app:lintDebug
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebugAndroidTest
-# With a connected device/emulator:
+# With a connected device/emulator (uninstalls the app and its data):
 ./gradlew :app:connectedDebugAndroidTest
+```
+
+To keep the app’s data (for the migration/device checklist), run the test APK
+directly instead:
+
+```bash
+adb shell am instrument -w \
+  -e class dev.hasino.tokojojo.stock.data.StockCacheMigrationTest \
+  dev.hasino.tokojojo.stock.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 SDK 37.2 and JDK 25 are required. The app targets Java 17 bytecode. CI uses the same
@@ -171,8 +244,8 @@ combination. SDK versions live in `gradle/libs.versions.toml`;
 2. Debounce duplicate scans.
 3. Look up product by barcode/SKU.
 4. Select a supplier from the `suppliers` read, then enter quantity and reference.
-5. Save a local draft; submit `receiveStock` when online.
-6. Retry on foreground or explicit action. No background WorkManager yet.
+5. Save a local draft; submit `receiveStock` only when online.
+6. Resend only by explicit user action. No background WorkManager/sync loop.
 
 ## Security
 
@@ -185,6 +258,23 @@ combination. SDK versions live in `gradle/libs.versions.toml`;
 - The server's Android allowlist never authorizes sales, shifts, purchasing,
   finance, supplier writes, or opname approval, even when the token belongs to an
   OWNER/ADMIN. Do not treat a role in the token as Android sales permission.
+
+## Manual device checklist
+
+1. Start from an older app database with a draft, upgrade to current, and confirm
+   the draft is readable and migration succeeds. Automated migration coverage
+   starts at v2 because the v1 schema was never exported.
+2. Receive stock with notes, verify one purchase and one `SENT` draft with a
+   result id/number.
+3. Lose the response after the server commits; confirm `UNKNOWN_OUTCOME`, then
+   resend and verify one purchase and the same key.
+4. Kill the app during `SENDING`; reopen and confirm `UNKNOWN_OUTCOME`, then
+   resend.
+5. Drop the `submitOpname` request after `adjustStock`; confirm step `SUBMIT`,
+   result id/number, and that resend calls `submitOpname` only.
+6. Log out during a send; confirm keep/discard behavior and no `SENDING` row.
+7. Run the instrumented suite with `adb shell am instrument` when data must
+   survive; `connectedDebugAndroidTest` clears app data.
 
 ## Before PR
 
