@@ -110,7 +110,7 @@ export async function listAuditEvents(
       and (${entityId}::text is null or e.entity_id::text = ${entityId})
       and (${from}::timestamptz is null or e.created_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or e.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as AuditEventRow[];
 
   const actorIds = [

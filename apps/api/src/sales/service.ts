@@ -473,7 +473,7 @@ export async function listShifts(
       and (${deviceId}::uuid is null or cs.device_id = ${deviceId}::uuid)
       and (${from}::timestamptz is null or cs.opened_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or cs.opened_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as ShiftRow[];
 
   const items: ShiftView[] = [];

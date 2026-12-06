@@ -429,6 +429,7 @@ export async function listUsersWithLastLogin(input: {
   isActive?: boolean | null;
   orderBy: string;
   direction: "ASC" | "DESC";
+  tiebreaker: string;
   limit: number;
   offset: number;
 }): Promise<{ rows: UserWithLastLoginRow[]; total: number }> {
@@ -461,7 +462,7 @@ export async function listUsersWithLastLogin(input: {
         or u.name ilike ${search} or u.username ilike ${search})
       and (${role}::text is null or u.role::text = ${role})
       and (${isActive}::boolean is null or u.is_active = ${isActive})
-    order by ${sql(input.orderBy)} ${direction}
+    order by ${sql(input.orderBy)} ${direction}, ${sql(input.tiebreaker)} ${direction}
     limit ${input.limit} offset ${input.offset}`;
 
   return {
