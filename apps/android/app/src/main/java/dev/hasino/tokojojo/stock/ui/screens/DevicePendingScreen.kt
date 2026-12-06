@@ -118,7 +118,7 @@ fun DevicePendingScreen(
         )
 
         PrimaryButton(
-            text = "Coba lagi",
+            text = "Kembali ke login",
             onClick = onRetry,
             modifier = Modifier.padding(top = 16.dp),
         )

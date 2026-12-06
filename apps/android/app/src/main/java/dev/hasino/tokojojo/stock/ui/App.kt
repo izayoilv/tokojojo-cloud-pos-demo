@@ -79,7 +79,7 @@ fun TokoJojoApp(viewModel: StockViewModel) {
             state.device.status != DeviceStatus.APPROVED -> {
                 DevicePendingScreen(
                     state = state,
-                    onRetry = viewModel::refresh,
+                    onRetry = viewModel::retryPendingDeviceApproval,
                     onDemoApprove = { viewModel.setDeviceStatus(DeviceStatus.APPROVED) },
                     onLogout = viewModel::logout,
                 )

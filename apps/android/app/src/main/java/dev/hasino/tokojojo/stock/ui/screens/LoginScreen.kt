@@ -95,7 +95,7 @@ fun LoginScreen(
             },
         )
     }
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(state.lastUsername.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 

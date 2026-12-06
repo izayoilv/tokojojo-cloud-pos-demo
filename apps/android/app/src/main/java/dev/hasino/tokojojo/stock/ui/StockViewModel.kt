@@ -396,6 +396,21 @@ class StockViewModel(
         }
     }
 
+    fun retryPendingDeviceApproval() {
+        val username = _uiState.value.session?.username ?: _uiState.value.lastUsername
+        authSession = null
+        clearLocalSession()
+        clearStockCache()
+        if (username != null) preferences.setLastUsername(username)
+        _uiState.update {
+            it.copy(
+                loginLoading = false,
+                loginError = "Perangkat sudah disetujui? Masuk lagi.",
+                lastUsername = username,
+            )
+        }
+    }
+
     fun refresh() {
         val session = authSession
         if (session == null) {
