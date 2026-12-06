@@ -552,6 +552,13 @@ enum PaymentStatus {
   UNPAID
 }
 
+type PosUser {
+  id: ID!
+  name: String!
+  role: UserRole!
+  username: String!
+}
+
 type Product {
   avgCost: String
   baseUnit: String!
@@ -693,6 +700,7 @@ type Query {
   opname(id: ID!): StockOpname
   opnames(filter: OpnameFilter, page: PageInput, sort: SortInput): OpnamePage!
   payables(filter: PayableFilter, page: PageInput, sort: SortInput): PayablePage!
+  posUsers: [PosUser!]!
   product(id: ID!): Product
   products(filter: ProductFilter, page: PageInput, sort: SortInput): ProductPage!
   purchase(id: ID!): Purchase

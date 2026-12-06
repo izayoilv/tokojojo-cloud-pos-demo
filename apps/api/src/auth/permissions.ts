@@ -129,6 +129,7 @@ export const OPERATION_POLICIES = {
   financeReport: permission("reports:read"),
   users: permission("users:read"),
   user: permission("users:read"),
+  posUsers: permission("users:read"),
   auditEvents: permission("audit:read"),
   storeSettings: permission("settings:read"),
   receiptSettings: permission("settings:read"),
