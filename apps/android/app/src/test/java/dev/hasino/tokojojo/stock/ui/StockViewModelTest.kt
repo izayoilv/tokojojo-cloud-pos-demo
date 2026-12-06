@@ -833,6 +833,24 @@ class StockViewModelTest {
         )
 
     @Test
+    fun `three consecutive signing failures show the re-enroll message`() =
+        runTest {
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.Failure(AppError.DeviceKeySigning) }
+            val vm = StockViewModel(repository = MockStockRepository(), authRepository = auth, scope = this, delayMillis = 0)
+
+            repeat(3) {
+                vm.login("gudang", "tokojojo123")
+                advanceUntilIdle()
+            }
+
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Daftarkan ulang perangkat atau hubungi admin"),
+            )
+        }
+
+    @Test
     fun `pending device status is exposed to the app`() =
         runTest {
             val auth =

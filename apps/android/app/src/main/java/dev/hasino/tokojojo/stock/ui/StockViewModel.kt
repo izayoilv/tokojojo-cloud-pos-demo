@@ -130,6 +130,8 @@ class StockViewModel(
 
     private val sendJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
+    private var consecutiveSigningFailures: Int = 0
+
     private val _uiState =
         MutableStateFlow(
             StockUiState(
@@ -206,6 +208,7 @@ class StockViewModel(
     private fun applyAuthResult(result: AuthResult) {
         when (result) {
             is AuthResult.Authenticated -> {
+                consecutiveSigningFailures = 0
                 authSession = result.session
                 preferences.setLastUsername(result.session.user.username)
                 applyLogin(result.session.toUserSession(), result.session.toDeviceInfo())
@@ -253,6 +256,22 @@ class StockViewModel(
             }
 
             is AuthResult.Failure -> {
+                if (result.error == AppError.DeviceKeySigning) {
+                    consecutiveSigningFailures += 1
+                    _uiState.update {
+                        it.copy(
+                            loginLoading = false,
+                            loginError =
+                                if (consecutiveSigningFailures >= 3) {
+                                    "Masalah kunci perangkat. Daftarkan ulang perangkat atau hubungi admin."
+                                } else {
+                                    result.error.toLoginMessage()
+                                },
+                        )
+                    }
+                    return
+                }
+                consecutiveSigningFailures = 0
                 if (
                     result.error == AppError.UserDisabled ||
                     result.error == AppError.Unauthenticated ||
@@ -865,7 +884,22 @@ class StockViewModel(
                 }
             }
 
+            AppError.DeviceKeySigning -> {
+                consecutiveSigningFailures += 1
+                _uiState.update {
+                    it.copy(
+                        error =
+                            if (consecutiveSigningFailures >= 3) {
+                                "Masalah kunci perangkat. Daftarkan ulang perangkat atau hubungi admin."
+                            } else {
+                                error.toStockMessage()
+                            },
+                    )
+                }
+            }
+
             else -> {
+                consecutiveSigningFailures = 0
                 _uiState.update {
                     it.copy(
                         error = error.toStockMessage(),
