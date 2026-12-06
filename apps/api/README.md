@@ -96,6 +96,25 @@ Trusted entries can be exact addresses, IPv4 CIDRs, or the literal `loopback`.
 IPv6 CIDRs are not implemented and never match (they fail closed to the direct
 peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 
+`CORS_ORIGINS` is an optional comma-separated list of browser origins allowed to
+call the API with credentials. Each entry must be an exact origin
+(`scheme://host[:port]`); whitespace around entries is ignored. When it is unset,
+`development` and `test` allow the built-in local web/TAURI origins
+(`http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:1420`,
+`http://127.0.0.1:1420`, `http://tauri.localhost`, `https://tauri.localhost`, and
+`tauri://localhost`), while `production` allows no cross-origin browser origin.
+Same-origin requests are always accepted by comparing the `Origin` host with the
+request `Host`, even when `CORS_ORIGINS` is unset.
+
+Allowed origins receive `Access-Control-Allow-Origin` echoing that origin and
+`Access-Control-Allow-Credentials: true`, so the browser can send the web session
+and CSRF cookies. A rejected preflight or unsafe (`POST`/`PUT`/`PATCH`/`DELETE`)
+cross-origin request stops before GraphQL with HTTP 403 and the JSON body
+`{ "error": { "code": "FORBIDDEN", "message": "..." }, "requestId": "..." }`.
+The CSRF cookie `__Host-tokojojo_csrf` is host-only (it has no `Domain`
+attribute), so the dashboard and the API must share one host, or the dashboard
+must proxy `/graphql` under its own host, for the documented CSRF scheme to work.
+
 | Command                                     | Purpose                                       |
 | ------------------------------------------- | --------------------------------------------- |
 | `pnpm db:generate`                          | Generate a Drizzle migration                  |
