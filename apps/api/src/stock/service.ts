@@ -308,7 +308,7 @@ export async function listStockBalances(input: {
     and (${belowMinimum}::boolean is null
       or (${belowMinimum}::boolean = true and t.min_qty is not null and b.qty <= t.min_qty)
       or (${belowMinimum}::boolean = false and (t.min_qty is null or b.qty > t.min_qty)))
-    order by ${order.expression === "status" ? client`status` : client(order.expression)} ${direction}
+    order by ${order.expression === "status" ? client`status` : client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}, ${client`b.location`} ${direction}
     limit ${page.pageSize} offset ${offset}`) as BalanceRow[];
 
   return {
@@ -484,7 +484,7 @@ export async function listStockMovements(input: {
     and (${flagged}::boolean is null or sm.flagged = ${flagged})
     and (${from}::timestamptz is null or sm.created_at >= ${from}::timestamptz)
     and (${to}::timestamptz is null or sm.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as MovementRow[];
 
   return {
@@ -1028,7 +1028,7 @@ export async function listTransfers(input: {
         or t.from_location::text = ${location} or t.to_location::text = ${location})
       and (${from}::timestamptz is null or t.created_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or t.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`;
 
   return {
@@ -1424,7 +1424,7 @@ export async function listOpnames(input: {
       and (${location}::text is null or o.location::text = ${location})
       and (${from}::timestamptz is null or o.created_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or o.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`;
 
   return {

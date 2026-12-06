@@ -294,7 +294,7 @@ export async function listProducts(input: {
         select 1 from stock_movements sm
         where sm.product_id = p.id and sm.location::text = ${location}
       ))
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as ProductRow[];
 
   return {
@@ -698,7 +698,7 @@ export async function listSuppliers(input: {
     from suppliers s
     where (${search}::text is null or s.name ilike ${search})
       and (${isActive}::boolean is null or s.is_active = ${isActive})
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`;
 
   return {
@@ -821,7 +821,7 @@ export async function listCustomers(input: {
     from customers c
     where (${search}::text is null or c.name ilike ${search})
       and (${isActive}::boolean is null or c.is_active = ${isActive})
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`;
 
   return {

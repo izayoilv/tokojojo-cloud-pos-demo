@@ -154,6 +154,7 @@ export async function listUsers(input: {
     isActive: input.filter?.isActive ?? null,
     orderBy: order.expression,
     direction: order.direction,
+    tiebreaker: order.tiebreaker,
     limit: page.pageSize,
     offset: (page.page - 1) * page.pageSize,
   });
