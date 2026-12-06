@@ -1,0 +1,27 @@
+mutation Login($input: LoginInput!) {
+  login(input: $input) {
+    user {
+      id
+      name
+      username
+      role
+      isActive
+      lastLoginAt
+    }
+  }
+}
+
+mutation Logout {
+  logout
+}
+
+query Me {
+  me {
+    id
+    name
+    username
+    role
+    isActive
+    lastLoginAt
+  }
+}
