@@ -102,6 +102,16 @@ interface StockDraftDao {
     )
     suspend fun recoverSending(now: Long)
 
+    @Query(
+        "UPDATE stock_drafts SET state = 'UNKNOWN_OUTCOME', " +
+            "lastErrorCode = 'PROCESS_INTERRUPTED', updatedAt = :now " +
+            "WHERE state = 'SENDING' AND localDraftId NOT IN (:excludedIds)",
+    )
+    suspend fun recoverSendingExcept(
+        now: Long,
+        excludedIds: List<String>,
+    )
+
     @Query("DELETE FROM stock_drafts")
     suspend fun wipe()
 
@@ -213,7 +223,13 @@ class RoomStockDraftStore(
     }
 
     override suspend fun recoverSending() {
-        dao.recoverSending(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val inFlight = StockDraftInFlightRegistry.snapshot().toList()
+        if (inFlight.isEmpty()) {
+            dao.recoverSending(now)
+        } else {
+            dao.recoverSendingExcept(now, inFlight)
+        }
     }
 
     override suspend fun list(
