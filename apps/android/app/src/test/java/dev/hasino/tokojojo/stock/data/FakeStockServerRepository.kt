@@ -1,6 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
 import dev.hasino.tokojojo.stock.auth.AppError
+import kotlinx.coroutines.CompletableDeferred
 import java.math.BigDecimal
 
 class FakeStockServerRepository : StockRepository {
@@ -15,6 +16,7 @@ class FakeStockServerRepository : StockRepository {
     var receiveError: AppError? = null
     var receiveFailAfterCommit: Boolean = false
     var adjustError: AppError? = null
+    var blockAdjust: CompletableDeferred<Unit>? = null
     var transferError: AppError? = null
     var opnameError: AppError? = null
     var completeError: AppError? = null
@@ -22,6 +24,7 @@ class FakeStockServerRepository : StockRepository {
     var submitConflict: Boolean = false
     var submitConflictOpname: Opname? = null
     var conflictAfterApproval: Boolean = false
+    var submitOpnameError: AppError? = null
 
     var receiveCalls: Int = 0
         private set
@@ -35,6 +38,7 @@ class FakeStockServerRepository : StockRepository {
         private set
     var lastSubmittedOpnameId: String? = null
         private set
+    val sentOperations: MutableList<String> = mutableListOf()
 
     private val ledger = mutableMapOf<String, Pair<Any, String>>()
     private var sequence = 0
@@ -43,6 +47,7 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         request: ReceiveStockRequest,
     ): StockResult<Receipt> {
+        sentOperations += "receiveStock"
         receiveCalls += 1
         lastReceiveRequest = request
         receiveError?.let { throw it }
@@ -83,6 +88,8 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         request: AdjustStockRequest,
     ): StockResult<Adjustment> {
+        sentOperations += "adjustStock"
+        blockAdjust?.await()
         lastAdjustRequest = request
         adjustError?.let { throw it }
         replay("ADJUST", request.clientRequestId, request) { id ->
@@ -91,6 +98,7 @@ class FakeStockServerRepository : StockRepository {
 
         val product = products.firstOrNull { it.id == request.productId } ?: throw AppError.NotFound
         val id = nextId("ADJ")
+        val opnameNumber = "OPN-ADJ-${++sequence}"
         val adjustment =
             Adjustment(
                 id = id,
@@ -103,13 +111,14 @@ class FakeStockServerRepository : StockRepository {
                 time = "2026-12-06T10:00:00Z",
                 status = "PENDING",
                 submittedAt = null,
+                number = opnameNumber,
             )
         adjustments = listOf(adjustment) + adjustments
         opnames =
             listOf(
                 Opname(
                     id = id,
-                    number = "OPN-ADJ-${++sequence}",
+                    number = opnameNumber,
                     location = adjustment.location,
                     status = "PENDING",
                     createdBy = "Hendra Saputra",
@@ -135,6 +144,7 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         request: CreateTransferRequest,
     ): StockResult<Transfer> {
+        sentOperations += "createTransfer"
         lastTransferRequest = request
         transferError?.let { throw it }
         replay("TRANSFER", request.clientRequestId, request) { id ->
@@ -169,6 +179,7 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         id: String,
     ): StockResult<Transfer> {
+        sentOperations += "completeTransfer"
         completeError?.let { throw it }
         val transfer = transfers.firstOrNull { it.id == id } ?: throw AppError.NotFound
         if (transfer.status == "COMPLETED") return StockResult.Success(transfer)
@@ -182,6 +193,7 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         id: String,
     ): StockResult<Transfer> {
+        sentOperations += "cancelTransfer"
         cancelError?.let { throw it }
         val transfer = transfers.firstOrNull { it.id == id } ?: throw AppError.NotFound
         if (transfer.status == "CANCELLED") return StockResult.Success(transfer)
@@ -195,6 +207,7 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         request: CreateOpnameRequest,
     ): StockResult<Opname> {
+        sentOperations += "createOpname"
         lastOpnameRequest = request
         opnameError?.let { throw it }
         replay("OPNAME", request.clientRequestId, request) { id ->
@@ -236,6 +249,8 @@ class FakeStockServerRepository : StockRepository {
         session: StockSession,
         id: String,
     ): StockResult<Opname> {
+        sentOperations += "submitOpname"
+        submitOpnameError?.let { throw it }
         lastSubmittedOpnameId = id
         submitConflictOpname?.let { approved ->
             if (approved.id == id) {
@@ -299,7 +314,7 @@ class FakeStockDraftStore : StockDraftStore {
 
     override suspend fun recoverSending() {
         drafts.replaceAll { _, draft ->
-            if (draft.state == StockDraftState.SENDING) {
+            if (draft.state == StockDraftState.SENDING && !StockDraftInFlightRegistry.isInFlight(draft.localDraftId)) {
                 draft.copy(
                     state = StockDraftState.UNKNOWN_OUTCOME,
                     lastErrorCode = "PROCESS_INTERRUPTED",

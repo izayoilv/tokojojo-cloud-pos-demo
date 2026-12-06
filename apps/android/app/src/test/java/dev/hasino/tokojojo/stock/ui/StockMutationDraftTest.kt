@@ -4,7 +4,10 @@ import dev.hasino.tokojojo.stock.auth.AppError
 import dev.hasino.tokojojo.stock.auth.AuthDevice
 import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthUser
+import dev.hasino.tokojojo.stock.data.AdjustStockRequest
 import dev.hasino.tokojojo.stock.data.ConnectionState
+import dev.hasino.tokojojo.stock.data.CreateOpnameItemRequest
+import dev.hasino.tokojojo.stock.data.CreateOpnameRequest
 import dev.hasino.tokojojo.stock.data.DeviceStatus
 import dev.hasino.tokojojo.stock.data.FakeStockDraftStore
 import dev.hasino.tokojojo.stock.data.FakeStockServerRepository
@@ -12,25 +15,40 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftInFlightRegistry
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockDraftStep
+import dev.hasino.tokojojo.stock.data.StockResult
+import dev.hasino.tokojojo.stock.data.StockSession
 import dev.hasino.tokojojo.stock.data.StockWire
 import dev.hasino.tokojojo.stock.data.TransferLine
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StockMutationDraftTest {
+    @Before
+    fun resetInFlightRegistry() {
+        StockDraftInFlightRegistry.clearAllForTest()
+    }
+
     private fun viewModel(
         scope: kotlinx.coroutines.CoroutineScope,
         repository: FakeStockServerRepository = FakeStockServerRepository(),
@@ -609,24 +627,223 @@ class StockMutationDraftTest {
             )
         }
 
-    private fun draft(
-        localDraftId: String,
-        clientRequestId: String,
-        state: StockDraftState,
-    ) = StockDraft(
-        localDraftId = localDraftId,
-        userId = "user-1",
-        deviceId = "device-1",
-        operation = StockDraftOperation.RECEIVE,
-        clientRequestId = clientRequestId,
-        payloadJson = "{}",
-        notes = null,
-        reason = null,
-        step = StockDraftStep.CREATE,
-        state = state,
-        createdAt = 1L,
-        updatedAt = 1L,
-    )
+    @Test
+    fun `ADJUST SUBMIT resend calls submitOpname only`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val created =
+                (
+                    repository.adjustStock(
+                        StockSession("user-1", "device-1", "WAREHOUSE"),
+                        AdjustStockRequest("seed", "STORE", "PRD-003", "83.000", "85.000", "Kemasan sobek"),
+                    ) as StockResult.Success
+                ).data
+            val drafts = FakeStockDraftStore()
+            drafts.save(
+                draft(
+                    "adjust-submit",
+                    "key-adjust-submit",
+                    StockDraftState.UNKNOWN_OUTCOME,
+                    StockDraftOperation.ADJUST,
+                    StockDraftStep.SUBMIT,
+                    resultId = created.id,
+                ),
+            )
+            repository.sentOperations.clear()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.resendDraft("adjust-submit")
+            advanceUntilIdle()
+
+            assertEquals(listOf("submitOpname"), repository.sentOperations)
+            val sent = drafts.drafts.values.single()
+            assertEquals(StockDraftState.SENT, sent.state)
+            assertEquals(created.id, sent.resultId)
+            assertNotNull(sent.resultNumber)
+        }
+
+    @Test
+    fun `OPNAME_CREATE SUBMIT resend calls submitOpname only`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val created =
+                (
+                    repository.createOpname(
+                        StockSession("user-1", "device-1", "WAREHOUSE"),
+                        CreateOpnameRequest(
+                            "seed-opname",
+                            "WAREHOUSE",
+                            listOf(CreateOpnameItemRequest("PRD-001", "44.000")),
+                        ),
+                    ) as StockResult.Success
+                ).data
+            val drafts = FakeStockDraftStore()
+            drafts.save(
+                draft(
+                    "opname-submit",
+                    "key-opname-submit",
+                    StockDraftState.UNKNOWN_OUTCOME,
+                    StockDraftOperation.OPNAME_CREATE,
+                    StockDraftStep.SUBMIT,
+                    resultId = created.id,
+                ),
+            )
+            repository.sentOperations.clear()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.resendDraft("opname-submit")
+            advanceUntilIdle()
+
+            assertEquals(listOf("submitOpname"), repository.sentOperations)
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertNotNull(
+                drafts.drafts.values
+                    .single()
+                    .resultNumber,
+            )
+        }
+
+    @Test
+    fun `lost submit response resends submit and only marks SENT after submittedAt`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val created =
+                (
+                    repository.createOpname(
+                        StockSession("user-1", "device-1", "WAREHOUSE"),
+                        CreateOpnameRequest(
+                            "seed-lost-submit",
+                            "WAREHOUSE",
+                            listOf(CreateOpnameItemRequest("PRD-001", "44.000")),
+                        ),
+                    ) as StockResult.Success
+                ).data
+            val drafts = FakeStockDraftStore()
+            drafts.save(
+                draft(
+                    "opname-lost-submit",
+                    "key-opname-lost-submit",
+                    StockDraftState.UNKNOWN_OUTCOME,
+                    StockDraftOperation.OPNAME_CREATE,
+                    StockDraftStep.SUBMIT,
+                    resultId = created.id,
+                ),
+            )
+            repository.sentOperations.clear()
+            repository.submitOpnameError = AppError.Unknown()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.resendDraft("opname-lost-submit")
+            advanceUntilIdle()
+            assertEquals(
+                StockDraftState.UNKNOWN_OUTCOME,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+
+            repository.submitOpnameError = null
+            vm.resendDraft("opname-lost-submit")
+            advanceUntilIdle()
+
+            val sent = drafts.drafts.values.single()
+            assertEquals(StockDraftState.SENT, sent.state)
+            assertEquals(listOf("submitOpname", "submitOpname"), repository.sentOperations)
+            assertNotNull(sent.resultNumber)
+        }
+
+    @Test
+    fun `CREATE replay with submittedAt null continues to SUBMIT`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { opnameError = AppError.Unknown() }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.createOpname(
+                Location.WAREHOUSE,
+                listOf(OpnameItem("PRD-001", BigDecimal("45"), BigDecimal("44"))),
+            )
+            advanceUntilIdle()
+            assertEquals(
+                StockDraftState.UNKNOWN_OUTCOME,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            repository.opnameError = null
+            repository.sentOperations.clear()
+
+            vm.resendDraft(
+                drafts.drafts.values
+                    .single()
+                    .localDraftId,
+            )
+            advanceUntilIdle()
+
+            assertEquals(listOf("createOpname", "submitOpname"), repository.sentOperations)
+            val sent = drafts.drafts.values.single()
+            assertEquals(StockDraftState.SENT, sent.state)
+            assertNotNull(sent.resultNumber)
+        }
+
+    @Test
+    fun `recoverSending skips an in-flight draft and recovers others`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("inflight", "key-inflight", StockDraftState.SENDING))
+            drafts.save(draft("orphan", "key-orphan", StockDraftState.SENDING))
+            StockDraftInFlightRegistry.mark("inflight")
+
+            viewModel(this, drafts = drafts)
+            advanceUntilIdle()
+
+            assertEquals(StockDraftState.SENDING, drafts.drafts.getValue("inflight").state)
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, drafts.drafts.getValue("orphan").state)
+
+            StockDraftInFlightRegistry.clear("inflight")
+            drafts.recoverSending()
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, drafts.drafts.getValue("inflight").state)
+        }
+
+    @Test
+    fun `cancellation after dispatch leaves UNKNOWN_OUTCOME with the original key`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { blockAdjust = CompletableDeferred() }
+            val drafts = FakeStockDraftStore()
+            val sendScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val vm =
+                StockViewModel(
+                    scope = sendScope,
+                    repository = repository,
+                    draftStore = drafts,
+                    authRepository = FakeAuthRepository(),
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            runCurrent()
+            val sending = drafts.drafts.values.single()
+            assertEquals(StockDraftState.SENDING, sending.state)
+            assertEquals("adjustStock", repository.sentOperations.last())
+
+            sendScope.cancel()
+            advanceUntilIdle()
+
+            val recovered = drafts.drafts.values.single()
+            assertEquals(StockDraftState.UNKNOWN_OUTCOME, recovered.state)
+            assertEquals(sending.clientRequestId, recovered.clientRequestId)
+            assertEquals(sending.payloadJson, recovered.payloadJson)
+        }
 
     @Test
     fun `exported Room schema contains the draft table and unique request index`() {
@@ -637,4 +854,28 @@ class StockMutationDraftTest {
         assertTrue(text.contains("index_stock_drafts_userId_deviceId_operation_clientRequestId"))
         assertTrue(text.contains("resultNumber"))
     }
+
+    private fun draft(
+        localDraftId: String,
+        clientRequestId: String,
+        state: StockDraftState,
+        operation: StockDraftOperation = StockDraftOperation.RECEIVE,
+        step: StockDraftStep = StockDraftStep.CREATE,
+        payloadJson: String = "{}",
+        resultId: String? = null,
+    ) = StockDraft(
+        localDraftId = localDraftId,
+        userId = "user-1",
+        deviceId = "device-1",
+        operation = operation,
+        clientRequestId = clientRequestId,
+        payloadJson = payloadJson,
+        notes = null,
+        reason = null,
+        step = step,
+        state = state,
+        createdAt = 1L,
+        updatedAt = 1L,
+        resultId = resultId,
+    )
 }
