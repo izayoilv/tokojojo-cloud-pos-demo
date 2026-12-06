@@ -287,6 +287,7 @@ object MockData {
                 physicalQty = 83.toBigDecimal(),
                 reason = "2 bungkus kemasan sobek",
                 time = "24 Nov 2026, 10:22 WIB",
+                submittedAt = "2026-11-24T03:22:00Z",
             ),
             Adjustment(
                 id = "ADJ-002",
@@ -297,6 +298,7 @@ object MockData {
                 physicalQty = 4.toBigDecimal(),
                 reason = "Hitung ulang rak depan",
                 time = "23 Nov 2026, 16:40 WIB",
+                submittedAt = "2026-11-23T09:40:00Z",
             ),
         )
 
@@ -330,10 +332,11 @@ object MockData {
                 id = "OPN-001",
                 number = "OPN/2026/11/001",
                 location = Location.STORE,
-                status = "PENDING_REVIEW",
+                status = "PENDING",
                 createdBy = "Hendra Saputra",
                 time = "24 Nov 2026, 07:30 WIB",
                 items = listOf(OpnameItem("PRD-003", systemQty = 85.toBigDecimal(), physicalQty = 83.toBigDecimal())),
+                submittedAt = "2026-11-24T00:30:00Z",
             ),
         )
 }

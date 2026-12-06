@@ -218,6 +218,22 @@ data class SupplierQuery(
     val sort: SupplierSort = SupplierSort(),
 )
 
+data class TransferQuery(
+    val page: Int = 1,
+    val pageSize: Int = 50,
+    val search: String? = null,
+    val status: String? = null,
+    val location: Location? = null,
+)
+
+data class OpnameQuery(
+    val page: Int = 1,
+    val pageSize: Int = 50,
+    val search: String? = null,
+    val status: String? = null,
+    val location: Location? = null,
+)
+
 sealed interface StockResult<out T> {
     data class Success<T>(
         val data: T,

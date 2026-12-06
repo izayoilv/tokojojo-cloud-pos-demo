@@ -94,15 +94,6 @@ data class ReceiveDraft(
     val lines: List<ReceiveLine>,
 )
 
-data class PendingReceipt(
-    val receiptId: String,
-    val supplierName: String,
-    val reference: String,
-    val notes: String,
-    val lines: List<ReceiveLine>,
-    val time: String,
-)
-
 data class Receipt(
     val id: String,
     val number: String,
@@ -110,7 +101,7 @@ data class Receipt(
     val time: String,
     val total: Long,
     val status: String,
-    val queued: Boolean = false,
+    val notes: String? = null,
 )
 
 data class Adjustment(
@@ -122,7 +113,8 @@ data class Adjustment(
     val physicalQty: BigDecimal,
     val reason: String,
     val time: String,
-    val status: String = "PENDING_REVIEW",
+    val status: String = "PENDING",
+    val submittedAt: String? = null,
 )
 
 data class TransferLine(
@@ -146,6 +138,7 @@ data class OpnameItem(
     val productId: String,
     val systemQty: BigDecimal,
     val physicalQty: BigDecimal,
+    val productName: String = "",
 )
 
 data class Opname(
@@ -156,7 +149,15 @@ data class Opname(
     val createdBy: String,
     val time: String,
     val items: List<OpnameItem>,
+    val reason: String? = null,
+    val submittedAt: String? = null,
 )
+
+val Opname.isReviewPending: Boolean
+    get() = status == "PENDING" && submittedAt != null
+
+val Adjustment.isReviewPending: Boolean
+    get() = status == "PENDING" && submittedAt != null
 
 data class UserSession(
     val name: String,

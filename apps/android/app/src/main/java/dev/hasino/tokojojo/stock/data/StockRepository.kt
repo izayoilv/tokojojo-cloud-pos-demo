@@ -1,5 +1,6 @@
 package dev.hasino.tokojojo.stock.data
 
+import dev.hasino.tokojojo.stock.auth.AppError
 import java.math.BigDecimal
 
 interface StockRepository {
@@ -219,6 +220,89 @@ interface StockRepository {
             ),
         )
     }
+
+    suspend fun loadTransfers(
+        session: StockSession,
+        query: TransferQuery,
+    ): StockResult<Paged<Transfer>> {
+        val page = query.page.coerceAtLeast(1)
+        val size = query.pageSize.coerceIn(1, MAX_PAGE_SIZE)
+        val rows =
+            transfers
+                .filter { query.search?.let { search -> it.number.contains(search, ignoreCase = true) } ?: true }
+                .filter { query.status?.let { status -> it.status == status } ?: true }
+                .filter { query.location?.let { location -> it.from == location || it.to == location } ?: true }
+        return StockResult.Success(
+            Paged(
+                items = rows.drop((page - 1) * size).take(size),
+                pageInfo = PageInfo(page, size, rows.size, pages(rows.size, size)),
+            ),
+        )
+    }
+
+    suspend fun loadTransfer(
+        session: StockSession,
+        id: String,
+    ): StockResult<Transfer?> = StockResult.Success(transfers.firstOrNull { it.id == id })
+
+    suspend fun loadOpnames(
+        session: StockSession,
+        query: OpnameQuery,
+    ): StockResult<Paged<Opname>> {
+        val page = query.page.coerceAtLeast(1)
+        val size = query.pageSize.coerceIn(1, MAX_PAGE_SIZE)
+        val rows =
+            opnames
+                .filter { query.search?.let { search -> it.number.contains(search, ignoreCase = true) } ?: true }
+                .filter { query.status?.let { status -> it.status == status } ?: true }
+                .filter { query.location?.let { location -> it.location == location } ?: true }
+        return StockResult.Success(
+            Paged(
+                items = rows.drop((page - 1) * size).take(size),
+                pageInfo = PageInfo(page, size, rows.size, pages(rows.size, size)),
+            ),
+        )
+    }
+
+    suspend fun loadOpname(
+        session: StockSession,
+        id: String,
+    ): StockResult<Opname?> = StockResult.Success(opnames.firstOrNull { it.id == id })
+
+    suspend fun receiveStock(
+        session: StockSession,
+        request: ReceiveStockRequest,
+    ): StockResult<Receipt> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun adjustStock(
+        session: StockSession,
+        request: AdjustStockRequest,
+    ): StockResult<Adjustment> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun createTransfer(
+        session: StockSession,
+        request: CreateTransferRequest,
+    ): StockResult<Transfer> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun completeTransfer(
+        session: StockSession,
+        id: String,
+    ): StockResult<Transfer> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun cancelTransfer(
+        session: StockSession,
+        id: String,
+    ): StockResult<Transfer> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun createOpname(
+        session: StockSession,
+        request: CreateOpnameRequest,
+    ): StockResult<Opname> = StockResult.Failure(AppError.Unknown())
+
+    suspend fun submitOpname(
+        session: StockSession,
+        id: String,
+    ): StockResult<Opname> = StockResult.Failure(AppError.Unknown())
 
     suspend fun clearCache() = Unit
 }
