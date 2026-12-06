@@ -32,6 +32,13 @@ import {
   notFound,
   validationFailed,
 } from "../graphql/errors.ts";
+import {
+  fingerprintMoney,
+  fingerprintQuantity,
+  fingerprintUuid,
+  sortFingerprintItems,
+} from "../stock/idempotency.ts";
+import { canonicalJson, sha256Hex } from "../sync/canonical.ts";
 
 const SALE_LOCATION = "STORE" as const;
 
@@ -765,6 +772,64 @@ function settlementFor(
   return payments[0]!.method;
 }
 
+export interface SaleReplayPayload {
+  shiftId: string;
+  customerId?: string | null;
+  items: Array<{
+    productId: string;
+    productUnitId: string;
+    qty: string;
+    unitPrice: string;
+    discount?: string | null;
+  }>;
+  payments: Array<{
+    method: "CASH" | "QRIS" | "TRANSFER" | "DEBIT";
+    amount: string;
+    cashReceived?: string | null;
+    paymentRef?: string | null;
+  }>;
+  clientSeq?: string | null;
+  clientCreatedAt?: Date | string | null;
+}
+
+export function saleReplayFingerprint(input: SaleReplayPayload): string {
+  const clientCreatedAt = toDate(input.clientCreatedAt);
+  const clientSeq = input.clientSeq == null ? null : Number(input.clientSeq);
+  return sha256Hex(
+    canonicalJson({
+      shiftId: fingerprintUuid(input.shiftId),
+      customerId: input.customerId ? fingerprintUuid(input.customerId) : null,
+      items: sortFingerprintItems(
+        input.items.map((item) => ({
+          productId: fingerprintUuid(item.productId),
+          productUnitId: fingerprintUuid(item.productUnitId),
+          qty: fingerprintQuantity(item.qty),
+          unitPrice: fingerprintMoney(item.unitPrice),
+          discount: fingerprintMoney(item.discount ?? "0"),
+        })),
+      ),
+      payments: input.payments
+        .map((payment) => ({
+          method: payment.method,
+          amount: fingerprintMoney(payment.amount),
+          cashReceived:
+            payment.method === "CASH"
+              ? fingerprintMoney(payment.cashReceived ?? payment.amount)
+              : fingerprintMoney("0"),
+          paymentRef: payment.paymentRef?.trim() || null,
+        }))
+        .sort((left, right) =>
+          canonicalJson(left).localeCompare(canonicalJson(right)),
+        ),
+      clientSeq:
+        clientSeq !== null && Number.isInteger(clientSeq) && clientSeq >= 0
+          ? String(clientSeq)
+          : (input.clientSeq?.trim() ?? null),
+      clientCreatedAt: clientCreatedAt ? clientCreatedAt.toISOString() : null,
+    }),
+  );
+}
+
 export async function createSale(
   context: RequestContext,
   input: {
@@ -802,11 +867,23 @@ export async function createSale(
     throw validationFailed("Client order memerlukan perangkat.");
   }
   const viewer: ShiftViewer = { role: context.role, user: context.user };
+  const replayFingerprint =
+    clientOrderId && deviceId
+      ? saleReplayFingerprint({
+          shiftId: input.shiftId,
+          customerId: input.customerId,
+          items: input.items,
+          payments: input.payments,
+          clientSeq: input.clientSeq,
+          clientCreatedAt: input.clientCreatedAt,
+        })
+      : null;
 
   if (clientOrderId && deviceId) {
     const existing = await duplicateSaleForViewer(
       deviceId,
       clientOrderId,
+      replayFingerprint,
       viewer,
     );
     if (existing) return { sale: existing, duplicate: true };
@@ -895,7 +972,7 @@ export async function createSale(
         insert into sales (
           invoice_no, shift_id, user_id, customer_id, subtotal, discount,
           total_amount, settlement_method, status, source, device_id,
-          client_order_id, client_seq, client_created_at,
+          client_order_id, client_seq, client_created_at, replay_fingerprint,
           signature_verified, price_variance, sync_batch_id
         )
         values (
@@ -904,6 +981,7 @@ export async function createSale(
           ${settlement}, 'COMPLETED', ${options.source ?? "ONLINE"}, ${deviceId},
           ${clientOrderId}, ${seq},
           ${clientCreatedAt ? clientCreatedAt.toISOString() : null}::timestamptz,
+          ${replayFingerprint},
           ${options.signatureVerified ?? false}, ${priceVariance},
           ${options.syncBatchId ?? null}
         )
@@ -985,6 +1063,7 @@ export async function createSale(
       const existing = await duplicateSaleForViewer(
         deviceId,
         clientOrderId,
+        replayFingerprint,
         viewer,
       );
       if (existing) return { sale: existing, duplicate: true };
@@ -1000,11 +1079,12 @@ export async function createSale(
 async function duplicateSaleForViewer(
   deviceId: string,
   clientOrderId: string,
+  replayFingerprint: string | null,
   viewer: ShiftViewer,
 ): Promise<SaleView | null> {
   const client = await getSqlClient();
   const [row] = await client`
-    select id from sales
+    select id, replay_fingerprint from sales
     where device_id = ${deviceId} and client_order_id = ${clientOrderId}
     limit 1`;
   if (!row) return null;
@@ -1012,6 +1092,9 @@ async function duplicateSaleForViewer(
   const sale = await getSale(row.id, viewer);
   // Never disclose another viewer's sale through the idempotency key.
   if (!sale) throw conflict("Client order sudah dipakai.");
+  if (!replayFingerprint || row.replay_fingerprint !== replayFingerprint) {
+    throw conflict("Client order sudah dipakai dengan data berbeda.");
+  }
   return sale;
 }
 

@@ -28,7 +28,7 @@
 | [sale_payments](#sale_payments)                       | 11      |         |
 | [sale_return_items](#sale_return_items)               | 6       |         |
 | [sale_returns](#sale_returns)                         | 11      |         |
-| [sales](#sales)                                       | 24      |         |
+| [sales](#sales)                                       | 25      |         |
 | [stock_movements](#stock_movements)                   | 12      |         |
 | [stock_opname_items](#stock_opname_items)             | 6       |         |
 | [stock_opnames](#stock_opnames)                       | 11      |         |
@@ -1185,6 +1185,7 @@
 | client_order_id    | uuid                     | -             | YES      | -                                                                                                                 | -                                    | -       |
 | client_seq         | bigint                   | -             | YES      | -                                                                                                                 | -                                    | -       |
 | client_created_at  | timestamp with time zone | -             | YES      | -                                                                                                                 | -                                    | -       |
+| replay_fingerprint | text                     | -             | YES      | -                                                                                                                 | -                                    | -       |
 | received_at        | timestamp with time zone | `now()`       | NO       | -                                                                                                                 | -                                    | -       |
 | signature_verified | boolean                  | `false`       | NO       | -                                                                                                                 | -                                    | -       |
 | price_variance     | bigint                   | `0`           | NO       | -                                                                                                                 | -                                    | -       |
@@ -1922,6 +1923,7 @@ erDiagram
         uuid client_order_id
         bigint client_seq
         timestamptz client_created_at
+        text replay_fingerprint
         timestamptz received_at
         boolean signature_verified
         bigint price_variance
