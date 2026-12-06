@@ -32,7 +32,7 @@ class KeystoreEd25519SignerTest {
     fun probesGeneratesSignsAndVerifies() {
         assumeTrue("Ed25519 Keystore requires API 33+", Build.VERSION.SDK_INT >= 33)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val keyId = "instrumented-${UUID.randomUUID()}"
+        val keyId = "test-instrumented-${UUID.randomUUID()}"
         try {
             val result = KeystoreEd25519Signer.probe(context, keyId)
             assumeTrue(

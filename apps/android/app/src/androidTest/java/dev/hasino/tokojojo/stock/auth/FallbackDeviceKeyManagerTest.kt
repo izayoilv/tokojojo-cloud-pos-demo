@@ -66,10 +66,13 @@ class FallbackDeviceKeyManagerTest {
     @Test
     fun managerChoosesSignerFromProbeAndReportsKind() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val probeKey = "probe-${UUID.randomUUID()}"
+        val suffix = UUID.randomUUID().toString()
+        val storage = File(context.cacheDir, "auth-test-$suffix")
+        val aliasPrefix = "test-$suffix-"
+        val probeKey = "${aliasPrefix}probe-${UUID.randomUUID()}"
         val probe = KeystoreEd25519Signer.probe(context, probeKey)
         KeystoreEd25519Signer.delete(context, probeKey)
-        val manager = AndroidDeviceKeyManager(context)
+        val manager = AndroidDeviceKeyManager(context, storage, aliasPrefix)
         try {
             try {
                 manager.clear()
@@ -95,7 +98,7 @@ class FallbackDeviceKeyManagerTest {
                 }
 
                 else -> {
-                    val aes = KeystoreAesGcm("tokojojo-auth-seed-${handle.keyId}")
+                    val aes = KeystoreAesGcm("${aliasPrefix}tokojojo-auth-seed-${handle.keyId}")
                     Log.i(
                         "DeviceKey",
                         "manager kind=${handle.signer.kind} " +
@@ -107,13 +110,17 @@ class FallbackDeviceKeyManagerTest {
             }
         } finally {
             manager.clear()
+            storage.deleteRecursively()
         }
     }
 
     @Test
     fun existingKeyIdentityIsNotReplaced() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AndroidDeviceKeyManager(context)
+        val suffix = UUID.randomUUID().toString()
+        val storage = File(context.cacheDir, "auth-test-$suffix")
+        val aliasPrefix = "test-$suffix-"
+        val manager = AndroidDeviceKeyManager(context, storage, aliasPrefix)
         try {
             try {
                 manager.clear()
@@ -131,6 +138,7 @@ class FallbackDeviceKeyManagerTest {
             } catch (_: Exception) {
                 // Test cleanup only.
             }
+            storage.deleteRecursively()
         }
     }
 
@@ -138,9 +146,14 @@ class FallbackDeviceKeyManagerTest {
     fun wrappedKeyLossReportsLostAndWipesTokens() =
         runBlocking {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val suffix = UUID.randomUUID().toString()
+            val storage = File(context.cacheDir, "auth-test-$suffix")
+            val aliasPrefix = "test-$suffix-"
             val manager =
                 AndroidDeviceKeyManager(
                     context,
+                    storage,
+                    aliasPrefix,
                     hardwareProbe = { _, _ ->
                         ProbeResult.failure(
                             ProbeStage.GENERATE,
@@ -148,7 +161,7 @@ class FallbackDeviceKeyManagerTest {
                         )
                     },
                 )
-            val tokenStore = FileTokenStore(context)
+            val tokenStore = FileTokenStore(context, storage, aliasPrefix)
             try {
                 try {
                     manager.clear()
@@ -158,7 +171,7 @@ class FallbackDeviceKeyManagerTest {
                 val handle = manager.ensureKey()
                 assertEquals(SignerKind.SOFTWARE_WRAPPED, handle.signer.kind)
                 tokenStore.save(StoredTokens("access-test", "refresh-test"))
-                KeystoreAesGcm("tokojojo-auth-seed-${handle.keyId}").delete()
+                KeystoreAesGcm("${aliasPrefix}tokojojo-auth-seed-${handle.keyId}").delete()
 
                 assertNull(manager.currentKey())
                 val repository =
@@ -179,6 +192,7 @@ class FallbackDeviceKeyManagerTest {
                 } catch (_: Exception) {
                     // Test cleanup only.
                 }
+                storage.deleteRecursively()
             }
         }
 

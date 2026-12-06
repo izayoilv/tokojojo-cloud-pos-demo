@@ -202,9 +202,11 @@ class EncryptedSeedVault(
 
 class FileTokenStore(
     context: android.content.Context,
+    storageDir: File = File(context.filesDir, "auth"),
+    aliasPrefix: String = "",
 ) : TokenStore {
-    private val file = File(context.filesDir, "auth/tokens.bin")
-    private val cipher = KeystoreAesGcm("tokojojo-auth-tokens")
+    private val file = File(storageDir, "tokens.bin")
+    private val cipher = KeystoreAesGcm("${aliasPrefix}tokojojo-auth-tokens")
 
     override fun load(): StoredTokens? {
         if (!file.isFile) return null

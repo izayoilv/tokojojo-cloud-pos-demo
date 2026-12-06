@@ -8,11 +8,13 @@ import java.util.Properties
 
 class AndroidDeviceKeyManager(
     private val context: Context,
+    private val storageDir: File = File(context.filesDir, "auth"),
+    private val aliasPrefix: String = "",
     private val hardwareProbe: (Context, String) -> ProbeResult = { ctx, keyId ->
         KeystoreEd25519Signer.probe(ctx, keyId)
     },
 ) : DeviceKeyManager {
-    private val authDir = File(context.filesDir, "auth")
+    private val authDir = storageDir
     private val identityFile = File(authDir, "identity.properties")
 
     override fun currentKey(): DeviceKeyHandle? =
@@ -62,7 +64,7 @@ class AndroidDeviceKeyManager(
 
     private fun createKey(): DeviceKeyHandle {
         val keyId = randomKeyId()
-        val hardware = hardwareProbe(context, keyId).signer
+        val hardware = hardwareProbe(context, alias(keyId)).signer
         if (hardware != null) {
             val identity =
                 StoredIdentity(
@@ -121,7 +123,7 @@ class AndroidDeviceKeyManager(
                         throw DeviceKeyLostException(IllegalStateException("Alias missing"))
                     }
                     val result =
-                        KeystoreEd25519Signer.loadProbe(context, identity.keyId, expected)
+                        KeystoreEd25519Signer.loadProbe(context, alias(identity.keyId), expected)
                     result.signer ?: run {
                         val cause = result.cause
                         if (cause != null && isProvenKeyLoss(cause)) {
@@ -212,7 +214,7 @@ class AndroidDeviceKeyManager(
             SignerKind.KEYSTORE_SOFTWARE,
             SignerKind.KEYSTORE_UNVERIFIED,
             -> {
-                KeystoreEd25519Signer.delete(context, identity.keyId)
+                KeystoreEd25519Signer.delete(context, alias(identity.keyId))
             }
 
             SignerKind.SOFTWARE_WRAPPED -> {
@@ -228,7 +230,7 @@ class AndroidDeviceKeyManager(
                 java.security.KeyStore
                     .getInstance("AndroidKeyStore")
                     .apply { load(null) }
-            keyStore.containsAlias(keyId)
+            keyStore.containsAlias(alias(keyId))
         } catch (error: Throwable) {
             throw DeviceKeySigningException(error)
         }
@@ -241,7 +243,9 @@ class AndroidDeviceKeyManager(
 
     private fun keyMaterialFile(keyId: String): File = File(authDir, "keys/$keyId.seed")
 
-    private fun seedCipher(keyId: String): KeystoreAesGcm = KeystoreAesGcm("tokojojo-auth-seed-$keyId")
+    private fun alias(keyId: String): String = "$aliasPrefix$keyId"
+
+    private fun seedCipher(keyId: String): KeystoreAesGcm = KeystoreAesGcm("${aliasPrefix}tokojojo-auth-seed-$keyId")
 
     private data class StoredIdentity(
         val keyId: String,
