@@ -31,7 +31,6 @@ import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.stockAt
@@ -50,6 +49,7 @@ import dev.hasino.tokojojo.stock.ui.components.SkeletonBlock
 import dev.hasino.tokojojo.stock.ui.components.StatCard
 import dev.hasino.tokojojo.stock.ui.components.StatusBadge
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
@@ -328,7 +328,9 @@ private fun PriorityRow(
                 maxLines = 1,
             )
             Text(
-                "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))} · Toko ${formatQuantity(stockAt(product, Location.STORE))}",
+                "Gudang ${formatQuantityDisplay(
+                    stockAt(product, Location.WAREHOUSE),
+                )} · Toko ${formatQuantityDisplay(stockAt(product, Location.STORE))}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,

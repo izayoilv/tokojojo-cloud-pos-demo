@@ -22,6 +22,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,14 +43,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -60,8 +72,8 @@ import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockStatus
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.navigation.HomeKey
@@ -702,13 +714,13 @@ fun StockRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))}",
+                    "Gudang ${formatQuantityDisplay(stockAt(product, Location.WAREHOUSE))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
                 )
                 Text(
-                    "Toko ${formatQuantity(stockAt(product, Location.STORE))}",
+                    "Toko ${formatQuantityDisplay(stockAt(product, Location.STORE))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -780,7 +792,14 @@ fun MovementRow(
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = if (quantity >= java.math.BigDecimal.ZERO) "+${formatQuantity(quantity)}" else formatQuantity(quantity),
+                text =
+                    if (quantity >=
+                        java.math.BigDecimal.ZERO
+                    ) {
+                        "+${formatQuantityDisplay(quantity)}"
+                    } else {
+                        formatQuantityDisplay(quantity)
+                    },
                 color = if (quantity >= java.math.BigDecimal.ZERO) colors.success else colors.danger,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
@@ -846,33 +865,83 @@ fun QuantityStepper(
     value: BigDecimal,
     onValueChange: (BigDecimal) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onValidityChange: ((Boolean) -> Unit)? = null,
 ) {
     val colors = LocalTokoColors.current
-    val step = BigDecimal("0.5")
-    Row(
-        modifier =
-            modifier
-                .height(Dimens.controlHeight)
-                .border(1.dp, colors.lineControl, RoundedCornerShape(Dimens.radiusSm))
-                .background(colors.surface, RoundedCornerShape(Dimens.radiusSm)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = { onValueChange((value - step).coerceAtLeast(step)) }) {
-            Icon(TokoIcons.Rounded.Remove, contentDescription = "Kurangi", tint = colors.inkSecondary)
+    var text by remember { mutableStateOf(formatQuantityDisplay(value)) }
+    var focused by remember { mutableStateOf(false) }
+    val error = quantityInputError(text, allowZero = false)
+
+    LaunchedEffect(value) {
+        val parsed = parseQuantity(text)
+        if (parsed == null || parsed.compareTo(value) != 0) {
+            text = formatQuantityDisplay(value)
         }
-        Text(
-            text =
-                dev.hasino.tokojojo.stock.data
-                    .formatQuantity(value),
-            color = colors.ink,
-            fontFamily = PlusJakarta,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.width(68.dp),
-        )
-        IconButton(onClick = { onValueChange(value + step) }) {
-            Icon(TokoIcons.Rounded.Add, contentDescription = "Tambah", tint = colors.primary)
+    }
+    LaunchedEffect(error) {
+        onValidityChange?.invoke(error == null)
+    }
+
+    fun apply(next: BigDecimal) {
+        text = formatQuantityDisplay(next)
+        onValueChange(next)
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(Dimens.controlHeight)
+                    .border(1.dp, if (error != null) colors.danger else colors.lineControl, RoundedCornerShape(Dimens.radiusSm))
+                    .background(colors.surface, RoundedCornerShape(Dimens.radiusSm)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { apply(stepQuantity(value, -1)) }, enabled = enabled) {
+                Icon(TokoIcons.Rounded.Remove, contentDescription = "Kurangi", tint = colors.inkSecondary)
+            }
+            BasicTextField(
+                value = text,
+                onValueChange = { raw ->
+                    text = raw.filter { it.isDigit() || it == ',' || it == '.' }
+                    parseQuantity(text)?.let(onValueChange)
+                },
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .onFocusChanged { focusState ->
+                            if (focused && !focusState.isFocused) {
+                                parseQuantity(text)?.let { text = formatQuantityDisplay(it) }
+                            }
+                            focused = focusState.isFocused
+                        }.semantics { contentDescription = "Jumlah" },
+                enabled = enabled,
+                singleLine = true,
+                textStyle =
+                    TextStyle(
+                        color = colors.ink,
+                        fontFamily = PlusJakarta,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    ),
+                cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
+            IconButton(onClick = { apply(stepQuantity(value, 1)) }, enabled = enabled) {
+                Icon(TokoIcons.Rounded.Add, contentDescription = "Tambah", tint = colors.primary)
+            }
+        }
+        if (error != null && text.isNotBlank() && !text.endsWith(",") && !text.endsWith(".")) {
+            Text(
+                text = error,
+                color = colors.danger,
+                fontFamily = PlusJakarta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+            )
         }
     }
 }
