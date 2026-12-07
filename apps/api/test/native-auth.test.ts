@@ -183,6 +183,9 @@ const REFRESH_MUTATION = `
       refreshToken
       accessExpiresAt
       refreshExpiresAt
+      offlineToken
+      offlineExpiresAt
+      graceUntil
       user { id username role }
       device { id status }
     }
@@ -347,12 +350,13 @@ async function refresh(
   server: TestServer,
   device: ActiveDevice,
   refreshToken: string,
+  platform: "ANDROID" | "TAURI" = "ANDROID",
 ) {
   return graphql(server, REFRESH_MUTATION, {
     variables: { input: { refreshToken } },
     headers: nativeHeaders(
       device,
-      "ANDROID",
+      platform,
       await signedHeaders({
         server,
         device,
@@ -389,6 +393,14 @@ async function webLogin(server: TestServer, user: TestUser) {
     csrfToken: cookieValue(cookies, CSRF_COOKIE),
     userId: (result.body.data?.login as { user: { id: string } }).user.id,
   };
+}
+
+function offlineTokenClaims(token: string): Record<string, unknown> {
+  const body = Buffer.from(token.split(".")[2] ?? "", "base64url");
+  return JSON.parse(body.subarray(0, -64).toString("utf8")) as Record<
+    string,
+    unknown
+  >;
 }
 
 function verifyPasetoToken(token: string, publicKey: string): boolean {
@@ -784,6 +796,116 @@ test("refresh rotates tokens and reuse revokes the family", async () => {
       where event_type = 'AUTH_REFRESH_REUSE_DETECTED'
         and device_id = ${device.id}`;
     assert.ok(audit);
+  } finally {
+    await server.close();
+  }
+});
+
+test("TAURI refresh rotates the offline token", async () => {
+  const user = await createTestUser("OWNER");
+  let now = new Date();
+  const server = await startServer({ auth: { now: () => now } });
+
+  try {
+    const device = await activeDeviceFor(server, user, "TAURI");
+    const login = await nativeLogin(server, user, device, "TAURI");
+    const first = login.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string;
+      offlineExpiresAt: string;
+      graceUntil: string;
+    };
+    assert.ok(first.offlineToken);
+    assert.ok(first.offlineExpiresAt);
+    assert.ok(first.graceUntil);
+
+    now = new Date(now.getTime() + 5_000);
+    const refreshed = await refresh(
+      server,
+      device,
+      first.refreshToken,
+      "TAURI",
+    );
+    assert.equal(
+      refreshed.body.errors,
+      undefined,
+      JSON.stringify(refreshed.body.errors),
+    );
+    const second = refreshed.body.data?.refresh as {
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    const rotatedToken = second.offlineToken;
+    const rotatedExpiry = second.offlineExpiresAt;
+    const rotatedGrace = second.graceUntil;
+    assert.ok(rotatedToken);
+    assert.notEqual(rotatedToken, first.offlineToken);
+    assert.ok(rotatedExpiry);
+    assert.ok(Date.parse(rotatedExpiry) > Date.parse(first.offlineExpiresAt));
+    assert.ok(rotatedGrace);
+    assert.ok(Date.parse(rotatedGrace) > Date.parse(rotatedExpiry));
+
+    const rows = await testSql`
+      select jti, expires_at, grace_until, rotated_at, revoked_at
+      from offline_tokens
+      where device_id = ${device.id}
+      order by issued_at desc, jti desc`;
+    assert.equal(rows.length, 2);
+
+    const claims = offlineTokenClaims(rotatedToken);
+    const active = rows.filter(
+      (row) => row.rotated_at === null && row.revoked_at === null,
+    );
+    assert.equal(active.length, 1);
+    assert.equal(active[0]?.jti, claims.jti);
+    assert.equal(new Date(active[0]!.expires_at).toISOString(), rotatedExpiry);
+    assert.equal(new Date(active[0]!.grace_until).toISOString(), rotatedGrace);
+
+    const previous = rows.find((row) => row.jti !== active[0]?.jti);
+    assert.ok(previous?.revoked_at instanceof Date);
+    assert.equal(previous?.rotated_at, null);
+  } finally {
+    await server.close();
+  }
+});
+
+test("Android refresh keeps offline fields null", async () => {
+  const user = await createTestUser();
+  const server = await startServer();
+
+  try {
+    const device = await activeDeviceFor(server, user, "ANDROID");
+    const login = await nativeLogin(server, user, device, "ANDROID");
+    const first = login.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    assert.equal(first.offlineToken, null);
+    assert.equal(first.offlineExpiresAt, null);
+    assert.equal(first.graceUntil, null);
+
+    const refreshed = await refresh(server, device, first.refreshToken);
+    assert.equal(
+      refreshed.body.errors,
+      undefined,
+      JSON.stringify(refreshed.body.errors),
+    );
+    const second = refreshed.body.data?.refresh as {
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    assert.equal(second.offlineToken, null);
+    assert.equal(second.offlineExpiresAt, null);
+    assert.equal(second.graceUntil, null);
+
+    const [count] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}`;
+    assert.equal(count.total, 0);
   } finally {
     await server.close();
   }

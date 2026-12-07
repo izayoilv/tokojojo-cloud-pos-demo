@@ -25,6 +25,7 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertRefreshToken,
+  revokeActiveOfflineTokensForDevice,
   revokeRefreshTokenFamily,
   rotateRefreshToken,
   touchDevice,
@@ -399,6 +400,7 @@ async function completeRefresh(
 
   const sql = await getSqlClient();
   let rotated = false;
+  const offlineHolder: { value: OfflineTokenView | null } = { value: null };
   await sql.begin(async (transaction) => {
     rotated = await rotateRefreshToken(transaction, token.id);
     if (!rotated) return;
@@ -410,6 +412,19 @@ async function completeRefresh(
       familyId: token.familyId,
       expiresAt: nextRefreshExpiresAt,
     });
+
+    if (platform === "TAURI") {
+      await revokeActiveOfflineTokensForDevice(
+        transaction,
+        proof.device.id,
+        now,
+      );
+      offlineHolder.value = await issueOfflineToken(transaction, context, {
+        user,
+        device: proof.device,
+        deviceKeyId: proof.key.keyId,
+      });
+    }
 
     await touchDevice(transaction, proof.device.id, now);
 
@@ -444,9 +459,9 @@ async function completeRefresh(
     accessExpiresAt: access.expiresAt,
     refreshToken: nextRefreshToken,
     refreshExpiresAt: nextRefreshExpiresAt,
-    offlineToken: null,
-    offlineExpiresAt: null,
-    graceUntil: null,
+    offlineToken: offlineHolder.value?.token ?? null,
+    offlineExpiresAt: offlineHolder.value?.expiresAt ?? null,
+    graceUntil: offlineHolder.value?.graceUntil ?? null,
     serverTime: now,
     keySet: context.auth.paseto.keySet,
   };

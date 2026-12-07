@@ -940,6 +940,21 @@ export async function revokeOfflineTokensForUser(
   return rows.length;
 }
 
+export async function revokeActiveOfflineTokensForDevice(
+  client: DbClient,
+  deviceId: string,
+  now: Date,
+): Promise<number> {
+  const rows = await client`
+    update offline_tokens
+    set revoked_at = ${now.toISOString()}::timestamptz
+    where device_id = ${deviceId}
+      and rotated_at is null
+      and revoked_at is null
+    returning jti`;
+  return rows.length;
+}
+
 export async function listSessionsWithUsers(): Promise<SessionWithUserRow[]> {
   const sql = await getSqlClient();
   const rows = await sql`
