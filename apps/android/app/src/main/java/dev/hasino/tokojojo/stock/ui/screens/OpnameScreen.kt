@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -37,7 +38,6 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
@@ -50,6 +50,8 @@ import dev.hasino.tokojojo.stock.ui.components.SecondaryButton
 import dev.hasino.tokojojo.stock.ui.components.SegmentedControl
 import dev.hasino.tokojojo.stock.ui.components.TextBadge
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
+import dev.hasino.tokojojo.stock.ui.components.quantityInputError
 import dev.hasino.tokojojo.stock.ui.components.tokoFieldColors
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
@@ -167,6 +169,8 @@ private fun OpnameCreateDialog(
     }
     var productMenu by remember { mutableStateOf(false) }
     var physicalText by remember { mutableStateOf("") }
+    var physicalFocused by remember { mutableStateOf(false) }
+    var physicalTouched by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf(emptyList<OpnameItem>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val product = state.products.firstOrNull { it.id == productId }
@@ -180,7 +184,9 @@ private fun OpnameCreateDialog(
             }
         val physical = parseQuantity(physicalText, allowZero = true)
         if (physical == null) {
-            error = "Jumlah fisik harus angka nol atau lebih dengan maksimal 3 desimal."
+            physicalTouched = true
+            error = quantityInputError(physicalText, allowZero = true)
+                ?: "Jumlah fisik tidak valid."
             return
         }
         items =
@@ -196,6 +202,7 @@ private fun OpnameCreateDialog(
                 items + OpnameItem(selected.id, systemQty, physical)
             }
         physicalText = ""
+        physicalTouched = false
         error = null
     }
 
@@ -262,7 +269,7 @@ private fun OpnameCreateDialog(
                     }
                 }
                 Text(
-                    "Stok sistem: ${formatQuantity(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
+                    "Stok sistem: ${formatQuantityDisplay(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -273,11 +280,28 @@ private fun OpnameCreateDialog(
                     value = physicalText,
                     onValueChange = {
                         physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' }
+                        physicalTouched = true
                         error = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (physicalFocused && !focusState.isFocused) {
+                                    physicalTouched = true
+                                    parseQuantity(physicalText, allowZero = true)?.let {
+                                        physicalText = formatQuantityDisplay(it)
+                                    }
+                                }
+                                physicalFocused = focusState.isFocused
+                            },
                     singleLine = true,
                     placeholder = { Text("0", fontSize = 14.sp) },
+                    isError = physicalTouched && quantityInputError(physicalText, allowZero = true) != null,
+                    supportingText =
+                        quantityInputError(physicalText, allowZero = true)
+                            ?.takeIf { physicalTouched }
+                            ?.let { message -> { Text(message, color = colors.danger, fontSize = 14.sp) } },
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = tokoFieldColors(),
@@ -294,9 +318,9 @@ private fun OpnameCreateDialog(
                             val diff = item.physicalQty - item.systemQty
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${itemProduct?.name ?: item.productId} · sistem ${formatQuantity(
+                                    "${itemProduct?.name ?: item.productId} · sistem ${formatQuantityDisplay(
                                         item.systemQty,
-                                    )} · fisik ${formatQuantity(item.physicalQty)} (${formatQuantity(diff)})",
+                                    )} · fisik ${formatQuantityDisplay(item.physicalQty)} (${formatQuantityDisplay(diff)})",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,

@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -40,7 +41,6 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.adjustmentValue
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.parseQuantity
@@ -56,6 +56,8 @@ import dev.hasino.tokojojo.stock.ui.components.ProductAvatar
 import dev.hasino.tokojojo.stock.ui.components.SectionHeader
 import dev.hasino.tokojojo.stock.ui.components.SegmentedControl
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
+import dev.hasino.tokojojo.stock.ui.components.quantityInputError
 import dev.hasino.tokojojo.stock.ui.components.tokoFieldColors
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
@@ -78,6 +80,8 @@ fun AdjustScreen(
     var productId by remember { mutableStateOf(initialProductId) }
     var location by remember { mutableStateOf(state.defaultLocation) }
     var physicalText by remember { mutableStateOf("") }
+    var physicalFocused by remember { mutableStateOf(false) }
+    var physicalTouched by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var scannerOpen by remember { mutableStateOf(false) }
     var productMenu by remember { mutableStateOf(false) }
@@ -85,10 +89,14 @@ fun AdjustScreen(
     val product = state.products.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
     val physicalQty = parseQuantity(physicalText, allowZero = true)
+    val physicalError = quantityInputError(physicalText, allowZero = true)
     val variance = physicalQty?.let { stockVariance(systemQty, it) }
 
     LaunchedEffect(productId, location) {
-        if (product != null) physicalText = formatQuantity(stockAt(product, location))
+        if (product != null) {
+            physicalText = formatQuantityDisplay(stockAt(product, location))
+            physicalTouched = false
+        }
     }
 
     if (scannerOpen) {
@@ -205,7 +213,7 @@ fun AdjustScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${formatQuantity(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
+                            text = "${formatQuantityDisplay(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
                             color = if (systemQty < java.math.BigDecimal.ZERO) colors.danger else colors.ink,
                             fontFamily = PlusJakarta,
                             fontSize = 22.sp,
@@ -224,7 +232,9 @@ fun AdjustScreen(
                         Text("Selisih", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text =
-                                variance?.let { if (it > java.math.BigDecimal.ZERO) "+${formatQuantity(it)}" else formatQuantity(it) }
+                                variance?.let {
+                                    if (it > java.math.BigDecimal.ZERO) "+${formatQuantityDisplay(it)}" else formatQuantityDisplay(it)
+                                }
                                     ?: "—",
                             color =
                                 when {
@@ -242,10 +252,29 @@ fun AdjustScreen(
                 FieldLabel("Stok fisik")
                 OutlinedTextField(
                     value = physicalText,
-                    onValueChange = { physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' } },
-                    modifier = Modifier.fillMaxWidth(),
+                    onValueChange = {
+                        physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' }
+                        physicalTouched = true
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (physicalFocused && !focusState.isFocused) {
+                                    physicalTouched = true
+                                    parseQuantity(physicalText, allowZero = true)?.let {
+                                        physicalText = formatQuantityDisplay(it)
+                                    }
+                                }
+                                physicalFocused = focusState.isFocused
+                            },
                     singleLine = true,
                     enabled = product != null,
+                    isError = physicalTouched && physicalError != null,
+                    supportingText =
+                        physicalError
+                            ?.takeIf { physicalTouched }
+                            ?.let { message -> { Text(message, color = colors.danger, fontSize = 14.sp) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
@@ -257,8 +286,8 @@ fun AdjustScreen(
                             label =
                                 when {
                                     variance.compareTo(java.math.BigDecimal.ZERO) == 0 -> "SESUAI"
-                                    variance > java.math.BigDecimal.ZERO -> "LEBIH ${formatQuantity(variance)}"
-                                    else -> "KURANG ${formatQuantity(-variance)}"
+                                    variance > java.math.BigDecimal.ZERO -> "LEBIH ${formatQuantityDisplay(variance)}"
+                                    else -> "KURANG ${formatQuantityDisplay(-variance)}"
                                 },
                             foreground =
                                 when {

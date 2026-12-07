@@ -36,7 +36,6 @@ import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.FieldLabel
@@ -47,6 +46,7 @@ import dev.hasino.tokojojo.stock.ui.components.SecondaryButton
 import dev.hasino.tokojojo.stock.ui.components.SegmentedControl
 import dev.hasino.tokojojo.stock.ui.components.TextBadge
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
@@ -220,6 +220,7 @@ private fun TransferCreateDialog(
         )
     }
     var quantity by remember { mutableStateOf(BigDecimal.ONE) }
+    var quantityValid by remember { mutableStateOf(true) }
     var productMenu by remember { mutableStateOf(false) }
     var unitMenu by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<TransferLine>()) }
@@ -232,6 +233,10 @@ private fun TransferCreateDialog(
     fun addLine() {
         if (product == null || unit == null) {
             error = "Pilih produk terlebih dahulu."
+            return
+        }
+        if (!quantityValid) {
+            error = "Jumlah tidak valid. Gunakan maksimal 3 desimal."
             return
         }
         if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
@@ -340,9 +345,14 @@ private fun TransferCreateDialog(
                     }
                 }
                 FieldLabel("Jumlah")
-                QuantityStepper(value = quantity, onValueChange = { quantity = it })
+                QuantityStepper(
+                    value = quantity,
+                    onValueChange = { quantity = it },
+                    onValidityChange = { quantityValid = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(
-                    "Tersedia: ${formatQuantity(available)} ${product?.baseUnit?.name.orEmpty()}",
+                    "Tersedia: ${formatQuantityDisplay(available)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -360,7 +370,9 @@ private fun TransferCreateDialog(
                             val lineUnit = lineProduct?.units?.firstOrNull { it.id == line.unitId }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${lineProduct?.name ?: line.productId} · ${formatQuantity(line.quantity)} ${lineUnit?.name.orEmpty()}",
+                                    "${lineProduct?.name ?: line.productId} · ${formatQuantityDisplay(
+                                        line.quantity,
+                                    )} ${lineUnit?.name.orEmpty()}",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,

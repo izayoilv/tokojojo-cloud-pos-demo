@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,6 @@ import dev.hasino.tokojojo.stock.data.ScanMatch
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.baseQuantity
 import dev.hasino.tokojojo.stock.data.convertUnitCost
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
@@ -63,6 +63,8 @@ import dev.hasino.tokojojo.stock.ui.components.ProductAvatar
 import dev.hasino.tokojojo.stock.ui.components.SecondaryButton
 import dev.hasino.tokojojo.stock.ui.components.SectionHeader
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
+import dev.hasino.tokojojo.stock.ui.components.quantityInputError
 import dev.hasino.tokojojo.stock.ui.components.tokoFieldColors
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
@@ -99,11 +101,22 @@ fun ReceiveScreen(
     var unitMenuLine by remember { mutableStateOf<Int?>(null) }
     var draftSaved by remember { mutableStateOf(false) }
     var validation by remember { mutableStateOf<String?>(null) }
+    var quantityTexts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var baselineReceipts by remember { mutableStateOf(state.receipts.size) }
+
+    fun lineKey(line: ReceiveLine) = "${line.productId}:${line.unitId}"
+
+    fun quantityText(line: ReceiveLine) = quantityTexts[lineKey(line)] ?: formatQuantityDisplay(line.quantity)
+
+    val quantityError =
+        lines.firstNotNullOfOrNull { line ->
+            quantityInputError(quantityText(line), allowZero = false)
+        }
 
     LaunchedEffect(state.receipts.size) {
         if (state.receipts.size > baselineReceipts) {
             lines = emptyList()
+            quantityTexts = emptyMap()
             reference = ""
             notes = ""
             draftSaved = false
@@ -132,6 +145,7 @@ fun ReceiveScreen(
                         unitCostText = if (product.cost == null) "" else null,
                     )
             }
+        quantityTexts = quantityTexts - "${product.id}:${unit.id}"
         validation = null
     }
 
@@ -222,12 +236,20 @@ fun ReceiveScreen(
                     ReceiveLineCard(
                         product = product,
                         line = line,
+                        quantityText = quantityText(line),
+                        quantityError = quantityInputError(quantityText(line), allowZero = false),
                         unitMenuOpen = unitMenuLine == index,
                         onUnitMenuChange = { unitMenuLine = if (it) index else null },
+                        onQuantityTextChange = { raw ->
+                            quantityTexts = quantityTexts + (lineKey(line) to raw)
+                        },
                         onChange = { updated ->
                             lines = lines.toMutableList().also { it[index] = updated }
                         },
-                        onRemove = { lines = lines.toMutableList().also { it.removeAt(index) } },
+                        onRemove = {
+                            quantityTexts = quantityTexts - lineKey(line)
+                            lines = lines.toMutableList().also { it.removeAt(index) }
+                        },
                     )
                 }
             }
@@ -311,6 +333,10 @@ fun ReceiveScreen(
                             validation = "Tambahkan minimal satu baris barang."
                         }
 
+                        quantityError != null -> {
+                            validation = quantityError
+                        }
+
                         lines.any { it.quantity <= BigDecimal.ZERO } -> {
                             validation = "Jumlah harus lebih dari nol."
                         }
@@ -340,13 +366,21 @@ fun ReceiveScreen(
 private fun ReceiveLineCard(
     product: Product,
     line: ReceiveLine,
+    quantityText: String,
+    quantityError: String?,
     unitMenuOpen: Boolean,
     onUnitMenuChange: (Boolean) -> Unit,
+    onQuantityTextChange: (String) -> Unit,
     onChange: (ReceiveLine) -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
     val unit = unitFor(product, line.unitId)
+    var quantityFocused by remember(product.id, line.unitId) { mutableStateOf(false) }
+    val visibleQuantityError =
+        quantityError?.takeIf {
+            quantityText.isNotBlank() && !quantityText.endsWith(",") && !quantityText.endsWith(".")
+        }
     TokoCard {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -394,7 +428,7 @@ private fun ReceiveLineCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "${option.name} (${formatQuantity(option.conversionQty)}x)",
+                                        "${option.name} (${formatQuantityDisplay(option.conversionQty)}x)",
                                         fontFamily = PlusJakarta,
                                         fontSize = 14.sp,
                                     )
@@ -425,13 +459,30 @@ private fun ReceiveLineCard(
                     }
                 }
                 OutlinedTextField(
-                    value = formatQuantity(line.quantity),
+                    value = quantityText,
                     onValueChange = { raw ->
-                        parseQuantity(raw)?.let { qty -> onChange(line.copy(quantity = qty)) }
+                        val filtered = raw.filter { it.isDigit() || it == ',' || it == '.' }
+                        onQuantityTextChange(filtered)
+                        parseQuantity(filtered)?.let { qty -> onChange(line.copy(quantity = qty)) }
                     },
-                    modifier = Modifier.width(96.dp),
+                    modifier =
+                        Modifier
+                            .width(96.dp)
+                            .onFocusChanged { focusState ->
+                                if (quantityFocused && !focusState.isFocused) {
+                                    parseQuantity(quantityText)?.let {
+                                        onQuantityTextChange(formatQuantityDisplay(it))
+                                    }
+                                }
+                                quantityFocused = focusState.isFocused
+                            },
                     label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
+                    isError = visibleQuantityError != null,
+                    supportingText =
+                        visibleQuantityError?.let { message ->
+                            { Text(message, color = colors.danger, fontSize = 14.sp) }
+                        },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
@@ -465,7 +516,7 @@ private fun ReceiveLineCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "= ${baseQuantity(product, line)} ${product.baseUnit.name}",
+                    "= ${formatQuantityDisplay(baseQuantity(product, line))} ${product.baseUnit.name}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
