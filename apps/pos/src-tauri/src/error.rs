@@ -13,6 +13,7 @@ pub const STORAGE_FAILED: &str = "STORAGE_FAILED";
 pub const CRYPTO_FAILED: &str = "CRYPTO_FAILED";
 pub const INVALID_MAC: &str = "INVALID_MAC";
 pub const INVALID_SIGNATURE: &str = "INVALID_SIGNATURE";
+pub const CLOCK_ANOMALY: &str = "CLOCK_ANOMALY";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {

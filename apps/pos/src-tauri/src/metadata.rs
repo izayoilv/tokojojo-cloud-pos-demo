@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -38,6 +38,11 @@ pub const HKDF_INFO: &str = "tokojojo-sqlcipher-v1";
 pub const DEFAULT_MEMORY_KIB: u32 = 65_536;
 pub const DEFAULT_ITERATIONS: u32 = 3;
 pub const DEFAULT_PARALLELISM: u32 = 1;
+
+pub const MAX_DB_META_BYTES: u64 = 16 * 1024;
+pub const MAX_LOCK_STATE_BYTES: u64 = 16 * 1024;
+
+const MAX_SALT_B64_CHARS: usize = 43;
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -79,19 +84,34 @@ pub fn verify_db_meta(meta: &DbMeta, pepper: &[u8; 32]) -> Result<(), PosError> 
     meta.verify_mac(pepper)
 }
 
-pub fn write_db_meta_atomic(path: &Path, meta: &DbMeta) -> Result<(), PosError> {
+pub fn write_db_meta_atomic(path: &Path, meta: &DbMeta, pepper: &[u8; 32]) -> Result<(), PosError> {
+    verify_db_meta(meta, pepper)?;
+
     let bytes = jcs_canonicalize(meta).map_err(|error| {
         PosError::new(
             DB_META_INVALID,
             format!("cannot serialize db-meta: {}", error.message),
         )
     })?;
+    if bytes.len() as u64 > MAX_DB_META_BYTES {
+        return Err(meta_invalid(format!(
+            "serialized db-meta exceeds the {MAX_DB_META_BYTES}-byte limit"
+        )));
+    }
     write_atomic(path, &bytes)
 }
 
+/// Reads and parses `db-meta.json` without verifying its MAC.
+///
+/// Call [`verify_db_meta`] with the device pepper before trusting the contents.
 pub fn read_db_meta(path: &Path) -> Result<DbMeta, PosError> {
-    let raw =
-        fs::read(path).map_err(|error| read_error(path, DB_META_MISSING, "db-meta", error))?;
+    let raw = read_limited(
+        path,
+        MAX_DB_META_BYTES,
+        DB_META_MISSING,
+        DB_META_INVALID,
+        "db-meta",
+    )?;
 
     serde_json::from_slice(&raw).map_err(|error| {
         PosError::new(
@@ -105,19 +125,38 @@ pub fn verify_lock_state(state: &LockState, pepper: &[u8; 32]) -> Result<(), Pos
     state.verify_mac(pepper)
 }
 
-pub fn write_lock_state_atomic(path: &Path, state: &LockState) -> Result<(), PosError> {
+pub fn write_lock_state_atomic(
+    path: &Path,
+    state: &LockState,
+    pepper: &[u8; 32],
+) -> Result<(), PosError> {
+    verify_lock_state(state, pepper)?;
+
     let bytes = jcs_canonicalize(state).map_err(|error| {
         PosError::new(
             LOCK_STATE_INVALID,
             format!("cannot serialize lock state: {}", error.message),
         )
     })?;
+    if bytes.len() as u64 > MAX_LOCK_STATE_BYTES {
+        return Err(lock_state_invalid(format!(
+            "serialized lock state exceeds the {MAX_LOCK_STATE_BYTES}-byte limit"
+        )));
+    }
     write_atomic(path, &bytes)
 }
 
+/// Reads and parses `lock-state.json` without verifying its MAC.
+///
+/// Call [`verify_lock_state`] with the device pepper before trusting it.
 pub fn read_lock_state(path: &Path) -> Result<LockState, PosError> {
-    let raw = fs::read(path)
-        .map_err(|error| read_error(path, LOCK_STATE_MISSING, "lock state", error))?;
+    let raw = read_limited(
+        path,
+        MAX_LOCK_STATE_BYTES,
+        LOCK_STATE_MISSING,
+        LOCK_STATE_INVALID,
+        "lock state",
+    )?;
 
     serde_json::from_slice(&raw).map_err(|error| {
         PosError::new(
@@ -127,19 +166,27 @@ pub fn read_lock_state(path: &Path) -> Result<LockState, PosError> {
     })
 }
 
-pub fn write_db_meta_next(dir: &Path, meta: &DbMeta) -> Result<PathBuf, PosError> {
+pub fn write_db_meta_next(
+    dir: &Path,
+    meta: &DbMeta,
+    pepper: &[u8; 32],
+) -> Result<PathBuf, PosError> {
     let path = db_meta_next_path(dir);
-    write_db_meta_atomic(&path, meta)?;
+    write_db_meta_atomic(&path, meta, pepper)?;
     Ok(path)
 }
 
-/// Promotes a fsynced journal over `db-meta.json`.
+/// Promotes a verified journal over `db-meta.json`.
 ///
-/// The caller must verify the journal MAC and prove the new key opens the DB
-/// before calling this; the rename itself cannot check either condition.
-pub fn promote_db_meta_next(dir: &Path) -> Result<(), PosError> {
+/// The journal is read and MAC-verified again before the rename, so a tampered
+/// `.next` file is never promoted. The caller must still prove the new key opens
+/// the DB before calling this.
+pub fn promote_db_meta_next(dir: &Path, pepper: &[u8; 32]) -> Result<(), PosError> {
     let next = db_meta_next_path(dir);
     let current = db_meta_path(dir);
+
+    let meta = read_db_meta(&next)?;
+    verify_db_meta(&meta, pepper)?;
 
     fs::rename(&next, &current).map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
@@ -184,6 +231,8 @@ impl DbMeta {
         Ok(meta)
     }
 
+    /// Validates the metadata structure, supported KDF/HKDF values, salt encoding,
+    /// and Argon2 parameters. This does not check the MAC.
     pub fn validate(&self) -> Result<(), PosError> {
         if self.format != DB_META_FORMAT {
             return Err(meta_invalid(format!(
@@ -207,6 +256,12 @@ impl DbMeta {
             return Err(meta_invalid(format!(
                 "unsupported db-meta HKDF info {:?}; expected {HKDF_INFO:?}",
                 self.info
+            )));
+        }
+
+        if self.salt_b64.len() > MAX_SALT_B64_CHARS {
+            return Err(meta_invalid(format!(
+                "db-meta salt_b64 exceeds the {MAX_SALT_B64_CHARS}-character limit"
             )));
         }
 
@@ -310,6 +365,33 @@ fn read_error(path: &Path, missing_code: &'static str, label: &str, error: io::E
         code,
         format!("cannot read {label} {}: {error}", path.display()),
     )
+}
+
+fn read_limited(
+    path: &Path,
+    max_bytes: u64,
+    missing_code: &'static str,
+    invalid_code: &'static str,
+    label: &str,
+) -> Result<Vec<u8>, PosError> {
+    let file = File::open(path).map_err(|error| read_error(path, missing_code, label, error))?;
+    let mut limited = file.take(max_bytes + 1);
+    let mut raw = Vec::new();
+    limited
+        .read_to_end(&mut raw)
+        .map_err(|error| storage_error("cannot read", path, error))?;
+
+    if raw.len() as u64 > max_bytes {
+        return Err(PosError::new(
+            invalid_code,
+            format!(
+                "{label} {} exceeds the {max_bytes}-byte limit",
+                path.display()
+            ),
+        ));
+    }
+
+    Ok(raw)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PosError> {
@@ -546,6 +628,26 @@ mod tests {
                 .code,
             DB_META_INVALID
         );
+
+        let mut oversized = unsigned_meta(64, 1, &TEST_SALT);
+        oversized.salt_b64 = "A".repeat(44);
+        oversized
+            .sign_mac(&TEST_PEPPER)
+            .expect("sign oversized salt");
+        let error = verify_db_meta(&oversized, &TEST_PEPPER)
+            .expect_err("oversized salt encoding must fail before decoding");
+        assert_eq!(error.code, DB_META_INVALID);
+        assert!(
+            error.message.contains("43-character"),
+            "message: {}",
+            error.message
+        );
+        assert_eq!(
+            derive_pin_key("123456", &oversized)
+                .expect_err("derive with oversized salt")
+                .code,
+            DB_META_INVALID
+        );
     }
 
     #[test]
@@ -612,7 +714,7 @@ mod tests {
         let path = db_meta_path(dir.path());
         let meta = signed_meta();
 
-        write_db_meta_atomic(&path, &meta).expect("write");
+        write_db_meta_atomic(&path, &meta, &TEST_PEPPER).expect("write");
         let loaded = read_db_meta(&path).expect("read");
 
         assert_eq!(loaded, meta);
@@ -654,17 +756,27 @@ mod tests {
             read_db_meta(&path).expect_err("non-utf8").code,
             DB_META_INVALID
         );
+
+        fs::write(&path, vec![b' '; MAX_DB_META_BYTES as usize + 1]).expect("write oversized file");
+        let error = read_db_meta(&path).expect_err("oversized file");
+        assert_eq!(error.code, DB_META_INVALID);
+        assert!(
+            error.message.contains("16384-byte limit"),
+            "message: {}",
+            error.message
+        );
     }
 
     #[test]
     fn db_meta_journal_promotes_without_touching_current_until_requested() {
         let dir = TempDir::new().expect("temp dir");
         let current = signed_meta();
-        write_db_meta_atomic(&db_meta_path(dir.path()), &current).expect("write current");
+        write_db_meta_atomic(&db_meta_path(dir.path()), &current, &TEST_PEPPER)
+            .expect("write current");
 
         let mut next = unsigned_meta(128, 2, &[0x44u8; 32]);
         next.sign_mac(&TEST_PEPPER).expect("sign next");
-        let next_path = write_db_meta_next(dir.path(), &next).expect("write journal");
+        let next_path = write_db_meta_next(dir.path(), &next, &TEST_PEPPER).expect("write journal");
 
         assert_eq!(next_path, db_meta_next_path(dir.path()));
         assert!(next_path.exists());
@@ -679,7 +791,7 @@ mod tests {
         )
         .expect("verify journal");
 
-        promote_db_meta_next(dir.path()).expect("promote");
+        promote_db_meta_next(dir.path(), &TEST_PEPPER).expect("promote");
 
         assert!(!next_path.exists());
         assert_eq!(
@@ -693,11 +805,12 @@ mod tests {
     fn db_meta_journal_cleanup_removes_only_the_journal() {
         let dir = TempDir::new().expect("temp dir");
         let current = signed_meta();
-        write_db_meta_atomic(&db_meta_path(dir.path()), &current).expect("write current");
+        write_db_meta_atomic(&db_meta_path(dir.path()), &current, &TEST_PEPPER)
+            .expect("write current");
 
         let mut next = unsigned_meta(128, 2, &[0x44u8; 32]);
         next.sign_mac(&TEST_PEPPER).expect("sign next");
-        write_db_meta_next(dir.path(), &next).expect("write journal");
+        write_db_meta_next(dir.path(), &next, &TEST_PEPPER).expect("write journal");
 
         cleanup_db_meta_next(dir.path()).expect("cleanup");
         assert!(!db_meta_next_path(dir.path()).exists());
@@ -714,7 +827,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         assert_eq!(
-            promote_db_meta_next(dir.path())
+            promote_db_meta_next(dir.path(), &TEST_PEPPER)
                 .expect_err("missing journal")
                 .code,
             DB_META_MISSING
@@ -723,12 +836,83 @@ mod tests {
     }
 
     #[test]
+    fn db_meta_write_rejects_unsigned_or_tampered_metadata() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = db_meta_path(dir.path());
+
+        let unsigned = unsigned_meta(64, 1, &TEST_SALT);
+        assert_eq!(
+            write_db_meta_atomic(&path, &unsigned, &TEST_PEPPER)
+                .expect_err("unsigned metadata")
+                .code,
+            DB_META_INVALID
+        );
+        assert!(!path.exists());
+
+        let mut tampered = signed_meta();
+        tampered.iterations += 1;
+        assert_eq!(
+            write_db_meta_atomic(&path, &tampered, &TEST_PEPPER)
+                .expect_err("tampered metadata")
+                .code,
+            DB_META_INVALID
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn db_meta_journal_write_rejects_unsigned_metadata() {
+        let dir = TempDir::new().expect("temp dir");
+        let unsigned = unsigned_meta(64, 1, &TEST_SALT);
+
+        assert_eq!(
+            write_db_meta_next(dir.path(), &unsigned, &TEST_PEPPER)
+                .expect_err("unsigned journal")
+                .code,
+            DB_META_INVALID
+        );
+        assert!(!db_meta_next_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn db_meta_journal_promote_rejects_tampered_journal() {
+        let dir = TempDir::new().expect("temp dir");
+        let current = signed_meta();
+        write_db_meta_atomic(&db_meta_path(dir.path()), &current, &TEST_PEPPER)
+            .expect("write current");
+
+        let mut next = unsigned_meta(128, 2, &[0x44u8; 32]);
+        next.sign_mac(&TEST_PEPPER).expect("sign next");
+        let next_path = write_db_meta_next(dir.path(), &next, &TEST_PEPPER).expect("write journal");
+
+        let mut tampered = next.clone();
+        tampered.iterations += 1;
+        fs::write(
+            &next_path,
+            serde_json::to_vec(&tampered).expect("serialize tampered journal"),
+        )
+        .expect("tamper journal");
+
+        assert_eq!(
+            promote_db_meta_next(dir.path(), &TEST_PEPPER)
+                .expect_err("tampered journal")
+                .code,
+            DB_META_INVALID
+        );
+        assert_eq!(
+            read_db_meta(&db_meta_path(dir.path())).expect("current survives"),
+            current
+        );
+        assert!(next_path.exists());
+    }
+
+    #[test]
     fn db_meta_write_reports_storage_failures() {
         let dir = TempDir::new().expect("temp dir");
         let missing_parent = dir.path().join("missing").join(DB_META_FILE_NAME);
 
         assert_eq!(
-            write_db_meta_atomic(&missing_parent, &signed_meta())
+            write_db_meta_atomic(&missing_parent, &signed_meta(), &TEST_PEPPER)
                 .expect_err("missing parent")
                 .code,
             STORAGE_FAILED
@@ -801,7 +985,7 @@ mod tests {
         let path = lock_state_path(dir.path());
         let state = signed_state();
 
-        write_lock_state_atomic(&path, &state).expect("write");
+        write_lock_state_atomic(&path, &state, &TEST_PEPPER).expect("write");
         let loaded = read_lock_state(&path).expect("read");
 
         assert_eq!(loaded, state);
@@ -814,6 +998,31 @@ mod tests {
             let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn lock_state_write_rejects_unsigned_or_tampered_state() {
+        let dir = TempDir::new().expect("temp dir");
+        let path = lock_state_path(dir.path());
+
+        let unsigned = LockState::default();
+        assert_eq!(
+            write_lock_state_atomic(&path, &unsigned, &TEST_PEPPER)
+                .expect_err("unsigned lock state")
+                .code,
+            LOCK_STATE_INVALID
+        );
+        assert!(!path.exists());
+
+        let mut tampered = signed_state();
+        tampered.failed_attempts += 1;
+        assert_eq!(
+            write_lock_state_atomic(&path, &tampered, &TEST_PEPPER)
+                .expect_err("tampered lock state")
+                .code,
+            LOCK_STATE_INVALID
+        );
+        assert!(!path.exists());
     }
 
     #[test]
@@ -830,6 +1039,16 @@ mod tests {
         assert_eq!(
             read_lock_state(&path).expect_err("invalid").code,
             LOCK_STATE_INVALID
+        );
+
+        fs::write(&path, vec![b' '; MAX_LOCK_STATE_BYTES as usize + 1])
+            .expect("write oversized state");
+        let error = read_lock_state(&path).expect_err("oversized state");
+        assert_eq!(error.code, LOCK_STATE_INVALID);
+        assert!(
+            error.message.contains("16384-byte limit"),
+            "message: {}",
+            error.message
         );
     }
 }

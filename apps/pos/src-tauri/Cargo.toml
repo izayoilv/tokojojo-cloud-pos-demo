@@ -33,7 +33,7 @@ ed25519-dalek = "3.0.0"
 pasetors = { version = "0.8.1", default-features = false, features = ["std", "v4", "serde"] }
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 hkdf = "0.13.0"
-hmac = "0.13.0"
+hmac = { version = "0.13.0", features = ["zeroize"] }
 sha2 = "0.11.3"
 base64 = "0.23.1"
 hex = "0.4.3"

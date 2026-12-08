@@ -26,6 +26,11 @@ pub const MIN_SALT_LEN: usize = 16;
 pub const MAX_SALT_LEN: usize = 32;
 pub const SIGNATURE_LEN: usize = 64;
 
+/// Canonical unpadded base64url lengths for fixed-size binary values.
+pub const MAC_B64_LEN: usize = 43;
+pub const SIGNATURE_B64_LEN: usize = 86;
+pub const PUBLIC_KEY_B64_LEN: usize = 43;
+
 pub fn generate_salt() -> Result<[u8; SALT_LEN], PosError> {
     let mut salt = [0u8; SALT_LEN];
     getrandom::fill(&mut salt).map_err(|error| {
@@ -90,6 +95,13 @@ pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<[u8; MAC_LEN], PosError
 }
 
 pub fn verify_hmac_sha256(key: &[u8], message: &[u8], mac_b64: &str) -> Result<(), PosError> {
+    if mac_b64.len() != MAC_B64_LEN {
+        return Err(PosError::new(
+            INVALID_MAC,
+            format!("MAC must be {MAC_B64_LEN} base64url characters"),
+        ));
+    }
+
     let expected = b64url_decode_array::<MAC_LEN>(mac_b64)
         .map_err(|_| PosError::new(INVALID_MAC, "MAC is not canonical base64url for 32 bytes"))?;
 
@@ -174,6 +186,13 @@ pub fn verify_ed25519(
     message: &[u8],
     signature_b64: &str,
 ) -> Result<(), PosError> {
+    if signature_b64.len() != SIGNATURE_B64_LEN {
+        return Err(PosError::new(
+            INVALID_SIGNATURE,
+            format!("signature must be {SIGNATURE_B64_LEN} base64url characters"),
+        ));
+    }
+
     let signature_bytes = b64url_decode_array::<SIGNATURE_LEN>(signature_b64).map_err(|_| {
         PosError::new(
             INVALID_SIGNATURE,
@@ -192,6 +211,13 @@ pub fn verifying_key_to_b64(verifying_key: &VerifyingKey) -> String {
 }
 
 pub fn verifying_key_from_b64(value: &str) -> Result<VerifyingKey, PosError> {
+    if value.len() != PUBLIC_KEY_B64_LEN {
+        return Err(PosError::new(
+            INVALID_SIGNATURE,
+            format!("public key must be {PUBLIC_KEY_B64_LEN} base64url characters"),
+        ));
+    }
+
     let bytes = b64url_decode_array::<32>(value).map_err(|_| {
         PosError::new(
             INVALID_SIGNATURE,
