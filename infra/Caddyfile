@@ -1,0 +1,119 @@
+# Same-origin production edge for the web dashboard.
+#
+# Browser -> https://<dashboard-host> -> Cloudflare Access/Tunnel -> Caddy
+#   Caddy -> /srv/web (static SPA)
+#   Caddy -> /graphql -> API upstream on the private app network
+#
+# The API accepts same-origin writes by comparing the browser Origin host with
+# the request Host header (apps/api/src/http/cors.ts). Caddy must therefore
+# preserve the browser-facing Host header and let the API keep its Host-based
+# check. It must also overwrite, never append, the client-IP headers that the
+# API trusts (apps/api/src/http/client-ip.ts).
+#
+# Environment:
+#   SITE_ADDRESS         Browser-facing origin, for example
+#                        https://dashboard.example.com (direct TLS) or
+#                        http://dashboard.example.com (TLS terminated upstream).
+#   API_UPSTREAM         API address on the private network, for example
+#                        api:3000. Never a public API hostname.
+#   WEB_ROOT             Directory containing the built web bundle. Default
+#                        /srv/web.
+#   TRUSTED_PROXY_CIDRS  CIDR(s) of the tunnel connector or load balancer in
+#                        front of Caddy. Leave the default sentinel when Caddy
+#                        is directly internet-facing, so forwarded headers from
+#                        clients are ignored. Never use a range that includes
+#                        untrusted clients.
+#
+# The default site address is intentionally local-only. Set SITE_ADDRESS in the
+# deployment environment; do not rely on the default in production.
+{
+	servers {
+		# {client_ip} uses the direct socket address unless the peer is in this
+		# list. The sentinel TEST-NET-1 address trusts nobody by default.
+		trusted_proxies static {$TRUSTED_PROXY_CIDRS:192.0.2.1/32}
+		trusted_proxies_strict
+		# Cloudflare Tunnel sets CF-Connecting-IP; keep X-Forwarded-For as the
+		# fallback for other connectors.
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+{$SITE_ADDRESS:http://localhost} {
+	encode zstd gzip
+
+	# Express parses JSON with a 1mb (1,048,576-byte) default limit. If
+	# JSON_BODY_LIMIT changes on the API, change this value too.
+	request_body {
+		max_size 1048576
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Effective only over HTTPS; Cloudflare/Caddy terminate TLS for browsers.
+		Strict-Transport-Security "max-age=31536000"
+		# The inline theme bootstrap in apps/web/index.html needs this hash.
+		# Recompute it if that script changes; keep style-src unsafely-inline
+		# for runtime style attributes used by the UI primitives.
+		Content-Security-Policy "default-src 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-Y2+Ev1hQTXto3JPNqWHdOkWGkqi4HHcsUvtNDA611+I='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:"
+		-Server
+	}
+
+	# Hashed Vite assets are immutable; everything else (HTML, GraphQL, health)
+	# must not be cached. The matchers are mutually exclusive.
+	@assets path /assets/*
+	header @assets {
+		defer
+		Cache-Control "public, max-age=31536000, immutable"
+	}
+
+	@notAssets not path /assets/*
+	header @notAssets {
+		defer
+		Cache-Control "no-cache"
+	}
+
+	# Login, reads, mutations, and logout all use this endpoint. Keep it on the
+	# dashboard host so the host-only __Host- cookies work.
+	handle /graphql* {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			# Caddy preserves the incoming Host by default. Do not rewrite it:
+			# the API compares Origin against this exact host:port. If a future
+			# header_up Host is added, use {http.request.hostport}, not {host}.
+			# Overwrite both headers the API trusts; never append a client value.
+			header_up CF-Connecting-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Real-IP {client_ip}
+			# Drop alternate forwarding headers the API does not parse.
+			header_up -Forwarded
+			header_up -X-Forwarded-Server
+		}
+	}
+
+	# Optional edge health endpoint. Remove it if the public dashboard should
+	# expose only the SPA and /graphql.
+	handle /healthz {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			header_up CF-Connecting-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Real-IP {client_ip}
+			header_up -Forwarded
+		}
+	}
+
+	# Hashed Vite assets are safe to cache forever. Missing assets must 404,
+	# not fall back to index.html.
+	handle /assets/* {
+		root * {$WEB_ROOT:/srv/web}
+		file_server
+	}
+
+	# SPA routes fall back to index.html; index.html itself is no-cache.
+	handle {
+		root * {$WEB_ROOT:/srv/web}
+		try_files {path} /index.html
+		file_server
+	}
+}
