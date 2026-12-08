@@ -1,0 +1,604 @@
+pub mod migrations;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokio_rusqlite::Connection;
+use zeroize::Zeroizing;
+
+use crate::crypto::DB_KEY_LEN;
+use crate::error::{
+    DB_CLOSED, DB_KEY_INVALID, DB_MIGRATION_FAILED, DB_OPEN_FAILED, DB_QUERY_FAILED,
+    DB_SCHEMA_TOO_NEW, PosError,
+};
+
+pub const SUPPORTED_SCHEMA_VERSION: i64 = migrations::SUPPORTED_SCHEMA_VERSION;
+
+const BUSY_TIMEOUT_MILLIS: u64 = 5_000;
+const SYNCHRONOUS_FULL: i64 = 2;
+
+#[derive(Clone, Debug)]
+pub struct PosDatabase {
+    connection: Connection,
+    path: PathBuf,
+}
+
+impl PosDatabase {
+    pub async fn open(path: &Path, db_key: &[u8]) -> Result<Self, PosError> {
+        if db_key.len() != DB_KEY_LEN {
+            return Err(PosError::new(
+                DB_KEY_INVALID,
+                format!(
+                    "database key must be {DB_KEY_LEN} bytes, got {}",
+                    db_key.len()
+                ),
+            ));
+        }
+
+        let connection = Connection::open(path).await.map_err(map_open_error)?;
+        let key = Zeroizing::new(db_key.to_vec());
+        let setup = connection
+            .call(move |connection| -> rusqlite::Result<()> {
+                connection.pragma_update(None, "cipher_memory_security", "ON")?;
+                connection.key(None::<&str>, key.as_slice(), false)?;
+                connection.pragma_update(None, "journal_mode", "WAL")?;
+                connection.pragma_update(None, "synchronous", SYNCHRONOUS_FULL)?;
+                connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MILLIS))?;
+                connection.pragma_update(None, "foreign_keys", 1)?;
+                connection.query_row("SELECT count(*) FROM sqlite_master", [], |_row| Ok(()))?;
+                Ok(())
+            })
+            .await;
+
+        if let Err(error) = setup {
+            let _ = connection.close().await;
+            return Err(match error {
+                tokio_rusqlite::Error::Error(error) => map_open_error(error),
+                tokio_rusqlite::Error::ConnectionClosed => closed_error(),
+                other => PosError::new(DB_OPEN_FAILED, format!("database setup failed: {other}")),
+            });
+        }
+
+        let database = Self {
+            connection,
+            path: path.to_path_buf(),
+        };
+        if let Err(error) = database.ensure_schema_supported().await {
+            let _ = database.close().await;
+            return Err(error);
+        }
+
+        Ok(database)
+    }
+
+    pub async fn migrate(&self) -> Result<(), PosError> {
+        self.ensure_schema_supported().await?;
+        self.connection
+            .call(|connection| {
+                migrations::migrations()
+                    .to_latest(connection)
+                    .map_err(|error| {
+                        PosError::new(
+                            DB_MIGRATION_FAILED,
+                            format!("database migration failed: {error}"),
+                        )
+                    })
+            })
+            .await
+            .map_err(map_call_error)
+    }
+
+    pub async fn schema_version(&self) -> Result<i64, PosError> {
+        self.connection
+            .call(|connection| {
+                connection
+                    .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                    .map_err(|error| query_error("read schema version", error))
+            })
+            .await
+            .map_err(map_call_error)
+    }
+
+    pub async fn ensure_schema_supported(&self) -> Result<(), PosError> {
+        let version = self.schema_version().await?;
+        if version > SUPPORTED_SCHEMA_VERSION {
+            return Err(PosError::new(
+                DB_SCHEMA_TOO_NEW,
+                format!(
+                    "database schema version {version} is newer than supported version \
+                     {SUPPORTED_SCHEMA_VERSION}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn checkpoint(&self) -> Result<(), PosError> {
+        self.connection
+            .call(|connection| {
+                let busy: i64 = connection
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+                    .map_err(|error| query_error("checkpoint database", error))?;
+                if busy != 0 {
+                    return Err(PosError::retryable(
+                        DB_QUERY_FAILED,
+                        "database checkpoint is busy",
+                    ));
+                }
+                Ok(())
+            })
+            .await
+            .map_err(map_call_error)
+    }
+
+    pub async fn close(self) -> Result<(), PosError> {
+        self.connection.close().await.map_err(map_close_error)
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn map_open_error(error: rusqlite::Error) -> PosError {
+    if is_not_a_database(&error) {
+        PosError::new(
+            DB_KEY_INVALID,
+            format!("database key is invalid (NOTADB): {error}"),
+        )
+    } else {
+        PosError::new(DB_OPEN_FAILED, format!("failed to open database: {error}"))
+    }
+}
+
+fn is_not_a_database(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(code, _)
+            if code.code == rusqlite::ErrorCode::NotADatabase
+    )
+}
+
+fn query_error(context: &str, error: rusqlite::Error) -> PosError {
+    PosError::new(DB_QUERY_FAILED, format!("{context} failed: {error}"))
+}
+
+fn closed_error() -> PosError {
+    PosError::new(DB_CLOSED, "database connection is closed")
+}
+
+fn map_call_error(error: tokio_rusqlite::Error<PosError>) -> PosError {
+    match error {
+        tokio_rusqlite::Error::Error(error) => error,
+        tokio_rusqlite::Error::ConnectionClosed => closed_error(),
+        tokio_rusqlite::Error::Close((_, error)) => query_error("close database", error),
+        _ => PosError::new(DB_QUERY_FAILED, "database operation failed"),
+    }
+}
+
+fn map_close_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
+    match error {
+        tokio_rusqlite::Error::Error(error) => query_error("close database", error),
+        tokio_rusqlite::Error::ConnectionClosed => closed_error(),
+        tokio_rusqlite::Error::Close((_, error)) => query_error("close database", error),
+        _ => PosError::new(DB_QUERY_FAILED, "failed to close database"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::error::{DB_KEY_INVALID, DB_SCHEMA_TOO_NEW};
+
+    const TEST_KEY: [u8; 32] = [0x42; 32];
+    const OTHER_KEY: [u8; 32] = [0x24; 32];
+    const TIMESTAMP: &str = "2026-12-09T00:00:00.000Z";
+
+    fn temp_db() -> (TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("pos.sqlite3");
+        (directory, path)
+    }
+
+    async fn open_migrated(path: &Path) -> PosDatabase {
+        let database = PosDatabase::open(path, &TEST_KEY)
+            .await
+            .expect("open database");
+        database.migrate().await.expect("migrate database");
+        database
+    }
+
+    fn insert_shift(
+        connection: &rusqlite::Connection,
+        id: &str,
+        status: &str,
+    ) -> rusqlite::Result<bool> {
+        connection
+            .execute(
+                "INSERT INTO shifts (
+                    client_shift_id, user_id, username, user_name, status, source,
+                    opening_cash, opened_at, created_at, updated_at
+                 ) VALUES (?1, 'user-1', 'cashier', 'Kasir', ?2, 'OFFLINE', '0',
+                           ?3, ?3, ?3)",
+                rusqlite::params![id, status, TIMESTAMP],
+            )
+            .map(|_| ())
+            .map(|()| true)
+            .or_else(|error| match error {
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error {
+                        code: rusqlite::ErrorCode::ConstraintViolation,
+                        ..
+                    },
+                    _,
+                ) => Ok(false),
+                other => Err(other),
+            })
+    }
+
+    #[tokio::test]
+    async fn opens_reads_and_writes_sqlcipher_database() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "UPDATE meta SET device_id = ?1, updated_at = ?2 WHERE id = 1",
+                    rusqlite::params!["device-1", TIMESTAMP],
+                )
+            })
+            .await
+            .expect("write to encrypted database");
+        database.close().await.expect("close database");
+
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("reopen database");
+        let device_id: Option<String> = database
+            .connection()
+            .call(|connection| {
+                connection.query_row("SELECT device_id FROM meta WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+            })
+            .await
+            .expect("read from encrypted database");
+        assert_eq!(device_id.as_deref(), Some("device-1"));
+    }
+
+    #[tokio::test]
+    async fn applies_required_pragmas() {
+        let (_directory, path) = temp_db();
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("open database");
+
+        let pragmas = database
+            .connection()
+            .call(
+                |connection| -> rusqlite::Result<(String, i64, i64, i64, String)> {
+                    let journal_mode: String =
+                        connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+                    let synchronous: i64 =
+                        connection.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+                    let foreign_keys: i64 =
+                        connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+                    let busy_timeout: i64 =
+                        connection.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+                    let memory_security: String =
+                        connection
+                            .query_row("PRAGMA cipher_memory_security", [], |row| row.get(0))?;
+                    Ok((
+                        journal_mode,
+                        synchronous,
+                        foreign_keys,
+                        busy_timeout,
+                        memory_security,
+                    ))
+                },
+            )
+            .await
+            .expect("read pragmas");
+
+        assert_eq!(pragmas.0.to_ascii_lowercase(), "wal");
+        assert_eq!(pragmas.1, 2, "synchronous must be FULL");
+        assert_eq!(pragmas.2, 1, "foreign keys must be enabled");
+        assert_eq!(pragmas.3, 5000, "busy timeout must be 5000 ms");
+        assert_eq!(pragmas.4, "1", "cipher memory security must be enabled");
+    }
+
+    #[tokio::test]
+    async fn rejects_wrong_key_as_notadb() {
+        let (_directory, path) = temp_db();
+        open_migrated(&path).await.close().await.expect("close");
+
+        let error = PosDatabase::open(&path, &OTHER_KEY)
+            .await
+            .expect_err("wrong key must fail");
+        assert_eq!(error.code, DB_KEY_INVALID);
+        assert!(
+            error.message.contains("NOTADB"),
+            "unexpected message: {}",
+            error.message
+        );
+    }
+
+    #[tokio::test]
+    async fn applies_initial_schema_and_seeds_meta() {
+        let (_directory, path) = temp_db();
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("open database");
+        assert_eq!(database.schema_version().await.expect("schema version"), 0);
+
+        database.migrate().await.expect("migrate database");
+
+        assert_eq!(
+            database.schema_version().await.expect("schema version"),
+            SUPPORTED_SCHEMA_VERSION
+        );
+
+        let tables: Vec<String> = database
+            .connection()
+            .call(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT name FROM sqlite_master
+                     WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                     ORDER BY name",
+                )?;
+                let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await
+            .expect("list tables");
+
+        let expected = [
+            "audit_log",
+            "auth_state",
+            "catalog_categories",
+            "catalog_product_units",
+            "catalog_products",
+            "customers",
+            "device_keys",
+            "local_users",
+            "meta",
+            "sale_items",
+            "sale_payments",
+            "sales",
+            "settings",
+            "shifts",
+            "stock_balances",
+            "stock_movements",
+            "sync_batch_items",
+            "sync_batches",
+            "sync_queue",
+        ];
+        for table in expected {
+            assert!(
+                tables.iter().any(|name| name == table),
+                "missing table {table}: {tables:?}"
+            );
+        }
+
+        let (device_id, device_status, client_seq, customers_complete, stock_complete) = database
+            .connection()
+            .call(|connection| {
+                connection.query_row(
+                    "SELECT device_id, device_status, client_seq, customers_complete,
+                            stock_complete
+                     FROM meta WHERE id = 1",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    },
+                )
+            })
+            .await
+            .expect("read seeded meta");
+
+        assert!(device_id.is_none());
+        assert!(device_status.is_none());
+        assert_eq!(client_seq, 0);
+        assert_eq!(customers_complete, 0);
+        assert_eq!(stock_complete, 0);
+    }
+
+    #[tokio::test]
+    async fn migrations_are_idempotent_and_data_survives_reopen() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params!["receipt.auto_print", "true", TIMESTAMP],
+                )
+            })
+            .await
+            .expect("insert setting");
+
+        database.migrate().await.expect("second migrate");
+        database.checkpoint().await.expect("checkpoint");
+        database.close().await.expect("close database");
+
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("reopen database");
+        assert_eq!(
+            database.schema_version().await.expect("schema version"),
+            SUPPORTED_SCHEMA_VERSION
+        );
+
+        let value: String = database
+            .connection()
+            .call(|connection| {
+                connection.query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    rusqlite::params!["receipt.auto_print"],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .expect("read setting");
+        assert_eq!(value, "true");
+    }
+
+    #[tokio::test]
+    async fn rejects_schema_newer_than_binary() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let future_version = SUPPORTED_SCHEMA_VERSION + 1;
+
+        database
+            .connection()
+            .call(move |connection| connection.pragma_update(None, "user_version", future_version))
+            .await
+            .expect("set future schema version");
+        database.close().await.expect("close database");
+
+        let error = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect_err("future schema must be refused");
+        assert_eq!(error.code, DB_SCHEMA_TOO_NEW);
+        assert!(
+            error.message.contains(&future_version.to_string()),
+            "unexpected message: {}",
+            error.message
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_keys_that_are_not_32_bytes() {
+        let (_directory, path) = temp_db();
+
+        for length in [0usize, 16, 31, 33, 64] {
+            let key = vec![0x11; length];
+            let error = PosDatabase::open(&path, &key)
+                .await
+                .expect_err("invalid key length must fail");
+            assert_eq!(error.code, DB_KEY_INVALID);
+        }
+
+        assert!(
+            !path.exists(),
+            "invalid keys must not create a database file"
+        );
+    }
+
+    #[tokio::test]
+    async fn enforces_foreign_keys_and_catalog_cascades() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        let missing_parent = database
+            .connection()
+            .call(|connection| -> rusqlite::Result<bool> {
+                Ok(connection
+                    .execute(
+                        "INSERT INTO catalog_product_units (
+                            id, product_id, unit_name, conversion_qty, selling_price,
+                            created_at, updated_at
+                         ) VALUES ('unit-missing', 'product-missing', 'pcs', '1', '10',
+                                   ?1, ?1)",
+                        rusqlite::params![TIMESTAMP],
+                    )
+                    .is_err())
+            })
+            .await
+            .expect("foreign key probe");
+        assert!(missing_parent, "orphan product unit must be rejected");
+
+        database
+            .connection()
+            .call(|connection| -> rusqlite::Result<()> {
+                connection.execute(
+                    "INSERT INTO catalog_categories (id, name, created_at, updated_at)
+                     VALUES ('category-1', 'Minuman', ?1, ?1)",
+                    rusqlite::params![TIMESTAMP],
+                )?;
+                connection.execute(
+                    "INSERT INTO catalog_products (
+                        id, sku, name, category_id, base_unit, is_active,
+                        created_at, updated_at
+                     ) VALUES ('product-1', 'SKU-1', 'Teh', 'category-1', 'pcs', 1, ?1, ?1)",
+                    rusqlite::params![TIMESTAMP],
+                )?;
+                connection.execute(
+                    "INSERT INTO catalog_product_units (
+                        id, product_id, unit_name, conversion_qty, selling_price,
+                        created_at, updated_at
+                     ) VALUES ('unit-1', 'product-1', 'pcs', '1', '10', ?1, ?1)",
+                    rusqlite::params![TIMESTAMP],
+                )?;
+                connection.execute("DELETE FROM catalog_categories WHERE id = 'category-1'", [])?;
+                Ok(())
+            })
+            .await
+            .expect("catalog cascade");
+
+        let (products, units) = database
+            .connection()
+            .call(|connection| -> rusqlite::Result<(i64, i64)> {
+                let products =
+                    connection.query_row("SELECT count(*) FROM catalog_products", [], |row| {
+                        row.get(0)
+                    })?;
+                let units = connection.query_row(
+                    "SELECT count(*) FROM catalog_product_units",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok((products, units))
+            })
+            .await
+            .expect("catalog counts");
+        assert_eq!(products, 0, "category delete must cascade to products");
+        assert_eq!(units, 0, "product delete must cascade to product units");
+    }
+
+    #[tokio::test]
+    async fn allows_only_one_open_shift_per_user() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        let (first, second, closed) = database
+            .connection()
+            .call(|connection| -> rusqlite::Result<(bool, bool, bool)> {
+                let first = insert_shift(connection, "shift-1", "OPEN")?;
+                let second = insert_shift(connection, "shift-2", "OPEN")?;
+                let closed = insert_shift(connection, "shift-3", "CLOSED")?;
+                Ok((first, second, closed))
+            })
+            .await
+            .expect("insert shifts");
+
+        assert!(first);
+        assert!(!second, "second open shift for the same user must fail");
+        assert!(closed, "a closed shift must not block a new open shift");
+    }
+
+    #[test]
+    fn initial_migrations_validate() {
+        migrations::migrations()
+            .validate()
+            .expect("initial migrations must validate");
+    }
+}

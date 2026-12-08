@@ -5,6 +5,7 @@ pub mod auth;
 pub mod catalog;
 pub mod config;
 pub mod crypto;
+pub mod db;
 pub mod error;
 pub mod ipc;
 pub mod metadata;

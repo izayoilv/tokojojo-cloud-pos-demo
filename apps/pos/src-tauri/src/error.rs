@@ -14,6 +14,12 @@ pub const CRYPTO_FAILED: &str = "CRYPTO_FAILED";
 pub const INVALID_MAC: &str = "INVALID_MAC";
 pub const INVALID_SIGNATURE: &str = "INVALID_SIGNATURE";
 pub const CLOCK_ANOMALY: &str = "CLOCK_ANOMALY";
+pub const DB_OPEN_FAILED: &str = "DB_OPEN_FAILED";
+pub const DB_KEY_INVALID: &str = "DB_KEY_INVALID";
+pub const DB_SCHEMA_TOO_NEW: &str = "DB_SCHEMA_TOO_NEW";
+pub const DB_MIGRATION_FAILED: &str = "DB_MIGRATION_FAILED";
+pub const DB_QUERY_FAILED: &str = "DB_QUERY_FAILED";
+pub const DB_CLOSED: &str = "DB_CLOSED";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {
