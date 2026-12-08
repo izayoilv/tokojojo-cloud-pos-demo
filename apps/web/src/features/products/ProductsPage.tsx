@@ -30,7 +30,9 @@ import {
 } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canViewCost } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Product } from "../../data/types";
 import {
@@ -78,8 +80,14 @@ export function ProductsPage() {
   );
 
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "catalog:read"),
+  }));
+  const categoriesQuery = createQuery(() => ({
+    queryKey: queryKeys.categories(auth.user()?.id),
+    queryFn: () => repository.listCategories(),
+    enabled: can(auth.user()?.role, "catalog:read"),
   }));
 
   const products = () => productsQuery.data ?? [];
@@ -89,7 +97,10 @@ export function ProductsPage() {
     products().filter((product) => !product.active).length;
   const categories = createMemo(() => [
     "Semua",
-    ...new Set(products().map((product) => product.category)),
+    ...new Set([
+      ...(categoriesQuery.data ?? []),
+      ...products().map((product) => product.category),
+    ]),
   ]);
   const canEdit = () =>
     auth.user()?.role === "OWNER" || auth.user()?.role === "ADMIN";
@@ -174,13 +185,17 @@ export function ProductsPage() {
     );
     setSelected([]);
     setArchiveConfirm(false);
-    await queryClient.invalidateQueries({ queryKey: ["products"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.products(auth.user()?.id),
+    });
     toast.notify("Produk terpilih diarsipkan.", "warning");
   };
 
   const restoreProduct = async (id: string) => {
     await repository.setProductActive(id, true);
-    await queryClient.invalidateQueries({ queryKey: ["products"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.products(auth.user()?.id),
+    });
     toast.notify("Produk dipulihkan.");
   };
 
@@ -496,11 +511,14 @@ export function ProductsPage() {
         {(entry) => (
           <ProductFormModal
             product={entry().product}
+            categories={categories().filter((name) => name !== "Semua")}
             canEdit={canEdit()}
             canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
             onSaved={() => {
-              void queryClient.invalidateQueries({ queryKey: ["products"] });
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.products(auth.user()?.id),
+              });
             }}
           />
         )}

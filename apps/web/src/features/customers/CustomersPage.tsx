@@ -23,6 +23,8 @@ import { Plus } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Customer } from "../../data/types";
 import { formatRupiah } from "../../lib/format";
@@ -36,8 +38,9 @@ export function CustomersPage() {
   const [saving, setSaving] = createSignal(false);
 
   const customersQuery = createQuery(() => ({
-    queryKey: ["customers"],
+    queryKey: queryKeys.customers(auth.user()?.id),
     queryFn: () => repository.listCustomers(),
+    enabled: can(auth.user()?.role, "customers:read"),
   }));
 
   const customers = () => customersQuery.data ?? [];
@@ -93,7 +96,9 @@ export function CustomersPage() {
         outstanding: current?.outstanding ?? 0,
         active: values.active,
       });
-      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.customers(auth.user()?.id),
+      });
       toast.notify("Pelanggan tersimpan.");
       setEditing(undefined);
     } finally {

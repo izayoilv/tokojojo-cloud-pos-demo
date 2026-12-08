@@ -19,16 +19,6 @@ import { validateProductInput } from "./productValidation";
 
 let unitSequence = 1;
 
-const categories = [
-  "Sembako",
-  "Minuman",
-  "Makanan Instan",
-  "Rumah Tangga",
-  "Bumbu Dapur",
-  "Susu",
-  "Lainnya",
-];
-
 type FormState = {
   name: string;
   sku: string;
@@ -44,19 +34,26 @@ type FormState = {
 
 export function ProductFormModal(props: {
   product: Product | null;
+  categories: string[];
   canEdit: boolean;
   canViewCost: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const toast = useToast();
+  const categoryOptions = () => {
+    const options = [...props.categories];
+    const current = props.product?.category;
+    if (current && !options.includes(current)) options.push(current);
+    return options.length > 0 ? options : ["Lainnya"];
+  };
   const [saving, setSaving] = createSignal(false);
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [form, setForm] = createSignal<FormState>({
     name: props.product?.name ?? "",
     sku: props.product?.sku ?? "",
     barcode: props.product ? baseUnit(props.product).barcode : "",
-    category: props.product?.category ?? categories[0]!,
+    category: props.product?.category ?? categoryOptions()[0]!,
     brand: props.product?.brand ?? "",
     cost: props.product ? String(baseUnitCost(props.product) ?? "") : "",
     price: String(props.product ? baseUnitPrice(props.product) : 0),
@@ -210,7 +207,9 @@ export function ProductFormModal(props: {
                 update("category", event.currentTarget.value)
               }
             >
-              <For each={categories}>{(item) => <option>{item}</option>}</For>
+              <For each={categoryOptions()}>
+                {(item) => <option>{item}</option>}
+              </For>
             </Select>
           </Field>
           <Field label="SKU" required error={errors().sku}>
