@@ -66,3 +66,48 @@ query WebPayables($filter: PayableFilter, $page: PageInput, $sort: SortInput) {
     }
   }
 }
+
+fragment WebPurchaseFields on Purchase {
+  id
+  purchaseNo
+  supplierId
+  supplierName
+  supplierInvoiceNo
+  dueDate
+  receivedAt
+  createdAt
+  status
+  paymentStatus
+  totalAmount
+  paid
+  outstanding
+  items {
+    id
+    productId
+    productName
+    productUnitId
+    qty
+    qtyBase
+    unitCost
+    unitName
+    subtotal
+  }
+}
+
+mutation WebCreatePurchase($input: CreatePurchaseInput!) {
+  createPurchase(input: $input) {
+    ...WebPurchaseFields
+  }
+}
+
+mutation WebCancelPurchase($id: ID!) {
+  cancelPurchase(id: $id) {
+    ...WebPurchaseFields
+  }
+}
+
+mutation WebAddPurchasePayment($input: AddPurchasePaymentInput!) {
+  addPurchasePayment(input: $input) {
+    ...WebPurchaseFields
+  }
+}

@@ -25,10 +25,12 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
+import { decimalToNumber, quantityToNumber } from "../../lib/decimal";
 import { formatDate, formatOptionalText, formatRupiah } from "../../lib/format";
 import {
   type PurchaseDraft,
@@ -160,42 +162,50 @@ export function PurchasingPage() {
       toast.notify("Nama supplier wajib diisi.", "danger");
       return;
     }
-    await repository.saveSupplier({
-      id: "",
-      code: `SUP-${Date.now().toString().slice(-4)}`,
-      name: form().name.trim(),
-      contact: "",
-      phone: form().phone.trim(),
-      address: "",
-      termDays: 14,
-      payable: 0,
-      active: true,
-    });
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.suppliers(auth.user()?.id),
-    });
-    setModal(null);
-    setForm({
-      supplier: "",
-      invoice: "",
-      total: "",
-      due: "",
-      name: "",
-      phone: "",
-    });
-    toast.notify("Supplier tersimpan.");
+    if (saving()) return;
+    setSaving(true);
+    try {
+      await repository.saveSupplier({
+        id: "",
+        code: `SUP-${Date.now().toString().slice(-4)}`,
+        name: form().name.trim(),
+        contact: "",
+        phone: form().phone.trim(),
+        address: "",
+        termDays: 14,
+        payable: 0,
+        active: true,
+      });
+      await invalidateMutation(queryClient, auth.user()?.id, "createSupplier");
+      setModal(null);
+      setForm({
+        supplier: "",
+        invoice: "",
+        total: "",
+        due: "",
+        name: "",
+        phone: "",
+      });
+      toast.notify("Supplier tersimpan.");
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "createSupplier",
+        );
+      }
+      toast.notify(
+        caught instanceof Error ? caught.message : "Supplier gagal disimpan.",
+        "danger",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const invalidatePurchasing = async () => {
-    const userId = auth.user()?.id;
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.purchases(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.payables(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.movements(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.products(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.cashFlows(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.suppliers(userId) }),
-    ]);
+    await invalidateMutation(queryClient, auth.user()?.id, "createPurchase");
   };
 
   const openPurchase = () => {
@@ -249,6 +259,7 @@ export function PurchasingPage() {
       setModal(null);
       toast.notify("Pembelian dibuat dan stok gudang bertambah.");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       setPurchaseError(
         caught instanceof Error ? caught.message : "Pembelian gagal disimpan.",
       );
@@ -274,13 +285,14 @@ export function PurchasingPage() {
     try {
       await repository.payPurchase(
         target.id,
-        Number(paymentAmount()),
+        decimalToNumber(paymentAmount(), 2),
         paymentMethod(),
       );
       await invalidatePurchasing();
       setModal(null);
       toast.notify("Pembayaran tersimpan di arus kas.");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       setPaymentError(
         caught instanceof Error ? caught.message : "Pembayaran gagal disimpan.",
       );
@@ -306,6 +318,7 @@ export function PurchasingPage() {
         "warning",
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       toast.notify(
         caught instanceof Error
           ? caught.message
@@ -787,7 +800,9 @@ export function PurchasingPage() {
                         value={item.quantity}
                         onInput={(event) =>
                           updateLine(index(), {
-                            quantity: Number(event.currentTarget.value),
+                            quantity: quantityToNumber(
+                              event.currentTarget.value,
+                            ),
                           })
                         }
                       />
@@ -798,7 +813,10 @@ export function PurchasingPage() {
                         value={item.unitCost}
                         onInput={(event) =>
                           updateLine(index(), {
-                            unitCost: Number(event.currentTarget.value),
+                            unitCost: decimalToNumber(
+                              event.currentTarget.value,
+                              2,
+                            ),
                           })
                         }
                       />
