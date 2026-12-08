@@ -1,4 +1,5 @@
 pub mod migrations;
+pub mod repos;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
