@@ -26,7 +26,12 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { SalesReportGroup } from "../../data/types";
 import type { DateRange } from "../../lib/calc";
-import { formatDate, formatPercent, formatRupiah } from "../../lib/format";
+import {
+  formatDate,
+  formatOptionalText,
+  formatPercent,
+  formatRupiah,
+} from "../../lib/format";
 import { reportRangeBounds } from "../../lib/reportRange";
 import { ForbiddenPage } from "../errors/ErrorPages";
 import { downloadCsv } from "../products/productCsv";
@@ -288,7 +293,7 @@ export function ReportsPage() {
           movement.location,
           movement.type,
           movement.quantity,
-          movement.reference,
+          formatOptionalText(movement.reference),
         ]),
       };
     }

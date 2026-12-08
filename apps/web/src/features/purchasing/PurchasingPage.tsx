@@ -29,7 +29,7 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
-import { formatDate, formatRupiah } from "../../lib/format";
+import { formatDate, formatOptionalText, formatRupiah } from "../../lib/format";
 import {
   type PurchaseDraft,
   validatePurchaseDraft,
@@ -540,17 +540,19 @@ export function PurchasingPage() {
                       <For each={suppliers()}>
                         {(supplier) => (
                           <tr class="hover:bg-hover">
-                            <Td class="font-mono text-xs">{supplier.code}</Td>
+                            <Td class="font-mono text-xs">
+                              {formatOptionalText(supplier.code)}
+                            </Td>
                             <Td>
                               <b class="text-ink">{supplier.name}</b>
                               <div class="text-xs text-ink-muted">
-                                {supplier.address}
+                                {formatOptionalText(supplier.address)}
                               </div>
                             </Td>
                             <Td>
-                              {supplier.contact}
+                              {formatOptionalText(supplier.contact)}
                               <div class="text-xs text-ink-muted">
-                                {supplier.phone}
+                                {formatOptionalText(supplier.phone)}
                               </div>
                             </Td>
                             <Td align="center">

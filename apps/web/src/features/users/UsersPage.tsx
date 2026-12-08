@@ -28,7 +28,7 @@ import { assignableRoles, canAssignRole, roleMeta } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Role, User } from "../../data/types";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, formatOptionalText } from "../../lib/format";
 
 type UsersTab = "PENGGUNA" | "AUDIT";
 
@@ -274,9 +274,9 @@ export function UsersPage() {
                               </Td>
                               <Td class="font-mono text-xs">{user.username}</Td>
                               <Td>
-                                {user.email}
+                                {formatOptionalText(user.email)}
                                 <div class="text-xs text-ink-muted">
-                                  {user.phone}
+                                  {formatOptionalText(user.phone)}
                                 </div>
                               </Td>
                               <Td>

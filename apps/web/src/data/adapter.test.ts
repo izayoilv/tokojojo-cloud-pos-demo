@@ -194,7 +194,13 @@ describe("sale adapter", () => {
           id: "ret-1",
           returnNo: "RET-1",
           items: [
-            { id: "ri-1", saleItemId: "si-1", qty: "1.500", qtyBase: "1.500" },
+            {
+              id: "ri-1",
+              saleItemId: "si-1",
+              qty: "1.500",
+              qtyBase: "1.500",
+              refundAmount: "22500.00",
+            },
           ],
         },
       ],
@@ -207,7 +213,13 @@ describe("sale adapter", () => {
           id: "ret-1",
           returnNo: "RET-1",
           items: [
-            { id: "ri-1", saleItemId: "si-1", qty: "0.500", qtyBase: "0.500" },
+            {
+              id: "ri-1",
+              saleItemId: "si-1",
+              qty: "0.500",
+              qtyBase: "0.500",
+              refundAmount: "7500.00",
+            },
           ],
         },
       ],
@@ -216,6 +228,7 @@ describe("sale adapter", () => {
     expect(sale.status).toBe("PARTIAL_RETURN");
     expect(sale.items[0]?.returned).toBe(0.5);
     expect(sale.items[0]?.subtotal).toBe(22500);
+    expect(sale.items[0]?.remainingSubtotal).toBe(15000);
     expect(sale.totals?.grandTotal).toBe(22500);
   });
 
@@ -617,7 +630,7 @@ describe("dashboard and report adapters", () => {
       ],
     } as unknown as WebSalesReportQuery["salesReport"]);
     expect(sales.rows[0]).toMatchObject({ qtyBase: 1.5, sales: 22500 });
-    expect(sales.marginPercent).toBe(46.6666);
+    expect(sales.marginPercent).toBe(46.67);
 
     const inventory = mapInventoryReport({
       generatedAt: "2026-12-08T01:00:00Z",

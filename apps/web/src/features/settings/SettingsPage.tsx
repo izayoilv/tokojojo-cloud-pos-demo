@@ -36,7 +36,8 @@ import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import { formatDateTime } from "../../lib/format";
+import type { WebSession } from "../../data/types";
+import { formatDateTime, formatOptionalText } from "../../lib/format";
 import { ForbiddenPage } from "../errors/ErrorPages";
 
 type SettingsTab = "PROFIL" | "STRUK" | "STOK" | "PERANGKAT" | "TAMPILAN";
@@ -115,6 +116,7 @@ export function SettingsPage() {
   });
   const [pendingTab, setPendingTab] = createSignal<SettingsTab | null>(null);
   const [discardOpen, setDiscardOpen] = createSignal(false);
+  const [revokeTarget, setRevokeTarget] = createSignal<WebSession | null>(null);
   const [saving, setSaving] = createSignal(false);
   const [hydrated, setHydrated] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
@@ -379,6 +381,13 @@ export function SettingsPage() {
         "danger",
       );
     }
+  };
+
+  const confirmRevokeSession = async () => {
+    const target = revokeTarget();
+    if (!target) return;
+    await revokeSession(target.id);
+    setRevokeTarget(null);
   };
 
   return (
@@ -744,7 +753,7 @@ export function SettingsPage() {
                                   {(session) => (
                                     <tr class="hover:bg-hover">
                                       <Td>
-                                        {session.device}
+                                        {formatOptionalText(session.device)}
                                         <Show when={session.current === true}>
                                           <Badge tone="success" class="ml-2">
                                             Sesi ini
@@ -763,15 +772,9 @@ export function SettingsPage() {
                                       <Td align="center">
                                         <Button
                                           size="sm"
-                                          disabled={session.current !== false}
-                                          title={
-                                            session.current === null
-                                              ? "Server belum menandai sesi ini; pencabutan dinonaktifkan agar sesi aktif tidak terputus."
-                                              : undefined
-                                          }
                                           variant="soft-danger"
                                           onClick={() =>
-                                            void revokeSession(session.id)
+                                            setRevokeTarget(session)
                                           }
                                         >
                                           Cabut
@@ -912,6 +915,34 @@ export function SettingsPage() {
             void receiptQuery.refetch();
           }}
         />
+      </Show>
+
+      <Show when={revokeTarget()}>
+        {(target) => (
+          <Modal
+            open
+            onOpenChange={(open) => !open && setRevokeTarget(null)}
+            title="Cabut sesi?"
+            description="Sesi yang dicabut tidak dapat dipakai lagi."
+            footer={
+              <>
+                <Button onClick={() => setRevokeTarget(null)}>Batal</Button>
+                <Button
+                  variant="soft-danger"
+                  onClick={() => void confirmRevokeSession()}
+                >
+                  Cabut sesi
+                </Button>
+              </>
+            }
+          >
+            <p class="text-sm text-ink-secondary">
+              {target().current === false
+                ? "Sesi ini bukan sesi yang sedang Anda pakai."
+                : "Server belum dapat memastikan sesi mana yang sedang Anda pakai. Jika ini sesi aktif Anda, mencabutnya akan langsung mengeluarkan Anda."}
+            </p>
+          </Modal>
+        )}
       </Show>
 
       <Modal
