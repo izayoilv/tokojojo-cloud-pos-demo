@@ -27,7 +27,12 @@ import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod } from "../../data/types";
-import { decimalToNumber, moneyToScaled } from "../../lib/decimal";
+import {
+  decimalToNumber,
+  moneyCompare,
+  moneySubtract,
+  moneyToScaled,
+} from "../../lib/decimal";
 import {
   formatCompactRupiah,
   formatDate,
@@ -83,7 +88,11 @@ export function FinancePage() {
     reportQuery.isError;
   const outstandingPayables = createMemo(() =>
     (payablesQuery.data ?? []).filter(
-      (item) => (item.outstanding ?? item.total - item.paid) > 0,
+      (item) =>
+        moneyCompare(
+          item.outstanding ?? moneySubtract(item.total, item.paid),
+          0,
+        ) > 0,
     ),
   );
 
@@ -318,7 +327,8 @@ export function FinancePage() {
                             <Td align="right">{formatRupiah(item.paid)}</Td>
                             <Td align="right" class="font-bold text-danger">
                               {formatRupiah(
-                                item.outstanding ?? item.total - item.paid,
+                                item.outstanding ??
+                                  moneySubtract(item.total, item.paid),
                               )}
                             </Td>
                           </tr>
@@ -355,7 +365,8 @@ export function FinancePage() {
                             <Td align="right">{formatRupiah(item.total)}</Td>
                             <Td align="right" class="font-bold text-danger">
                               {formatRupiah(
-                                item.outstanding ?? item.total - item.paid,
+                                item.outstanding ??
+                                  moneySubtract(item.total, item.paid),
                               )}
                             </Td>
                           </tr>

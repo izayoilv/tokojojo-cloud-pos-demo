@@ -70,6 +70,101 @@ export function quantityToNumber(value: string | null | undefined): number {
   return scaledToNumber(quantityToScaled(value), 3);
 }
 
+type DecimalValue = string | number;
+
+function decimalText(value: DecimalValue): string {
+  return typeof value === "string" ? value : String(value);
+}
+
+function moneyValue(value: DecimalValue): bigint {
+  return moneyToScaled(decimalText(value));
+}
+
+function quantityValue(value: DecimalValue): bigint {
+  return quantityToScaled(decimalText(value));
+}
+
+/** Exact money addition at two decimals, returned only for display. */
+export function moneyAdd(left: DecimalValue, right: DecimalValue): number {
+  return scaledToNumber(moneyValue(left) + moneyValue(right), 2);
+}
+
+/** Exact money subtraction at two decimals, returned only for display. */
+export function moneySubtract(left: DecimalValue, right: DecimalValue): number {
+  return scaledToNumber(moneyValue(left) - moneyValue(right), 2);
+}
+
+export function moneyCompare(
+  left: DecimalValue,
+  right: DecimalValue,
+): -1 | 0 | 1 {
+  return scaledCompare(moneyValue(left), moneyValue(right));
+}
+
+export function moneySum(values: DecimalValue[]): number {
+  return scaledToNumber(scaledSum(values.map(moneyValue)), 2);
+}
+
+/** money * numeric(12,3) quantity, rounded to two decimals for display. */
+export function moneyMultiplyByQuantity(
+  money: DecimalValue,
+  quantity: DecimalValue,
+): number {
+  return scaledToNumber(
+    scaledMultiply(moneyValue(money), quantityValue(quantity), 3),
+    2,
+  );
+}
+
+/** money / quantity, rounded to whole rupiah (base-unit cost display). */
+export function moneyDivideByQuantityToRupiah(
+  money: DecimalValue,
+  quantity: DecimalValue,
+): number {
+  return scaledToNumber(
+    divideRounded(moneyValue(money) * 10n, quantityValue(quantity)),
+    0,
+  );
+}
+
+/** Exact quantity addition at three decimals, returned only for display. */
+export function quantityAdd(left: DecimalValue, right: DecimalValue): number {
+  return scaledToNumber(quantityValue(left) + quantityValue(right), 3);
+}
+
+/** Exact quantity subtraction at three decimals, returned for display. */
+export function quantitySubtract(
+  left: DecimalValue,
+  right: DecimalValue,
+): number {
+  return scaledToNumber(quantityValue(left) - quantityValue(right), 3);
+}
+
+export function quantityCompare(
+  left: DecimalValue,
+  right: DecimalValue,
+): -1 | 0 | 1 {
+  return scaledCompare(quantityValue(left), quantityValue(right));
+}
+
+export function quantityMultiply(
+  quantity: DecimalValue,
+  factor: DecimalValue,
+): number {
+  return scaledToNumber(
+    scaledMultiply(quantityValue(quantity), quantityValue(factor), 3),
+    3,
+  );
+}
+
+/** Floor division for whole-unit availability from a base quantity. */
+export function quantityDivideFloor(
+  quantity: DecimalValue,
+  divisor: DecimalValue,
+): number {
+  return scaledToNumber(quantityValue(quantity) / quantityValue(divisor), 0);
+}
+
 export function percentToNumber(value: string | null | undefined): number {
   return scaledToNumber(decimalToScaled(value, 4), 4);
 }

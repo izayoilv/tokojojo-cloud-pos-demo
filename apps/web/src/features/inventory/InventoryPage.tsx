@@ -22,6 +22,7 @@ import { canViewCost } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import { stockStatus, totalStock } from "../../lib/calc";
+import { quantityCompare } from "../../lib/decimal";
 import { formatDate, formatOptionalText } from "../../lib/format";
 
 type InventoryTab = "STOK" | "MUTASI";
@@ -232,12 +233,14 @@ export function InventoryPage() {
                                 <Td
                                   align="right"
                                   class={
-                                    movement.quantity < 0
+                                    quantityCompare(movement.quantity, 0) < 0
                                       ? "font-bold text-danger"
                                       : "font-bold text-success"
                                   }
                                 >
-                                  {movement.quantity > 0 ? "+" : ""}
+                                  {quantityCompare(movement.quantity, 0) > 0
+                                    ? "+"
+                                    : ""}
                                   {movement.quantity}
                                 </Td>
                                 <Td class="font-mono text-xs">

@@ -81,6 +81,41 @@ describe("saleTotals", () => {
     });
   });
 
+  it("keeps cent-level fallback totals exact", () => {
+    const result = saleTotals(
+      sale({
+        items: [
+          {
+            id: "sale-item-cent-1",
+            productId: "PRD-001",
+            name: "Beras",
+            unit: "Pcs",
+            quantity: 1,
+            price: 0.1,
+            cost: 0.1,
+            discount: 0,
+            returned: 0,
+          },
+          {
+            id: "sale-item-cent-2",
+            productId: "PRD-002",
+            name: "Minyak",
+            unit: "Pcs",
+            quantity: 1,
+            price: 0.2,
+            cost: 0.2,
+            discount: 0,
+            returned: 0,
+          },
+        ],
+      }),
+    );
+
+    expect(result.subtotal).toBe(0.3);
+    expect(result.grandTotal).toBe(0.3);
+    expect(result.cogs).toBe(0.3);
+  });
+
   it("reports zero totals for a voided sale", () => {
     expect(saleTotals(sale({ status: "VOIDED" }))).toEqual({
       subtotal: 0,

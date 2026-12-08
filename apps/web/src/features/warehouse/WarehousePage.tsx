@@ -34,7 +34,14 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { LocationCode, Transfer, TransferItem } from "../../data/types";
 import { baseUnit, productUnits, unitById } from "../../lib/calc";
-import { quantityToNumber } from "../../lib/decimal";
+import {
+  quantityAdd,
+  quantityCompare,
+  quantityDivideFloor,
+  quantityMultiply,
+  quantitySubtract,
+  quantityToNumber,
+} from "../../lib/decimal";
 import { formatDateTime } from "../../lib/format";
 import {
   validateOpnameDraft,
@@ -132,24 +139,28 @@ export function WarehousePage() {
       .filter((item) => item.productId === productId())
       .reduce(
         (sum, item) =>
-          sum +
-          item.quantity *
-            (item.productUnitId
-              ? unitById(product, item.productUnitId).conversionQty
-              : 1),
+          quantityAdd(
+            sum,
+            quantityMultiply(
+              item.quantity,
+              item.productUnitId
+                ? unitById(product, item.productUnitId).conversionQty
+                : 1,
+            ),
+          ),
         0,
       );
 
-    return (
-      (from() === "WH-BACK" ? product.warehouseStock : product.storeStock) -
-      reserved
+    return quantitySubtract(
+      from() === "WH-BACK" ? product.warehouseStock : product.storeStock,
+      reserved,
     );
   };
   const availableStock = () => {
     const unit = selectedUnit();
-    return unit
-      ? Math.max(0, Math.floor(availableBase() / unit.conversionQty))
-      : 0;
+    if (!unit) return 0;
+    const available = quantityDivideFloor(availableBase(), unit.conversionQty);
+    return quantityCompare(available, 0) > 0 ? available : 0;
   };
 
   const createTransfer = async () => {

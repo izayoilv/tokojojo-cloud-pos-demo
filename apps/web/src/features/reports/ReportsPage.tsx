@@ -26,6 +26,7 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { SalesReportGroup } from "../../data/types";
 import type { DateRange } from "../../lib/calc";
+import { moneyAdd, moneySubtract, quantityAdd } from "../../lib/decimal";
 import {
   formatDate,
   formatOptionalText,
@@ -208,9 +209,12 @@ export function ReportsPage() {
         store: 0,
         value: 0,
       };
-      if (row.location === "WH-BACK") group.warehouse += row.closingQty;
-      else group.store += row.closingQty;
-      group.value += row.value;
+      if (row.location === "WH-BACK") {
+        group.warehouse = quantityAdd(group.warehouse, row.closingQty);
+      } else {
+        group.store = quantityAdd(group.store, row.closingQty);
+      }
+      group.value = moneyAdd(group.value, row.value);
       groups.set(row.productId, group);
     }
 
@@ -265,7 +269,7 @@ export function ReportsPage() {
           row.sku,
           row.warehouse,
           row.store,
-          row.warehouse + row.store,
+          quantityAdd(row.warehouse, row.store),
           formatRupiah(row.value),
         ]),
       };
@@ -279,7 +283,9 @@ export function ReportsPage() {
           payable.invoice,
           formatDate(payable.due),
           formatRupiah(payable.total),
-          formatRupiah(payable.outstanding ?? payable.total - payable.paid),
+          formatRupiah(
+            payable.outstanding ?? moneySubtract(payable.total, payable.paid),
+          ),
         ]),
       };
     }

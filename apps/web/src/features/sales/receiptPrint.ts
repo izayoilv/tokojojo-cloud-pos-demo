@@ -1,5 +1,6 @@
 import type { Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
+import { moneyCompare } from "../../lib/decimal";
 import { formatDateTime, formatRupiah } from "../../lib/format";
 import { escapeHtml } from "../reports/reportCsv";
 
@@ -19,7 +20,7 @@ export function buildReceiptHtml(sale: Sale, storeName: string): string {
     })
     .join("");
   const discountRow =
-    totals.discount > 0
+    moneyCompare(totals.discount, 0) > 0
       ? `<p style="margin:4px 0 0;display:flex;justify-content:space-between;font-size:12px">
           <span>Diskon</span><span>-${formatRupiah(totals.discount)}</span>
         </p>`

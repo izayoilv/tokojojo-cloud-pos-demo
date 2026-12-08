@@ -8,6 +8,21 @@ import type {
   SaleTotals,
   StockStatus,
 } from "../data/types";
+import {
+  decimalToNumber,
+  moneyAdd,
+  moneyCompare,
+  moneyDivideByQuantityToRupiah,
+  moneyMultiplyByQuantity,
+  moneySubtract,
+  moneySum,
+  moneyToScaled,
+  quantityAdd,
+  quantityCompare,
+  quantityMultiply,
+  quantitySubtract,
+  scaledPercentage,
+} from "./decimal";
 
 export type DateRange = "TODAY" | "7DAYS" | "MONTH" | "ALL";
 
@@ -37,16 +52,19 @@ export function saleTotals(sale: Sale): SaleTotals {
   let cogs = 0;
 
   for (const item of sale.items) {
-    const sold = Math.max(0, item.quantity - item.returned);
-    subtotal += sold * item.price;
-    discount += sold * item.discount;
-    cogs += sold * item.cost;
+    const sold =
+      quantityCompare(item.quantity, item.returned) > 0
+        ? quantitySubtract(item.quantity, item.returned)
+        : 0;
+    subtotal = moneyAdd(subtotal, moneyMultiplyByQuantity(item.price, sold));
+    discount = moneyAdd(discount, moneyMultiplyByQuantity(item.discount, sold));
+    cogs = moneyAdd(cogs, moneyMultiplyByQuantity(item.cost, sold));
   }
 
   return {
     subtotal,
     discount,
-    grandTotal: subtotal - discount,
+    grandTotal: moneySubtract(subtotal, discount),
     cogs,
   };
 }
@@ -56,7 +74,7 @@ export function recordsCashRefund(method: PaymentMethod): boolean {
 }
 
 export function totalStock(product: Product): number {
-  return product.warehouseStock + product.storeStock;
+  return quantityAdd(product.warehouseStock, product.storeStock);
 }
 
 export function productUnits(product: Product): ProductUnit[] {
@@ -97,7 +115,11 @@ export function baseUnitCost(product: Product): number | null {
     productUnits(product).find((unit) => unit.name === product.unit) ??
     baseUnit(product);
 
-  return Math.round(product.cost / Math.max(1, declaredUnit.conversionQty));
+  const factor =
+    quantityCompare(declaredUnit.conversionQty, 1) < 0
+      ? 1
+      : declaredUnit.conversionQty;
+  return moneyDivideByQuantityToRupiah(product.cost, factor);
 }
 
 export function toBaseQuantity(
@@ -105,7 +127,7 @@ export function toBaseQuantity(
   unitId: string,
   quantity: number,
 ): number {
-  return quantity * unitById(product, unitId).conversionQty;
+  return quantityMultiply(quantity, unitById(product, unitId).conversionQty);
 }
 
 export function stockStatus(product: Product): StockStatus {
@@ -130,10 +152,10 @@ export function stockStatus(product: Product): StockStatus {
 export function inventoryValue(products: Product[]): number | null {
   if (products.some((product) => baseUnitCost(product) === null)) return null;
 
-  return products.reduce(
-    (total, product) =>
-      total + totalStock(product) * (baseUnitCost(product) ?? 0),
-    0,
+  return moneySum(
+    products.map((product) =>
+      moneyMultiplyByQuantity(baseUnitCost(product) ?? 0, totalStock(product)),
+    ),
   );
 }
 
@@ -147,12 +169,18 @@ export function salesKpis(sales: Sale[]): SalesKpis {
 
   for (const sale of sales) {
     const totals = saleTotals(sale);
-    revenue += totals.grandTotal;
-    cogs += totals.cogs;
+    revenue = moneyAdd(revenue, totals.grandTotal);
+    cogs = moneyAdd(cogs, totals.cogs);
   }
 
-  const grossProfit = revenue - cogs;
-  const margin = revenue === 0 ? 0 : (grossProfit / revenue) * 100;
+  const grossProfit = moneySubtract(revenue, cogs);
+  const margin =
+    moneyCompare(revenue, 0) === 0
+      ? 0
+      : scaledPercentage(
+          moneyToScaled(String(grossProfit)),
+          moneyToScaled(String(revenue)),
+        );
 
   return { revenue, cogs, grossProfit, margin };
 }
@@ -164,7 +192,9 @@ function isoDate(value: string): string {
 }
 
 function dayNumber(isoDay: string): number {
-  const [year, month, day] = isoDay.split("-").map(Number);
+  const [year, month, day] = isoDay
+    .split("-")
+    .map((part) => decimalToNumber(part, 0));
   return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1) / 86_400_000;
 }
 
@@ -232,9 +262,12 @@ export function dailySalesSeries(
       grossProfit: 0,
     };
 
-    current.revenue += totals.grandTotal;
-    current.cogs += totals.cogs;
-    current.grossProfit += totals.grandTotal - totals.cogs;
+    current.revenue = moneyAdd(current.revenue, totals.grandTotal);
+    current.cogs = moneyAdd(current.cogs, totals.cogs);
+    current.grossProfit = moneyAdd(
+      current.grossProfit,
+      moneySubtract(totals.grandTotal, totals.cogs),
+    );
     buckets.set(date, current);
   }
 
@@ -261,15 +294,18 @@ export function stockValuationByLocation(
     ];
   }
 
-  const warehouse = products.reduce(
-    (total, product) =>
-      total + product.warehouseStock * (baseUnitCost(product) ?? 0),
-    0,
+  const warehouse = moneySum(
+    products.map((product) =>
+      moneyMultiplyByQuantity(
+        baseUnitCost(product) ?? 0,
+        product.warehouseStock,
+      ),
+    ),
   );
-  const store = products.reduce(
-    (total, product) =>
-      total + product.storeStock * (baseUnitCost(product) ?? 0),
-    0,
+  const store = moneySum(
+    products.map((product) =>
+      moneyMultiplyByQuantity(baseUnitCost(product) ?? 0, product.storeStock),
+    ),
   );
 
   return [

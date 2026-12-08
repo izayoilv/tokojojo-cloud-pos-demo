@@ -1,4 +1,10 @@
 import type { Product } from "../../data/types";
+import {
+  moneyCompare,
+  moneyToScaled,
+  quantityCompare,
+  quantityToScaled,
+} from "../../lib/decimal";
 
 export type ProductInput = Omit<Product, "id"> & { id?: string };
 
@@ -35,22 +41,36 @@ export function validateProductInput(
     errors.barcode = "Barcode sudah digunakan produk atau satuan lain.";
   }
 
-  if (!Number.isInteger(input.price) || input.price <= 0) {
+  if (
+    !Number.isInteger(input.price) ||
+    moneyToScaled(String(input.price)) % 100n !== 0n ||
+    moneyCompare(input.price, 0) <= 0
+  ) {
     errors.price = "Harga jual harus bilangan bulat lebih dari nol.";
   }
 
   if (
     input.cost !== null &&
-    (!Number.isInteger(input.cost) || input.cost < 0)
+    (!Number.isInteger(input.cost) ||
+      moneyToScaled(String(input.cost)) % 100n !== 0n ||
+      moneyCompare(input.cost, 0) < 0)
   ) {
     errors.cost = "HPP harus bilangan bulat nol atau lebih.";
   }
 
-  if (!Number.isInteger(input.minStock) || input.minStock < 0) {
+  if (
+    !Number.isInteger(input.minStock) ||
+    quantityToScaled(String(input.minStock)) % 1000n !== 0n ||
+    quantityCompare(input.minStock, 0) < 0
+  ) {
     errors.minStock = "Stok minimum gudang harus nol atau lebih.";
   }
 
-  if (!Number.isInteger(input.minStoreStock) || input.minStoreStock < 0) {
+  if (
+    !Number.isInteger(input.minStoreStock) ||
+    quantityToScaled(String(input.minStoreStock)) % 1000n !== 0n ||
+    quantityCompare(input.minStoreStock, 0) < 0
+  ) {
     errors.minStoreStock = "Stok minimum toko harus nol atau lebih.";
   }
 
@@ -97,12 +117,20 @@ export function validateProductInput(
         }
         names.add(name);
 
-        if (!Number.isInteger(unit.conversionQty) || unit.conversionQty < 1) {
+        if (
+          !Number.isInteger(unit.conversionQty) ||
+          quantityToScaled(String(unit.conversionQty)) % 1000n !== 0n ||
+          quantityCompare(unit.conversionQty, 1) < 0
+        ) {
           errors.units = "Konversi satuan harus bilangan bulat minimal 1.";
           break;
         }
 
-        if (!Number.isInteger(unit.sellingPrice) || unit.sellingPrice < 0) {
+        if (
+          !Number.isInteger(unit.sellingPrice) ||
+          moneyToScaled(String(unit.sellingPrice)) % 100n !== 0n ||
+          moneyCompare(unit.sellingPrice, 0) < 0
+        ) {
           errors.units = "Harga satuan harus bilangan bulat nol atau lebih.";
           break;
         }
