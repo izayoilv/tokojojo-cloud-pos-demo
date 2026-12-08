@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   graphqlData,
@@ -17,7 +17,6 @@ import {
   MutationOutcomeUnknown,
   resetKeyedIntents,
 } from "./mutations";
-import type { Repository } from "./repository";
 
 const operation = (request: StubRequest) => request.body?.operationName;
 
@@ -74,6 +73,48 @@ const saleReturnNode = {
     },
   ],
 };
+
+const saleNode = (overrides: Record<string, unknown> = {}) => ({
+  id: "sale-1",
+  invoiceNo: "INV-1",
+  createdAt: "2026-12-08T01:00:00Z",
+  status: "COMPLETED",
+  settlementMethod: "CASH",
+  paymentStatus: "PAID",
+  subtotal: "22500.00",
+  discount: "0.00",
+  totalAmount: "22500.00",
+  paid: "22500.00",
+  outstanding: "0.00",
+  user: { id: "usr-1", name: "Kasir" },
+  device: { id: "dev-1", name: "POS-1" },
+  items: [
+    {
+      id: "si-1",
+      productId: "prd-1",
+      productName: "Beras",
+      productUnitId: "unit-base",
+      qty: "1.500",
+      qtyBase: "1.500",
+      unitName: "Kilogram",
+      unitPrice: "15000.00",
+      discount: "0.00",
+      subtotal: "22500.00",
+    },
+  ],
+  returns: [],
+  payments: [
+    {
+      id: "pay-1",
+      method: "CASH",
+      amount: "22500.00",
+      cashReceived: "30000.00",
+      change: "7500.00",
+      paidAt: "2026-12-08T01:00:00Z",
+    },
+  ],
+  ...overrides,
+});
 
 const transferNode = {
   id: "trf-1",
@@ -213,7 +254,7 @@ afterEach(() => {
 });
 
 function repository() {
-  return createApiRepository({} as Repository);
+  return createApiRepository();
 }
 
 describe("mutation transport", () => {
@@ -304,6 +345,7 @@ describe("keyed stock writes", () => {
       items: Array<{ qty: string }>;
     };
     expect(firstInput.items[0]?.qty).toBe("1.000");
+    expect(stub.calls[0]?.headers.get("x-csrf-token")).toBe("csrf-test");
   });
 
   it("keeps the same id after CONFLICT and never retries by itself", async () => {
@@ -446,9 +488,6 @@ describe("non-keyed creates", () => {
   });
 
   it("does not fall back to mock mutations in API mode", async () => {
-    const mockSaveProduct = vi.fn(async () => {
-      throw new Error("mock repository must not run");
-    });
     stub = stubFetch((request) => {
       switch (operation(request)) {
         case "WebCategories":
@@ -464,13 +503,12 @@ describe("non-keyed creates", () => {
       }
     });
 
-    const api = createApiRepository({
-      saveProduct: mockSaveProduct,
-    } as unknown as Repository);
+    const api = createApiRepository();
 
     await api.saveProduct({ ...product, active: true });
 
-    expect(mockSaveProduct).not.toHaveBeenCalled();
+    expect(stub.calls.map(operation)).toContain("WebCreateProduct");
+    expect(Object.keys(api)).not.toContain("mock");
   });
 
   it("does not send clientRequestId on writes without replay keys", async () => {
@@ -724,6 +762,69 @@ describe("sale returns", () => {
       unknown
     >;
     expect(input.refundMethod).toBeNull();
+  });
+
+  it("loads the sale, creates the return, then reloads the updated sale", async () => {
+    let salesReads = 0;
+    stub = stubFetch((request) => {
+      if (operation(request) === "WebSales") {
+        salesReads += 1;
+        return graphqlData({
+          sales: {
+            pageInfo: { ...emptyPage, total: 1 },
+            items:
+              salesReads === 1
+                ? [saleNode()]
+                : [
+                    saleNode({
+                      returns: [
+                        {
+                          id: "ret-1",
+                          returnNo: "RET-1",
+                          items: [
+                            {
+                              id: "ri-1",
+                              saleItemId: "si-1",
+                              qty: "1.000",
+                              qtyBase: "1.000",
+                              refundAmount: "15000.00",
+                            },
+                          ],
+                        },
+                      ],
+                    }),
+                  ],
+          },
+        });
+      }
+      if (operation(request) === "WebCreateSaleReturn") {
+        return graphqlData({ createSaleReturn: saleReturnNode });
+      }
+      throw new Error(`unexpected ${operation(request)}`);
+    });
+
+    const updated = await repository().returnSale(
+      "sale-1",
+      [{ productId: "prd-1", quantity: 1 }],
+      "Rusak",
+    );
+
+    expect(updated.status).toBe("PARTIAL_RETURN");
+    expect(updated.items[0]).toMatchObject({
+      returned: 1,
+      remainingQuantity: 0.5,
+    });
+    const input = stub.calls.find(
+      (call) => operation(call) === "WebCreateSaleReturn",
+    )?.body?.variables?.input as {
+      items: Array<{ saleItemId: string; qty: string }>;
+    };
+    expect(input.items).toEqual([{ saleItemId: "si-1", qty: "1.000" }]);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebSales",
+      "WebCreateSaleReturn",
+      "WebSales",
+    ]);
   });
 });
 

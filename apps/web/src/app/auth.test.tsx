@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { queryKeys } from "../data/queryKeys";
 import {
   graphqlData,
   graphqlFailure,
@@ -20,6 +21,15 @@ const apiUser = {
   name: "Ko Jojo Halim",
   username: "owner",
   role: "OWNER",
+  isActive: true,
+  lastLoginAt: null,
+};
+
+const secondUser = {
+  id: "USR-02",
+  name: "Kasir Dua",
+  username: "kasir2",
+  role: "CASHIER",
   isActive: true,
   lastLoginAt: null,
 };
@@ -86,6 +96,58 @@ afterEach(() => {
 });
 
 describe("API login", () => {
+  it("bootstraps the current user from me on mount", async () => {
+    stub = stubFetch((request) =>
+      operation(request) === "Me"
+        ? graphqlData({ me: apiUser })
+        : (() => {
+            throw new Error(`unexpected ${operation(request)}`);
+          })(),
+    );
+    mount();
+    await waitUntilReady();
+
+    expect(auth!.user()).toMatchObject({
+      id: "USR-01",
+      name: "Ko Jojo Halim",
+      role: "OWNER",
+    });
+    expect(stub.calls.map(operation)).toEqual(["Me"]);
+  });
+
+  it("never shows one user's cached data after another user logs in", async () => {
+    let logins = 0;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlFailure("UNAUTHENTICATED");
+      }
+      if (operation(request) === "Login") {
+        logins += 1;
+        return graphqlData({
+          login: { user: logins === 1 ? apiUser : secondUser },
+        });
+      }
+      throw new Error(`unexpected ${operation(request)}`);
+    });
+    const { queryClient } = mount();
+    await waitUntilReady();
+
+    await auth!.login("owner", fixtureInput);
+    queryClient.setQueryData(queryKeys.products("USR-01"), {
+      secret: "first user",
+    });
+
+    await auth!.login("kasir2", fixtureInput);
+
+    expect(auth!.user()?.id).toBe("USR-02");
+    expect(queryClient.getQueryData(queryKeys.products("USR-01"))).toBe(
+      undefined,
+    );
+    expect(queryKeys.products("USR-01")).not.toEqual(
+      queryKeys.products("USR-02"),
+    );
+  });
+
   it("stores only the session user and clears cached data", async () => {
     stub = stubFetch((request) => {
       if (operation(request) === "Me") {

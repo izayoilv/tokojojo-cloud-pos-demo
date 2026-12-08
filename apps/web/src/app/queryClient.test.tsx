@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { requestMe } from "../data/graphql/client";
 import {
   APP_ERROR_MESSAGES,
   AppError,
@@ -11,6 +12,7 @@ import {
   ServerError,
   shouldRetryQuery,
 } from "../data/graphql/errors";
+import { graphqlFailure, stubFetch } from "../test/fetchStub";
 import { AuthProvider, resetAuthSession, useAuth } from "./auth";
 import { createAppQueryClient } from "./queryClient";
 
@@ -59,6 +61,30 @@ async function mount() {
 }
 
 describe("global auth failure handler", () => {
+  it("clears the cache and redirects when a fetch-backed query loses its session", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const stub = stubFetch(() => graphqlFailure("UNAUTHENTICATED"));
+
+    try {
+      const queryClient = await mount();
+      queryClient.setQueryData(["stale"], { value: 1 });
+      window.history.replaceState(null, "", "/produk");
+
+      await expect(
+        queryClient.fetchQuery({
+          queryKey: ["session-check"],
+          queryFn: () => requestMe(),
+        }),
+      ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+      expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+      expect(window.location.pathname).toBe("/login");
+      expect(auth?.notice()).toBe(APP_ERROR_MESSAGES.UNAUTHENTICATED);
+    } finally {
+      stub.restore();
+    }
+  });
+
   it("clears the query cache and redirects to login", async () => {
     const queryClient = await mount();
     queryClient.setQueryData(["stale"], { value: 1 });
