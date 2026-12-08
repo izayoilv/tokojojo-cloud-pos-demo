@@ -189,14 +189,12 @@ function salesScopeFilter(
   client: DbClient,
   scope: ReturnType<typeof resolveShiftVisibility>,
 ) {
+  if (scope.unrestricted) return client``;
   return client`
-    and (
-      ${scope.unrestricted}
-      or exists (
-        select 1 from cashier_shifts scope_shift
-        where scope_shift.id = s.shift_id
-          and scope_shift.user_id = ${scope.userId}::uuid
-      )
+    and exists (
+      select 1 from cashier_shifts scope_shift
+      where scope_shift.id = s.shift_id
+        and scope_shift.user_id = ${scope.userId}::uuid
     )`;
 }
 
