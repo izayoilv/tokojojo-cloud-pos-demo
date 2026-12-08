@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Product } from "../../data/types";
 import {
+  opnameDifference,
+  opnameDifferenceSign,
   validateOpnameDraft,
   validateTransferDraft,
 } from "./warehouseValidation";
@@ -144,5 +146,16 @@ describe("validateOpnameDraft", () => {
         items: [{ productId: "", physicalQty: 0 }],
       }),
     ).toBe("Pilih produk untuk setiap baris.");
+  });
+});
+
+describe("opnameDifference", () => {
+  it("shows exact positive, negative and zero differences", () => {
+    expect(opnameDifference(9.5, 10.25)).toBe(-0.75);
+    expect(opnameDifferenceSign(9.5, 10.25)).toBe(-1);
+    expect(opnameDifference(10.25, 9.5)).toBe(0.75);
+    expect(opnameDifferenceSign(10.25, 9.5)).toBe(1);
+    expect(opnameDifference(10, 10)).toBe(0);
+    expect(opnameDifferenceSign(10, 10)).toBe(0);
   });
 });
