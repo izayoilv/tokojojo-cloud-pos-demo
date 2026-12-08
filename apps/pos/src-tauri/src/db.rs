@@ -35,12 +35,16 @@ impl PosDatabase {
             ));
         }
 
+        ensure_database_file(path)?;
         let connection = Connection::open(path).await.map_err(map_open_error)?;
         let key = Zeroizing::new(db_key.to_vec());
         let setup = connection
             .call(move |connection| -> rusqlite::Result<()> {
+                let key_hex = Zeroizing::new(hex::encode(key.as_slice()));
+                let key_pragma =
+                    Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", key_hex.as_str()));
+                connection.execute_batch(key_pragma.as_str())?;
                 connection.pragma_update(None, "cipher_memory_security", "ON")?;
-                connection.key(None::<&str>, key.as_slice(), false)?;
                 connection.pragma_update(None, "journal_mode", "WAL")?;
                 connection.pragma_update(None, "synchronous", SYNCHRONOUS_FULL)?;
                 connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MILLIS))?;
@@ -142,6 +146,36 @@ impl PosDatabase {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+fn ensure_database_file(path: &Path) -> Result<(), PosError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|error| {
+        PosError::new(
+            DB_OPEN_FAILED,
+            format!("failed to create database file: {error}"),
+        )
+    })?;
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
+            |error| {
+                PosError::new(
+                    DB_OPEN_FAILED,
+                    format!("failed to secure database file: {error}"),
+                )
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn map_open_error(error: rusqlite::Error) -> PosError {
@@ -331,6 +365,46 @@ mod tests {
             "unexpected message: {}",
             error.message
         );
+    }
+
+    #[tokio::test]
+    async fn uses_raw_key_semantics_not_passphrase() {
+        let (_directory, path) = temp_db();
+        open_migrated(&path).await.close().await.expect("close");
+
+        let connection = rusqlite::Connection::open(&path).expect("open raw-key database");
+        connection
+            .key(None::<&str>, TEST_KEY, false)
+            .expect("set passphrase key");
+        let error = connection
+            .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+            .expect_err("the same bytes as a passphrase must not open a raw-key database");
+        assert!(
+            matches!(
+                error,
+                rusqlite::Error::SqliteFailure(code, _)
+                    if code.code == rusqlite::ErrorCode::NotADatabase
+            ),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn creates_database_file_with_0600_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        let mode = std::fs::metadata(&path)
+            .expect("database metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "unexpected database mode: {mode:o}");
+
+        database.close().await.expect("close database");
     }
 
     #[tokio::test]
