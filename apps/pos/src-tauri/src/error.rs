@@ -5,6 +5,14 @@ use serde::Serialize;
 pub const CONFIG_MISSING: &str = "CONFIG_MISSING";
 pub const CONFIG_INVALID: &str = "CONFIG_INVALID";
 pub const APP_START_FAILED: &str = "APP_START_FAILED";
+pub const DB_META_MISSING: &str = "DB_META_MISSING";
+pub const DB_META_INVALID: &str = "DB_META_INVALID";
+pub const LOCK_STATE_MISSING: &str = "LOCK_STATE_MISSING";
+pub const LOCK_STATE_INVALID: &str = "LOCK_STATE_INVALID";
+pub const STORAGE_FAILED: &str = "STORAGE_FAILED";
+pub const CRYPTO_FAILED: &str = "CRYPTO_FAILED";
+pub const INVALID_MAC: &str = "INVALID_MAC";
+pub const INVALID_SIGNATURE: &str = "INVALID_SIGNATURE";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {
