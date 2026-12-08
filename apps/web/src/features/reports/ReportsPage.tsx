@@ -315,13 +315,10 @@ export function ReportsPage() {
           ["Laba Kotor", formatRupiah(reportData?.grossProfitTotal ?? 0)],
           [
             "Margin",
-            formatPercent(
-              (reportData?.salesTotal ?? 0) === 0
-                ? 0
-                : ((reportData?.grossProfitTotal ?? 0) /
-                    (reportData?.salesTotal ?? 1)) *
-                    100,
-            ),
+            reportData?.marginPercent === null ||
+            reportData?.marginPercent === undefined
+              ? "—"
+              : formatPercent(reportData.marginPercent),
           ],
         ],
       };

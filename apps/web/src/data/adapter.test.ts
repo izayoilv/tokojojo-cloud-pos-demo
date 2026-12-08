@@ -215,6 +215,7 @@ describe("sale adapter", () => {
     const sale = mapSale(partial);
     expect(sale.status).toBe("PARTIAL_RETURN");
     expect(sale.items[0]?.returned).toBe(0.5);
+    expect(sale.items[0]?.subtotal).toBe(22500);
     expect(sale.totals?.grandTotal).toBe(22500);
   });
 
@@ -417,7 +418,7 @@ describe("finance and settings adapters", () => {
       taxId: "12.345",
       defaultLocation: "STORE-FRONT",
       receiptSize: "",
-      lowStockPercent: 0,
+      lowStockPercent: null,
     });
 
     const receipt = mapReceiptSettings({
@@ -458,7 +459,7 @@ describe("identity and administration adapters", () => {
       ip: "127.0.0.1",
       user: { id: "usr-1", name: "Owner" },
     } as unknown as WebSessionsQuery["sessions"][number]);
-    expect(session).toMatchObject({ device: "", current: false });
+    expect(session).toMatchObject({ device: "", current: null });
   });
 
   it("maps users/audit with neutral missing email/phone and actor metadata", () => {
@@ -533,7 +534,7 @@ describe("identity and administration adapters", () => {
     expect(supplier).toMatchObject({
       code: "",
       contact: "",
-      termDays: 0,
+      termDays: null,
       payable: 50000,
     });
   });
@@ -616,6 +617,7 @@ describe("dashboard and report adapters", () => {
       ],
     } as unknown as WebSalesReportQuery["salesReport"]);
     expect(sales.rows[0]).toMatchObject({ qtyBase: 1.5, sales: 22500 });
+    expect(sales.marginPercent).toBe(46.6666);
 
     const inventory = mapInventoryReport({
       generatedAt: "2026-12-08T01:00:00Z",

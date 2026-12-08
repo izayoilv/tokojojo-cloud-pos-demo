@@ -16,6 +16,7 @@ import {
   saleTotals,
   stockStatus,
 } from "../lib/calc";
+import { moneyToScaled, scaledPercentage } from "../lib/decimal";
 import { createApiRepository } from "./apiRepository";
 import { payables, products, sales, settings, transfers, users } from "./mock";
 import {
@@ -1488,6 +1489,10 @@ const mockRepository = {
       discountTotal: totals.discountTotal,
       returnsTotal: 0,
       saleCount: totals.saleCount,
+      marginPercent: scaledPercentage(
+        moneyToScaled(String(totals.salesTotal - totals.cogsTotal)),
+        moneyToScaled(String(totals.salesTotal)),
+      ),
       rows,
     };
   },

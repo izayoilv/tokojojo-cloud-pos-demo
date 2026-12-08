@@ -101,7 +101,9 @@ export function SettingsPage() {
     footer: "",
     autoPrint: false,
   });
-  const [lowStockPercent, setLowStockPercent] = createSignal(20);
+  const [lowStockPercent, setLowStockPercent] = createSignal<number | null>(
+    null,
+  );
   const [defaultLocation, setDefaultLocation] = createSignal<
     "WH-BACK" | "STORE-FRONT"
   >("WH-BACK");
@@ -586,13 +588,19 @@ export function SettingsPage() {
                         min="0"
                         max="100"
                         class="w-24"
-                        value={lowStockPercent()}
+                        placeholder="Tidak tersedia"
+                        value={lowStockPercent() ?? ""}
                         onInput={(event) => {
-                          const value = Number(event.currentTarget.value);
+                          const raw = event.currentTarget.value.trim();
+                          if (!raw) {
+                            setLowStockPercent(null);
+                            return;
+                          }
+                          const value = Number(raw);
                           setLowStockPercent(
                             Number.isFinite(value)
                               ? Math.min(100, Math.max(0, Math.round(value)))
-                              : 0,
+                              : null,
                           );
                         }}
                       />
@@ -737,9 +745,14 @@ export function SettingsPage() {
                                     <tr class="hover:bg-hover">
                                       <Td>
                                         {session.device}
-                                        <Show when={session.current}>
+                                        <Show when={session.current === true}>
                                           <Badge tone="success" class="ml-2">
                                             Sesi ini
+                                          </Badge>
+                                        </Show>
+                                        <Show when={session.current === null}>
+                                          <Badge tone="neutral" class="ml-2">
+                                            Sesi tidak ditandai server
                                           </Badge>
                                         </Show>
                                       </Td>
@@ -750,7 +763,12 @@ export function SettingsPage() {
                                       <Td align="center">
                                         <Button
                                           size="sm"
-                                          disabled={session.current}
+                                          disabled={session.current !== false}
+                                          title={
+                                            session.current === null
+                                              ? "Server belum menandai sesi ini; pencabutan dinonaktifkan agar sesi aktif tidak terputus."
+                                              : undefined
+                                          }
                                           variant="soft-danger"
                                           onClick={() =>
                                             void revokeSession(session.id)

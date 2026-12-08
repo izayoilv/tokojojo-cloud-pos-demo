@@ -78,13 +78,15 @@ VITE_DATA_SOURCE=mock pnpm --filter @tokojojo/web dev
 ```
 
 - `api` mode uses the real `login`, `logout`, and `me` operations. The login
-  screen shows only the employee form.
+  screen shows only the employee form; API-mode login never falls back to the
+  mock repository.
 - `mock` mode keeps the in-memory mock repository and demo account panel for
   local UI work and issue #42. It is compile-time disabled in production even if
   the variable is set.
-- The catalog/report/write repositories still use the mock seam in this slice;
-  W2/W3 replace those reads and writes. The flag itself is a proposal pending
-  the owner in issue #57.
+- W2 read screens use the real GraphQL repository in API mode, including
+  role-gated dashboard, catalog, stock, purchasing, sales, finance, reports,
+  users, and settings reads. Write methods still use the mock seam until W3. The
+  flag itself is a proposal pending the owner in issue #57.
 
 ## GraphQL code generation
 

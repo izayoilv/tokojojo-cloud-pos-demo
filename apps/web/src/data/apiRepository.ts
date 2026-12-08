@@ -99,6 +99,12 @@ function dateRange(range: DateRange) {
 
 export function createApiRepository(fallback: Repository): Repository {
   const api = {
+    async login(): Promise<never> {
+      throw new Error(
+        "Login mode API ditangani klien sesi W1, bukan repository mock.",
+      );
+    },
+
     async listProducts() {
       const [products, balances] = await Promise.all([
         fetchAllPages<WebProductsQuery["products"]["items"][number]>(

@@ -38,6 +38,13 @@ afterEach(() => {
 });
 
 describe("API repository reads", () => {
+  it("never falls back to mock login in API mode", async () => {
+    const repository = createApiRepository({} as Repository);
+    await expect(
+      repository.login("owner", "not-a-real-password"),
+    ).rejects.toThrow("W1");
+  });
+
   it("loads every product/stock page with an explicit allow-listed sort", async () => {
     stub = stubFetch((request) => {
       if (operation(request) === "WebProducts") {

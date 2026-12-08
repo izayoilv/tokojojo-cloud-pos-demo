@@ -4,6 +4,7 @@ import {
   percentToNumber,
   quantityToNumber,
   quantityToScaled,
+  scaledPercentage,
   scaledToNumber,
 } from "../lib/decimal";
 import type {
@@ -271,6 +272,7 @@ type SaleItemCoreNode = {
   unitName: string;
   unitPrice: string;
   discount: string;
+  subtotal: string;
 };
 
 function mapSaleCoreItem(item: SaleItemCoreNode, returned: bigint) {
@@ -285,6 +287,7 @@ function mapSaleCoreItem(item: SaleItemCoreNode, returned: bigint) {
     cost: 0,
     discount: moneyToNumber(item.discount),
     returned: returned === 0n ? 0 : scaledToNumber(returned, 3),
+    subtotal: moneyToNumber(item.subtotal),
   };
 }
 
@@ -309,6 +312,7 @@ type SaleCoreNode = {
     unitName: string;
     unitPrice: string;
     discount: string;
+    subtotal: string;
   }>;
 };
 
@@ -409,7 +413,7 @@ export function mapSupplier(
     contact: "",
     phone: node.phone ?? "",
     address: node.address ?? "",
-    termDays: 0,
+    termDays: null,
     payable,
     active: node.isActive,
   };
@@ -601,7 +605,7 @@ export function mapSession(
     device: "",
     created: node.createdAt,
     lastSeen: node.lastSeenAt ?? node.createdAt,
-    current: false,
+    current: null,
   };
 }
 
@@ -618,7 +622,7 @@ export function mapStoreSettings(
     receiptSize: "",
     showPrice: false,
     defaultLocation: locationFromApi[node.defaultLocation] ?? "WH-BACK",
-    lowStockPercent: 0,
+    lowStockPercent: null,
   };
 }
 
@@ -692,6 +696,10 @@ export function mapSalesReport(
     discountTotal: moneyToNumber(node.discountTotal),
     returnsTotal: moneyToNumber(node.returnsTotal),
     saleCount: node.saleCount,
+    marginPercent: scaledPercentage(
+      moneyToScaled(node.grossProfitTotal),
+      moneyToScaled(node.salesTotal),
+    ),
     rows,
   };
 }
