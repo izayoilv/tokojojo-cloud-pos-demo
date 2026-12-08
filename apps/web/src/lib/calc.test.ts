@@ -46,6 +46,7 @@ const sale = (overrides: Partial<Sale> = {}): Sale => ({
   paid: 221000,
   items: [
     {
+      id: "sale-item-calc-1",
       productId: "PRD-001",
       name: "Beras",
       unit: "Karung",
@@ -56,6 +57,7 @@ const sale = (overrides: Partial<Sale> = {}): Sale => ({
       returned: 0,
     },
     {
+      id: "sale-item-calc-2",
       productId: "PRD-002",
       name: "Minyak",
       unit: "Pouch",

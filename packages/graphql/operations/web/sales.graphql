@@ -55,6 +55,7 @@ query WebSales($filter: SaleFilter, $page: PageInput, $sort: SortInput) {
         amount
         cashReceived
         change
+        paidAt
       }
     }
   }
@@ -86,6 +87,38 @@ query WebReceivables(
         id
         invoiceNo
       }
+    }
+  }
+}
+
+mutation WebVoidSale($id: ID!, $reason: String!) {
+  voidSale(id: $id, reason: $reason) {
+    id
+    invoiceNo
+    status
+    totalAmount
+    paid
+    outstanding
+  }
+}
+
+mutation WebCreateSaleReturn($input: CreateSaleReturnInput!) {
+  createSaleReturn(input: $input) {
+    id
+    returnNo
+    saleId
+    reason
+    totalRefund
+    cashRefund
+    refundMethod
+    refundedAt
+    createdAt
+    items {
+      id
+      saleItemId
+      qty
+      qtyBase
+      refundAmount
     }
   }
 }
