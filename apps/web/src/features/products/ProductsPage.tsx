@@ -32,6 +32,7 @@ import {
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
 import { canViewCost } from "../../app/rbac";
+import { invalidateMutation } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Product } from "../../data/types";
@@ -185,17 +186,13 @@ export function ProductsPage() {
     );
     setSelected([]);
     setArchiveConfirm(false);
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.products(auth.user()?.id),
-    });
+    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
     toast.notify("Produk terpilih diarsipkan.", "warning");
   };
 
   const restoreProduct = async (id: string) => {
     await repository.setProductActive(id, true);
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.products(auth.user()?.id),
-    });
+    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
     toast.notify("Produk dipulihkan.");
   };
 
@@ -516,9 +513,11 @@ export function ProductsPage() {
             canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
             onSaved={() => {
-              void queryClient.invalidateQueries({
-                queryKey: queryKeys.products(auth.user()?.id),
-              });
+              void invalidateMutation(
+                queryClient,
+                auth.user()?.id,
+                "updateProduct",
+              );
             }}
           />
         )}

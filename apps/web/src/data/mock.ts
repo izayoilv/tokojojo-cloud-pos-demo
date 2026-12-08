@@ -454,7 +454,7 @@ function toSaleItem([
   quantity,
   discount,
   returned = 0,
-]: RawSale["items"][number]): SaleItem {
+]: RawSale["items"][number]): Omit<SaleItem, "id"> {
   const product = products.find((item) => item.id === productId);
 
   if (!product) {
@@ -474,7 +474,10 @@ function toSaleItem([
 }
 
 export const sales: Sale[] = rawSales.map((sale, index) => {
-  const items = sale.items.map(toSaleItem);
+  const items = sale.items.map((item, itemIndex) => ({
+    ...toSaleItem(item),
+    id: `SALE-${String(index + 1).padStart(3, "0")}-${String(itemIndex + 1).padStart(2, "0")}`,
+  }));
   const subtotal = items.reduce(
     (total, item) => total + item.quantity * item.price,
     0,

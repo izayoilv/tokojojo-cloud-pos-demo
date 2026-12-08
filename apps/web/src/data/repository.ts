@@ -16,7 +16,11 @@ import {
   saleTotals,
   stockStatus,
 } from "../lib/calc";
-import { moneyToScaled, scaledPercentage } from "../lib/decimal";
+import {
+  moneyToScaled,
+  quantityToNumber,
+  scaledPercentage,
+} from "../lib/decimal";
 import { createApiRepository } from "./apiRepository";
 import { payables, products, sales, settings, transfers, users } from "./mock";
 import {
@@ -474,12 +478,70 @@ const mockRepository = {
     return clone(updated);
   },
 
+  async createSaleReturn(input: {
+    saleId: string;
+    items: Array<{ saleItemId: string; qty: string }>;
+    reason: string;
+    refundMethod?: PaymentMethod | null;
+  }): Promise<{
+    id: string;
+    returnNo: string;
+    saleId: string;
+    reason: string;
+    totalRefund: number;
+    cashRefund: number;
+    refundMethod: string | null;
+    refundedAt: string | null;
+    createdAt: string;
+  }> {
+    await delay();
+    const sale = localSales.find((item) => item.id === input.saleId);
+    if (!sale) throw new Error("Transaksi tidak ditemukan.");
+    const lines = input.items.map((line) => {
+      const item = sale.items.find((entry) => entry.id === line.saleItemId);
+      if (!item) throw new Error("Item retur tidak ada pada transaksi ini.");
+      return {
+        productId: item.productId,
+        quantity: quantityToNumber(line.qty),
+      };
+    });
+    const updated = await mockRepository.returnSale(
+      input.saleId,
+      lines,
+      input.reason,
+    );
+    const totalRefund = input.items.reduce((sum, line) => {
+      const item = updated.items.find((entry) => entry.id === line.saleItemId);
+      return (
+        sum +
+        (item ? quantityToNumber(line.qty) * (item.price - item.discount) : 0)
+      );
+    }, 0);
+    return {
+      id: `RET-${input.saleId}-${Date.now()}`,
+      returnNo: `RET/2026/${String(Date.now()).slice(-4)}`,
+      saleId: input.saleId,
+      reason: input.reason,
+      totalRefund,
+      cashRefund: recordsCashRefund(sale.method) ? totalRefund : 0,
+      refundMethod:
+        recordsCashRefund(sale.method) && input.refundMethod
+          ? input.refundMethod
+          : null,
+      refundedAt: recordsCashRefund(sale.method)
+        ? new Date().toISOString()
+        : null,
+      createdAt: new Date().toISOString(),
+    };
+  },
+
   async listUsers(): Promise<User[]> {
     await delay();
     return clone(localUsers);
   },
 
-  async saveUser(user: User): Promise<User> {
+  async saveUser(user: User, password?: string): Promise<User> {
+    void password;
     await delay();
     const username = user.username.trim().toLowerCase();
     if (!username) {
@@ -555,6 +617,17 @@ const mockRepository = {
     return clone(saved);
   },
 
+  async setCustomerActive(
+    id: string,
+    active: boolean,
+  ): Promise<Customer | null> {
+    await delay();
+    localCustomers = localCustomers.map((item) =>
+      item.id === id ? { ...item, active } : item,
+    );
+    return clone(localCustomers.find((item) => item.id === id) ?? null);
+  },
+
   async listSuppliers(): Promise<Supplier[]> {
     await delay();
     return clone(localSuppliers);
@@ -578,6 +651,17 @@ const mockRepository = {
     }
 
     return clone(saved);
+  },
+
+  async setSupplierActive(
+    id: string,
+    active: boolean,
+  ): Promise<Supplier | null> {
+    await delay();
+    localSuppliers = localSuppliers.map((item) =>
+      item.id === id ? { ...item, active } : item,
+    );
+    return clone(localSuppliers.find((item) => item.id === id) ?? null);
   },
 
   async listPurchases(): Promise<Purchase[]> {

@@ -1,0 +1,417 @@
+import type { QueryClient } from "@tanstack/solid-query";
+
+import {
+  decimalToScaled,
+  moneyToScaled,
+  scaledCompare,
+  scaledToDecimalString,
+} from "../lib/decimal";
+import { PaymentMethod as ApiPaymentMethod } from "./gql/schema";
+import {
+  APP_ERROR_MESSAGES,
+  AppError,
+  NetworkError,
+  ServerError,
+} from "./graphql/errors";
+import { queryKeys } from "./queryKeys";
+import type { PaymentMethod } from "./types";
+
+/**
+ * W3 is wired against the schema on this branch. PR #61 (optional
+ * clientRequestId for non-stock writes) is not merged, so the four affected
+ * writes are deliberately sent without a replay key and are tracked for W3b.
+ */
+export const KEYS_AVAILABLE = false;
+
+export type MutationName =
+  | "createProduct"
+  | "updateProduct"
+  | "setProductActive"
+  | "createCustomer"
+  | "updateCustomer"
+  | "setCustomerActive"
+  | "createSupplier"
+  | "updateSupplier"
+  | "setSupplierActive"
+  | "createPurchase"
+  | "cancelPurchase"
+  | "addPurchasePayment"
+  | "voidSale"
+  | "createSaleReturn"
+  | "createTransfer"
+  | "completeTransfer"
+  | "cancelTransfer"
+  | "createOpname"
+  | "submitOpname"
+  | "approveOpname"
+  | "rejectOpname"
+  | "updateOpname"
+  | "createCashFlow"
+  | "createUser"
+  | "updateUser"
+  | "setUserActive"
+  | "resetUserPassword"
+  | "updateStoreSettings"
+  | "updateReceiptSettings"
+  | "approveDevice"
+  | "revokeDevice"
+  | "revokeSession";
+
+type KeyFactory = (userId: string | null | undefined) => readonly unknown[];
+
+const productKeys: KeyFactory[] = [
+  (userId) => queryKeys.products(userId),
+  (userId) => [...queryKeys.root(userId), "product"],
+  (userId) => queryKeys.lowStockProducts(userId),
+  (userId) => queryKeys.stockSummary(userId),
+  (userId) => queryKeys.stockBalances(userId),
+];
+const customerKeys: KeyFactory[] = [
+  (userId) => queryKeys.customers(userId),
+  (userId) => [...queryKeys.root(userId), "customer"],
+  (userId) => queryKeys.receivables(userId),
+];
+const supplierKeys: KeyFactory[] = [
+  (userId) => queryKeys.suppliers(userId),
+  (userId) => [...queryKeys.root(userId), "supplier"],
+];
+const purchaseKeys: KeyFactory[] = [
+  (userId) => queryKeys.purchases(userId),
+  (userId) => [...queryKeys.root(userId), "purchase"],
+  (userId) => queryKeys.payables(userId),
+  (userId) => queryKeys.stockBalances(userId),
+  (userId) => queryKeys.stockMovements(userId),
+  (userId) => queryKeys.lowStockProducts(userId),
+  (userId) => queryKeys.stockSummary(userId),
+  (userId) => queryKeys.cashFlows(userId),
+  (userId) => queryKeys.dashboardAll(userId),
+  (userId) => queryKeys.financeReportAll(userId),
+  (userId) => queryKeys.inventoryReportAll(userId),
+];
+const saleKeys: KeyFactory[] = [
+  (userId) => queryKeys.sales(userId),
+  (userId) => [...queryKeys.root(userId), "sale"],
+  (userId) => queryKeys.receivables(userId),
+  (userId) => queryKeys.stockBalances(userId),
+  (userId) => queryKeys.stockMovements(userId),
+  (userId) => queryKeys.lowStockProducts(userId),
+  (userId) => queryKeys.stockSummary(userId),
+  (userId) => queryKeys.cashFlows(userId),
+  (userId) => queryKeys.dashboardAll(userId),
+  (userId) => queryKeys.salesReportAll(userId),
+  (userId) => queryKeys.financeReportAll(userId),
+];
+const transferKeys: KeyFactory[] = [
+  (userId) => queryKeys.transfers(userId),
+  (userId) => queryKeys.stockBalances(userId),
+  (userId) => queryKeys.stockMovements(userId),
+  (userId) => queryKeys.stockSummary(userId),
+];
+const opnameKeys: KeyFactory[] = [
+  (userId) => queryKeys.opnames(userId),
+  (userId) => queryKeys.stockBalances(userId),
+  (userId) => queryKeys.stockMovements(userId),
+  (userId) => queryKeys.stockSummary(userId),
+  (userId) => queryKeys.dashboardAll(userId),
+  (userId) => queryKeys.inventoryReportAll(userId),
+];
+const cashFlowKeys: KeyFactory[] = [
+  (userId) => queryKeys.cashFlows(userId),
+  (userId) => queryKeys.financeReportAll(userId),
+  (userId) => queryKeys.dashboardAll(userId),
+];
+const userKeys: KeyFactory[] = [
+  (userId) => queryKeys.users(userId),
+  (userId) => [...queryKeys.root(userId), "user"],
+  (userId) => queryKeys.auditEvents(userId),
+];
+const settingsKeys: KeyFactory[] = [
+  (userId) => queryKeys.storeSettings(userId),
+  (userId) => queryKeys.receiptSettings(userId),
+];
+const deviceSessionKeys: KeyFactory[] = [
+  (userId) => queryKeys.devices(userId),
+  (userId) => queryKeys.sessions(userId),
+  (userId) => queryKeys.auditEvents(userId),
+];
+
+/**
+ * Central invalidation map: every mutation below invalidates exactly the lists
+ * owned by its domain. Additions must be justified by an SDL field or a screen.
+ */
+export const MUTATION_INVALIDATIONS: Record<MutationName, KeyFactory[]> = {
+  createProduct: productKeys,
+  updateProduct: productKeys,
+  setProductActive: productKeys,
+  createCustomer: customerKeys,
+  updateCustomer: customerKeys,
+  setCustomerActive: customerKeys,
+  createSupplier: supplierKeys,
+  updateSupplier: supplierKeys,
+  setSupplierActive: supplierKeys,
+  createPurchase: purchaseKeys,
+  cancelPurchase: purchaseKeys,
+  addPurchasePayment: purchaseKeys,
+  voidSale: saleKeys,
+  createSaleReturn: saleKeys,
+  createTransfer: transferKeys,
+  completeTransfer: transferKeys,
+  cancelTransfer: transferKeys,
+  createOpname: opnameKeys,
+  submitOpname: opnameKeys,
+  approveOpname: opnameKeys,
+  rejectOpname: opnameKeys,
+  updateOpname: opnameKeys,
+  createCashFlow: cashFlowKeys,
+  createUser: userKeys,
+  updateUser: userKeys,
+  setUserActive: userKeys,
+  resetUserPassword: userKeys,
+  updateStoreSettings: settingsKeys,
+  updateReceiptSettings: settingsKeys,
+  approveDevice: deviceSessionKeys,
+  revokeDevice: deviceSessionKeys,
+  revokeSession: deviceSessionKeys,
+};
+
+export function invalidationKeys(
+  userId: string | null | undefined,
+  mutation: MutationName,
+): readonly unknown[][] {
+  const seen = new Set<string>();
+  const keys: unknown[][] = [];
+
+  for (const factory of MUTATION_INVALIDATIONS[mutation]) {
+    const key = [...factory(userId)];
+    const signature = JSON.stringify(key);
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    keys.push(key);
+  }
+
+  return keys;
+}
+
+export function invalidateMutation(
+  queryClient: QueryClient,
+  userId: string | null | undefined,
+  mutation: MutationName,
+): Promise<unknown> {
+  return Promise.all(
+    invalidationKeys(userId, mutation).map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    ),
+  );
+}
+
+/** A lost response is not a failure: the server may already have committed. */
+export class MutationOutcomeUnknown extends Error {
+  readonly name = "MutationOutcomeUnknown";
+  readonly code = "UNKNOWN_OUTCOME";
+
+  constructor(
+    message = "Status tidak diketahui. Muat ulang dan periksa data terbaru sebelum mencoba lagi.",
+  ) {
+    super(message);
+    Object.setPrototypeOf(this, MutationOutcomeUnknown.prototype);
+  }
+}
+
+export function isUnknownOutcome(
+  error: unknown,
+): error is MutationOutcomeUnknown {
+  return error instanceof MutationOutcomeUnknown;
+}
+
+export function mapMutationError(error: unknown): Error {
+  if (error instanceof MutationOutcomeUnknown) return error;
+
+  if (error instanceof AppError) {
+    switch (error.code) {
+      case "CONFLICT":
+        return new AppError(
+          "CONFLICT",
+          "Data sudah berubah. Muat ulang lalu coba lagi.",
+        );
+      case "NOT_FOUND":
+        return new AppError(
+          "NOT_FOUND",
+          "Data tidak ditemukan. Data terbaru akan dimuat ulang.",
+        );
+      case "PENDING_APPROVAL":
+        return new AppError(
+          "PENDING_APPROVAL",
+          APP_ERROR_MESSAGES.PENDING_APPROVAL,
+        );
+      case "RATE_LIMITED":
+        return new AppError(
+          "RATE_LIMITED",
+          "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
+        );
+      case "UNKNOWN":
+        return new MutationOutcomeUnknown();
+      default:
+        return error;
+    }
+  }
+
+  if (
+    error instanceof NetworkError ||
+    error instanceof ServerError ||
+    (error instanceof AppError && error.code === "UNKNOWN")
+  ) {
+    return new MutationOutcomeUnknown();
+  }
+
+  return error instanceof Error ? error : new Error("Terjadi kesalahan.");
+}
+
+export function requireDecimalString(
+  value: string | number | null | undefined,
+  scale: number,
+  label: string,
+): string {
+  if (value === null || value === undefined) {
+    throw new Error(`${label} wajib diisi.`);
+  }
+
+  const text = String(value).trim();
+  if (!text) throw new Error(`${label} wajib diisi.`);
+  if (!/^-?\d+(\.\d+)?$/.test(text)) {
+    throw new Error(`${label} harus berupa angka.`);
+  }
+
+  return scaledToDecimalString(decimalToScaled(text, scale), scale);
+}
+
+export function moneyString(
+  value: string | number | null | undefined,
+): string | null {
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return null;
+  }
+  return requireDecimalString(value, 2, "Nominal");
+}
+
+export function quantityString(value: string | number): string {
+  return requireDecimalString(value, 3, "Jumlah");
+}
+
+export type ReturnQuantityResult =
+  { ok: true; qty: string; scaled: bigint } | { ok: false; error: string };
+
+export function parseReturnQuantity(
+  raw: string,
+  remaining: string | number,
+): ReturnQuantityResult {
+  const text = raw.trim();
+  if (!/^\d+(\.\d{1,3})?$/.test(text)) {
+    return {
+      ok: false,
+      error: "Jumlah retur harus angka positif dengan maksimal 3 desimal.",
+    };
+  }
+
+  const scaled = decimalToScaled(text, 3);
+  if (scaled <= 0n) {
+    return { ok: false, error: "Jumlah retur harus lebih dari nol." };
+  }
+
+  const remainingScaled = decimalToScaled(String(remaining), 3);
+  if (scaledCompare(scaled, remainingScaled) > 0) {
+    return {
+      ok: false,
+      error: "Jumlah retur melebihi sisa penjualan.",
+    };
+  }
+
+  return { ok: true, qty: scaledToDecimalString(scaled, 3), scaled };
+}
+
+export type RefundPayment = {
+  method: PaymentMethod;
+  amount: number;
+  paidAt: string;
+};
+
+export function preselectRefundMethod(
+  payments: RefundPayment[] | undefined,
+): PaymentMethod | null {
+  if (!payments || payments.length === 0) return null;
+
+  const methods = new Set(payments.map((payment) => payment.method));
+  if (methods.size === 1) return payments[0]!.method;
+
+  let largest = payments[0]!;
+  let largestAmount = moneyToScaled(String(largest.amount));
+
+  for (const payment of payments.slice(1)) {
+    const amount = moneyToScaled(String(payment.amount));
+    const comparison = scaledCompare(amount, largestAmount);
+    if (
+      comparison > 0 ||
+      (comparison === 0 && payment.paidAt > largest.paidAt)
+    ) {
+      largest = payment;
+      largestAmount = amount;
+    }
+  }
+
+  return largest.method;
+}
+
+export function refundMethodToApi(
+  method: PaymentMethod | null,
+): ApiPaymentMethod | null {
+  switch (method) {
+    case "TUNAI":
+      return ApiPaymentMethod.Cash;
+    case "QRIS":
+      return ApiPaymentMethod.Qris;
+    case "TRANSFER":
+      return ApiPaymentMethod.Transfer;
+    case "DEBIT":
+      return ApiPaymentMethod.Debit;
+    default:
+      return null;
+  }
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right));
+    return `{${entries
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const keyedIntents = new Map<string, string>();
+
+/**
+ * One UUID per user intent. The canonical payload is the key, so an identical
+ * retry reuses the id while an edited payload gets a new id. The map lives only
+ * in memory and is never persisted.
+ */
+export function keyedClientRequestId(
+  operation: string,
+  payload: unknown,
+): string {
+  const key = `${operation}:${canonicalJson(payload)}`;
+  const existing = keyedIntents.get(key);
+  if (existing) return existing;
+
+  const id = crypto.randomUUID();
+  keyedIntents.set(key, id);
+  return id;
+}
+
+export function resetKeyedIntents(): void {
+  keyedIntents.clear();
+}
