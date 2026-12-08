@@ -313,7 +313,7 @@ export async function listPurchases(input: {
     and (${paymentStatus}::text is null or b.payment_status = ${paymentStatus})
     and (${from}::timestamptz is null or p.received_at >= ${from}::timestamptz)
     and (${to}::timestamptz is null or p.received_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as PurchaseRow[];
 
   const items: PurchaseView[] = [];

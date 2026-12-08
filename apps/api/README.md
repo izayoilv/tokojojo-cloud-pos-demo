@@ -96,6 +96,25 @@ Trusted entries can be exact addresses, IPv4 CIDRs, or the literal `loopback`.
 IPv6 CIDRs are not implemented and never match (they fail closed to the direct
 peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 
+`CORS_ORIGINS` is an optional comma-separated list of browser origins allowed to
+call the API with credentials. Each entry must be an exact origin
+(`scheme://host[:port]`); whitespace around entries is ignored. When it is unset,
+`development` and `test` allow the built-in local web/TAURI origins
+(`http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:1420`,
+`http://127.0.0.1:1420`, `http://tauri.localhost`, `https://tauri.localhost`, and
+`tauri://localhost`), while `production` allows no cross-origin browser origin.
+Same-origin requests are always accepted by comparing the `Origin` host with the
+request `Host`, even when `CORS_ORIGINS` is unset.
+
+Allowed origins receive `Access-Control-Allow-Origin` echoing that origin and
+`Access-Control-Allow-Credentials: true`, so the browser can send the web session
+and CSRF cookies. A rejected preflight or unsafe (`POST`/`PUT`/`PATCH`/`DELETE`)
+cross-origin request stops before GraphQL with HTTP 403 and the JSON body
+`{ "error": { "code": "FORBIDDEN", "message": "..." }, "requestId": "..." }`.
+The CSRF cookie `__Host-tokojojo_csrf` is host-only (it has no `Domain`
+attribute), so the dashboard and the API must share one host, or the dashboard
+must proxy `/graphql` under its own host, for the documented CSRF scheme to work.
+
 | Command                                     | Purpose                                       |
 | ------------------------------------------- | --------------------------------------------- |
 | `pnpm db:generate`                          | Generate a Drizzle migration                  |
@@ -475,12 +494,12 @@ order; keep money, quantity, and sequence values as strings.
   records `override: "DEVICE_ADMIN"`, `shiftUserInactive`,
   `shiftUserRoleChanged`, `shiftUserRole`, and `previousRole` when available.
   `Sale.shift` is non-null, so sale visibility is scoped at the parent query:
-  CASHIER `sales`, `sale(id)`, `receivables`, and
-  `dashboardSummary.recentSales` only include sales on their own shifts, and
-  `sale(id)` returns `NOT_FOUND` for another user's sale. WAREHOUSE lacks
-  `sales:read`. OWNER/ADMIN see all sales. Hidden sales do not load their nested
-  shift user or device, and list pageInfo totals use the scoped count with
-  `createdAt` plus `id` as the stable order.
+  CASHIER `sales`, `sale(id)`, `receivables`, `dashboardSummary.salesTotal`,
+  `dashboardSummary.salesSeries`, and `dashboardSummary.recentSales` only
+  include sales on their own shifts, and `sale(id)` returns `NOT_FOUND` for
+  another user's sale. WAREHOUSE lacks `sales:read`. OWNER/ADMIN see all sales.
+  Hidden sales do not load their nested shift user or device, and list pageInfo
+  totals use the scoped count with `createdAt` plus `id` as the stable order.
 - `syncOfflineBatch` verifies each shift user is active and authorized; it does not
   compare that user to the token subject.
 - Admin modules (users, audit, reports, finance, settings writes, device management)
@@ -545,22 +564,25 @@ is inclusive from 00:00:00Z and date-only `to` is inclusive through 23:59:59.999
 Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
 
 - `dashboardSummary` is available to every role with `dashboard:read`
-  (OWNER/ADMIN/CASHIER/WAREHOUSE). It aggregates completed sales only and uses
-  `v_stock_balances` for stock counts.
-- Android always receives stock-only sections: `stockStatus`, `lowStock`,
-  `pendingTransfers`, and `pendingOpnames`. `salesTotal`, `salesSeries`,
-  `recentSales`, and `payablesDue` are zero/empty regardless of role;
-  `cogsTotal`, `grossProfit`, and `marginPercent` are `null`; and their queries
-  are skipped.
-- Web and TAURI sales sections (`salesTotal`, `salesSeries`, `recentSales`)
-  require `sales:read`. CASHIER receives them; WAREHOUSE receives zero values and
-  empty arrays. `cogsTotal`, `grossProfit`, and `marginPercent` additionally
-  require `finance:read` (OWNER/ADMIN). Restricted queries are not executed.
-- For web/TAURI OWNER/ADMIN, `payablesDue` includes every open purchase with
-  `outstanding > 0` and `due_date <= today`; it is not capped at one page and
-  pages use `due_date ASC, id ASC` as a total order. Today is evaluated in
-  `Asia/Jakarta`; purchases without a due date are excluded. CASHIER/WAREHOUSE
-  and every Android role receive an empty list.
+  (OWNER/ADMIN/CASHIER/WAREHOUSE). It aggregates completed sales only, excludes
+  `VOIDED` sales, and uses `v_stock_balances` for stock counts.
+- Web/TAURI sales sections (`salesTotal`, `salesSeries`, `recentSales`) require
+  `sales:read` and follow the same viewer scope as `sales`/`receivables`:
+  OWNER/ADMIN see every completed sale store-wide; CASHIER sees only completed
+  sales on its own shifts; WAREHOUSE receives `salesTotal: "0"` and empty
+  `salesSeries`/`recentSales`. Android receives zero/empty sales sections and
+  never runs those sales queries.
+- `cogsTotal`, `grossProfit`, and `marginPercent` require `finance:read`
+  (OWNER/ADMIN) and are `null` for CASHIER, WAREHOUSE, and every Android role.
+  Restricted queries are not executed.
+- `payablesDue` is store-wide and OWNER/ADMIN only: it includes every open
+  purchase with `outstanding > 0` and `due_date <= today`; it is not capped at
+  one page and pages use `due_date ASC, id ASC` as a total order. Today is
+  evaluated in `Asia/Jakarta`; purchases without a due date are excluded.
+  CASHIER/WAREHOUSE and every Android role receive an empty list.
+- Stock sections (`stockStatus`, `lowStock`, `pendingTransfers`,
+  `pendingOpnames`) are store-wide for the requested location. Android always
+  receives these stock-only sections regardless of role.
 - `salesReport`, `inventoryReport`, and `financeReport` require `reports:read`
   (OWNER/ADMIN). Sales reports exclude `VOIDED` sales; finance uses
   `v_sale_balances` and `v_purchase_balances`, which exclude `VOIDED` sales and

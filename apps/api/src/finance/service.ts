@@ -141,7 +141,7 @@ export async function listCashFlows(input: {
       and (${source}::text is null or cf.source::text = ${source})
       and (${from}::timestamptz is null or cf.created_at >= ${from}::timestamptz)
       and (${to}::timestamptz is null or cf.created_at <= ${to}::timestamptz)
-    order by ${client(order.expression)} ${direction}
+    order by ${client(order.expression)} ${direction}, ${client(order.tiebreaker)} ${direction}
     limit ${page.pageSize} offset ${offset}`) as CashFlowRow[];
 
   const items: CashFlowView[] = [];

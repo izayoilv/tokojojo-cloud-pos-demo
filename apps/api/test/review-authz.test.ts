@@ -2541,6 +2541,341 @@ test("Android dashboardSummary returns stock sections only", async () => {
   }
 });
 
+test("CASHIER dashboard sales metrics are scoped to own shifts", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const cashierA = await createUser("CASHIER");
+  const cashierB = await createUser("CASHIER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const adminWeb = await webLogin(server, admin);
+    const cashierAWeb = await webLogin(server, cashierA);
+    const cashierBWeb = await webLogin(server, cashierB);
+    const warehouseWeb = await webLogin(server, warehouse);
+    const fixture = await createStockFixture(server, ownerWeb);
+
+    const openShift = async (auth: WebAuth): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: OpenShiftInput!) {
+            openShift(input: $input) {
+              id
+            }
+          }
+        `,
+        {
+          variables: { input: { openingCash: "0" } },
+          headers: auth.headers,
+        },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.openShift as { id: string }).id;
+    };
+    const ownerShift = await openShift(ownerWeb);
+    const cashierAShift = await openShift(cashierAWeb);
+    const cashierBShift = await openShift(cashierBWeb);
+
+    const customer = await graphql(
+      server,
+      `
+        mutation ($input: CustomerInput!) {
+          createCustomer(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { input: { name: `Dashboard customer ${randomSuffix()}` } },
+        headers: ownerWeb.headers,
+      },
+    );
+    assert.equal(
+      customer.body.errors,
+      undefined,
+      JSON.stringify(customer.body),
+    );
+    const customerId = (customer.body.data!.createCustomer as { id: string })
+      .id;
+
+    const createSale = async (
+      auth: WebAuth,
+      shiftId: string,
+      unitPrice: string,
+      extra: Record<string, unknown> = {},
+    ): Promise<string> => {
+      const result = await graphql(
+        server,
+        `
+          mutation ($input: CreateSaleInput!) {
+            createSale(input: $input) {
+              sale {
+                id
+              }
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              shiftId,
+              items: [
+                {
+                  productId: fixture.productId,
+                  productUnitId: fixture.productUnitId,
+                  qty: "1",
+                  unitPrice,
+                },
+              ],
+              payments: [
+                { method: "CASH", amount: unitPrice, cashReceived: unitPrice },
+              ],
+              ...extra,
+            },
+          },
+          headers: auth.headers,
+        },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data!.createSale as { sale: { id: string } }).sale.id;
+    };
+
+    const cashierASale1 = await createSale(cashierAWeb, cashierAShift, "10000");
+    const cashierASale2 = await createSale(cashierAWeb, cashierAShift, "20000");
+    const cashierAVoided = await createSale(
+      cashierAWeb,
+      cashierAShift,
+      "30000",
+      { customerId, payments: [] },
+    );
+    const cashierBSale = await createSale(cashierBWeb, cashierBShift, "40000");
+    const ownerSale = await createSale(ownerWeb, ownerShift, "50000");
+
+    const voided = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          voidSale(id: $id, reason: "dashboard scope review") {
+            id
+            status
+          }
+        }
+      `,
+      { variables: { id: cashierAVoided }, headers: ownerWeb.headers },
+    );
+    assert.equal(voided.body.errors, undefined, JSON.stringify(voided.body));
+    assert.equal(
+      (voided.body.data!.voidSale as { status: string }).status,
+      "VOIDED",
+    );
+
+    const dateSeed = Number.parseInt(randomSuffix().slice(0, 8), 16);
+    const baseTime =
+      Date.UTC(1970, 0, 1) + (dateSeed % 15000) * 24 * 60 * 60 * 1000;
+    const saleDates = Array.from({ length: 5 }, (_, index) =>
+      new Date(baseTime + index * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10),
+    );
+    const [cashierADate1, cashierADate2, cashierBDate, ownerDate, voidedDate] =
+      saleDates;
+
+    const stampSale = async (id: string, date: string): Promise<void> => {
+      const soldAt = `${date}T03:00:00.000Z`;
+      await testSql`
+        update sales
+        set created_at = ${soldAt}::timestamptz,
+            updated_at = ${soldAt}::timestamptz
+        where id = ${id}`;
+    };
+    await Promise.all([
+      stampSale(cashierASale1, cashierADate1),
+      stampSale(cashierASale2, cashierADate2),
+      stampSale(cashierBSale, cashierBDate),
+      stampSale(ownerSale, ownerDate),
+      stampSale(cashierAVoided, voidedDate),
+    ]);
+
+    const range = { from: saleDates[0], to: saleDates[4] };
+    const dashboardQuery = `
+      query ($range: DateRangeInput!) {
+        dashboardSummary(range: $range) {
+          salesTotal
+          cogsTotal
+          grossProfit
+          marginPercent
+          salesSeries { date saleCount total }
+          recentSales { id }
+          payablesDue { purchaseNo }
+        }
+      }
+    `;
+    const dashboardFor = async (auth: WebAuth) => {
+      const result = await graphql(server, dashboardQuery, {
+        variables: { range },
+        headers: auth.headers,
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data!.dashboardSummary as {
+        salesTotal: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
+        salesSeries: Array<{ date: string; saleCount: number; total: string }>;
+        recentSales: Array<{ id: string }>;
+        payablesDue: Array<{ purchaseNo: string }>;
+      };
+    };
+
+    const cashierADashboard = await dashboardFor(cashierAWeb);
+    assert.equal(cashierADashboard.salesTotal, "30000");
+    assert.deepEqual(cashierADashboard.salesSeries, [
+      { date: cashierADate1, saleCount: 1, total: "10000" },
+      { date: cashierADate2, saleCount: 1, total: "20000" },
+    ]);
+    assert.ok(
+      !cashierADashboard.recentSales.some(
+        (sale) =>
+          sale.id === cashierBSale ||
+          sale.id === ownerSale ||
+          sale.id === cashierAVoided,
+      ),
+    );
+    assert.equal(cashierADashboard.cogsTotal, null);
+    assert.equal(cashierADashboard.grossProfit, null);
+    assert.equal(cashierADashboard.marginPercent, null);
+    assert.deepEqual(cashierADashboard.payablesDue, []);
+
+    const cashierBDashboard = await dashboardFor(cashierBWeb);
+    assert.equal(cashierBDashboard.salesTotal, "40000");
+    assert.deepEqual(cashierBDashboard.salesSeries, [
+      { date: cashierBDate, saleCount: 1, total: "40000" },
+    ]);
+    assert.ok(
+      !cashierBDashboard.recentSales.some(
+        (sale) =>
+          sale.id === cashierASale1 ||
+          sale.id === cashierASale2 ||
+          sale.id === ownerSale ||
+          sale.id === cashierAVoided,
+      ),
+    );
+
+    const allSeries = [
+      { date: cashierADate1, saleCount: 1, total: "10000" },
+      { date: cashierADate2, saleCount: 1, total: "20000" },
+      { date: cashierBDate, saleCount: 1, total: "40000" },
+      { date: ownerDate, saleCount: 1, total: "50000" },
+    ];
+    const ownerDashboard = await dashboardFor(ownerWeb);
+    const adminDashboard = await dashboardFor(adminWeb);
+    for (const [role, payload] of [
+      ["OWNER", ownerDashboard],
+      ["ADMIN", adminDashboard],
+    ] as const) {
+      assert.equal(payload.salesTotal, "120000", `${role} sales total`);
+      assert.deepEqual(payload.salesSeries, allSeries, `${role} sales series`);
+    }
+
+    const warehouseDashboard = await dashboardFor(warehouseWeb);
+    assert.equal(warehouseDashboard.salesTotal, "0");
+    assert.deepEqual(warehouseDashboard.salesSeries, []);
+    assert.deepEqual(warehouseDashboard.recentSales, []);
+    assert.deepEqual(warehouseDashboard.payablesDue, []);
+
+    const salesListFor = async (auth: WebAuth) => {
+      const result = await graphql(
+        server,
+        `
+          query ($filter: SaleFilter) {
+            sales(filter: $filter, page: { page: 1, pageSize: 50 }) {
+              items {
+                id
+                status
+                totalAmount
+              }
+              pageInfo {
+                total
+              }
+            }
+          }
+        `,
+        {
+          variables: {
+            filter: { status: "COMPLETED", range },
+          },
+          headers: auth.headers,
+        },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data!.sales as {
+        items: Array<{ id: string; status: string; totalAmount: string }>;
+        pageInfo: { total: number };
+      };
+    };
+    const cashierASales = await salesListFor(cashierAWeb);
+    assert.deepEqual(
+      cashierASales.items.map((sale) => sale.id).sort(),
+      [cashierASale1, cashierASale2].sort(),
+    );
+    assert.equal(cashierASales.pageInfo.total, 2);
+    assert.equal(
+      BigInt(cashierADashboard.salesTotal),
+      cashierASales.items.reduce(
+        (total, sale) => total + BigInt(sale.totalAmount),
+        0n,
+      ),
+    );
+
+    const cashierBSales = await salesListFor(cashierBWeb);
+    assert.deepEqual(
+      cashierBSales.items.map((sale) => sale.id),
+      [cashierBSale],
+    );
+    assert.equal(
+      BigInt(cashierBDashboard.salesTotal),
+      cashierBSales.items.reduce(
+        (total, sale) => total + BigInt(sale.totalAmount),
+        0n,
+      ),
+    );
+
+    const allCashierASales = await graphql(
+      server,
+      `
+        {
+          sales(page: { page: 1, pageSize: 50 }) {
+            items {
+              id
+              status
+            }
+          }
+        }
+      `,
+      { headers: cashierAWeb.headers },
+    );
+    assert.equal(
+      allCashierASales.body.errors,
+      undefined,
+      JSON.stringify(allCashierASales.body),
+    );
+    assert.ok(
+      (
+        allCashierASales.body.data!.sales as {
+          items: Array<{ id: string; status: string }>;
+        }
+      ).items.some(
+        (sale) => sale.id === cashierAVoided && sale.status === "VOIDED",
+      ),
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("Android supplier reads are allowed but writes stay denied", async () => {
   const owner = await createUser("OWNER");
   const warehouse = await createUser("WAREHOUSE");
@@ -3056,6 +3391,87 @@ test("CASHIER cannot read transfer or opname documents", async () => {
     );
     assert.equal(opname.body.errors, undefined, JSON.stringify(opname.body));
     const opnameId = (opname.body.data!.createOpname as { id: string }).id;
+
+    const dashboardQuery = `
+      {
+        dashboardSummary {
+          asOf
+          salesTotal
+          cogsTotal
+          grossProfit
+          marginPercent
+          salesSeries { date saleCount total }
+          stockStatus { ok low out }
+          lowStock { productId }
+          payablesDue { purchaseNo }
+          recentSales { id }
+          pendingTransfers { id }
+          pendingOpnames { id }
+        }
+      }
+    `;
+    for (const [role, auth] of [
+      ["OWNER", ownerWeb],
+      ["ADMIN", adminWeb],
+      ["WAREHOUSE", warehouseWeb],
+      ["CASHIER", cashierWeb],
+    ] as const) {
+      const result = await graphql(server, dashboardQuery, {
+        headers: auth.headers,
+      });
+      assert.equal(
+        result.body.errors,
+        undefined,
+        `${role}: ${JSON.stringify(result.body.errors)}`,
+      );
+      const dashboard = result.body.data!.dashboardSummary as {
+        asOf: string;
+        salesTotal: string;
+        cogsTotal: string | null;
+        grossProfit: string | null;
+        marginPercent: string | null;
+        salesSeries: unknown[];
+        stockStatus: { ok: number; low: number; out: number };
+        lowStock: unknown[];
+        payablesDue: unknown[];
+        recentSales: unknown[];
+        pendingTransfers: Array<{ id: string }>;
+        pendingOpnames: Array<{ id: string }>;
+      };
+      assert.equal(typeof dashboard.asOf, "string", `${role} asOf`);
+      assert.equal(typeof dashboard.salesTotal, "string", `${role} salesTotal`);
+      assert.ok(Array.isArray(dashboard.salesSeries), `${role} salesSeries`);
+      assert.ok(Array.isArray(dashboard.lowStock), `${role} lowStock`);
+      assert.ok(Array.isArray(dashboard.payablesDue), `${role} payablesDue`);
+      assert.ok(Array.isArray(dashboard.recentSales), `${role} recentSales`);
+      assert.ok(
+        Number.isInteger(dashboard.stockStatus.ok) &&
+          Number.isInteger(dashboard.stockStatus.low) &&
+          Number.isInteger(dashboard.stockStatus.out),
+        `${role} stockStatus`,
+      );
+      if (role === "CASHIER") {
+        assert.deepEqual(
+          dashboard.pendingTransfers,
+          [],
+          `${role} pending transfers`,
+        );
+        assert.deepEqual(
+          dashboard.pendingOpnames,
+          [],
+          `${role} pending opnames`,
+        );
+      } else {
+        assert.ok(
+          dashboard.pendingTransfers.some((item) => item.id === transferId),
+          `${role} pending transfers`,
+        );
+        assert.ok(
+          dashboard.pendingOpnames.some((item) => item.id === opnameId),
+          `${role} pending opnames`,
+        );
+      }
+    }
 
     const documentsQuery = `
       query ($transferId: ID!, $opnameId: ID!) {
