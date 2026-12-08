@@ -140,16 +140,6 @@ export function SalesPage() {
     }));
   };
 
-  const returnPreview = () => {
-    const sale = selected();
-    if (!sale) return 0;
-
-    return sale.items.reduce((sum, item) => {
-      const quantity = returnQuantities()[item.productId] ?? 0;
-      return sum + quantity * (item.price - item.discount);
-    }, 0);
-  };
-
   const submitReturn = async () => {
     const sale = selected();
     if (!sale || saving()) return;
@@ -414,9 +404,9 @@ export function SalesPage() {
                             <Td align="right">{item.quantity}</Td>
                             <Td align="right">{formatRupiah(item.price)}</Td>
                             <Td align="right">
-                              {formatRupiah(
-                                (item.quantity - item.returned) * item.price,
-                              )}
+                              {item.subtotal === undefined
+                                ? "—"
+                                : formatRupiah(item.subtotal)}
                             </Td>
                           </tr>
                         )}
@@ -479,8 +469,9 @@ export function SalesPage() {
                           <div>
                             <b class="text-sm text-ink">{item.name}</b>
                             <div class="text-xs text-ink-muted">
-                              Sisa {remaining()} {item.unit} ·{" "}
-                              {formatRupiah(item.price - item.discount)}/unit
+                              Sisa {remaining()} {item.unit} · harga{" "}
+                              {formatRupiah(item.price)} · diskon{" "}
+                              {formatRupiah(item.discount)}/unit
                             </div>
                           </div>
                           <Input
@@ -511,10 +502,9 @@ export function SalesPage() {
                   placeholder="Contoh: barang rusak atau salah kirim."
                 />
               </Field>
-              <div class="flex justify-between border-t border-line pt-2 text-sm">
-                <span class="text-ink-muted">Nilai retur</span>
-                <b>{formatRupiah(returnPreview())}</b>
-              </div>
+              <p class="border-t border-line pt-2 text-xs text-ink-muted">
+                Nilai retur dihitung server saat retur disimpan.
+              </p>
               <Show when={returnError()}>
                 <p role="alert" class="text-xs font-semibold text-danger">
                   {returnError()}

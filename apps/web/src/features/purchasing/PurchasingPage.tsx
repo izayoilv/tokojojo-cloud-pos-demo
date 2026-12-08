@@ -553,7 +553,11 @@ export function PurchasingPage() {
                                 {supplier.phone}
                               </div>
                             </Td>
-                            <Td align="center">{supplier.termDays} hari</Td>
+                            <Td align="center">
+                              {supplier.termDays === null
+                                ? "—"
+                                : `${supplier.termDays} hari`}
+                            </Td>
                             <Td align="right">
                               {formatRupiah(supplier.payable)}
                             </Td>

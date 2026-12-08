@@ -74,6 +74,17 @@ export function percentToNumber(value: string | null | undefined): number {
   return scaledToNumber(decimalToScaled(value, 4), 4);
 }
 
+export function scaledPercentage(
+  numerator: bigint,
+  denominator: bigint,
+  scale = 4,
+): number | null {
+  if (denominator === 0n) return null;
+  const factor = powerOfTen(scale);
+  const scaled = (numerator * 100n * factor) / denominator;
+  return scaledToNumber(scaled, scale);
+}
+
 export function scaledSum(values: bigint[]): bigint {
   return values.reduce((total, value) => total + value, 0n);
 }

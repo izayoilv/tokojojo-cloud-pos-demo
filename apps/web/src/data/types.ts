@@ -51,6 +51,7 @@ export type SaleItem = {
   cost: number;
   discount: number;
   returned: number;
+  subtotal?: number;
 };
 
 export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "RETURNED" | "VOIDED";
@@ -114,7 +115,7 @@ export type StoreSettings = {
   receiptSize: string;
   showPrice: boolean;
   defaultLocation: LocationCode;
-  lowStockPercent: number;
+  lowStockPercent: number | null;
 };
 
 export type SaleTotals = {
@@ -140,7 +141,7 @@ export type Supplier = {
   contact: string;
   phone: string;
   address: string;
-  termDays: number;
+  termDays: number | null;
   payable: number;
   active: boolean;
 };
@@ -253,7 +254,7 @@ export type WebSession = {
   device: string;
   created: string;
   lastSeen: string;
-  current: boolean;
+  current: boolean | null;
 };
 
 export type ReceiptSettings = {
@@ -315,6 +316,7 @@ export type SalesReportData = {
   discountTotal: number;
   returnsTotal: number;
   saleCount: number;
+  marginPercent: number | null;
   rows: SalesReportRow[];
 };
 

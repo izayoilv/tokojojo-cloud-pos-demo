@@ -4,6 +4,7 @@ import {
   decimalToScaled,
   moneyToNumber,
   quantityToNumber,
+  scaledPercentage,
   scaledToNumber,
 } from "./decimal";
 
@@ -20,5 +21,10 @@ describe("decimal strings", () => {
   it("parses money without float arithmetic and renders display numbers", () => {
     expect(moneyToNumber("1234567.89")).toBe(1234567.89);
     expect(moneyToNumber(null)).toBe(0);
+  });
+
+  it("computes percentages from scaled integers", () => {
+    expect(scaledPercentage(1050000n, 2250000n)).toBe(46.6666);
+    expect(scaledPercentage(1n, 0n)).toBeNull();
   });
 });
