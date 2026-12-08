@@ -12,9 +12,12 @@ import {
 import { Plus, Trash2 } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
 
+import { isMockDataSource } from "../../app/dataSource";
+import { isUnknownOutcome } from "../../data/mutations";
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
 import { baseUnit, baseUnitCost, baseUnitPrice } from "../../lib/calc";
+import { decimalToNumber, quantityToNumber } from "../../lib/decimal";
 import { validateProductInput } from "./productValidation";
 
 let unitSequence = 1;
@@ -41,6 +44,7 @@ export function ProductFormModal(props: {
   onSaved: () => void;
 }) {
   const toast = useToast();
+  const mockMode = isMockDataSource();
   const categoryOptions = () => {
     const options = [...props.categories];
     const current = props.product?.category;
@@ -102,9 +106,9 @@ export function ProductFormModal(props: {
 
   const save = async () => {
     const values = form();
-    const price = Math.round(Number(values.price));
+    const price = decimalToNumber(values.price, 2);
     const cost =
-      values.cost.trim() === "" ? null : Math.round(Number(values.cost));
+      values.cost.trim() === "" ? null : decimalToNumber(values.cost, 2);
     const units = productUnits().map((unit) =>
       unit.conversionQty === 1
         ? {
@@ -127,8 +131,8 @@ export function ProductFormModal(props: {
       price,
       warehouseStock: props.product?.warehouseStock ?? 0,
       storeStock: props.product?.storeStock ?? 0,
-      minStock: Math.round(Number(values.minStock)),
-      minStoreStock: Math.round(Number(values.minStoreStock)),
+      minStock: quantityToNumber(values.minStock),
+      minStoreStock: quantityToNumber(values.minStoreStock),
       color: props.product?.color ?? "#0F766E",
       units,
       active: values.active,
@@ -145,6 +149,7 @@ export function ProductFormModal(props: {
       props.onSaved();
       props.onClose();
     } catch (caught) {
+      if (isUnknownOutcome(caught)) props.onSaved();
       toast.notify(
         caught instanceof Error ? caught.message : "Produk gagal disimpan.",
         "danger",
@@ -212,11 +217,20 @@ export function ProductFormModal(props: {
               </For>
             </Select>
           </Field>
-          <Field label="SKU" required error={errors().sku}>
+          <Field
+            label="SKU"
+            required
+            error={errors().sku}
+            hint={
+              !mockMode && props.product
+                ? "SKU tidak dapat diubah lewat API."
+                : undefined
+            }
+          >
             <Input
               class="font-mono"
               value={form().sku}
-              disabled={readOnly}
+              disabled={readOnly || (!mockMode && Boolean(props.product))}
               onInput={(event) => update("sku", event.currentTarget.value)}
             />
           </Field>
@@ -228,19 +242,30 @@ export function ProductFormModal(props: {
               onInput={(event) => update("barcode", event.currentTarget.value)}
             />
           </Field>
-          <Field label="Merek">
+          <Field
+            label="Merek"
+            hint={
+              mockMode ? undefined : "Merek tidak disimpan oleh server API."
+            }
+          >
             <Input
               value={form().brand}
-              disabled={readOnly}
+              disabled={readOnly || !mockMode}
               onInput={(event) => update("brand", event.currentTarget.value)}
             />
           </Field>
           <Show when={props.canViewCost}>
-            <Field label="HPP dasar" error={errors().cost}>
+            <Field
+              label="HPP dasar"
+              error={errors().cost}
+              hint={
+                mockMode ? undefined : "HPP dihitung server dari pembelian."
+              }
+            >
               <Input
                 type="number"
                 value={form().cost}
-                disabled={readOnly}
+                disabled={readOnly || !mockMode}
                 onInput={(event) => update("cost", event.currentTarget.value)}
               />
             </Field>
@@ -286,7 +311,7 @@ export function ProductFormModal(props: {
                       id: `PU-NEW-${Date.now()}-${unitSequence++}`,
                       name: "Pcs",
                       conversionQty: 1,
-                      sellingPrice: Number(form().price) || 0,
+                      sellingPrice: decimalToNumber(form().price, 2),
                       barcode: "",
                     },
                   ])
@@ -317,7 +342,7 @@ export function ProductFormModal(props: {
                       updateUnit(
                         index(),
                         "conversionQty",
-                        Number(event.currentTarget.value),
+                        quantityToNumber(event.currentTarget.value),
                       )
                     }
                   />
@@ -326,7 +351,7 @@ export function ProductFormModal(props: {
                     type="number"
                     value={
                       unit.conversionQty === 1
-                        ? Number(form().price) || 0
+                        ? decimalToNumber(form().price, 2)
                         : unit.sellingPrice
                     }
                     disabled={readOnly || unit.conversionQty === 1}
@@ -334,7 +359,7 @@ export function ProductFormModal(props: {
                       updateUnit(
                         index(),
                         "sellingPrice",
-                        Number(event.currentTarget.value),
+                        decimalToNumber(event.currentTarget.value, 2),
                       )
                     }
                   />
@@ -402,8 +427,11 @@ export function ProductFormModal(props: {
               penjualan.
             </span>
           </div>
-          <Field label="Catatan internal">
-            <Textarea placeholder="Opsional" disabled={readOnly} />
+          <Field
+            label="Catatan internal"
+            hint={mockMode ? undefined : "Catatan tidak disimpan server API."}
+          >
+            <Textarea placeholder="Opsional" disabled />
           </Field>
         </Show>
       </div>

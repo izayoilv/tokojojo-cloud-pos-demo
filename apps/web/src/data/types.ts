@@ -42,6 +42,7 @@ export type Product = {
 };
 
 export type SaleItem = {
+  id: string;
   productId: string;
   name: string;
   productUnitId?: string;
@@ -60,6 +61,14 @@ export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "RETURNED" | "VOIDED";
 export type PaymentMethod =
   "TUNAI" | "QRIS" | "DEBIT" | "TRANSFER" | "HUTANG" | "CAMPURAN";
 
+export type SalePayment = {
+  id: string;
+  method: PaymentMethod;
+  amount: number;
+  cashReceived: number;
+  paidAt: string;
+};
+
 export type Sale = {
   id: string;
   number: string;
@@ -71,7 +80,20 @@ export type Sale = {
   received: number;
   paid: number;
   items: SaleItem[];
+  payments?: SalePayment[];
   totals?: SaleTotals;
+};
+
+export type SaleReturnResult = {
+  id: string;
+  returnNo: string;
+  saleId: string;
+  reason: string;
+  totalRefund: number;
+  cashRefund: number;
+  refundMethod: string | null;
+  refundedAt: string | null;
+  createdAt: string;
 };
 
 export type TransferItem = {

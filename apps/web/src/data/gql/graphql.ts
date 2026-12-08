@@ -110,6 +110,106 @@ export type WebStockBalancesQuery = {
   };
 };
 
+export type WebProductFieldsFragment = {
+  id: string;
+  sku: string;
+  name: string;
+  isActive: boolean;
+  categoryId: string;
+  baseUnit: string;
+  avgCost: string | null;
+  category: { id: string; name: string };
+  thresholds: Array<{ location: Types.StockLocation; minQty: string }>;
+  units: Array<{
+    id: string;
+    productId: string;
+    unitName: string;
+    conversionQty: string;
+    sellingPrice: string;
+    barcode: string | null;
+  }>;
+};
+
+export type WebCreateProductMutationVariables = Exact<{
+  input: Types.CreateProductInput;
+}>;
+
+export type WebCreateProductMutation = {
+  createProduct: {
+    id: string;
+    sku: string;
+    name: string;
+    isActive: boolean;
+    categoryId: string;
+    baseUnit: string;
+    avgCost: string | null;
+    category: { id: string; name: string };
+    thresholds: Array<{ location: Types.StockLocation; minQty: string }>;
+    units: Array<{
+      id: string;
+      productId: string;
+      unitName: string;
+      conversionQty: string;
+      sellingPrice: string;
+      barcode: string | null;
+    }>;
+  };
+};
+
+export type WebUpdateProductMutationVariables = Exact<{
+  id: string | number;
+  input: Types.UpdateProductInput;
+}>;
+
+export type WebUpdateProductMutation = {
+  updateProduct: {
+    id: string;
+    sku: string;
+    name: string;
+    isActive: boolean;
+    categoryId: string;
+    baseUnit: string;
+    avgCost: string | null;
+    category: { id: string; name: string };
+    thresholds: Array<{ location: Types.StockLocation; minQty: string }>;
+    units: Array<{
+      id: string;
+      productId: string;
+      unitName: string;
+      conversionQty: string;
+      sellingPrice: string;
+      barcode: string | null;
+    }>;
+  };
+};
+
+export type WebSetProductActiveMutationVariables = Exact<{
+  id: string | number;
+  active: boolean;
+}>;
+
+export type WebSetProductActiveMutation = {
+  setProductActive: {
+    id: string;
+    sku: string;
+    name: string;
+    isActive: boolean;
+    categoryId: string;
+    baseUnit: string;
+    avgCost: string | null;
+    category: { id: string; name: string };
+    thresholds: Array<{ location: Types.StockLocation; minQty: string }>;
+    units: Array<{
+      id: string;
+      productId: string;
+      unitName: string;
+      conversionQty: string;
+      sellingPrice: string;
+      barcode: string | null;
+    }>;
+  };
+};
+
 export type WebCustomersQueryVariables = Exact<{
   filter?: Types.CustomerFilter | null | undefined;
   page?: Types.PageInput | null | undefined;
@@ -133,6 +233,66 @@ export type WebCustomersQuery = {
       isActive: boolean;
       outstandingReceivable: string;
     }>;
+  };
+};
+
+export type WebCustomerFieldsFragment = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  isActive: boolean;
+  outstandingReceivable: string;
+};
+
+export type WebCreateCustomerMutationVariables = Exact<{
+  input: Types.CustomerInput;
+}>;
+
+export type WebCreateCustomerMutation = {
+  createCustomer: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+    outstandingReceivable: string;
+  };
+};
+
+export type WebUpdateCustomerMutationVariables = Exact<{
+  id: string | number;
+  input: Types.CustomerInput;
+}>;
+
+export type WebUpdateCustomerMutation = {
+  updateCustomer: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+    outstandingReceivable: string;
+  };
+};
+
+export type WebSetCustomerActiveMutationVariables = Exact<{
+  id: string | number;
+  active: boolean;
+}>;
+
+export type WebSetCustomerActiveMutation = {
+  setCustomerActive: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+    outstandingReceivable: string;
   };
 };
 
@@ -256,6 +416,26 @@ export type WebFinanceReportQuery = {
   };
 };
 
+export type WebCreateCashFlowMutationVariables = Exact<{
+  input: Types.CreateCashFlowInput;
+}>;
+
+export type WebCreateCashFlowMutation = {
+  createCashFlow: {
+    id: string;
+    createdAt: string;
+    type: Types.CashFlowType;
+    category: Types.CashFlowCategory;
+    amount: string;
+    paymentMethod: Types.PaymentMethod;
+    referenceType: Types.CashFlowReferenceType;
+    referenceId: string | null;
+    source: Types.CashFlowSource;
+    notes: string | null;
+    createdBy: { id: string; name: string };
+  };
+};
+
 export type WebPurchasesQueryVariables = Exact<{
   filter?: Types.PurchaseFilter | null | undefined;
   page?: Types.PageInput | null | undefined;
@@ -323,6 +503,132 @@ export type WebPayablesQuery = {
       paymentStatus: Types.PaymentStatus;
       purchase: { id: string; purchaseNo: string };
       supplier: { id: string; name: string };
+    }>;
+  };
+};
+
+export type WebPurchaseFieldsFragment = {
+  id: string;
+  purchaseNo: string;
+  supplierId: string;
+  supplierName: string;
+  supplierInvoiceNo: string | null;
+  dueDate: string | null;
+  receivedAt: string;
+  createdAt: string;
+  status: Types.PurchaseStatus;
+  paymentStatus: Types.PaymentStatus;
+  totalAmount: string;
+  paid: string;
+  outstanding: string;
+  items: Array<{
+    id: string;
+    productId: string;
+    productName: string;
+    productUnitId: string;
+    qty: string;
+    qtyBase: string;
+    unitCost: string;
+    unitName: string;
+    subtotal: string;
+  }>;
+};
+
+export type WebCreatePurchaseMutationVariables = Exact<{
+  input: Types.CreatePurchaseInput;
+}>;
+
+export type WebCreatePurchaseMutation = {
+  createPurchase: {
+    id: string;
+    purchaseNo: string;
+    supplierId: string;
+    supplierName: string;
+    supplierInvoiceNo: string | null;
+    dueDate: string | null;
+    receivedAt: string;
+    createdAt: string;
+    status: Types.PurchaseStatus;
+    paymentStatus: Types.PaymentStatus;
+    totalAmount: string;
+    paid: string;
+    outstanding: string;
+    items: Array<{
+      id: string;
+      productId: string;
+      productName: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      unitCost: string;
+      unitName: string;
+      subtotal: string;
+    }>;
+  };
+};
+
+export type WebCancelPurchaseMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebCancelPurchaseMutation = {
+  cancelPurchase: {
+    id: string;
+    purchaseNo: string;
+    supplierId: string;
+    supplierName: string;
+    supplierInvoiceNo: string | null;
+    dueDate: string | null;
+    receivedAt: string;
+    createdAt: string;
+    status: Types.PurchaseStatus;
+    paymentStatus: Types.PaymentStatus;
+    totalAmount: string;
+    paid: string;
+    outstanding: string;
+    items: Array<{
+      id: string;
+      productId: string;
+      productName: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      unitCost: string;
+      unitName: string;
+      subtotal: string;
+    }>;
+  };
+};
+
+export type WebAddPurchasePaymentMutationVariables = Exact<{
+  input: Types.AddPurchasePaymentInput;
+}>;
+
+export type WebAddPurchasePaymentMutation = {
+  addPurchasePayment: {
+    id: string;
+    purchaseNo: string;
+    supplierId: string;
+    supplierName: string;
+    supplierInvoiceNo: string | null;
+    dueDate: string | null;
+    receivedAt: string;
+    createdAt: string;
+    status: Types.PurchaseStatus;
+    paymentStatus: Types.PaymentStatus;
+    totalAmount: string;
+    paid: string;
+    outstanding: string;
+    items: Array<{
+      id: string;
+      productId: string;
+      productName: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      unitCost: string;
+      unitName: string;
+      subtotal: string;
     }>;
   };
 };
@@ -453,6 +759,7 @@ export type WebSalesQuery = {
         amount: string;
         cashReceived: string;
         change: string;
+        paidAt: string;
       }>;
     }>;
   };
@@ -480,6 +787,47 @@ export type WebReceivablesQuery = {
       paymentStatus: Types.PaymentStatus;
       customer: { id: string; name: string };
       sale: { id: string; invoiceNo: string };
+    }>;
+  };
+};
+
+export type WebVoidSaleMutationVariables = Exact<{
+  id: string | number;
+  reason: string;
+}>;
+
+export type WebVoidSaleMutation = {
+  voidSale: {
+    id: string;
+    invoiceNo: string;
+    status: Types.SaleStatus;
+    totalAmount: string;
+    paid: string | null;
+    outstanding: string | null;
+  };
+};
+
+export type WebCreateSaleReturnMutationVariables = Exact<{
+  input: Types.CreateSaleReturnInput;
+}>;
+
+export type WebCreateSaleReturnMutation = {
+  createSaleReturn: {
+    id: string;
+    returnNo: string;
+    saleId: string;
+    reason: string;
+    totalRefund: string;
+    cashRefund: string;
+    refundMethod: Types.PaymentMethod | null;
+    refundedAt: string | null;
+    createdAt: string;
+    items: Array<{
+      id: string;
+      saleItemId: string;
+      qty: string;
+      qtyBase: string;
+      refundAmount: string;
     }>;
   };
 };
@@ -550,6 +898,83 @@ export type WebSessionsQuery = {
     user: { id: string; name: string };
   }>;
 };
+
+export type WebDeviceFieldsFragment = {
+  id: string;
+  name: string;
+  platform: Types.DevicePlatform;
+  status: Types.DeviceStatus;
+  lastSeenAt: string | null;
+  createdAt: string;
+};
+
+export type WebUpdateStoreSettingsMutationVariables = Exact<{
+  input: Types.UpdateStoreSettingsInput;
+}>;
+
+export type WebUpdateStoreSettingsMutation = {
+  updateStoreSettings: {
+    storeName: string;
+    tagline: string | null;
+    address: string | null;
+    city: string | null;
+    phone: string | null;
+    npwp: string | null;
+    defaultLocation: Types.StockLocation;
+    lowStockGuidance: string | null;
+    updatedAt: string;
+  };
+};
+
+export type WebUpdateReceiptSettingsMutationVariables = Exact<{
+  input: Types.UpdateReceiptSettingsInput;
+}>;
+
+export type WebUpdateReceiptSettingsMutation = {
+  updateReceiptSettings: {
+    paperSize: Types.ReceiptPaperSize;
+    showPrice: boolean;
+    footerText: string | null;
+    autoPrint: boolean;
+    updatedAt: string;
+  };
+};
+
+export type WebApproveDeviceMutationVariables = Exact<{
+  deviceId: string | number;
+}>;
+
+export type WebApproveDeviceMutation = {
+  approveDevice: {
+    id: string;
+    name: string;
+    platform: Types.DevicePlatform;
+    status: Types.DeviceStatus;
+    lastSeenAt: string | null;
+    createdAt: string;
+  };
+};
+
+export type WebRevokeDeviceMutationVariables = Exact<{
+  deviceId: string | number;
+}>;
+
+export type WebRevokeDeviceMutation = {
+  revokeDevice: {
+    id: string;
+    name: string;
+    platform: Types.DevicePlatform;
+    status: Types.DeviceStatus;
+    lastSeenAt: string | null;
+    createdAt: string;
+  };
+};
+
+export type WebRevokeSessionMutationVariables = Exact<{
+  sessionId: string | number;
+}>;
+
+export type WebRevokeSessionMutation = { revokeSession: boolean };
 
 export type WebStockMovementsQueryVariables = Exact<{
   filter?: Types.StockMovementFilter | null | undefined;
@@ -653,6 +1078,227 @@ export type WebOpnamesQuery = {
   };
 };
 
+export type WebTransferFieldsFragment = {
+  id: string;
+  transferNo: string;
+  fromLocation: Types.StockLocation;
+  toLocation: Types.StockLocation;
+  status: Types.TransferStatus;
+  createdAt: string;
+  completedAt: string | null;
+  createdBy: { id: string; name: string };
+  reviewedBy: { id: string; name: string } | null;
+  items: Array<{
+    id: string;
+    productId: string;
+    productUnitId: string;
+    qty: string;
+    qtyBase: string;
+    product: { id: string; name: string };
+    unit: { id: string; unitName: string };
+  }>;
+};
+
+export type WebCreateTransferMutationVariables = Exact<{
+  input: Types.CreateTransferInput;
+}>;
+
+export type WebCreateTransferMutation = {
+  createTransfer: {
+    id: string;
+    transferNo: string;
+    fromLocation: Types.StockLocation;
+    toLocation: Types.StockLocation;
+    status: Types.TransferStatus;
+    createdAt: string;
+    completedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      product: { id: string; name: string };
+      unit: { id: string; unitName: string };
+    }>;
+  };
+};
+
+export type WebCompleteTransferMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebCompleteTransferMutation = {
+  completeTransfer: {
+    id: string;
+    transferNo: string;
+    fromLocation: Types.StockLocation;
+    toLocation: Types.StockLocation;
+    status: Types.TransferStatus;
+    createdAt: string;
+    completedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      product: { id: string; name: string };
+      unit: { id: string; unitName: string };
+    }>;
+  };
+};
+
+export type WebCancelTransferMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebCancelTransferMutation = {
+  cancelTransfer: {
+    id: string;
+    transferNo: string;
+    fromLocation: Types.StockLocation;
+    toLocation: Types.StockLocation;
+    status: Types.TransferStatus;
+    createdAt: string;
+    completedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      productUnitId: string;
+      qty: string;
+      qtyBase: string;
+      product: { id: string; name: string };
+      unit: { id: string; unitName: string };
+    }>;
+  };
+};
+
+export type WebOpnameFieldsFragment = {
+  id: string;
+  opnameNo: string;
+  location: Types.StockLocation;
+  status: Types.OpnameStatus;
+  createdAt: string;
+  submittedAt: string | null;
+  createdBy: { id: string; name: string };
+  reviewedBy: { id: string; name: string } | null;
+  items: Array<{
+    id: string;
+    productId: string;
+    physicalQty: string;
+    systemQty: string;
+    diffQty: string;
+    product: { id: string; name: string };
+  }>;
+};
+
+export type WebCreateOpnameMutationVariables = Exact<{
+  input: Types.CreateOpnameInput;
+}>;
+
+export type WebCreateOpnameMutation = {
+  createOpname: {
+    id: string;
+    opnameNo: string;
+    location: Types.StockLocation;
+    status: Types.OpnameStatus;
+    createdAt: string;
+    submittedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      physicalQty: string;
+      systemQty: string;
+      diffQty: string;
+      product: { id: string; name: string };
+    }>;
+  };
+};
+
+export type WebSubmitOpnameMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebSubmitOpnameMutation = {
+  submitOpname: {
+    id: string;
+    opnameNo: string;
+    location: Types.StockLocation;
+    status: Types.OpnameStatus;
+    createdAt: string;
+    submittedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      physicalQty: string;
+      systemQty: string;
+      diffQty: string;
+      product: { id: string; name: string };
+    }>;
+  };
+};
+
+export type WebApproveOpnameMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebApproveOpnameMutation = {
+  approveOpname: {
+    id: string;
+    opnameNo: string;
+    location: Types.StockLocation;
+    status: Types.OpnameStatus;
+    createdAt: string;
+    submittedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      physicalQty: string;
+      systemQty: string;
+      diffQty: string;
+      product: { id: string; name: string };
+    }>;
+  };
+};
+
+export type WebRejectOpnameMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebRejectOpnameMutation = {
+  rejectOpname: {
+    id: string;
+    opnameNo: string;
+    location: Types.StockLocation;
+    status: Types.OpnameStatus;
+    createdAt: string;
+    submittedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      physicalQty: string;
+      systemQty: string;
+      diffQty: string;
+      product: { id: string; name: string };
+    }>;
+  };
+};
+
 export type WebSuppliersQueryVariables = Exact<{
   filter?: Types.SupplierFilter | null | undefined;
   page?: Types.PageInput | null | undefined;
@@ -675,6 +1321,62 @@ export type WebSuppliersQuery = {
       notes: string | null;
       isActive: boolean;
     }>;
+  };
+};
+
+export type WebSupplierFieldsFragment = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  isActive: boolean;
+};
+
+export type WebCreateSupplierMutationVariables = Exact<{
+  input: Types.SupplierInput;
+}>;
+
+export type WebCreateSupplierMutation = {
+  createSupplier: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+  };
+};
+
+export type WebUpdateSupplierMutationVariables = Exact<{
+  id: string | number;
+  input: Types.SupplierInput;
+}>;
+
+export type WebUpdateSupplierMutation = {
+  updateSupplier: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+  };
+};
+
+export type WebSetSupplierActiveMutationVariables = Exact<{
+  id: string | number;
+  active: boolean;
+}>;
+
+export type WebSetSupplierActiveMutation = {
+  setSupplierActive: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
   };
 };
 
@@ -731,6 +1433,466 @@ export type WebAuditEventsQuery = {
   };
 };
 
+export type WebUserFieldsFragment = {
+  id: string;
+  name: string;
+  username: string;
+  role: Types.UserRole;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+};
+
+export type WebCreateUserMutationVariables = Exact<{
+  input: Types.CreateUserInput;
+}>;
+
+export type WebCreateUserMutation = {
+  createUser: {
+    id: string;
+    name: string;
+    username: string;
+    role: Types.UserRole;
+    isActive: boolean;
+    lastLoginAt: string | null;
+    createdAt: string;
+  };
+};
+
+export type WebUpdateUserMutationVariables = Exact<{
+  id: string | number;
+  input: Types.UpdateUserInput;
+}>;
+
+export type WebUpdateUserMutation = {
+  updateUser: {
+    id: string;
+    name: string;
+    username: string;
+    role: Types.UserRole;
+    isActive: boolean;
+    lastLoginAt: string | null;
+    createdAt: string;
+  };
+};
+
+export type WebSetUserActiveMutationVariables = Exact<{
+  id: string | number;
+  active: boolean;
+}>;
+
+export type WebSetUserActiveMutation = {
+  setUserActive: {
+    id: string;
+    name: string;
+    username: string;
+    role: Types.UserRole;
+    isActive: boolean;
+    lastLoginAt: string | null;
+    createdAt: string;
+  };
+};
+
+export type WebResetUserPasswordMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+export type WebResetUserPasswordMutation = {
+  resetUserPassword: {
+    temporaryPassword: string;
+    user: {
+      id: string;
+      name: string;
+      username: string;
+      role: Types.UserRole;
+      isActive: boolean;
+      lastLoginAt: string | null;
+      createdAt: string;
+    };
+  };
+};
+
+export const WebProductFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebProductFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Product" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "sku" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "categoryId" } },
+          { kind: "Field", name: { kind: "Name", value: "baseUnit" } },
+          { kind: "Field", name: { kind: "Name", value: "avgCost" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "category" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "thresholds" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "location" } },
+                { kind: "Field", name: { kind: "Name", value: "minQty" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "units" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "conversionQty" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "sellingPrice" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "barcode" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebProductFieldsFragment, unknown>;
+export const WebCustomerFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebCustomerFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Customer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "outstandingReceivable" },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebCustomerFieldsFragment, unknown>;
+export const WebPurchaseFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebPurchaseFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Purchase" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "purchaseNo" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierId" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierName" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierInvoiceNo" } },
+          { kind: "Field", name: { kind: "Name", value: "dueDate" } },
+          { kind: "Field", name: { kind: "Name", value: "receivedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "paymentStatus" } },
+          { kind: "Field", name: { kind: "Name", value: "totalAmount" } },
+          { kind: "Field", name: { kind: "Name", value: "paid" } },
+          { kind: "Field", name: { kind: "Name", value: "outstanding" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "productName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                { kind: "Field", name: { kind: "Name", value: "unitCost" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                { kind: "Field", name: { kind: "Name", value: "subtotal" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebPurchaseFieldsFragment, unknown>;
+export const WebDeviceFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebDeviceFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Device" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "platform" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "lastSeenAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebDeviceFieldsFragment, unknown>;
+export const WebTransferFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebTransferFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockTransfer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "transferNo" } },
+          { kind: "Field", name: { kind: "Name", value: "fromLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "toLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "completedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "unit" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "unitName" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebTransferFieldsFragment, unknown>;
+export const WebOpnameFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebOpnameFieldsFragment, unknown>;
+export const WebSupplierFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSupplierFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Supplier" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebSupplierFieldsFragment, unknown>;
+export const WebUserFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebUserFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "User" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "username" } },
+          { kind: "Field", name: { kind: "Name", value: "role" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "lastLoginAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebUserFieldsFragment, unknown>;
 export const LoginDocument = {
   kind: "Document",
   definitions: [
@@ -1222,6 +2384,398 @@ export const WebStockBalancesDocument = {
   WebStockBalancesQuery,
   WebStockBalancesQueryVariables
 >;
+export const WebCreateProductDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateProduct" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateProductInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createProduct" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebProductFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebProductFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Product" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "sku" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "categoryId" } },
+          { kind: "Field", name: { kind: "Name", value: "baseUnit" } },
+          { kind: "Field", name: { kind: "Name", value: "avgCost" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "category" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "thresholds" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "location" } },
+                { kind: "Field", name: { kind: "Name", value: "minQty" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "units" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "conversionQty" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "sellingPrice" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "barcode" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateProductMutation,
+  WebCreateProductMutationVariables
+>;
+export const WebUpdateProductDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateProduct" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "UpdateProductInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateProduct" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebProductFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebProductFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Product" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "sku" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "categoryId" } },
+          { kind: "Field", name: { kind: "Name", value: "baseUnit" } },
+          { kind: "Field", name: { kind: "Name", value: "avgCost" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "category" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "thresholds" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "location" } },
+                { kind: "Field", name: { kind: "Name", value: "minQty" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "units" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "conversionQty" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "sellingPrice" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "barcode" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateProductMutation,
+  WebUpdateProductMutationVariables
+>;
+export const WebSetProductActiveDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebSetProductActive" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "active" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "Boolean" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "setProductActive" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "active" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "active" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebProductFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebProductFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Product" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "sku" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "categoryId" } },
+          { kind: "Field", name: { kind: "Name", value: "baseUnit" } },
+          { kind: "Field", name: { kind: "Name", value: "avgCost" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "category" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "thresholds" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "location" } },
+                { kind: "Field", name: { kind: "Name", value: "minQty" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "units" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "conversionQty" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "sellingPrice" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "barcode" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebSetProductActiveMutation,
+  WebSetProductActiveMutationVariables
+>;
 export const WebCustomersDocument = {
   kind: "Document",
   definitions: [
@@ -1345,6 +2899,278 @@ export const WebCustomersDocument = {
     },
   ],
 } as unknown as DocumentNode<WebCustomersQuery, WebCustomersQueryVariables>;
+export const WebCreateCustomerDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateCustomer" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CustomerInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createCustomer" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebCustomerFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebCustomerFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Customer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "outstandingReceivable" },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateCustomerMutation,
+  WebCreateCustomerMutationVariables
+>;
+export const WebUpdateCustomerDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateCustomer" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CustomerInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateCustomer" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebCustomerFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebCustomerFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Customer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "outstandingReceivable" },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateCustomerMutation,
+  WebUpdateCustomerMutationVariables
+>;
+export const WebSetCustomerActiveDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebSetCustomerActive" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "active" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "Boolean" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "setCustomerActive" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "active" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "active" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebCustomerFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebCustomerFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Customer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "outstandingReceivable" },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebSetCustomerActiveMutation,
+  WebSetCustomerActiveMutationVariables
+>;
 export const WebDashboardSummaryDocument = {
   kind: "Document",
   definitions: [
@@ -1932,6 +3758,86 @@ export const WebFinanceReportDocument = {
   WebFinanceReportQuery,
   WebFinanceReportQueryVariables
 >;
+export const WebCreateCashFlowDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateCashFlow" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateCashFlowInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createCashFlow" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+                { kind: "Field", name: { kind: "Name", value: "type" } },
+                { kind: "Field", name: { kind: "Name", value: "category" } },
+                { kind: "Field", name: { kind: "Name", value: "amount" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "paymentMethod" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "referenceType" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "referenceId" } },
+                { kind: "Field", name: { kind: "Name", value: "source" } },
+                { kind: "Field", name: { kind: "Name", value: "notes" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "createdBy" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateCashFlowMutation,
+  WebCreateCashFlowMutationVariables
+>;
 export const WebPurchasesDocument = {
   kind: "Document",
   definitions: [
@@ -2296,6 +4202,312 @@ export const WebPayablesDocument = {
     },
   ],
 } as unknown as DocumentNode<WebPayablesQuery, WebPayablesQueryVariables>;
+export const WebCreatePurchaseDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreatePurchase" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreatePurchaseInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createPurchase" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebPurchaseFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebPurchaseFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Purchase" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "purchaseNo" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierId" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierName" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierInvoiceNo" } },
+          { kind: "Field", name: { kind: "Name", value: "dueDate" } },
+          { kind: "Field", name: { kind: "Name", value: "receivedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "paymentStatus" } },
+          { kind: "Field", name: { kind: "Name", value: "totalAmount" } },
+          { kind: "Field", name: { kind: "Name", value: "paid" } },
+          { kind: "Field", name: { kind: "Name", value: "outstanding" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "productName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                { kind: "Field", name: { kind: "Name", value: "unitCost" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                { kind: "Field", name: { kind: "Name", value: "subtotal" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreatePurchaseMutation,
+  WebCreatePurchaseMutationVariables
+>;
+export const WebCancelPurchaseDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCancelPurchase" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "cancelPurchase" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebPurchaseFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebPurchaseFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Purchase" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "purchaseNo" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierId" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierName" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierInvoiceNo" } },
+          { kind: "Field", name: { kind: "Name", value: "dueDate" } },
+          { kind: "Field", name: { kind: "Name", value: "receivedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "paymentStatus" } },
+          { kind: "Field", name: { kind: "Name", value: "totalAmount" } },
+          { kind: "Field", name: { kind: "Name", value: "paid" } },
+          { kind: "Field", name: { kind: "Name", value: "outstanding" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "productName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                { kind: "Field", name: { kind: "Name", value: "unitCost" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                { kind: "Field", name: { kind: "Name", value: "subtotal" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCancelPurchaseMutation,
+  WebCancelPurchaseMutationVariables
+>;
+export const WebAddPurchasePaymentDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebAddPurchasePayment" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "AddPurchasePaymentInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "addPurchasePayment" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebPurchaseFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebPurchaseFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Purchase" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "purchaseNo" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierId" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierName" } },
+          { kind: "Field", name: { kind: "Name", value: "supplierInvoiceNo" } },
+          { kind: "Field", name: { kind: "Name", value: "dueDate" } },
+          { kind: "Field", name: { kind: "Name", value: "receivedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "paymentStatus" } },
+          { kind: "Field", name: { kind: "Name", value: "totalAmount" } },
+          { kind: "Field", name: { kind: "Name", value: "paid" } },
+          { kind: "Field", name: { kind: "Name", value: "outstanding" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "productName" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                { kind: "Field", name: { kind: "Name", value: "unitCost" } },
+                { kind: "Field", name: { kind: "Name", value: "unitName" } },
+                { kind: "Field", name: { kind: "Name", value: "subtotal" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebAddPurchasePaymentMutation,
+  WebAddPurchasePaymentMutationVariables
+>;
 export const WebSalesReportDocument = {
   kind: "Document",
   definitions: [
@@ -2910,6 +5122,10 @@ export const WebSalesDocument = {
                               kind: "Field",
                               name: { kind: "Name", value: "change" },
                             },
+                            {
+                              kind: "Field",
+                              name: { kind: "Name", value: "paidAt" },
+                            },
                           ],
                         },
                       },
@@ -3082,6 +5298,166 @@ export const WebReceivablesDocument = {
     },
   ],
 } as unknown as DocumentNode<WebReceivablesQuery, WebReceivablesQueryVariables>;
+export const WebVoidSaleDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebVoidSale" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "reason" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "String" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "voidSale" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "reason" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "reason" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "invoiceNo" } },
+                { kind: "Field", name: { kind: "Name", value: "status" } },
+                { kind: "Field", name: { kind: "Name", value: "totalAmount" } },
+                { kind: "Field", name: { kind: "Name", value: "paid" } },
+                { kind: "Field", name: { kind: "Name", value: "outstanding" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebVoidSaleMutation, WebVoidSaleMutationVariables>;
+export const WebCreateSaleReturnDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateSaleReturn" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateSaleReturnInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createSaleReturn" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "returnNo" } },
+                { kind: "Field", name: { kind: "Name", value: "saleId" } },
+                { kind: "Field", name: { kind: "Name", value: "reason" } },
+                { kind: "Field", name: { kind: "Name", value: "totalRefund" } },
+                { kind: "Field", name: { kind: "Name", value: "cashRefund" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "refundMethod" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "refundedAt" } },
+                { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "items" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "saleItemId" },
+                      },
+                      { kind: "Field", name: { kind: "Name", value: "qty" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "qtyBase" },
+                      },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "refundAmount" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateSaleReturnMutation,
+  WebCreateSaleReturnMutationVariables
+>;
 export const WebStoreSettingsDocument = {
   kind: "Document",
   definitions: [
@@ -3307,6 +5683,323 @@ export const WebSessionsDocument = {
     },
   ],
 } as unknown as DocumentNode<WebSessionsQuery, WebSessionsQueryVariables>;
+export const WebUpdateStoreSettingsDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateStoreSettings" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "UpdateStoreSettingsInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateStoreSettings" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "storeName" } },
+                { kind: "Field", name: { kind: "Name", value: "tagline" } },
+                { kind: "Field", name: { kind: "Name", value: "address" } },
+                { kind: "Field", name: { kind: "Name", value: "city" } },
+                { kind: "Field", name: { kind: "Name", value: "phone" } },
+                { kind: "Field", name: { kind: "Name", value: "npwp" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "defaultLocation" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "lowStockGuidance" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "updatedAt" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateStoreSettingsMutation,
+  WebUpdateStoreSettingsMutationVariables
+>;
+export const WebUpdateReceiptSettingsDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateReceiptSettings" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "UpdateReceiptSettingsInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateReceiptSettings" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "paperSize" } },
+                { kind: "Field", name: { kind: "Name", value: "showPrice" } },
+                { kind: "Field", name: { kind: "Name", value: "footerText" } },
+                { kind: "Field", name: { kind: "Name", value: "autoPrint" } },
+                { kind: "Field", name: { kind: "Name", value: "updatedAt" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateReceiptSettingsMutation,
+  WebUpdateReceiptSettingsMutationVariables
+>;
+export const WebApproveDeviceDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebApproveDevice" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "deviceId" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "approveDevice" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "deviceId" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "deviceId" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebDeviceFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebDeviceFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Device" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "platform" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "lastSeenAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebApproveDeviceMutation,
+  WebApproveDeviceMutationVariables
+>;
+export const WebRevokeDeviceDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebRevokeDevice" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "deviceId" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "revokeDevice" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "deviceId" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "deviceId" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebDeviceFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebDeviceFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Device" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "platform" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "lastSeenAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebRevokeDeviceMutation,
+  WebRevokeDeviceMutationVariables
+>;
+export const WebRevokeSessionDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebRevokeSession" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "sessionId" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "revokeSession" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "sessionId" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "sessionId" },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebRevokeSessionMutation,
+  WebRevokeSessionMutationVariables
+>;
 export const WebStockMovementsDocument = {
   kind: "Document",
   definitions: [
@@ -3922,6 +6615,891 @@ export const WebOpnamesDocument = {
     },
   ],
 } as unknown as DocumentNode<WebOpnamesQuery, WebOpnamesQueryVariables>;
+export const WebCreateTransferDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateTransfer" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateTransferInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createTransfer" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebTransferFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebTransferFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockTransfer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "transferNo" } },
+          { kind: "Field", name: { kind: "Name", value: "fromLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "toLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "completedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "unit" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "unitName" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateTransferMutation,
+  WebCreateTransferMutationVariables
+>;
+export const WebCompleteTransferDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCompleteTransfer" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "completeTransfer" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebTransferFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebTransferFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockTransfer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "transferNo" } },
+          { kind: "Field", name: { kind: "Name", value: "fromLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "toLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "completedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "unit" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "unitName" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCompleteTransferMutation,
+  WebCompleteTransferMutationVariables
+>;
+export const WebCancelTransferDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCancelTransfer" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "cancelTransfer" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebTransferFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebTransferFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockTransfer" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "transferNo" } },
+          { kind: "Field", name: { kind: "Name", value: "fromLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "toLocation" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "completedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "productUnitId" },
+                },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "unit" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "unitName" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCancelTransferMutation,
+  WebCancelTransferMutationVariables
+>;
+export const WebCreateOpnameDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateOpname" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateOpnameInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createOpname" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebOpnameFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateOpnameMutation,
+  WebCreateOpnameMutationVariables
+>;
+export const WebSubmitOpnameDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebSubmitOpname" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "submitOpname" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebOpnameFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebSubmitOpnameMutation,
+  WebSubmitOpnameMutationVariables
+>;
+export const WebApproveOpnameDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebApproveOpname" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "approveOpname" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebOpnameFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebApproveOpnameMutation,
+  WebApproveOpnameMutationVariables
+>;
+export const WebRejectOpnameDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebRejectOpname" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "rejectOpname" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebOpnameFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebRejectOpnameMutation,
+  WebRejectOpnameMutationVariables
+>;
 export const WebSuppliersDocument = {
   kind: "Document",
   definitions: [
@@ -4041,6 +7619,266 @@ export const WebSuppliersDocument = {
     },
   ],
 } as unknown as DocumentNode<WebSuppliersQuery, WebSuppliersQueryVariables>;
+export const WebCreateSupplierDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateSupplier" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "SupplierInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createSupplier" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebSupplierFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSupplierFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Supplier" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateSupplierMutation,
+  WebCreateSupplierMutationVariables
+>;
+export const WebUpdateSupplierDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateSupplier" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "SupplierInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateSupplier" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebSupplierFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSupplierFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Supplier" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateSupplierMutation,
+  WebUpdateSupplierMutationVariables
+>;
+export const WebSetSupplierActiveDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebSetSupplierActive" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "active" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "Boolean" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "setSupplierActive" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "active" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "active" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebSupplierFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSupplierFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "Supplier" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "phone" } },
+          { kind: "Field", name: { kind: "Name", value: "address" } },
+          { kind: "Field", name: { kind: "Name", value: "notes" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebSetSupplierActiveMutation,
+  WebSetSupplierActiveMutationVariables
+>;
 export const WebUsersDocument = {
   kind: "Document",
   definitions: [
@@ -4320,3 +8158,350 @@ export const WebAuditEventsDocument = {
     },
   ],
 } as unknown as DocumentNode<WebAuditEventsQuery, WebAuditEventsQueryVariables>;
+export const WebCreateUserDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCreateUser" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CreateUserInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createUser" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebUserFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebUserFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "User" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "username" } },
+          { kind: "Field", name: { kind: "Name", value: "role" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "lastLoginAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCreateUserMutation,
+  WebCreateUserMutationVariables
+>;
+export const WebUpdateUserDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateUser" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "UpdateUserInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateUser" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebUserFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebUserFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "User" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "username" } },
+          { kind: "Field", name: { kind: "Name", value: "role" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "lastLoginAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateUserMutation,
+  WebUpdateUserMutationVariables
+>;
+export const WebSetUserActiveDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebSetUserActive" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "active" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "Boolean" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "setUserActive" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "active" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "active" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebUserFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebUserFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "User" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "username" } },
+          { kind: "Field", name: { kind: "Name", value: "role" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "lastLoginAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebSetUserActiveMutation,
+  WebSetUserActiveMutationVariables
+>;
+export const WebResetUserPasswordDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebResetUserPassword" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "resetUserPassword" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "temporaryPassword" },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "user" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      {
+                        kind: "FragmentSpread",
+                        name: { kind: "Name", value: "WebUserFields" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebUserFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "User" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "name" } },
+          { kind: "Field", name: { kind: "Name", value: "username" } },
+          { kind: "Field", name: { kind: "Name", value: "role" } },
+          { kind: "Field", name: { kind: "Name", value: "isActive" } },
+          { kind: "Field", name: { kind: "Name", value: "lastLoginAt" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebResetUserPasswordMutation,
+  WebResetUserPasswordMutationVariables
+>;
