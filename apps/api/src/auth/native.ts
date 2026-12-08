@@ -25,6 +25,7 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertRefreshToken,
+  lockDeviceById,
   revokeActiveOfflineTokensForDevice,
   revokeRefreshTokenFamily,
   rotateRefreshToken,
@@ -117,6 +118,16 @@ export async function loginNative(
       user,
       user.username,
       "PLATFORM_ROLE_FORBIDDEN",
+      { platform, deviceId: proof.device.id },
+    );
+    throw forbidden("Login tidak diizinkan.");
+  }
+  if (platform === "TAURI" && user.id !== proof.device.enrolledByUserId) {
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "DEVICE_OWNER_MISMATCH",
       { platform, deviceId: proof.device.id },
     );
     throw forbidden("Login tidak diizinkan.");
@@ -326,6 +337,21 @@ async function completeRefresh(
     throw forbidden("Login tidak diizinkan.");
   }
 
+  if (platform === "TAURI" && user.id !== proof.device.enrolledByUserId) {
+    const sql = await getSqlClient();
+    await sql.begin(async (transaction) => {
+      await revokeRefreshTokenFamily(transaction, token.familyId);
+      await insertAuditEvent(transaction, {
+        eventType: "AUTH_REFRESH_REJECTED",
+        actorUserId: user.id,
+        deviceId: proof.device.id,
+        entityType: "refresh_token_family",
+        metadata: { reason: "DEVICE_OWNER_MISMATCH", platform },
+      });
+    });
+    throw unauthenticated("Refresh token tidak valid.");
+  }
+
   const now = context.auth.now();
   const device = await loadDeviceView(proof.device.id);
 
@@ -402,6 +428,9 @@ async function completeRefresh(
   let rotated = false;
   const offlineHolder: { value: OfflineTokenView | null } = { value: null };
   await sql.begin(async (transaction) => {
+    const locked = await lockDeviceById(transaction, proof.device.id);
+    if (!locked) throw unauthenticated("Refresh token tidak valid.");
+
     rotated = await rotateRefreshToken(transaction, token.id);
     if (!rotated) return;
 
@@ -414,11 +443,21 @@ async function completeRefresh(
     });
 
     if (platform === "TAURI") {
-      await revokeActiveOfflineTokensForDevice(
+      const revokedOffline = await revokeActiveOfflineTokensForDevice(
         transaction,
         proof.device.id,
         now,
       );
+      if (revokedOffline > 0) {
+        await insertAuditEvent(transaction, {
+          eventType: "OFFLINE_TOKENS_REVOKED",
+          actorUserId: user.id,
+          deviceId: proof.device.id,
+          entityType: "device",
+          entityId: proof.device.id,
+          metadata: { reason: "REFRESH_ROTATION", count: revokedOffline },
+        });
+      }
       offlineHolder.value = await issueOfflineToken(transaction, context, {
         user,
         device: proof.device,

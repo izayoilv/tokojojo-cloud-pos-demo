@@ -681,6 +681,109 @@ test("TAURI login rotates the previous offline token", async () => {
   }
 });
 
+test("TAURI upgrade requires the enrolling account", async () => {
+  const owner = await createUser("OWNER");
+  const otherAdmin = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+
+    const denied = await upgrade(server, { ...session, user: otherAdmin });
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+    assert.equal(denied.body.data, null);
+    const [audit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${otherAdmin.id}
+        and event_type = 'AUTH_LOGIN_FAILED'
+        and metadata->>'reason' = 'DEVICE_OWNER_MISMATCH'`;
+    assert.equal(audit.total, 1);
+
+    const allowed = await upgrade(server, session);
+    assert.equal(allowed.body.errors, undefined, JSON.stringify(allowed.body));
+    const payload = allowed.body.data?.upgradeOfflineSession as {
+      accessToken: string;
+      user: { id: string };
+    };
+    assert.ok(payload.accessToken);
+    assert.equal(payload.user.id, owner.id);
+  } finally {
+    await server.close();
+  }
+});
+
+test("cashier password reset does not invalidate queued offline orders", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    const shiftId = crypto.randomUUID();
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    const order = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+    });
+
+    const config = loadPepperConfigFromEnv();
+    const replacementHash = await hashPassword(
+      "cashier-reset-password",
+      getPepper(config, config.currentVersion),
+    );
+    await testSql`
+      update users
+      set
+        password_hash = ${replacementHash},
+        password_pepper_version = ${config.currentVersion},
+        password_changed_at = now(),
+        credential_version = credential_version + 1,
+        updated_at = now()
+      where id = ${cashier.id}`;
+    const [cashierRow] = await testSql`
+      select credential_version from users where id = ${cashier.id}`;
+    const [ownerRow] = await testSql`
+      select credential_version from users where id = ${owner.id}`;
+    assert.notEqual(
+      Number(cashierRow.credential_version),
+      Number(ownerRow.credential_version),
+    );
+
+    const result = await syncBatch(
+      server,
+      session,
+      makeBatch({ shifts: [shift], orders: [order] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        code: string | null;
+        serverId: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.code, null);
+    assert.ok(payload.orders[0]?.serverId);
+
+    const [sale] = await testSql`
+      select user_id from sales where id = ${payload.orders[0]?.serverId}`;
+    assert.equal(sale.user_id, cashier.id);
+  } finally {
+    await server.close();
+  }
+});
+
 test("sync processes shifts before orders and is idempotent per batch", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");

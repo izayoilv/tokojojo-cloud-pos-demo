@@ -519,6 +519,20 @@ export async function findDeviceById(
   return row ? mapDeviceRow(row) : null;
 }
 
+export async function lockDeviceById(
+  client: DbClient,
+  deviceId: string,
+): Promise<DeviceRow | null> {
+  const [row] = await client`
+    select
+      id, name, platform, status, enrolled_by_user_id, enrolled_at,
+      last_seen_at, revoked_at, created_at, updated_at
+    from devices
+    where id = ${deviceId}
+    for update`;
+  return row ? mapDeviceRow(row) : null;
+}
+
 export async function findDevicesByIds(
   deviceIds: string[],
   client?: DbClient,

@@ -351,6 +351,13 @@ Android refresh applies the same CASHIER rejection after device proof, revokes
 the refresh family, writes `AUTH_REFRESH_REJECTED`, and issues no tokens. TAURI
 CASHIER refresh is unaffected.
 
+TAURI login, refresh, and upgrade are bound to the enrolling account
+(`users.id = devices.enrolled_by_user_id`). A different OWNER/ADMIN cannot take
+over the terminal: login and upgrade return `FORBIDDEN`, refresh returns
+`UNAUTHENTICATED` and revokes the refresh family, each with an
+`AUTH_LOGIN_FAILED`/`AUTH_REFRESH_REJECTED` reason `DEVICE_OWNER_MISMATCH`.
+Recovery requires revoke plus explicit re-enrollment, never a token takeover.
+
 Native access tokens carry the user's `credential_version`; offline PASETO tokens
 carry it in claims and stored metadata, and opaque refresh tokens encode it.
 Request context, refresh, offline upgrade, and sync compare it to the current
@@ -423,11 +430,26 @@ The token is PASETO v4.public with `typ=offline`, `sub`, `device_id`,
 token is never persisted or logged.
 
 `login` and `upgradeOfflineSession` issue a new token and mark the previous active
-one `rotated_at`. An expired token inside grace upgrades to an access/refresh
-session without issuing another offline token; past `grace_until`, the user must
-log in again. Sync resolves the offline token that covered each order's
-`clientCreatedAt`, so orders made during grace stay `source=GRACE` even if they sync
-after a re-auth. Grace orders are flagged and audited.
+one `rotated_at`. TAURI `refresh` revokes every active offline row for the device
+inside the same transaction and then issues exactly one new token; the response
+returns `offlineToken`, `offlineExpiresAt`, and `graceUntil`. A device-row lock
+serializes the revoke/issue step so concurrent refreshes cannot leave two active
+rows, and the transaction records `OFFLINE_TOKENS_REVOKED` with reason
+`REFRESH_ROTATION`. Android never receives an offline token. An expired token
+inside grace upgrades to an access/refresh session without issuing another
+offline token; past `grace_until`, the user must log in again. Sync resolves the
+offline token that covered each order's `clientCreatedAt`, so orders made during
+grace stay `source=GRACE` even if they sync after a re-auth. Grace orders are
+flagged and audited.
+
+Sync validates the offline row against the device account
+(`issued_to_user_id`, active user, and current credential version), not the shift
+cashier. A cashier password reset therefore does not invalidate queued orders;
+resetting the device account still does, because its offline tokens are revoked.
+
+Native `logout` revokes the current device's refresh tokens and active offline
+tokens in one transaction and writes `AUTH_LOGOUT` plus `OFFLINE_TOKENS_REVOKED`
+with reason `LOGOUT`. Another device on the same account is untouched.
 
 ### Batch integrity
 

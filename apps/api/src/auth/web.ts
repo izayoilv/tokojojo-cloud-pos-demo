@@ -8,6 +8,7 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertSession,
+  revokeActiveOfflineTokensForDevice,
   revokeActiveSessionsForUser,
   revokeDeviceRefreshTokens,
   revokeSessionById,
@@ -151,15 +152,37 @@ export async function logoutWeb(context: RequestContext): Promise<boolean> {
   }
 
   if (context.device && context.authKind === "native") {
+    const device = context.device;
+    const now = context.auth.now();
     await sql.begin(async (transaction) => {
-      await revokeDeviceRefreshTokens(transaction, context.device!.id);
+      await revokeDeviceRefreshTokens(transaction, device.id);
+      const revokedOffline = await revokeActiveOfflineTokensForDevice(
+        transaction,
+        device.id,
+        now,
+      );
       await insertAuditEvent(transaction, {
         eventType: "AUTH_LOGOUT",
         actorUserId: context.user?.id ?? null,
-        deviceId: context.device?.id ?? null,
+        deviceId: device.id,
         entityType: "device",
-        entityId: context.device?.id ?? null,
-        metadata: { platform: context.device?.platform },
+        entityId: device.id,
+        metadata: {
+          platform: device.platform,
+          offlineTokensRevoked: revokedOffline,
+        },
+      });
+      await insertAuditEvent(transaction, {
+        eventType: "OFFLINE_TOKENS_REVOKED",
+        actorUserId: context.user?.id ?? null,
+        deviceId: device.id,
+        entityType: "device",
+        entityId: device.id,
+        metadata: {
+          reason: "LOGOUT",
+          count: revokedOffline,
+          platform: device.platform,
+        },
       });
     });
     return true;

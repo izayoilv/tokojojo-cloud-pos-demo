@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { RequestContext } from "../graphql/context.ts";
-import { apiError, validationFailed } from "../graphql/errors.ts";
+import { apiError, forbidden, validationFailed } from "../graphql/errors.ts";
 import {
   verifyLoginCredentials,
   writeLoginFailureAudit,
@@ -83,6 +83,26 @@ export async function upgradeOfflineSession(
 
   const credentials = await verifyLoginCredentials(context, input);
   const { user, rehashedPassword, rehashedPepperVersion } = credentials;
+  if (user.id !== proof.device.enrolledByUserId) {
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "DEVICE_OWNER_MISMATCH",
+      { platform, deviceId: proof.device.id },
+    );
+    throw forbidden("Login tidak diizinkan.");
+  }
+  if (verified.row.issuedToUserId !== user.id) {
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "OFFLINE_TOKEN_SUBJECT_MISMATCH",
+      { platform, deviceId: proof.device.id },
+    );
+    throw forbidden("Login tidak diizinkan.");
+  }
   const now = context.auth.now();
   const access = context.auth.paseto.signAccessToken(
     {

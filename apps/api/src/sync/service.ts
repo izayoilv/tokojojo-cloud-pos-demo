@@ -840,7 +840,13 @@ async function processOrder(
       message: "Masa tenggang offline sudah berakhir.",
     };
   }
-  if (token.credentialVersion !== cashier.credentialVersion) {
+  const offlineUser = await findUserById(token.issuedToUserId);
+  if (
+    !offlineUser ||
+    !offlineUser.isActive ||
+    token.issuedToUserId !== proof.device.enrolledByUserId ||
+    token.credentialVersion !== offlineUser.credentialVersion
+  ) {
     await rejectOrder(context, proof, order, batchId, "UNAUTHENTICATED");
     return {
       clientId: order.clientOrderId,
