@@ -18,6 +18,7 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertRefreshToken,
+  lockDeviceById,
   touchDevice,
   updateUserPasswordHash,
 } from "./repository.ts";
@@ -120,6 +121,8 @@ export async function upgradeOfflineSession(
 
   const sql = await getSqlClient();
   await sql.begin(async (transaction) => {
+    await lockDeviceById(transaction, proof.device.id);
+
     if (rehashedPassword && rehashedPepperVersion) {
       await updateUserPasswordHash(transaction, {
         userId: user.id,

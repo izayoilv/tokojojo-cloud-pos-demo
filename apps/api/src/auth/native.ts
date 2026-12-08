@@ -200,6 +200,8 @@ export async function loginNative(
   const offlineHolder: { value: OfflineTokenView | null } = { value: null };
 
   await sql.begin(async (transaction) => {
+    await lockDeviceById(transaction, proof.device.id);
+
     if (rehashedPassword && rehashedPepperVersion) {
       await updateUserPasswordHash(transaction, {
         userId: user.id,

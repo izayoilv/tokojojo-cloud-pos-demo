@@ -13,6 +13,7 @@ import { after, test } from "node:test";
 
 import { createApp, type CreateAppOptions } from "../src/app.ts";
 import { purgeExpiredAuthArtifacts } from "../src/auth/cleanup.ts";
+import { loginNative } from "../src/auth/native.ts";
 import { createPasetoService } from "../src/auth/paseto.ts";
 import {
   getPepper,
@@ -20,12 +21,13 @@ import {
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
 import { findUserById } from "../src/auth/repository.ts";
-import { createAuthServices } from "../src/auth/services.ts";
+import { type AuthServices, createAuthServices } from "../src/auth/services.ts";
 import {
   CSRF_COOKIE,
   generateRefreshToken,
   hashToken,
 } from "../src/auth/tokens.ts";
+import { upgradeOfflineSession } from "../src/auth/upgrade.ts";
 import { userRowToContextUser } from "../src/auth/user-mapper.ts";
 import { logoutWeb } from "../src/auth/web.ts";
 import type { RequestContext } from "../src/graphql/context.ts";
@@ -330,6 +332,57 @@ function nativeHeaders(
     "x-device-key-id": device.key.keyId,
     ...signatureHeaders,
   };
+}
+
+function nativeServiceContext(input: {
+  auth: AuthServices;
+  device: ActiveDevice;
+  headers: Record<string, string>;
+  offlineToken?: string | null;
+}): RequestContext {
+  return {
+    requestId: randomUUID(),
+    user: null,
+    role: null,
+    device: null,
+    session: null,
+    authKind: null,
+    authFailure: null,
+    origin: null,
+    originAllowed: false,
+    clientPlatform: "TAURI",
+    csrfToken: null,
+    deviceId: input.device.id,
+    deviceKeyId: input.device.key.keyId,
+    nonce: input.headers["x-nonce"] ?? null,
+    clientTime: input.headers["x-client-time"] ?? null,
+    deviceSignature: input.headers["x-device-signature"] ?? null,
+    offlineToken: input.offlineToken ?? null,
+    actingUserId: null,
+    actingUserBound: true,
+    tokenSubjectId: null,
+    tokenSubjectRole: null,
+    ip: null,
+    userAgent: null,
+    auth: input.auth,
+    setCookie: () => {},
+    clearAuthCookies: () => {},
+  };
+}
+
+async function waitingLockQuery(): Promise<string | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await sharedSql`
+      select query from pg_stat_activity
+      where state = 'active'
+        and wait_event_type = 'Lock'
+        and pid <> pg_backend_pid()
+        and query not ilike '%pg_stat_activity%'
+      limit 1`;
+    if (row?.query) return String(row.query);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
 }
 
 async function nativeLogin(
@@ -1298,6 +1351,128 @@ test("native logout waits for an in-flight offline rotation", async () => {
     releaseHold?.();
     await rotation?.catch(() => {});
     auth?.stop();
+    await server.close();
+  }
+});
+
+test("native login locks the device row before rotating offline tokens", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  const auth = createAuthServices();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const initial = await nativeLogin(server, owner, device, "TAURI");
+    assert.equal(initial.body.errors, undefined, JSON.stringify(initial.body));
+    const headers = await signedHeaders({
+      server,
+      device,
+      operation: "login",
+      payload: owner.username,
+    });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = loginNative(nativeServiceContext({ auth, device, headers }), {
+      username: owner.username,
+      password: owner.password,
+    });
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from devices[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const result = (await operation) as Awaited<ReturnType<typeof loginNative>>;
+    operation = undefined;
+    assert.ok(result.refreshToken);
+    assert.ok(result.offlineToken);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
+    auth.stop();
+    await server.close();
+  }
+});
+
+test("offline upgrade locks the device row before rotating offline tokens", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  const auth = createAuthServices();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const initial = await nativeLogin(server, owner, device, "TAURI");
+    assert.equal(initial.body.errors, undefined, JSON.stringify(initial.body));
+    const offlineToken = (initial.body.data?.login as { offlineToken: string })
+      .offlineToken;
+    const headers = await signedHeaders({
+      server,
+      device,
+      operation: "upgradeOfflineSession",
+      payload: offlineToken,
+    });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = upgradeOfflineSession(
+      nativeServiceContext({ auth, device, headers, offlineToken }),
+      { username: owner.username, password: owner.password },
+    );
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from devices[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const result = (await operation) as Awaited<
+      ReturnType<typeof upgradeOfflineSession>
+    >;
+    operation = undefined;
+    assert.ok(result.accessToken);
+    assert.ok(result.refreshToken);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
+    auth.stop();
     await server.close();
   }
 });

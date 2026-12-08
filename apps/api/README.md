@@ -432,15 +432,18 @@ token is never persisted or logged.
 `login` and `upgradeOfflineSession` issue a new token and mark the previous active
 one `rotated_at`. TAURI `refresh` revokes every active offline row for the device
 inside the same transaction and then issues exactly one new token; the response
-returns `offlineToken`, `offlineExpiresAt`, and `graceUntil`. A device-row lock
-serializes the revoke/issue step so concurrent refreshes cannot leave two active
-rows, and the transaction records `OFFLINE_TOKENS_REVOKED` with reason
-`REFRESH_ROTATION`. Android never receives an offline token. An expired token
-inside grace upgrades to an access/refresh session without issuing another
-offline token; past `grace_until`, the user must log in again. Sync resolves the
-offline token that covered each order's `clientCreatedAt`, so orders made during
-grace stay `source=GRACE` even if they sync after a re-auth. Grace orders are
-flagged and audited.
+returns `offlineToken`, `offlineExpiresAt`, and `graceUntil`, and the transaction
+records `OFFLINE_TOKENS_REVOKED` with reason `REFRESH_ROTATION`. Android never
+receives an offline token. An expired token inside grace upgrades to an
+access/refresh session without issuing another offline token; past `grace_until`,
+the user must log in again. Sync resolves the offline token that covered each
+order's `clientCreatedAt`, so orders made during grace stay `source=GRACE` even
+if they sync after a re-auth. Grace orders are flagged and audited.
+
+Login, upgrade, refresh, and native logout take the device-row `FOR UPDATE` lock
+before touching refresh or offline rows. Every token writer therefore follows
+the same device → refresh → offline lock order, so concurrent login/upgrade
+cannot deadlock with logout.
 
 Sync validates the offline row against the device account
 (`issued_to_user_id`, active user, and current credential version), not the shift
