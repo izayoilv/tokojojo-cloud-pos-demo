@@ -43,6 +43,7 @@ import {
   productUnits,
   stockStatus,
 } from "../../lib/calc";
+import { quantityCompare } from "../../lib/decimal";
 import { formatRupiah } from "../../lib/format";
 import { downloadCsv, productsToCsv } from "./productCsv";
 import { ProductFormModal } from "./ProductFormModal";
@@ -125,8 +126,10 @@ export function ProductsPage() {
         status() === "SEMUA" || stockStatus(product) === status();
       const matchesLocation =
         locationFilter() === "SEMUA" ||
-        (locationFilter() === "GUDANG" && product.warehouseStock > 0) ||
-        (locationFilter() === "TOKO" && product.storeStock > 0);
+        (locationFilter() === "GUDANG" &&
+          quantityCompare(product.warehouseStock, 0) > 0) ||
+        (locationFilter() === "TOKO" &&
+          quantityCompare(product.storeStock, 0) > 0);
       const matchesArchive = product.active || showArchived();
       return (
         matchesSearch &&

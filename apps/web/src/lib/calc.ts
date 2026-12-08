@@ -93,7 +93,7 @@ export function productUnits(product: Product): ProductUnit[] {
 
 export function baseUnit(product: Product): ProductUnit {
   return productUnits(product).reduce((base, unit) =>
-    unit.conversionQty < base.conversionQty ? unit : base,
+    quantityCompare(unit.conversionQty, base.conversionQty) < 0 ? unit : base,
   );
 }
 
@@ -135,13 +135,13 @@ export function stockStatus(product: Product): StockStatus {
 
   const total = totalStock(product);
 
-  if (total === 0) {
+  if (quantityCompare(total, 0) === 0) {
     return "HABIS";
   }
 
   if (
-    total <= product.minStock ||
-    product.storeStock <= product.minStoreStock
+    quantityCompare(total, product.minStock) <= 0 ||
+    quantityCompare(product.storeStock, product.minStoreStock) <= 0
   ) {
     return "MENIPIS";
   }

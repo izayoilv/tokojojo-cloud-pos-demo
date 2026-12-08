@@ -9,7 +9,7 @@ const SRC = fileURLToPath(new URL("..", import.meta.url));
 const BANNED =
   /\b(?:parseFloat|Number\s*\(|toFixed|Math\.round|Math\.floor|Math\.ceil)\b/;
 const MONEY_ARITH =
-  /\.(?:total|paid|outstanding|quantity|qty|price|cost|amount|revenue|grandTotal|subtotal|discount|cogs|value)\s*(?:\+|-|\*|\/|>=|<=|>|<)/;
+  /\.(?:total|paid|outstanding|quantity|qty|price|cost|amount|revenue|grandTotal|subtotal|discount|cogs|value|storeStock|warehouseStock|minStock|minStoreStock|conversionQty|returned|remainingQuantity|closingQty|physicalQty|systemQty|receivedQty|soldQty|adjustedQty)\s*(?:\+|-|\*|\/|>=|<=|>|<)/;
 
 const MOCK_ONLY_FILES = new Set([
   "data/mock.ts",
