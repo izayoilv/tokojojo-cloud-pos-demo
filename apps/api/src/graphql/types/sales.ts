@@ -134,6 +134,7 @@ const CreateSaleReturnInputRef = builder.inputType("CreateSaleReturnInput", {
     reason: t.string({ required: true }),
     items: t.field({ type: [CreateSaleReturnItemInputRef], required: true }),
     refundMethod: t.field({ type: PaymentMethodEnum }),
+    clientRequestId: t.id(),
   }),
 });
 
@@ -144,6 +145,7 @@ const CreateCashFlowInputRef = builder.inputType("CreateCashFlowInput", {
     category: t.field({ type: CashFlowCategoryEnum, required: true }),
     amount: t.string({ required: true }),
     notes: t.string(),
+    clientRequestId: t.id(),
   }),
 });
 
