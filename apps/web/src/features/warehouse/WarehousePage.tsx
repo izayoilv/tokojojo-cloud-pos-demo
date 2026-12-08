@@ -23,7 +23,9 @@ import { Plus } from "lucide-solid";
 import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canReviewOpname } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { LocationCode, Transfer, TransferItem } from "../../data/types";
 import { baseUnit, productUnits, unitById } from "../../lib/calc";
@@ -72,16 +74,19 @@ export function WarehousePage() {
   } | null>(null);
 
   const transfersQuery = createQuery(() => ({
-    queryKey: ["transfers"],
+    queryKey: queryKeys.transfers(auth.user()?.id),
     queryFn: () => repository.listTransfers(),
+    enabled: can(auth.user()?.role, "stock:documents:read"),
   }));
   const opnamesQuery = createQuery(() => ({
-    queryKey: ["opnames"],
+    queryKey: queryKeys.opnames(auth.user()?.id),
     queryFn: () => repository.listOpnames(),
+    enabled: can(auth.user()?.role, "stock:documents:read"),
   }));
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "stock:read"),
   }));
 
   const loading = () =>
@@ -92,12 +97,13 @@ export function WarehousePage() {
     transfersQuery.isError || opnamesQuery.isError || productsQuery.isError;
 
   const mutate = async (action: () => Promise<unknown>, message: string) => {
+    const userId = auth.user()?.id;
     await action();
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["transfers"] }),
-      queryClient.invalidateQueries({ queryKey: ["opnames"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-      queryClient.invalidateQueries({ queryKey: ["movements"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.transfers(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.opnames(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.products(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.movements(userId) }),
     ]);
     toast.notify(message);
   };
@@ -490,14 +496,18 @@ export function WarehousePage() {
                                   ? "success"
                                   : opname.status === "REJECTED"
                                     ? "danger"
-                                    : "warning"
+                                    : opname.status === "DRAFT"
+                                      ? "neutral"
+                                      : "warning"
                               }
                             >
                               {opname.status === "PENDING_REVIEW"
                                 ? "Menunggu review"
                                 : opname.status === "APPROVED"
                                   ? "Disetujui"
-                                  : "Ditolak"}
+                                  : opname.status === "DRAFT"
+                                    ? "Draf"
+                                    : "Ditolak"}
                             </Badge>
                           </div>
                           <div class="text-xs text-ink-muted">

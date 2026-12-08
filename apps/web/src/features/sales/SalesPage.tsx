@@ -24,7 +24,9 @@ import { Printer, RefreshCcw, ShieldAlert } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canReverseSales } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
@@ -76,12 +78,14 @@ export function SalesPage() {
   const [saving, setSaving] = createSignal(false);
 
   const salesQuery = createQuery(() => ({
-    queryKey: ["sales"],
+    queryKey: queryKeys.sales(auth.user()?.id),
     queryFn: () => repository.listSales(),
+    enabled: can(auth.user()?.role, "sales:read"),
   }));
   const settingsQuery = createQuery(() => ({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(auth.user()?.id),
     queryFn: () => repository.getSettings(),
+    enabled: can(auth.user()?.role, "settings:read"),
   }));
 
   const sales = createMemo(() => {
@@ -101,11 +105,12 @@ export function SalesPage() {
     auth.user() ? canReverseSales(auth.user()!.role) : false;
 
   const invalidateSales = async () => {
+    const userId = auth.user()?.id;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["sales"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-      queryClient.invalidateQueries({ queryKey: ["movements"] }),
-      queryClient.invalidateQueries({ queryKey: ["cashFlows"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.sales(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.products(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.movements(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.cashFlows(userId) }),
     ]);
   };
 
