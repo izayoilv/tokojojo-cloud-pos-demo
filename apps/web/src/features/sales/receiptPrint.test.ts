@@ -15,6 +15,7 @@ const sale: Sale = {
   paid: 147000,
   items: [
     {
+      id: "sale-item-receipt",
       productId: "PRD-001",
       name: "Beras <Premium>",
       unit: "Karung",

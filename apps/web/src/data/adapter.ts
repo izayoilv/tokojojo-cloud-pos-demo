@@ -347,7 +347,13 @@ type SaleCoreNode = {
 function mapSaleCore(
   node: SaleCoreNode,
   returns: ReturnNode[],
-  payments: Array<{ cashReceived: string }>,
+  payments: Array<{
+    id: string;
+    method: string;
+    amount: string;
+    cashReceived: string;
+    paidAt: string;
+  }>,
 ): Sale {
   const returned = returnedBySaleItem(returns);
   const refunded = refundedBySaleItem(returns);
@@ -371,6 +377,13 @@ function mapSaleCore(
     received: scaledToNumber(received, 2),
     paid: moneyToNumber(node.paid ?? "0"),
     items,
+    payments: payments.map((payment) => ({
+      id: payment.id,
+      method: paymentMethodFromApi[payment.method] ?? "TUNAI",
+      amount: moneyToNumber(payment.amount),
+      cashReceived: moneyToNumber(payment.cashReceived),
+      paidAt: payment.paidAt,
+    })),
     totals: {
       subtotal: moneyToNumber(node.subtotal),
       discount: moneyToNumber(node.discount),
