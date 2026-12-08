@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 
-import { purgeExpiredAuthArtifacts } from "../src/auth/cleanup.ts";
+import {
+  purgeExpiredAuthArtifacts,
+  runScheduledCleanup,
+} from "../src/auth/cleanup.ts";
+import type { DbClient } from "../src/db/query.ts";
+import type { RequestContext } from "../src/graphql/context.ts";
+import { runWriteRequest } from "../src/idempotency/write-requests.ts";
 import { testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -195,4 +201,183 @@ test("auth cleanup removes expired artifacts and keeps live windows", async () =
     remainingOffline.map((row) => row.jti),
     [offlineGraceLive],
   );
+});
+
+const zeroAuthRetention = {
+  nonceRetentionMs: 0,
+  sessionRetentionMs: 0,
+  refreshRetentionMs: 0,
+  offlineRetentionMs: 0,
+};
+
+test("scheduled cleanup purges expired request ledger rows and keeps fresh ones", async () => {
+  const suffix = randomUUID();
+  const [user] = await testSql`
+    insert into users (name, username, password_hash, role)
+    values (
+      ${`Ledger cleanup ${suffix}`}, ${`ledger-cleanup-${suffix}`}, 'x', 'OWNER'
+    )
+    returning id`;
+  const oldWrite = randomUUID();
+  const freshWrite = randomUUID();
+  const oldStock = randomUUID();
+  const freshStock = randomUUID();
+  await testSql`
+    insert into write_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+    )
+    values (
+      ${user.id}, 'createCashFlow', ${oldWrite}, ${"c".repeat(64)},
+      now() - interval '91 days'
+    )`;
+  await testSql`
+    insert into write_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint
+    )
+    values (
+      ${user.id}, 'createCashFlow', ${freshWrite}, ${"d".repeat(64)}
+    )`;
+  await testSql`
+    insert into stock_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+    )
+    values (
+      ${user.id}, 'receiveStock', ${oldStock}, ${"e".repeat(64)},
+      now() - interval '91 days'
+    )`;
+  await testSql`
+    insert into stock_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint
+    )
+    values (
+      ${user.id}, 'receiveStock', ${freshStock}, ${"f".repeat(64)}
+    )`;
+  const [cashFlow] = await testSql`
+    insert into cash_flows (
+      type, payment_method, category, amount, reference_type, source, notes,
+      created_by
+    )
+    values (
+      'IN', 'CASH', 'OTHER', 1000, 'MANUAL', 'MANUAL',
+      ${`retention-${suffix}`}, ${user.id}
+    )
+    returning id`;
+
+  const result = await runScheduledCleanup({
+    now: new Date(),
+    ...zeroAuthRetention,
+  });
+  assert.ok(result.writeRequests >= 1);
+  assert.ok(result.stockRequests >= 1);
+
+  const writeRows = (await testSql`
+    select client_request_id
+    from write_request_ledger
+    where client_request_id in (${oldWrite}, ${freshWrite})`) as Array<{
+    client_request_id: string;
+  }>;
+  assert.deepEqual(
+    writeRows.map((row) => row.client_request_id),
+    [freshWrite],
+  );
+  const stockRows = (await testSql`
+    select client_request_id
+    from stock_request_ledger
+    where client_request_id in (${oldStock}, ${freshStock})`) as Array<{
+    client_request_id: string;
+  }>;
+  assert.deepEqual(
+    stockRows.map((row) => row.client_request_id),
+    [freshStock],
+  );
+
+  const [remainingFlow] = await testSql`
+    select id from cash_flows where id = ${cashFlow.id}`;
+  assert.equal(remainingFlow.id, cashFlow.id);
+  const [remainingUser] = await testSql`
+    select id from users where id = ${user.id}`;
+  assert.equal(remainingUser.id, user.id);
+});
+
+test("write replay survives cleanup inside the window and restarts after purge", async () => {
+  const suffix = randomUUID();
+  const [user] = await testSql`
+    insert into users (name, username, password_hash, role)
+    values (
+      ${`Write replay ${suffix}`}, ${`write-replay-${suffix}`}, 'x', 'OWNER'
+    )
+    returning id`;
+  const context = {
+    user: { id: user.id },
+    device: null,
+  } as RequestContext;
+  const clientRequestId = randomUUID();
+  const fingerprint = "a".repeat(64);
+  const write = async (transaction: DbClient) => {
+    const [row] = await transaction`
+      insert into cash_flows (
+        type, payment_method, category, amount, reference_type, source, notes,
+        created_by
+      )
+      values (
+        'IN', 'CASH', 'OTHER', 1000, 'MANUAL', 'MANUAL',
+        ${`replay-retention-${suffix}`}, ${user.id}
+      )
+      returning id`;
+    return { resultType: "CASH_FLOW" as const, resultId: row.id as string };
+  };
+
+  const first = await runWriteRequest(
+    context,
+    "createCashFlow",
+    clientRequestId,
+    fingerprint,
+    write,
+  );
+  const replay = await runWriteRequest(
+    context,
+    "createCashFlow",
+    clientRequestId,
+    fingerprint,
+    write,
+  );
+  assert.equal(replay.resultId, first.resultId);
+
+  await runScheduledCleanup({ now: new Date(), ...zeroAuthRetention });
+  const insideWindow = await runWriteRequest(
+    context,
+    "createCashFlow",
+    clientRequestId,
+    fingerprint,
+    write,
+  );
+  assert.equal(insideWindow.resultId, first.resultId);
+
+  await testSql`
+    update write_request_ledger
+    set created_at = now() - interval '91 days'
+    where actor_user_id = ${user.id}
+      and operation = 'createCashFlow'
+      and client_request_id = ${clientRequestId}`;
+  const cleaned = await runScheduledCleanup({
+    now: new Date(),
+    ...zeroAuthRetention,
+  });
+  assert.ok(cleaned.writeRequests >= 1);
+
+  const afterPurge = await runWriteRequest(
+    context,
+    "createCashFlow",
+    clientRequestId,
+    fingerprint,
+    write,
+  );
+  assert.notEqual(afterPurge.resultId, first.resultId);
+  const [rows] = await testSql`
+    select count(*)::int as count
+    from write_request_ledger
+    where actor_user_id = ${user.id}
+      and operation = 'createCashFlow'
+      and client_request_id = ${clientRequestId}`;
+  assert.equal(rows.count, 1);
 });

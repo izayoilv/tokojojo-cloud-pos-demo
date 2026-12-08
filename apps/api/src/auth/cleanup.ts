@@ -1,3 +1,5 @@
+import { purgeExpiredWriteRequests } from "../idempotency/write-requests.ts";
+import { purgeExpiredStockRequests } from "../stock/idempotency.ts";
 import { getSqlClient } from "./repository.ts";
 
 export interface AuthCleanupOptions {
@@ -13,6 +15,11 @@ export interface AuthCleanupResult {
   sessions: number;
   refreshTokens: number;
   offlineTokens: number;
+}
+
+export interface ScheduledCleanupResult extends AuthCleanupResult {
+  stockRequests: number;
+  writeRequests: number;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -136,6 +143,15 @@ export async function purgeExpiredAuthArtifacts(
   });
 }
 
+export async function runScheduledCleanup(
+  options: AuthCleanupOptions = {},
+): Promise<ScheduledCleanupResult> {
+  const auth = await purgeExpiredAuthArtifacts(options);
+  const stockRequests = await purgeExpiredStockRequests();
+  const writeRequests = await purgeExpiredWriteRequests();
+  return { ...auth, stockRequests, writeRequests };
+}
+
 export function startAuthCleanupJob(
   options: AuthCleanupOptions & { intervalMs?: number } = {},
 ): () => void {
@@ -143,7 +159,7 @@ export function startAuthCleanupJob(
     options.intervalMs ??
     envDuration(process.env, "AUTH_CLEANUP_INTERVAL_MS", 24 * HOUR_MS);
   const run = (): void => {
-    void purgeExpiredAuthArtifacts(options).catch((error: unknown) => {
+    void runScheduledCleanup(options).catch((error: unknown) => {
       console.error(
         JSON.stringify({
           level: "error",

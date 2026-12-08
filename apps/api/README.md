@@ -504,8 +504,8 @@ take a request ID.
 
 Clients generate one ID per logical stock command and persist it with the draft
 until the outcome is known. Do not reuse `clientOrderId`; that key belongs to
-sales. Ledger rows are kept for 90 days by default; `purgeExpiredStockRequests`
-is the cleanup hook.
+sales. The daily cleanup job purges ledger rows older than 90 days (a constant,
+not an environment variable); `purgeExpiredStockRequests` is the shared hook.
 
 `adjustStock` stores its reason on `StockOpname.reason`; `receiveStock` stores
 `notes` on `Purchase.notes` and on the stock movements. `createOpname` and
@@ -548,8 +548,9 @@ Omitting `clientRequestId` keeps the previous non-replay-safe behavior exactly:
 the write is accepted every time. Clients must generate one ID per logical
 command and persist it with the draft until the outcome is known; they must not
 auto-retry a write without a key. The ledger row is written inside the domain
-transaction, so a failed write also leaves no key behind. Ledger rows are kept
-for 90 days by default; `purgeExpiredWriteRequests` is the cleanup hook.
+transaction, so a failed write also leaves no key behind. The same daily cleanup
+job purges write-request ledger rows older than 90 days (the same constant as the
+stock ledger); `purgeExpiredWriteRequests` is the shared hook.
 
 ### Store and receipt settings
 
@@ -613,8 +614,10 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   audit retention job daily and exports `purgeExpiredAuditEvents()` for tests.
 - The auth cleanup job runs daily. It removes used/expired nonces (1h retention),
   expired/revoked sessions (7d), expired refresh tokens (7d) and offline tokens
-  after grace (7d). Refresh-token families are left intact while any member is
-  still inside the reuse-detection window. Configure with
+  after grace (7d), and purges stock and non-stock write request ledger rows older
+  than 90 days (a constant, not an environment variable). Refresh-token families
+  are left intact while any member is still inside the reuse-detection window.
+  Configure with
   `AUTH_CLEANUP_INTERVAL_MS`, `AUTH_CLEANUP_NONCE_RETENTION_MS`,
   `AUTH_CLEANUP_SESSION_RETENTION_MS`, `AUTH_CLEANUP_REFRESH_RETENTION_MS`, and
   `AUTH_CLEANUP_OFFLINE_RETENTION_MS`.
