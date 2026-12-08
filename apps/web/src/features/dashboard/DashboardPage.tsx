@@ -48,6 +48,7 @@ import {
   moneySubtract,
   moneySum,
   moneyToScaled,
+  quantityAdd,
   scaledPercentage,
 } from "../../lib/decimal";
 import {
@@ -477,7 +478,10 @@ export function DashboardPage() {
                                 </div>
                               </Td>
                               <Td align="right">
-                                {product.storeStock + product.warehouseStock}
+                                {quantityAdd(
+                                  product.storeStock,
+                                  product.warehouseStock,
+                                )}
                               </Td>
                               <Td align="right">{product.minStock}</Td>
                               <Td>

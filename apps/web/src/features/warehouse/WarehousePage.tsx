@@ -608,15 +608,24 @@ export function WarehousePage() {
                                   <Td
                                     align="right"
                                     class={
-                                      item.physicalQty - item.systemQty < 0
+                                      quantityCompare(
+                                        item.physicalQty,
+                                        item.systemQty,
+                                      ) < 0
                                         ? "font-bold text-danger"
                                         : "font-bold text-success"
                                     }
                                   >
-                                    {item.physicalQty - item.systemQty > 0
+                                    {quantityCompare(
+                                      item.physicalQty,
+                                      item.systemQty,
+                                    ) > 0
                                       ? "+"
                                       : ""}
-                                    {item.physicalQty - item.systemQty}
+                                    {quantitySubtract(
+                                      item.physicalQty,
+                                      item.systemQty,
+                                    )}
                                   </Td>
                                 </tr>
                               )}
