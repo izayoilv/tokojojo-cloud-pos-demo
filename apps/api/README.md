@@ -555,10 +555,12 @@ treated as a mismatch; there is no legacy compatibility or backfill.
 
 ### Inactive customers
 
-`createSale` checks the customer only when the settlement is `DEBT`. A DEBT sale
-with an inactive customer returns `CUSTOMER_INACTIVE` and writes nothing; a paid
-sale carrying the same customer is still accepted. Sync rejects and quarantines
-the order with the same code.
+`createSale` requires the customer to exist whenever `customerId` is supplied.
+The active-state check applies only when the settlement is `DEBT`: a DEBT sale
+with an inactive customer returns `CUSTOMER_INACTIVE` and writes nothing, while
+a paid sale carrying the same customer is still accepted. The customer row is
+locked on the sale transaction, so a concurrent deactivation serializes against
+the sale. Sync rejects and quarantines the order with the same code.
 
 ### Store and receipt settings
 

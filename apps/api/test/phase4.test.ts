@@ -87,6 +87,21 @@ function errorCode(body: GraphQLBody): string | undefined {
   return body.errors?.[0]?.extensions?.code;
 }
 
+async function waitingLockQuery(): Promise<string | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await sharedSql`
+      select query from pg_stat_activity
+      where state = 'active'
+        and wait_event_type = 'Lock'
+        and pid <> pg_backend_pid()
+        and query not ilike '%pg_stat_activity%'
+      limit 1`;
+    if (row?.query) return String(row.query);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
+}
+
 async function createUser(role: TestUser["role"] = "OWNER"): Promise<TestUser> {
   const suffix = randomSuffix();
   const username = `phase4-${suffix}`;
@@ -1012,6 +1027,74 @@ test("DEBT sales reject inactive customers while cash sales still work", async (
     assert.equal(cashRow.customer_id, customer.id);
     assert.equal(cashRow.settlement_method, "CASH");
   } finally {
+    await server.close();
+  }
+});
+
+test("DEBT customer gate waits for a concurrent customer deactivation", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<{ response: Response; body: GraphQLBody }> | undefined;
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        update customers
+        set is_active = false, updated_at = now()
+        where id = ${customer.id}`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from customers[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const debtSale = await operation;
+    operation = undefined;
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
     await server.close();
   }
 });

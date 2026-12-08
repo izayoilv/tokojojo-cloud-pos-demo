@@ -927,11 +927,15 @@ export async function createSale(
         throw forbidden("Kasir hanya dapat menjual pada shift sendiri.");
       }
 
-      const customer = input.customerId
-        ? await getCustomer(input.customerId)
-        : null;
-      if (input.customerId && !customer)
-        throw notFound("Customer tidak ditemukan.");
+      let customer: { id: string; is_active: boolean } | null = null;
+      if (input.customerId) {
+        const [row] = (await transaction`
+          select id, is_active from customers
+          where id = ${input.customerId}
+          for update`) as Array<{ id: string; is_active: boolean }>;
+        if (!row) throw notFound("Customer tidak ditemukan.");
+        customer = row;
+      }
 
       const items = await prepareSaleItems(transaction, input.items);
       const priceVariance =
@@ -959,7 +963,7 @@ export async function createSale(
         if (!customer) {
           throw validationFailed("Penjualan DEBT memerlukan customer.");
         }
-        if (!customer.isActive) throw apiError("CUSTOMER_INACTIVE");
+        if (!customer.is_active) throw apiError("CUSTOMER_INACTIVE");
       }
 
       const seq =
