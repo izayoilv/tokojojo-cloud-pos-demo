@@ -1384,6 +1384,11 @@ test("native login locks the device row before rotating offline tokens", async (
     holder = testSql.begin(async (transaction) => {
       await transaction`
         select id from devices where id = ${device.id} for update`;
+      await transaction`
+        select jti from offline_tokens
+        where device_id = ${device.id}
+          and rotated_at is null and revoked_at is null
+        for update`;
       markLocked?.();
       await hold;
     });
@@ -1445,6 +1450,11 @@ test("offline upgrade locks the device row before rotating offline tokens", asyn
     holder = testSql.begin(async (transaction) => {
       await transaction`
         select id from devices where id = ${device.id} for update`;
+      await transaction`
+        select jti from offline_tokens
+        where device_id = ${device.id}
+          and rotated_at is null and revoked_at is null
+        for update`;
       markLocked?.();
       await hold;
     });
