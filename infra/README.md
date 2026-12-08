@@ -164,11 +164,37 @@ deployment is reachable.
 | `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                        |
 | `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                   |
 | `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                       |
-| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | tunnel   | Tunnel token secret; never commit it.                                                                                                |
+| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required by the example's connector service. Remove that service if you do not use a tunnel.                    |
 | `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; pin a reviewed version.                                                                                  |
 
 The API refuses to start in production without the pepper and PASETO keys. Do not
 copy values from a developer `.env`; generate production secrets separately.
+
+## Production environment example
+
+Do not commit a filled copy. The compose file never reads `.env.example`; export
+these values in the deployment environment or a secret manager.
+
+```dotenv
+# Non-secret deployment values
+API_IMAGE=CHANGE_ME_BEFORE_DEPLOY
+SITE_ADDRESS=https://dashboard.example.com
+
+# Secrets: replace every CHANGE_ME_BEFORE_DEPLOY value.
+POSTGRES_PASSWORD=CHANGE_ME_BEFORE_DEPLOY
+DATABASE_URL=postgresql://tokojojo:CHANGE_ME_BEFORE_DEPLOY@postgres:5432/tokojojo
+PASSWORD_PEPPER=CHANGE_ME_BEFORE_DEPLOY
+PASETO_ACTIVE_KID=CHANGE_ME_BEFORE_DEPLOY
+PASETO_ACTIVE_PRIVATE_KEY=CHANGE_ME_BEFORE_DEPLOY
+PASETO_ACTIVE_PUBLIC_KEY=CHANGE_ME_BEFORE_DEPLOY
+CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_BEFORE_DEPLOY
+```
+
+`podman-compose -f infra/compose.prod.example.yaml config` must fail with a clear
+`set ... before starting` message while any required secret is unset. Setting
+every value to a placeholder only proves interpolation; replace the placeholders
+before starting the stack. The example does not read the development values in
+the repository-root `.env.example`.
 
 ## TRUSTED_PROXIES limits
 

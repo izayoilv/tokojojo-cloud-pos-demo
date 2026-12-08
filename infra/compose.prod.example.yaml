@@ -105,11 +105,18 @@ services:
   # Optional outbound-only connector. The token is a deployment secret; never
   # commit it. Enable with: podman-compose --profile tunnel up -d
   # Then set TRUSTED_PROXY_CIDRS to the edge subnet (172.31.0.0/24 here).
+  # The example requires the token even when the profile is off so config
+  # validation never accepts an unset production secret.
   cloudflared:
     image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
     profiles: ["tunnel"]
     restart: unless-stopped
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-set-me}
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+      - --token
+      - ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN before starting}
     networks:
       - edge
 
