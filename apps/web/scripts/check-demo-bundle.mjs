@@ -30,6 +30,9 @@ const forbidden = [
   "password demo",
   "hanya untuk demo",
   "sembunyikan akun demo",
+  "ko jojo halim",
+  "beras setra ramos",
+  "inv-iap-88412",
 ];
 const found = forbidden.filter((value) => lowered.includes(value));
 

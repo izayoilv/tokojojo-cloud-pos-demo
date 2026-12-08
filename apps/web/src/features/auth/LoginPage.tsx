@@ -1,19 +1,14 @@
 import { useNavigate } from "@solidjs/router";
 import { Button, Field, Input, Panel, useToast } from "@tokojojo/ui";
-import { Eye, EyeOff, LogIn, ShieldCheck } from "lucide-solid";
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { Eye, EyeOff, LogIn } from "lucide-solid";
+import { createEffect, createSignal, lazy, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { isMockDataSource } from "../../app/dataSource";
-import {
-  demoAccountLabel,
-  demoHideAccountLabel,
-  demoPassword,
-  demoPasswordLabel,
-  demoRoleHeading,
-} from "../../app/demoAuth";
-import { roleMeta } from "../../app/rbac";
-import { users } from "../../data/mock";
+
+const DemoAccounts = import.meta.env.DEV
+  ? lazy(() => import("./DemoAccounts"))
+  : undefined;
 
 export function LoginPage() {
   const auth = useAuth();
@@ -23,7 +18,6 @@ export function LoginPage() {
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [showPassword, setShowPassword] = createSignal(false);
-  const [showDemo, setShowDemo] = createSignal(false);
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
   const mockMode = isMockDataSource();
@@ -54,9 +48,9 @@ export function LoginPage() {
     }
   };
 
-  const pickUser = (user: (typeof users)[number]) => {
-    setUsername(user.username);
-    setPassword(demoPassword);
+  const pickUser = (username: string, password: string) => {
+    setUsername(username);
+    setPassword(password);
     setError("");
   };
 
@@ -146,53 +140,8 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <Show when={mockMode}>
-            <button
-              type="button"
-              class="mt-4 flex w-full cursor-pointer items-center justify-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink"
-              onClick={() => setShowDemo((value) => !value)}
-            >
-              <ShieldCheck size={14} />
-              {showDemo() ? demoHideAccountLabel : demoAccountLabel}
-            </button>
-          </Show>
-
-          <Show when={mockMode && showDemo()}>
-            <div class="mt-3 rounded-[6px] border border-line bg-subtle p-3">
-              <p class="mb-2 text-xs font-bold tracking-wide text-ink-muted uppercase">
-                {demoRoleHeading}
-              </p>
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <For each={users}>
-                  {(user) => (
-                    <button
-                      type="button"
-                      onClick={() => pickUser(user)}
-                      class="cursor-pointer rounded-[6px] border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-primary hover:bg-primary-soft"
-                    >
-                      <span class="flex items-center justify-between gap-2 text-xs font-bold text-ink">
-                        {user.username}
-                        <span
-                          class="rounded-full px-1.5 py-px text-xs font-extrabold"
-                          style={{
-                            background: `${roleMeta[user.role].color}18`,
-                            color: roleMeta[user.role].color,
-                          }}
-                        >
-                          {user.role}
-                        </span>
-                      </span>
-                      <span class="mt-0.5 block text-xs text-ink-muted">
-                        {user.name}
-                      </span>
-                    </button>
-                  )}
-                </For>
-              </div>
-              <p class="mt-2 text-xs text-ink-muted">
-                {demoPasswordLabel}: <b>{demoPassword}</b>
-              </p>
-            </div>
+          <Show when={mockMode && DemoAccounts}>
+            {DemoAccounts ? <DemoAccounts onPick={pickUser} /> : null}
           </Show>
         </Panel>
       </div>

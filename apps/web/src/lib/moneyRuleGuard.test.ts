@@ -12,9 +12,9 @@ const MONEY_ARITH =
   /\.(?:total|paid|outstanding|quantity|qty|price|cost|amount|revenue|grandTotal|subtotal|discount|cogs|value|storeStock|warehouseStock|minStock|minStoreStock|conversionQty|returned|remainingQuantity|closingQty|physicalQty|systemQty|receivedQty|soldQty|adjustedQty)\s*(?:\+|-|\*|\/|>=|<=|>|<)/;
 
 const MOCK_ONLY_FILES = new Set([
-  "data/mock.ts",
-  "data/mockExtra.ts",
-  "data/repository.ts",
+  "data/mock/mock.ts",
+  "data/mock/mockExtra.ts",
+  "data/mock/repository.ts",
 ]);
 
 type AllowEntry = {
