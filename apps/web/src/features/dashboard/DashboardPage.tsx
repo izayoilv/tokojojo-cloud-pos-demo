@@ -23,23 +23,26 @@ import {
   RefreshCw,
   ShoppingCart,
 } from "lucide-solid";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import {
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js";
 
 import { useAuth } from "../../app/auth";
-import { canAccess, canViewProfit, canViewSales } from "../../app/rbac";
+import { can } from "../../app/permissions";
+import { dashboardRefetchInterval } from "../../app/polling";
+import { dashboardQueryPermissions } from "../../app/screenQueries";
 import { SalesChart } from "../../components/charts/SalesChart";
 import { StockDonut } from "../../components/charts/StockDonut";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Sale } from "../../data/types";
-import {
-  dailySalesSeries,
-  type DateRange,
-  lowStockProducts,
-  salesInRange,
-  salesKpis,
-  saleTotals,
-  stockStatus,
-} from "../../lib/calc";
+import { type DateRange, saleTotals } from "../../lib/calc";
 import {
   formatCompactRupiah,
   formatDate,
@@ -116,94 +119,95 @@ function KpiCard(props: {
 export function DashboardPage() {
   const auth = useAuth();
   const [range, setRange] = createSignal<DateRange>("7DAYS");
+  const [visible, setVisible] = createSignal(
+    typeof document === "undefined" || document.visibilityState === "visible",
+  );
 
-  const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
-    queryFn: () => repository.listProducts(),
-  }));
-  const salesQuery = createQuery(() => ({
-    queryKey: ["sales"],
-    queryFn: () => repository.listSales(),
-  }));
-  const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
-    queryFn: () => repository.listPayables(),
+  onMount(() => {
+    const update = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", update);
+    onCleanup(() => document.removeEventListener("visibilitychange", update));
+  });
+
+  const user = () => auth.user();
+  const role = () => user()?.role;
+  const permissions = () => dashboardQueryPermissions(role());
+
+  const summaryQuery = createQuery(() => ({
+    queryKey: queryKeys.dashboard(user()?.id, range()),
+    queryFn: () => repository.getDashboardSummary(range()),
+    enabled: permissions().summary,
+    refetchInterval: (query) =>
+      dashboardRefetchInterval(visible(), query.state.status),
   }));
   const transfersQuery = createQuery(() => ({
-    queryKey: ["transfers"],
+    queryKey: queryKeys.transfers(user()?.id),
     queryFn: () => repository.listTransfers(),
+    enabled: permissions().stockDocuments,
+  }));
+  const payablesQuery = createQuery(() => ({
+    queryKey: queryKeys.payables(user()?.id),
+    queryFn: () => repository.listPayables(),
+    enabled: permissions().payables,
   }));
   const opnamesQuery = createQuery(() => ({
-    queryKey: ["opnames"],
+    queryKey: queryKeys.opnames(user()?.id),
     queryFn: () => repository.listOpnames(),
+    enabled: permissions().stockDocuments,
   }));
 
-  const products = () => productsQuery.data ?? [];
-  const sales = () => salesQuery.data ?? [];
-  const loading = () =>
-    productsQuery.isPending || salesQuery.isPending || payablesQuery.isPending;
-  const failed = () =>
-    productsQuery.isError || salesQuery.isError || payablesQuery.isError;
-
-  const rangeSales = createMemo(() => salesInRange(sales(), range()));
-  const kpis = createMemo(() => salesKpis(rangeSales()));
-  const lowStock = createMemo(() =>
-    lowStockProducts(products().filter((product) => product.active)),
+  const data = () => summaryQuery.data;
+  const rangeSales = () => data()?.recentSales ?? [];
+  const lowStock = createMemo(() => data()?.lowStock ?? []);
+  const statusCounts = createMemo(() => ({
+    aman: data()?.stockStatus.aman ?? 0,
+    menipis: data()?.stockStatus.menipis ?? 0,
+    habis: data()?.stockStatus.habis ?? 0,
+  }));
+  const chart = createMemo(() =>
+    (data()?.salesSeries ?? []).map((point) => ({
+      date: point.date,
+      label: `${point.date.slice(8, 10)}/${point.date.slice(5, 7)}`,
+      revenue: point.total,
+      cogs: 0,
+      grossProfit: 0,
+    })),
   );
-  const chart = createMemo(() => dailySalesSeries(sales(), range()));
-  const recentSales = createMemo(() =>
-    [...rangeSales()].sort((a, b) => b.time.localeCompare(a.time)).slice(0, 4),
+  const salesCount = createMemo(() =>
+    (data()?.salesSeries ?? []).reduce(
+      (total, point) => total + point.saleCount,
+      0,
+    ),
   );
-  const payables = createMemo(() =>
-    (payablesQuery.data ?? []).filter((p) => p.total - p.paid > 0),
+  const payables = createMemo(() => payablesQuery.data ?? []);
+  const pendingTransfers = createMemo(() =>
+    (transfersQuery.data ?? []).filter(
+      (transfer) => transfer.status === "PENDING",
+    ),
   );
-  const pending = createMemo(() => {
-    const transfers = (transfersQuery.data ?? []).filter(
-      (t) => t.status === "PENDING",
-    ).length;
-    const opnames = (opnamesQuery.data ?? []).filter(
-      (o) => o.status === "PENDING_REVIEW",
-    ).length;
-    return transfers + opnames;
-  });
+  const pendingOpnames = createMemo(() =>
+    (opnamesQuery.data ?? []).filter(
+      (opname) => opname.status === "PENDING_REVIEW",
+    ),
+  );
+  const pending = createMemo(
+    () => pendingTransfers().length + pendingOpnames().length,
+  );
 
-  const lastUpdated = createMemo(() => {
-    const times = [
-      ...sales().map((sale) => sale.time),
-      ...(transfersQuery.data ?? []).map(
-        (transfer) => transfer.completed ?? transfer.created,
-      ),
-      ...(opnamesQuery.data ?? []).map((opname) => opname.created),
-    ].sort((a, b) => Date.parse(a) - Date.parse(b));
-    const latest = times.at(-1);
-
-    return latest ? formatDateTime(latest) : "Belum ada data";
-  });
-
-  const statusCounts = createMemo(() => {
-    const items = products().filter((product) => product.active);
-    return {
-      aman: items.filter((p) => stockStatus(p) === "AMAN").length,
-      menipis: items.filter((p) => stockStatus(p) === "MENIPIS").length,
-      habis: items.filter((p) => stockStatus(p) === "HABIS").length,
-    };
-  });
-
-  const role = () => auth.user()?.role;
-  const canPurchasing = () =>
-    role() ? canAccess(role()!, "PEMBELIAN") : false;
-  const canWarehouse = () => (role() ? canAccess(role()!, "GUDANG") : false);
-  const canReports = () => (role() ? canAccess(role()!, "LAPORAN") : false);
-  const canSales = () => (role() ? canViewSales(role()!) : false);
-  const canSeeProfit = () => (role() ? canViewProfit(role()!) : false);
+  const canPurchasing = () => can(role(), "purchases:read");
+  const canWarehouse = () => can(role(), "stock:documents:read");
+  const canReports = () => can(role(), "reports:read");
+  const canSales = () => can(role(), "sales:read");
+  const canSeeProfit = () => can(role(), "finance:read");
   const canEditProducts = () => role() === "OWNER" || role() === "ADMIN";
 
   const refresh = () => {
-    void productsQuery.refetch();
-    void salesQuery.refetch();
-    void payablesQuery.refetch();
-    void transfersQuery.refetch();
-    void opnamesQuery.refetch();
+    void summaryQuery.refetch();
+    if (canWarehouse()) {
+      void transfersQuery.refetch();
+      void opnamesQuery.refetch();
+    }
+    if (canPurchasing()) void payablesQuery.refetch();
   };
 
   return (
@@ -211,7 +215,9 @@ export function DashboardPage() {
       <PageHeader
         eyebrow="Toko Jojo · Batam Centre"
         title="Ringkasan"
-        subtitle={`Terakhir diperbarui ${lastUpdated()}`}
+        subtitle={`Terakhir diperbarui ${
+          data() ? formatDateTime(data()!.asOf) : "Belum ada data"
+        }`}
         actions={
           <>
             <Show when={canSales()}>
@@ -230,7 +236,7 @@ export function DashboardPage() {
       />
 
       <Show
-        when={!failed()}
+        when={!summaryQuery.isError}
         fallback={
           <Panel>
             <ErrorState
@@ -240,7 +246,7 @@ export function DashboardPage() {
           </Panel>
         }
       >
-        <Show when={!loading()} fallback={<PageSkeleton />}>
+        <Show when={!summaryQuery.isPending} fallback={<PageSkeleton />}>
           <div class="space-y-3">
             <Show
               when={canSales()}
@@ -248,7 +254,11 @@ export function DashboardPage() {
                 <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <KpiCard
                     label="Total SKU"
-                    value={String(products().length)}
+                    value={String(
+                      statusCounts().aman +
+                        statusCounts().menipis +
+                        statusCounts().habis,
+                    )}
                     foot="Produk di katalog"
                   />
                   <KpiCard
@@ -265,13 +275,20 @@ export function DashboardPage() {
                   />
                   <KpiCard
                     label="Hutang jatuh tempo"
-                    value={formatCompactRupiah(
-                      payables().reduce(
-                        (sum, payable) => sum + payable.total - payable.paid,
-                        0,
-                      ),
-                    )}
-                    foot={`${payables().length} supplier`}
+                    value={
+                      canPurchasing()
+                        ? formatCompactRupiah(
+                            payables().reduce(
+                              (sum, payable) =>
+                                sum + (payable.outstanding ?? 0),
+                              0,
+                            ),
+                          )
+                        : "—"
+                    }
+                    foot={
+                      canPurchasing() ? `${payables().length} supplier` : "—"
+                    }
                   />
                 </div>
               }
@@ -279,31 +296,36 @@ export function DashboardPage() {
               <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <KpiCard
                   label="Penjualan"
-                  value={formatCompactRupiah(kpis().revenue)}
-                  foot={`${rangeSales().length} transaksi`}
+                  value={formatCompactRupiah(data()?.salesTotal ?? 0)}
+                  foot={`${salesCount()} transaksi`}
                 />
                 <Show when={canSeeProfit()}>
                   <KpiCard
                     label="HPP"
                     value={
-                      kpis().cogs === null
+                      data()?.cogsTotal === null ||
+                      data()?.cogsTotal === undefined
                         ? "—"
-                        : formatCompactRupiah(kpis().cogs!)
+                        : formatCompactRupiah(data()!.cogsTotal!)
                     }
                     foot={
-                      kpis().cogs === null
+                      data()?.cogsTotal === null ||
+                      data()?.cogsTotal === undefined
                         ? "Tidak tersedia"
-                        : kpis().revenue === 0
+                        : (data()!.salesTotal ?? 0) === 0
                           ? "Belum ada penjualan"
-                          : `${formatPercent((kpis().cogs! / kpis().revenue) * 100)} dari penjualan`
+                          : `${formatPercent(
+                              (data()!.cogsTotal! / data()!.salesTotal) * 100,
+                            )} dari penjualan`
                     }
                   />
                   <KpiCard
                     label="Laba kotor"
                     value={
-                      kpis().grossProfit === null
+                      data()?.grossProfit === null ||
+                      data()?.grossProfit === undefined
                         ? "—"
-                        : formatCompactRupiah(kpis().grossProfit!)
+                        : formatCompactRupiah(data()!.grossProfit!)
                     }
                     foot="Penjualan − HPP"
                     tone="success"
@@ -311,9 +333,10 @@ export function DashboardPage() {
                   <KpiCard
                     label="Margin"
                     value={
-                      kpis().margin === null
+                      data()?.marginPercent === null ||
+                      data()?.marginPercent === undefined
                         ? "—"
-                        : formatPercent(kpis().margin!)
+                        : formatPercent(data()!.marginPercent!)
                     }
                     foot="Target 30%"
                   />
@@ -350,13 +373,17 @@ export function DashboardPage() {
                     title="Tren penjualan"
                     description={ranges.find((r) => r.value === range())?.label}
                     actions={
-                      <Show when={canSeeProfit() && kpis().margin !== null}>
+                      <Show
+                        when={canSeeProfit() && data()?.marginPercent != null}
+                      >
                         <Badge
                           tone={
-                            (kpis().margin ?? 0) >= 30 ? "success" : "warning"
+                            (data()?.marginPercent ?? 0) >= 30
+                              ? "success"
+                              : "warning"
                           }
                         >
-                          Margin {formatPercent(kpis().margin!)}
+                          Margin {formatPercent(data()!.marginPercent!)}
                         </Badge>
                       </Show>
                     }
@@ -446,12 +473,12 @@ export function DashboardPage() {
                               <Td>
                                 <Badge
                                   tone={
-                                    stockStatus(product) === "HABIS"
+                                    product.status === "HABIS"
                                       ? "danger"
                                       : "warning"
                                   }
                                 >
-                                  {stockStatus(product) === "HABIS"
+                                  {product.status === "HABIS"
                                     ? "Habis"
                                     : "Menipis"}
                                 </Badge>
@@ -475,41 +502,56 @@ export function DashboardPage() {
                       </LinkButton>
                     }
                   />
-                  <PanelBody class="space-y-3">
-                    <For each={payables()}>
-                      {(payable) => (
-                        <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0 last:pb-0">
-                          <div class="min-w-0">
-                            <div class="truncate text-sm font-semibold text-ink">
-                              {payable.supplierName}
+                  <Show
+                    when={!payablesQuery.isError}
+                    fallback={
+                      <PanelBody>
+                        <ErrorState
+                          message="Hutang supplier tidak dapat dimuat."
+                          onRetry={() => void payablesQuery.refetch()}
+                        />
+                      </PanelBody>
+                    }
+                  >
+                    <PanelBody class="space-y-3">
+                      <For each={payables()}>
+                        {(payable) => (
+                          <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0 last:pb-0">
+                            <div class="min-w-0">
+                              <div class="truncate text-sm font-semibold text-ink">
+                                {payable.supplierName}
+                              </div>
+                              <div class="text-xs text-ink-muted">
+                                {payable.invoice} · jatuh tempo{" "}
+                                <b class="text-danger">
+                                  {formatDate(payable.due)}
+                                </b>
+                              </div>
                             </div>
-                            <div class="text-xs text-ink-muted">
-                              {payable.invoice} · jatuh tempo{" "}
-                              <b class="text-danger">
-                                {formatDate(payable.due)}
-                              </b>
+                            <div class="shrink-0 text-right">
+                              <div class="text-sm font-bold tabular-nums text-ink">
+                                {formatRupiah(
+                                  payable.outstanding ??
+                                    payable.total - payable.paid,
+                                )}
+                              </div>
+                              <Badge tone="danger">
+                                {payable.status === "PARTIAL"
+                                  ? "Cicilan"
+                                  : "Belum bayar"}
+                              </Badge>
                             </div>
                           </div>
-                          <div class="shrink-0 text-right">
-                            <div class="text-sm font-bold tabular-nums text-ink">
-                              {formatRupiah(payable.total - payable.paid)}
-                            </div>
-                            <Badge tone="danger">
-                              {payable.status === "PARTIAL"
-                                ? "Cicilan"
-                                : "Belum bayar"}
-                            </Badge>
-                          </div>
-                        </div>
-                      )}
-                    </For>
-                    <Show when={payables().length === 0}>
-                      <EmptyState
-                        title="Tidak ada hutang"
-                        description="Semua hutang supplier sudah dibayar."
-                      />
-                    </Show>
-                  </PanelBody>
+                        )}
+                      </For>
+                      <Show when={payables().length === 0}>
+                        <EmptyState
+                          title="Tidak ada hutang"
+                          description="Semua hutang supplier sudah dibayar."
+                        />
+                      </Show>
+                    </PanelBody>
+                  </Show>
                 </Panel>
               </Show>
             </div>
@@ -541,7 +583,7 @@ export function DashboardPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        <For each={recentSales()}>
+                        <For each={rangeSales()}>
                           {(sale) => (
                             <tr class="hover:bg-hover">
                               <Td class="font-mono text-xs">{sale.number}</Td>
@@ -581,7 +623,7 @@ export function DashboardPage() {
                       </tbody>
                     </Table>
                   </TableWrap>
-                  <Show when={recentSales().length === 0}>
+                  <Show when={rangeSales().length === 0}>
                     <EmptyState
                       title="Belum ada penjualan"
                       description="Transaksi POS yang tersinkron akan muncul di sini."
@@ -596,59 +638,67 @@ export function DashboardPage() {
                     title="Menunggu persetujuan"
                     actions={<Badge tone="info">{pending()}</Badge>}
                   />
-                  <PanelBody class="space-y-3">
-                    <For
-                      each={(transfersQuery.data ?? []).filter(
-                        (t) => t.status === "PENDING",
-                      )}
-                    >
-                      {(transfer) => (
-                        <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0">
-                          <div>
-                            <div class="text-sm font-semibold text-ink">
-                              Mutasi {transfer.number}
+                  <Show
+                    when={!transfersQuery.isError && !opnamesQuery.isError}
+                    fallback={
+                      <PanelBody>
+                        <ErrorState
+                          message="Dokumen stok tidak dapat dimuat."
+                          onRetry={() => {
+                            void transfersQuery.refetch();
+                            void opnamesQuery.refetch();
+                          }}
+                        />
+                      </PanelBody>
+                    }
+                  >
+                    <PanelBody class="space-y-3">
+                      <For each={pendingTransfers()}>
+                        {(transfer) => (
+                          <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0">
+                            <div>
+                              <div class="text-sm font-semibold text-ink">
+                                Mutasi {transfer.number}
+                              </div>
+                              <div class="text-xs text-ink-muted">
+                                {transfer.from} → {transfer.to} ·{" "}
+                                {transfer.itemCount} item
+                              </div>
                             </div>
-                            <div class="text-xs text-ink-muted">
-                              {transfer.from} → {transfer.to} ·{" "}
-                              {transfer.itemCount} item
-                            </div>
+                            <LinkButton href="/gudang">Tinjau</LinkButton>
                           </div>
-                          <LinkButton href="/gudang">Tinjau</LinkButton>
-                        </div>
-                      )}
-                    </For>
-                    <For
-                      each={(opnamesQuery.data ?? []).filter(
-                        (o) => o.status === "PENDING_REVIEW",
-                      )}
-                    >
-                      {(opname) => (
-                        <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0">
-                          <div>
-                            <div class="text-sm font-semibold text-ink">
-                              Opname {opname.number}
+                        )}
+                      </For>
+                      <For each={pendingOpnames()}>
+                        {(opname) => (
+                          <div class="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0">
+                            <div>
+                              <div class="text-sm font-semibold text-ink">
+                                Opname {opname.number}
+                              </div>
+                              <div class="text-xs text-ink-muted">
+                                {opname.location} · {opname.items.length} item
+                              </div>
                             </div>
-                            <div class="text-xs text-ink-muted">
-                              {opname.location} · {opname.items.length} item
-                            </div>
+                            <LinkButton href="/gudang">Tinjau</LinkButton>
                           </div>
-                          <LinkButton href="/gudang">Tinjau</LinkButton>
-                        </div>
-                      )}
-                    </For>
-                    <Show when={pending() === 0}>
-                      <EmptyState
-                        title="Tidak ada persetujuan tertunda"
-                        description="Mutasi dan opname sudah ditinjau."
-                      />
-                    </Show>
-                  </PanelBody>
+                        )}
+                      </For>
+                      <Show when={pending() === 0}>
+                        <EmptyState
+                          title="Tidak ada persetujuan tertunda"
+                          description="Mutasi dan opname sudah ditinjau."
+                        />
+                      </Show>
+                    </PanelBody>
+                  </Show>
                 </Panel>
               </Show>
             </div>
 
             <div class="text-right text-xs text-ink-muted">
-              Data terakhir: {lastUpdated()}
+              Data terakhir:{" "}
+              {data() ? formatDateTime(data()!.asOf) : "Belum ada data"}
             </div>
           </div>
         </Show>
