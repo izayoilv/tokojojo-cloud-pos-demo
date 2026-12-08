@@ -310,6 +310,10 @@ function mapSaleCoreItem(
     cost: 0,
     discount: moneyToNumber(item.discount),
     returned: returned === 0n ? 0 : scaledToNumber(returned, 3),
+    remainingQuantity: scaledToNumber(
+      scaledSubtract(quantityToScaled(item.qty), returned),
+      3,
+    ),
     subtotal: scaledToNumber(subtotal, 2),
     remainingSubtotal: scaledToNumber(remaining, 2),
   };

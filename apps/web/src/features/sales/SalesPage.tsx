@@ -464,7 +464,8 @@ export function SalesPage() {
               <div class="space-y-2">
                 <For each={sale().items}>
                   {(item) => {
-                    const remaining = () => item.quantity - item.returned;
+                    const remaining = () =>
+                      item.remainingQuantity ?? item.quantity - item.returned;
                     return (
                       <Show when={remaining() > 0}>
                         <div class="grid grid-cols-1 items-center gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1fr_90px]">

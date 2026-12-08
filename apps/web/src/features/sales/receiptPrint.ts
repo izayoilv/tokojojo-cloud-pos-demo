@@ -7,12 +7,14 @@ export function buildReceiptHtml(sale: Sale, storeName: string): string {
   const totals = saleTotals(sale);
   const items = sale.items
     .map((item) => {
-      const sold = Math.max(0, item.quantity - item.returned);
-      const lineTotal = sold * (item.price - item.discount);
+      const sold = item.remainingQuantity ?? item.quantity;
+      const lineTotal = item.remainingSubtotal ?? item.subtotal;
 
       return `<tr>
         <td style="padding:4px 0">${escapeHtml(item.name)}<br><small>${sold} × ${escapeHtml(item.unit)}</small></td>
-        <td style="padding:4px 0;text-align:right">${formatRupiah(lineTotal)}</td>
+        <td style="padding:4px 0;text-align:right">${
+          lineTotal === undefined ? "—" : formatRupiah(lineTotal)
+        }</td>
       </tr>`;
     })
     .join("");

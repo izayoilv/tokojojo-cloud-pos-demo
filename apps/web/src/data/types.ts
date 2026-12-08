@@ -53,6 +53,7 @@ export type SaleItem = {
   returned: number;
   subtotal?: number;
   remainingSubtotal?: number;
+  remainingQuantity?: number;
 };
 
 export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "RETURNED" | "VOIDED";
