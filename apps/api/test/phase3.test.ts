@@ -2467,3 +2467,470 @@ test("stock request ledger retention removes old rows", async () => {
     where client_request_id = ${requestId}`;
   assert.equal(remaining.count, 0);
 });
+
+test("createPurchase replays its clientRequestId and isolates principals", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const adminAuth = await webLogin(server, admin);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const cashierAuth = await webLogin(server, cashier);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const productUnitId = unit(product, "pcs").id;
+    const suffix = randomSuffix();
+    const mutation = `
+      mutation ($input: CreatePurchaseInput!) {
+        createPurchase(input: $input) {
+          id
+          purchaseNo
+          totalAmount
+          status
+          items {
+            qty
+            unitCost
+          }
+        }
+      }
+    `;
+    const purchase = async (
+      headers: Record<string, string>,
+      input: Record<string, unknown>,
+    ) =>
+      graphql(server, mutation, {
+        variables: { input },
+        headers,
+      });
+    const cost = async () => {
+      const result = await graphql(
+        server,
+        `
+          query ($id: ID!) {
+            product(id: $id) {
+              avgCost
+            }
+          }
+        `,
+        { variables: { id: product.id }, headers: warehouseAuth.headers },
+      );
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data?.product as { avgCost: string }).avgCost;
+    };
+
+    const seed = await purchase(ownerAuth.headers, {
+      supplierId: supplier.id,
+      supplierInvoiceNo: `SEED-${suffix}`,
+      dueDate: "2026-12-31",
+      items: [
+        {
+          productId: product.id,
+          productUnitId,
+          qty: "10",
+          unitCost: "500",
+        },
+      ],
+    });
+    assert.equal(seed.body.errors, undefined, JSON.stringify(seed.body));
+    assert.equal(await cost(), "500");
+
+    const clientRequestId = crypto.randomUUID();
+    const keyedInput = {
+      clientRequestId,
+      supplierId: supplier.id,
+      supplierInvoiceNo: `KEYED-${suffix}`,
+      dueDate: "2026-12-31",
+      items: [
+        {
+          productId: product.id,
+          productUnitId,
+          qty: "10",
+          unitCost: "1000",
+        },
+      ],
+    };
+
+    const first = await purchase(warehouseAuth.headers, keyedInput);
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstPurchase = first.body.data?.createPurchase as {
+      id: string;
+      purchaseNo: string;
+      totalAmount: string;
+    };
+    assert.equal(firstPurchase.totalAmount, "10000");
+    assert.equal(await cost(), "750");
+
+    const replay = await purchase(warehouseAuth.headers, keyedInput);
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    const replayPurchase = replay.body.data?.createPurchase as {
+      id: string;
+      purchaseNo: string;
+    };
+    assert.equal(replayPurchase.id, firstPurchase.id);
+    assert.equal(replayPurchase.purchaseNo, firstPurchase.purchaseNo);
+    assert.equal(await cost(), "750");
+
+    let [counts] = await testSql`
+      select
+        (select count(*)::int from purchases
+          where supplier_invoice_no = ${keyedInput.supplierInvoiceNo}) as purchases,
+        (select count(*)::int from purchase_items
+          where purchase_id = ${firstPurchase.id}) as items,
+        (select count(*)::int from stock_movements
+          where reference_type = 'PURCHASE'
+            and reference_id = ${firstPurchase.id}) as movements`;
+    assert.deepEqual(counts, { purchases: 1, items: 1, movements: 1 });
+
+    const concurrentInput = {
+      ...keyedInput,
+      clientRequestId: crypto.randomUUID(),
+      supplierInvoiceNo: `CONCURRENT-${suffix}`,
+      items: [
+        {
+          productId: product.id,
+          productUnitId,
+          qty: "2",
+          unitCost: "100",
+        },
+      ],
+    };
+    const concurrent = await Promise.all([
+      purchase(warehouseAuth.headers, concurrentInput),
+      purchase(warehouseAuth.headers, concurrentInput),
+    ]);
+    const concurrentPurchases = concurrent.map((result) => {
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data?.createPurchase as { id: string };
+    });
+    assert.equal(concurrentPurchases[0]?.id, concurrentPurchases[1]?.id);
+    assert.equal(await cost(), "691");
+    [counts] = await testSql`
+      select
+        (select count(*)::int from purchases
+          where supplier_invoice_no = ${concurrentInput.supplierInvoiceNo}) as purchases,
+        (select count(*)::int from purchase_items
+          where purchase_id = ${concurrentPurchases[0]!.id}) as items,
+        (select count(*)::int from stock_movements
+          where reference_type = 'PURCHASE'
+            and reference_id = ${concurrentPurchases[0]!.id}) as movements`;
+    assert.deepEqual(counts, { purchases: 1, items: 1, movements: 1 });
+
+    const changed = await purchase(warehouseAuth.headers, {
+      ...keyedInput,
+      items: [{ ...keyedInput.items[0], qty: "11" }],
+    });
+    assert.equal(errorCode(changed.body), "CONFLICT");
+    [counts] = await testSql`
+      select
+        (select count(*)::int from purchases
+          where supplier_invoice_no = ${keyedInput.supplierInvoiceNo}) as purchases,
+        (select count(*)::int from purchase_items
+          where purchase_id = ${firstPurchase.id}) as items,
+        (select count(*)::int from stock_movements
+          where reference_type = 'PURCHASE'
+            and reference_id = ${firstPurchase.id}) as movements`;
+    assert.deepEqual(counts, { purchases: 1, items: 1, movements: 1 });
+
+    const otherPrincipal = await purchase(adminAuth.headers, keyedInput);
+    assert.equal(
+      otherPrincipal.body.errors,
+      undefined,
+      JSON.stringify(otherPrincipal.body),
+    );
+    const otherPurchase = otherPrincipal.body.data?.createPurchase as {
+      id: string;
+    };
+    assert.notEqual(otherPurchase.id, firstPurchase.id);
+    [counts] = await testSql`
+      select count(*)::int as purchases
+      from purchases
+      where supplier_invoice_no = ${keyedInput.supplierInvoiceNo}`;
+    assert.equal(counts.purchases, 2);
+
+    const invalid = await purchase(warehouseAuth.headers, {
+      ...keyedInput,
+      clientRequestId: "not-a-uuid",
+    });
+    assert.equal(errorCode(invalid.body), "VALIDATION_FAILED");
+
+    const legacyInput: Omit<typeof keyedInput, "clientRequestId"> & {
+      clientRequestId?: string;
+    } = {
+      ...keyedInput,
+      supplierInvoiceNo: `LEGACY-${suffix}`,
+    };
+    delete legacyInput.clientRequestId;
+    const legacyFirst = await purchase(warehouseAuth.headers, legacyInput);
+    const legacySecond = await purchase(warehouseAuth.headers, legacyInput);
+    assert.equal(
+      legacyFirst.body.errors,
+      undefined,
+      JSON.stringify(legacyFirst.body),
+    );
+    assert.equal(
+      legacySecond.body.errors,
+      undefined,
+      JSON.stringify(legacySecond.body),
+    );
+    assert.notEqual(
+      (legacyFirst.body.data?.createPurchase as { id: string }).id,
+      (legacySecond.body.data?.createPurchase as { id: string }).id,
+    );
+    [counts] = await testSql`
+      select count(*)::int as purchases
+      from purchases
+      where supplier_invoice_no = ${legacyInput.supplierInvoiceNo}`;
+    assert.equal(counts.purchases, 2);
+
+    const denied = await purchase(cashierAuth.headers, {
+      ...keyedInput,
+      clientRequestId: crypto.randomUUID(),
+      supplierInvoiceNo: `DENIED-${suffix}`,
+    });
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
+
+test("addPurchasePayment replays its clientRequestId and isolates principals", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const warehouse = await createUser("WAREHOUSE");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const adminAuth = await webLogin(server, admin);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const cashierAuth = await webLogin(server, cashier);
+    const supplier = await createSupplier(ownerAuth, server);
+    const product = await createProduct(ownerAuth, server);
+    const suffix = randomSuffix();
+    const purchaseMutation = `
+      mutation ($input: CreatePurchaseInput!) {
+        createPurchase(input: $input) {
+          id
+          totalAmount
+        }
+      }
+    `;
+    const createPurchaseForPayment = async () => {
+      const result = await graphql(server, purchaseMutation, {
+        variables: {
+          input: {
+            supplierId: supplier.id,
+            supplierInvoiceNo: `PAYABLE-${randomSuffix()}`,
+            items: [
+              {
+                productId: product.id,
+                productUnitId: unit(product, "pcs").id,
+                qty: "20",
+                unitCost: "1000",
+              },
+            ],
+          },
+        },
+        headers: ownerAuth.headers,
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (result.body.data?.createPurchase as { id: string }).id;
+    };
+    const mutation = `
+      mutation ($input: AddPurchasePaymentInput!) {
+        addPurchasePayment(input: $input) {
+          id
+          paid
+          outstanding
+          paymentStatus
+          payments {
+            id
+            amount
+          }
+        }
+      }
+    `;
+    const pay = async (
+      headers: Record<string, string>,
+      input: Record<string, unknown>,
+    ) =>
+      graphql(server, mutation, {
+        variables: { input },
+        headers,
+      });
+    const countsFor = async (purchaseId: string) => {
+      const [row] = await testSql`
+        select
+          (select count(*)::int from purchase_payments
+            where purchase_id = ${purchaseId}) as payments,
+          (select count(*)::int from cash_flows cf
+            join purchase_payments pp on pp.id = cf.reference_id
+            where pp.purchase_id = ${purchaseId}
+              and cf.reference_type = 'PURCHASE_PAYMENT') as flows`;
+      return row as { payments: number; flows: number };
+    };
+
+    const firstPurchaseId = await createPurchaseForPayment();
+    const clientRequestId = crypto.randomUUID();
+    const keyedInput = {
+      clientRequestId,
+      purchaseId: firstPurchaseId,
+      amount: "3000",
+      paymentMethod: "TRANSFER",
+      reference: `TRX-${suffix}`,
+    };
+    const first = await pay(warehouseAuth.headers, keyedInput);
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstState = first.body.data?.addPurchasePayment as {
+      id: string;
+      paid: string;
+      outstanding: string;
+      paymentStatus: string;
+      payments: Array<{ id: string }>;
+    };
+    assert.equal(firstState.paid, "3000");
+    assert.equal(firstState.outstanding, "17000");
+    assert.equal(firstState.paymentStatus, "PARTIAL");
+    assert.equal(firstState.payments.length, 1);
+
+    const replay = await pay(warehouseAuth.headers, keyedInput);
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    const replayState = replay.body.data?.addPurchasePayment as {
+      id: string;
+      paid: string;
+      payments: Array<{ id: string }>;
+    };
+    assert.equal(replayState.id, firstPurchaseId);
+    assert.equal(replayState.paid, "3000");
+    assert.deepEqual(
+      replayState.payments.map((payment) => payment.id),
+      firstState.payments.map((payment) => payment.id),
+    );
+    assert.deepEqual(await countsFor(firstPurchaseId), {
+      payments: 1,
+      flows: 1,
+    });
+
+    const changed = await pay(warehouseAuth.headers, {
+      ...keyedInput,
+      amount: "4000",
+    });
+    assert.equal(errorCode(changed.body), "CONFLICT");
+    assert.deepEqual(await countsFor(firstPurchaseId), {
+      payments: 1,
+      flows: 1,
+    });
+
+    const secondPurchaseId = await createPurchaseForPayment();
+    const concurrentInput = {
+      clientRequestId: crypto.randomUUID(),
+      purchaseId: secondPurchaseId,
+      amount: "2500",
+      paymentMethod: "TRANSFER",
+      reference: `CONCURRENT-${suffix}`,
+    };
+    const concurrent = await Promise.all([
+      pay(warehouseAuth.headers, concurrentInput),
+      pay(warehouseAuth.headers, concurrentInput),
+    ]);
+    const concurrentStates = concurrent.map((result) => {
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data?.addPurchasePayment as {
+        id: string;
+        payments: Array<{ id: string }>;
+      };
+    });
+    assert.equal(concurrentStates[0]?.id, secondPurchaseId);
+    assert.equal(concurrentStates[1]?.id, secondPurchaseId);
+    assert.equal(
+      concurrentStates[0]?.payments[0]?.id,
+      concurrentStates[1]?.payments[0]?.id,
+    );
+    assert.deepEqual(await countsFor(secondPurchaseId), {
+      payments: 1,
+      flows: 1,
+    });
+
+    const thirdPurchaseId = await createPurchaseForPayment();
+    const sharedKey = crypto.randomUUID();
+    const sharedInput = {
+      clientRequestId: sharedKey,
+      purchaseId: thirdPurchaseId,
+      amount: "1500",
+      paymentMethod: "TRANSFER",
+      reference: `SHARED-${suffix}`,
+    };
+    const ownerPayment = await pay(ownerAuth.headers, sharedInput);
+    const adminPayment = await pay(adminAuth.headers, sharedInput);
+    assert.equal(
+      ownerPayment.body.errors,
+      undefined,
+      JSON.stringify(ownerPayment.body),
+    );
+    assert.equal(
+      adminPayment.body.errors,
+      undefined,
+      JSON.stringify(adminPayment.body),
+    );
+    const ownerPaymentIds = (
+      ownerPayment.body.data?.addPurchasePayment as {
+        payments: Array<{ id: string }>;
+      }
+    ).payments.map((payment) => payment.id);
+    const adminPaymentIds = (
+      adminPayment.body.data?.addPurchasePayment as {
+        payments: Array<{ id: string }>;
+      }
+    ).payments.map((payment) => payment.id);
+    assert.equal(adminPaymentIds.length, 2);
+    assert.equal(new Set([...ownerPaymentIds, ...adminPaymentIds]).size, 2);
+    assert.deepEqual(await countsFor(thirdPurchaseId), {
+      payments: 2,
+      flows: 2,
+    });
+
+    const invalid = await pay(warehouseAuth.headers, {
+      ...keyedInput,
+      clientRequestId: "not-a-uuid",
+    });
+    assert.equal(errorCode(invalid.body), "VALIDATION_FAILED");
+    assert.deepEqual(await countsFor(firstPurchaseId), {
+      payments: 1,
+      flows: 1,
+    });
+
+    const legacyInput = { ...sharedInput } as Record<string, unknown>;
+    delete legacyInput.clientRequestId;
+    const legacyFirst = await pay(warehouseAuth.headers, legacyInput);
+    const legacySecond = await pay(warehouseAuth.headers, legacyInput);
+    assert.equal(
+      legacyFirst.body.errors,
+      undefined,
+      JSON.stringify(legacyFirst.body),
+    );
+    assert.equal(
+      legacySecond.body.errors,
+      undefined,
+      JSON.stringify(legacySecond.body),
+    );
+    assert.deepEqual(await countsFor(thirdPurchaseId), {
+      payments: 4,
+      flows: 4,
+    });
+
+    const denied = await pay(cashierAuth.headers, {
+      purchaseId: firstPurchaseId,
+      amount: "100",
+      paymentMethod: "CASH",
+      clientRequestId: crypto.randomUUID(),
+    });
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
