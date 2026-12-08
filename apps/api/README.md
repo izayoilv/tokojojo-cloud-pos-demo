@@ -156,8 +156,9 @@ The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
 adds `0005`, store/receipt settings and auth nonces add `0006`,
 credential-version token columns add `0007_credential_version_tokens`, and stock
 request idempotency adds `0008_stock_request_idempotency`, stock metadata adds
-`0009_stock_metadata`, and the sale replay fingerprint adds
-`0010_sale_replay_fingerprint`. They are intended for a new database. A pre-merge
+`0009_stock_metadata`, the sale replay fingerprint adds
+`0010_sale_replay_fingerprint`, and non-stock write replay keys add
+`0011_write_request_idempotency`. They are intended for a new database. A pre-merge
 dev database that applied the earlier incremental chain must be reset with the
 compose `down -v` flow before `pnpm db:migrate`.
 
@@ -525,6 +526,29 @@ under an existing `clientOrderId` is `REJECTED` with code `CONFLICT`. A duplicat
 outside the viewer's shift scope still returns the generic `CONFLICT` and does not
 disclose the sale. A sale with a client order key but no stored fingerprint is
 treated as a mismatch; there is no legacy compatibility or backfill.
+
+### Non-stock write replay keys
+
+`createPurchase`, `addPurchasePayment`, `createSaleReturn`, and `createCashFlow`
+accept an optional `clientRequestId` UUID. They use the same replay rules as the
+stock mutations: the key is scoped to the effective principal, the device when
+present, the operation, and the request ID; the canonical payload fingerprint is
+stored in `write_request_ledger` in the same transaction as the domain write.
+The unique key covers actor, device (with a sentinel for web requests),
+operation, and request ID. An invalid UUID returns `VALIDATION_FAILED` before any
+database work.
+
+A replay with the same key and fingerprint returns the same entity in its current
+state and writes nothing: no second purchase, items, `PURCHASE` movements, or
+`avg_cost` update; no second purchase payment or AUTO cash flow; no second return,
+`RETURN` movements, or refund cash flow; and no second manual cash flow. A key
+reused with a different payload returns `CONFLICT` and writes nothing.
+
+Omitting `clientRequestId` keeps the previous non-replay-safe behavior exactly:
+the write is accepted every time. Clients must generate one ID per logical
+command and persist it with the draft until the outcome is known; they must not
+auto-retry a write without a key. The ledger row is written inside the domain
+transaction, so a failed write also leaves no key behind.
 
 ### Store and receipt settings
 
