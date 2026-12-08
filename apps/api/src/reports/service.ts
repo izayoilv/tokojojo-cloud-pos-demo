@@ -9,7 +9,11 @@ import {
 } from "../db/query.ts";
 import { validationFailed } from "../graphql/errors.ts";
 import { listPayables, type PayableView } from "../purchasing/service.ts";
-import { listSales, type SaleView } from "../sales/service.ts";
+import {
+  listSales,
+  resolveShiftVisibility,
+  type SaleView,
+} from "../sales/service.ts";
 import {
   listOpnames,
   listTransfers,
@@ -181,10 +185,26 @@ function marginPercent(grossProfit: number, sales: number): string {
   return ((grossProfit / sales) * 100).toFixed(2);
 }
 
+function salesScopeFilter(
+  client: DbClient,
+  scope: ReturnType<typeof resolveShiftVisibility>,
+) {
+  return client`
+    and (
+      ${scope.unrestricted}
+      or exists (
+        select 1 from cashier_shifts scope_shift
+        where scope_shift.id = s.shift_id
+          and scope_shift.user_id = ${scope.userId}::uuid
+      )
+    )`;
+}
+
 async function salesAggregates(
   client: DbClient,
   bounds: Bounds,
   includeCost: boolean,
+  scope: ReturnType<typeof resolveShiftVisibility>,
 ): Promise<{
   salesTotal: number;
   cogsTotal: number | null;
@@ -192,6 +212,7 @@ async function salesAggregates(
 }> {
   const from = iso(bounds.from);
   const to = iso(bounds.to);
+  const scopedSales = salesScopeFilter(client, scope);
   const [row] = await client`
     with completed as (
       select s.id, s.total_amount
@@ -199,6 +220,7 @@ async function salesAggregates(
       where s.status = 'COMPLETED'
         and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
         and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
+        ${scopedSales}
     )
     select
       coalesce((select sum(total_amount) from completed), 0)::bigint as sales_total,
@@ -217,6 +239,7 @@ async function salesAggregates(
         where s.status = 'COMPLETED'
           and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
           and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
+          ${scopedSales}
       )
       select coalesce(sum(si.qty_base * si.unit_cost), 0)::bigint as cogs_total
       from sale_items si
@@ -278,6 +301,10 @@ export async function getDashboardSummary(input: {
     input.role !== null &&
     input.role !== undefined &&
     hasPermission(input.role, "stock:documents:read");
+  const scope = resolveShiftVisibility({
+    role: input.role ?? null,
+    user: input.userId ? { id: input.userId } : null,
+  });
 
   const [summary, lowStock, transfers, opnames] = await Promise.all([
     stockSummary(location, false),
@@ -307,8 +334,9 @@ export async function getDashboardSummary(input: {
   if (canReadSales) {
     const from = iso(bounds.from);
     const to = iso(bounds.to);
+    const scopedSales = salesScopeFilter(client, scope);
     [aggregates, seriesRows] = await Promise.all([
-      salesAggregates(client, bounds, canReadFinance),
+      salesAggregates(client, bounds, canReadFinance, scope),
       client`
         select
           to_char(
@@ -321,6 +349,7 @@ export async function getDashboardSummary(input: {
         where s.status = 'COMPLETED'
           and (${from}::timestamptz is null or s.created_at >= ${from}::timestamptz)
           and (${to}::timestamptz is null or s.created_at <= ${to}::timestamptz)
+          ${scopedSales}
         group by 1
         order by 1`,
     ]);
