@@ -28,21 +28,24 @@ fn app_info() -> AppInfo {
     }
 }
 
-fn init_tracing() {
+/// Installs the global tracing subscriber; returns `true` when installed here.
+pub fn init_tracing() -> bool {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_target(false)
         .try_init()
-        .ok();
+        .is_ok()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> Result<(), PosError> {
-    init_tracing();
+    if !tracing::dispatcher::has_been_set() {
+        let _ = init_tracing();
+    }
 
     let credentials = config::load_credentials()?;
     tracing::info!(
-        api_base_url = %credentials.config.api_base_url,
+        api_origin = %credentials.config.api_origin(),
         "runtime configuration loaded"
     );
 

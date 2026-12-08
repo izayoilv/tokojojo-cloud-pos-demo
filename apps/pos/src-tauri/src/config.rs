@@ -1,6 +1,31 @@
+//! Runtime configuration and device credentials.
+//!
+//! The credential directory comes from `POS_DEV_CREDENTIALS_DIR` in debug builds
+//! and from `$CREDENTIALS_DIRECTORY` in release builds. Release builds ignore
+//! the development override entirely.
+//!
+//! The directory contains:
+//!
+//! - `tokojojo-device-pepper` — exactly 32 raw bytes.
+//! - `tokojojo-config` — UTF-8 JSON runtime config:
+//!
+//! ```json
+//! {
+//!   "api_base_url": "https://pos.example.test/graphql",
+//!   "support_phone": "+62 812 0000 0000",
+//!   "support_qr": "https://support.example.test/qr"
+//! }
+//! ```
+//!
+//! `api_base_url` must be an absolute URL with a host and no embedded
+//! credentials, query, or fragment. HTTPS is required except for plain HTTP
+//! through the debug-build `POS_DEV_CREDENTIALS_DIR` override. `support_phone`
+//! and `support_qr` are optional strings.
+
 use std::env;
 use std::fmt;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use reqwest::Url;
@@ -27,6 +52,18 @@ pub struct RuntimeConfig {
     pub support_qr: Option<String>,
 }
 
+impl RuntimeConfig {
+    pub fn api_origin(&self) -> String {
+        let url = &self.api_base_url;
+        let host = url.host_str().unwrap_or_default();
+
+        match url.port() {
+            Some(port) => format!("{}://{host}:{port}", url.scheme()),
+            None => format!("{}://{host}", url.scheme()),
+        }
+    }
+}
+
 pub struct Credentials {
     pub pepper: Zeroizing<[u8; PEPPER_LEN]>,
     pub config: RuntimeConfig,
@@ -48,19 +85,28 @@ enum CredentialSource {
 }
 
 pub fn load_credentials() -> Result<Credentials, PosError> {
+    let dev_override_enabled = cfg!(debug_assertions);
+    let dev_dir = if dev_override_enabled {
+        env::var(DEV_CREDENTIALS_DIR_ENV).ok()
+    } else {
+        None
+    };
+
     let (dir, source) = credentials_dir_from(
-        env::var(DEV_CREDENTIALS_DIR_ENV).ok(),
+        dev_dir,
         env::var(CREDENTIALS_DIRECTORY_ENV).ok(),
+        dev_override_enabled,
     )?;
 
-    load_credentials_from(&dir, source)
+    load_credentials_from(&dir, source, dev_override_enabled)
 }
 
 fn credentials_dir_from(
     dev_dir: Option<String>,
     production_dir: Option<String>,
+    dev_override_enabled: bool,
 ) -> Result<(PathBuf, CredentialSource), PosError> {
-    if let Some(dir) = dev_dir.filter(|dir| !dir.is_empty()) {
+    if dev_override_enabled && let Some(dir) = dev_dir.filter(|dir| !dir.is_empty()) {
         return Ok((PathBuf::from(dir), CredentialSource::Dev));
     }
 
@@ -68,29 +114,32 @@ fn credentials_dir_from(
         return Ok((PathBuf::from(dir), CredentialSource::Production));
     }
 
-    Err(PosError::new(
-        CONFIG_MISSING,
+    let message = if dev_override_enabled {
         format!(
             "no credentials directory configured; set {DEV_CREDENTIALS_DIR_ENV} for development or {CREDENTIALS_DIRECTORY_ENV} in production"
-        ),
-    ))
+        )
+    } else {
+        format!("no credentials directory configured; set {CREDENTIALS_DIRECTORY_ENV}")
+    };
+
+    Err(PosError::new(CONFIG_MISSING, message))
 }
 
-fn load_credentials_from(dir: &Path, source: CredentialSource) -> Result<Credentials, PosError> {
+fn load_credentials_from(
+    dir: &Path,
+    source: CredentialSource,
+    dev_override_enabled: bool,
+) -> Result<Credentials, PosError> {
     let pepper = load_pepper(dir)?;
-    let config = load_config(dir, source)?;
+    let config = load_config(dir, source, dev_override_enabled)?;
 
     Ok(Credentials { pepper, config })
 }
 
 fn load_pepper(dir: &Path) -> Result<Zeroizing<[u8; PEPPER_LEN]>, PosError> {
     let path = dir.join(PEPPER_FILE_NAME);
-    let bytes = Zeroizing::new(fs::read(&path).map_err(|error| {
-        PosError::new(
-            CONFIG_MISSING,
-            format!("cannot read device pepper {}: {error}", path.display()),
-        )
-    })?);
+    let bytes =
+        Zeroizing::new(fs::read(&path).map_err(|error| read_error(&path, "device pepper", error))?);
 
     let pepper: [u8; PEPPER_LEN] = bytes.as_slice().try_into().map_err(|_| {
         PosError::new(
@@ -106,14 +155,14 @@ fn load_pepper(dir: &Path) -> Result<Zeroizing<[u8; PEPPER_LEN]>, PosError> {
     Ok(Zeroizing::new(pepper))
 }
 
-fn load_config(dir: &Path, source: CredentialSource) -> Result<RuntimeConfig, PosError> {
+fn load_config(
+    dir: &Path,
+    source: CredentialSource,
+    dev_override_enabled: bool,
+) -> Result<RuntimeConfig, PosError> {
     let path = dir.join(CONFIG_FILE_NAME);
-    let raw = fs::read_to_string(&path).map_err(|error| {
-        PosError::new(
-            CONFIG_MISSING,
-            format!("cannot read runtime config {}: {error}", path.display()),
-        )
-    })?;
+    let raw =
+        fs::read_to_string(&path).map_err(|error| read_error(&path, "runtime config", error))?;
 
     let config: RuntimeConfig = serde_json::from_str(&raw).map_err(|error| {
         PosError::new(
@@ -122,27 +171,47 @@ fn load_config(dir: &Path, source: CredentialSource) -> Result<RuntimeConfig, Po
         )
     })?;
 
-    validate_config(&config, source)?;
+    validate_config(&config, source, dev_override_enabled)?;
 
     Ok(config)
 }
 
-fn validate_config(config: &RuntimeConfig, source: CredentialSource) -> Result<(), PosError> {
+fn read_error(path: &Path, label: &str, error: std::io::Error) -> PosError {
+    let code = if error.kind() == ErrorKind::NotFound {
+        CONFIG_MISSING
+    } else {
+        CONFIG_INVALID
+    };
+
+    PosError::new(
+        code,
+        format!("cannot read {label} {}: {error}", path.display()),
+    )
+}
+
+fn validate_config(
+    config: &RuntimeConfig,
+    source: CredentialSource,
+    dev_override_enabled: bool,
+) -> Result<(), PosError> {
     let url = &config.api_base_url;
 
-    match (source, url.scheme()) {
-        (_, "https") | (CredentialSource::Dev, "http") => {}
-        (CredentialSource::Production, "http") => {
-            return Err(PosError::new(
-                CONFIG_INVALID,
-                "api_base_url must use https in production",
-            ));
-        }
-        (_, scheme) => {
+    match url.scheme() {
+        "https" => {}
+        "http" if dev_override_enabled && source == CredentialSource::Dev => {}
+        "http" => {
             return Err(PosError::new(
                 CONFIG_INVALID,
                 format!(
-                    "api_base_url uses unsupported scheme {scheme:?}; expected https, or http in development"
+                    "api_base_url must use https; plain http requires the debug {DEV_CREDENTIALS_DIR_ENV} override"
+                ),
+            ));
+        }
+        scheme => {
+            return Err(PosError::new(
+                CONFIG_INVALID,
+                format!(
+                    "api_base_url uses unsupported scheme {scheme:?}; expected https, or http through the debug override"
                 ),
             ));
         }
@@ -159,6 +228,13 @@ fn validate_config(config: &RuntimeConfig, source: CredentialSource) -> Result<(
         return Err(PosError::new(
             CONFIG_INVALID,
             "api_base_url must not embed credentials",
+        ));
+    }
+
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(PosError::new(
+            CONFIG_INVALID,
+            "api_base_url must not contain a query or fragment",
         ));
     }
 
@@ -207,7 +283,7 @@ mod tests {
         let pepper = [0x5a; 32];
         let dir = credentials_dir(Some(&pepper), Some(VALID_CONFIG));
 
-        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect("valid dev credentials must load");
 
         assert_eq!(*credentials.pepper, pepper);
@@ -229,7 +305,7 @@ mod tests {
     fn accepts_https_config_in_production() {
         let dir = credentials_dir(Some(&[1; 32]), Some(VALID_CONFIG));
 
-        let credentials = load_credentials_from(dir.path(), CredentialSource::Production)
+        let credentials = load_credentials_from(dir.path(), CredentialSource::Production, true)
             .expect("https config must load in production");
 
         assert_eq!(credentials.config.api_base_url.scheme(), "https");
@@ -240,7 +316,7 @@ mod tests {
         let config = r#"{"api_base_url": "http://127.0.0.1:4317/graphql"}"#;
         let dir = credentials_dir(Some(&[2; 32]), Some(config));
 
-        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect("http config must load in dev");
 
         assert_eq!(
@@ -254,7 +330,7 @@ mod tests {
         let config = r#"{"api_base_url": "https://pos.example.test/graphql"}"#;
         let dir = credentials_dir(Some(&[3; 32]), Some(config));
 
-        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect("config without support fields must load");
 
         assert!(credentials.config.support_phone.is_none());
@@ -265,7 +341,7 @@ mod tests {
     fn rejects_missing_pepper() {
         let dir = credentials_dir(None, Some(VALID_CONFIG));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("missing pepper must be rejected");
 
         assert_eq!(error.code, "CONFIG_MISSING");
@@ -277,10 +353,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unreadable_pepper_as_invalid() {
+        let dir = credentials_dir(None, Some(VALID_CONFIG));
+        fs::create_dir(dir.path().join(PEPPER_FILE)).expect("create pepper directory");
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect_err("unreadable pepper must be rejected");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+    }
+
+    #[test]
     fn rejects_short_pepper() {
         let dir = credentials_dir(Some(&[0; 31]), Some(VALID_CONFIG));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("31-byte pepper must be rejected");
 
         assert_eq!(error.code, "CONFIG_INVALID");
@@ -292,7 +379,7 @@ mod tests {
     fn rejects_long_pepper() {
         let dir = credentials_dir(Some(&[0; 33]), Some(VALID_CONFIG));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("33-byte pepper must be rejected");
 
         assert_eq!(error.code, "CONFIG_INVALID");
@@ -303,7 +390,7 @@ mod tests {
     fn rejects_missing_config() {
         let dir = credentials_dir(Some(&[0; 32]), None);
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("missing config must be rejected");
 
         assert_eq!(error.code, "CONFIG_MISSING");
@@ -315,10 +402,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unreadable_config_as_invalid() {
+        let dir = credentials_dir(Some(&[0; 32]), None);
+        fs::create_dir(dir.path().join(CONFIG_FILE)).expect("create config directory");
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect_err("unreadable config must be rejected");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+    }
+
+    #[test]
+    fn rejects_non_utf8_config_as_invalid() {
+        let dir = credentials_dir(Some(&[0; 32]), None);
+        fs::write(dir.path().join(CONFIG_FILE), [0xff, 0xfe, 0xfd]).expect("write invalid utf-8");
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect_err("non-UTF-8 config must be rejected");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+    }
+
+    #[test]
     fn rejects_invalid_config_json() {
         let dir = credentials_dir(Some(&[0; 32]), Some(r#"{"api_base_url":"#));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("invalid JSON must be rejected");
 
         assert_eq!(error.code, "CONFIG_INVALID");
@@ -329,7 +438,7 @@ mod tests {
         let config = r#"{"api_base_url": "not a url"}"#;
         let dir = credentials_dir(Some(&[0; 32]), Some(config));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("invalid api_base_url must be rejected");
 
         assert_eq!(error.code, "CONFIG_INVALID");
@@ -340,8 +449,24 @@ mod tests {
         let config = r#"{"api_base_url": "http://pos.example.test/graphql"}"#;
         let dir = credentials_dir(Some(&[0; 32]), Some(config));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Production)
+        let error = load_credentials_from(dir.path(), CredentialSource::Production, true)
             .expect_err("http config must be rejected in production");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+        assert!(
+            error.message.contains("https"),
+            "message: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn release_rejects_http_even_with_dev_source() {
+        let config = r#"{"api_base_url": "http://127.0.0.1:4317/graphql"}"#;
+        let dir = credentials_dir(Some(&[0; 32]), Some(config));
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, false)
+            .expect_err("http must be rejected when the debug override is disabled");
 
         assert_eq!(error.code, "CONFIG_INVALID");
         assert!(
@@ -356,10 +481,70 @@ mod tests {
         let config = r#"{"api_base_url": "file:///tmp/graphql"}"#;
         let dir = credentials_dir(Some(&[0; 32]), Some(config));
 
-        let error = load_credentials_from(dir.path(), CredentialSource::Dev)
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
             .expect_err("non-http scheme must be rejected");
 
         assert_eq!(error.code, "CONFIG_INVALID");
+    }
+
+    #[test]
+    fn rejects_url_query() {
+        let config = r#"{"api_base_url": "https://pos.example.test/graphql?tenant=1"}"#;
+        let dir = credentials_dir(Some(&[0; 32]), Some(config));
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect_err("query must be rejected");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+        assert!(
+            error.message.contains("query"),
+            "message: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn rejects_url_fragment() {
+        let config = r#"{"api_base_url": "https://pos.example.test/graphql#debug"}"#;
+        let dir = credentials_dir(Some(&[0; 32]), Some(config));
+
+        let error = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect_err("fragment must be rejected");
+
+        assert_eq!(error.code, "CONFIG_INVALID");
+        assert!(
+            error.message.contains("fragment"),
+            "message: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn api_origin_omits_path_query_and_fragment() {
+        let config = RuntimeConfig {
+            api_base_url: Url::parse("https://pos.example.test:8443/graphql?tenant=1#debug")
+                .expect("parse test URL"),
+            support_phone: None,
+            support_qr: None,
+        };
+
+        assert_eq!(config.api_origin(), "https://pos.example.test:8443");
+    }
+
+    #[test]
+    fn debug_redacts_pepper() {
+        let pepper = [0xab; 32];
+        let dir = credentials_dir(Some(&pepper), Some(VALID_CONFIG));
+        let credentials = load_credentials_from(dir.path(), CredentialSource::Dev, true)
+            .expect("valid dev credentials must load");
+
+        let rendered = format!("{credentials:?}");
+
+        assert!(rendered.contains("[REDACTED]"), "debug: {rendered}");
+        assert!(
+            !rendered.contains(&format!("{pepper:?}")),
+            "debug leaked pepper: {rendered}"
+        );
     }
 
     #[test]
@@ -367,6 +552,7 @@ mod tests {
         let (dir, source) = credentials_dir_from(
             Some(String::from("/run/dev-credentials")),
             Some(String::from("/run/credentials")),
+            true,
         )
         .expect("dev override must resolve");
 
@@ -375,9 +561,31 @@ mod tests {
     }
 
     #[test]
+    fn release_ignores_dev_credentials_dir() {
+        let (dir, source) = credentials_dir_from(
+            Some(String::from("/run/dev-credentials")),
+            Some(String::from("/run/credentials")),
+            false,
+        )
+        .expect("production directory must resolve");
+
+        assert_eq!(dir, PathBuf::from("/run/credentials"));
+        assert_eq!(source, CredentialSource::Production);
+    }
+
+    #[test]
+    fn release_rejects_dev_only_credentials() {
+        let error = credentials_dir_from(Some(String::from("/run/dev-credentials")), None, false)
+            .expect_err("release must ignore the dev-only directory");
+
+        assert_eq!(error.code, "CONFIG_MISSING");
+    }
+
+    #[test]
     fn production_credentials_dir_used_when_dev_unset() {
-        let (dir, source) = credentials_dir_from(None, Some(String::from("/run/credentials")))
-            .expect("production directory must resolve");
+        let (dir, source) =
+            credentials_dir_from(None, Some(String::from("/run/credentials")), true)
+                .expect("production directory must resolve");
 
         assert_eq!(dir, PathBuf::from("/run/credentials"));
         assert_eq!(source, CredentialSource::Production);
@@ -385,9 +593,12 @@ mod tests {
 
     #[test]
     fn empty_dev_dir_falls_back_to_production() {
-        let (dir, source) =
-            credentials_dir_from(Some(String::new()), Some(String::from("/run/credentials")))
-                .expect("empty dev directory must be treated as unset");
+        let (dir, source) = credentials_dir_from(
+            Some(String::new()),
+            Some(String::from("/run/credentials")),
+            true,
+        )
+        .expect("empty dev directory must be treated as unset");
 
         assert_eq!(dir, PathBuf::from("/run/credentials"));
         assert_eq!(source, CredentialSource::Production);
@@ -395,7 +606,7 @@ mod tests {
 
     #[test]
     fn requires_a_credentials_directory() {
-        let error = credentials_dir_from(None, None)
+        let error = credentials_dir_from(None, None, true)
             .expect_err("missing credentials directory must be rejected");
 
         assert_eq!(error.code, "CONFIG_MISSING");
