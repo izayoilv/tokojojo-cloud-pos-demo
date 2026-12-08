@@ -34,6 +34,7 @@ import {
 
 import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { WebSession } from "../../data/types";
@@ -134,10 +135,7 @@ export function SettingsPage() {
     }
 
     if (activeTab() === "STOK") {
-      return (
-        lowStockPercent() !== stockBaseline().lowStockPercent ||
-        defaultLocation() !== stockBaseline().defaultLocation
-      );
+      return defaultLocation() !== stockBaseline().defaultLocation;
     }
 
     return false;
@@ -222,9 +220,11 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.settings(auth.user()?.id),
-    });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateStoreSettings",
+    );
     setStoreBaseline(storeForm());
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
@@ -235,9 +235,11 @@ export function SettingsPage() {
 
   const saveReceipt = async () => {
     await repository.saveReceiptSettings(receiptForm());
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.receiptSettings(auth.user()?.id),
-    });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateReceiptSettings",
+    );
     setReceiptBaseline(receiptForm());
     toast.notify("Pengaturan struk tersimpan.");
   };
@@ -250,9 +252,11 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.settings(auth.user()?.id),
-    });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateStoreSettings",
+    );
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
@@ -324,6 +328,15 @@ export function SettingsPage() {
         await saveStock();
       }
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          activeTab() === "STRUK"
+            ? "updateReceiptSettings"
+            : "updateStoreSettings",
+        );
+      }
       setSaveError(
         caught instanceof Error ? caught.message : "Perubahan gagal disimpan.",
       );
@@ -351,14 +364,23 @@ export function SettingsPage() {
   const changeDevice = async (id: string, status: "APPROVED" | "REVOKED") => {
     try {
       await repository.setDeviceStatus(id, status);
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.devices(auth.user()?.id),
-      });
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        status === "APPROVED" ? "approveDevice" : "revokeDevice",
+      );
       toast.notify(
         status === "APPROVED" ? "Perangkat disetujui." : "Perangkat dicabut.",
         status === "APPROVED" ? "success" : "warning",
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          status === "APPROVED" ? "approveDevice" : "revokeDevice",
+        );
+      }
       toast.notify(
         caught instanceof Error
           ? caught.message
@@ -371,11 +393,14 @@ export function SettingsPage() {
   const revokeSession = async (id: string) => {
     try {
       await repository.revokeSession(id);
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.sessions(auth.user()?.id),
-      });
+      // Refreshing sessions also lets the global handler expire this session
+      // if the admin revoked the one they are currently using.
+      await invalidateMutation(queryClient, auth.user()?.id, "revokeSession");
       toast.notify("Sesi dicabut.", "warning");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(queryClient, auth.user()?.id, "revokeSession");
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Sesi gagal dicabut.",
         "danger",
@@ -589,29 +614,15 @@ export function SettingsPage() {
                     </SettingsRow>
                     <SettingsRow
                       label="Ambang stok menipis"
-                      description="Persentase di atas minimum."
+                      description="Persentase di atas minimum. Tidak disimpan oleh server API."
                     >
                       <Input
                         aria-label="Ambang stok menipis"
                         type="number"
-                        min="0"
-                        max="100"
                         class="w-24"
                         placeholder="Tidak tersedia"
                         value={lowStockPercent() ?? ""}
-                        onInput={(event) => {
-                          const raw = event.currentTarget.value.trim();
-                          if (!raw) {
-                            setLowStockPercent(null);
-                            return;
-                          }
-                          const value = Number(raw);
-                          setLowStockPercent(
-                            Number.isFinite(value)
-                              ? Math.min(100, Math.max(0, Math.round(value)))
-                              : null,
-                          );
-                        }}
+                        disabled
                       />
                     </SettingsRow>
                   </Panel>
