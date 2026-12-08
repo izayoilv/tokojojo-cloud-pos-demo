@@ -548,7 +548,8 @@ Omitting `clientRequestId` keeps the previous non-replay-safe behavior exactly:
 the write is accepted every time. Clients must generate one ID per logical
 command and persist it with the draft until the outcome is known; they must not
 auto-retry a write without a key. The ledger row is written inside the domain
-transaction, so a failed write also leaves no key behind.
+transaction, so a failed write also leaves no key behind. Ledger rows are kept
+for 90 days by default; `purgeExpiredWriteRequests` is the cleanup hook.
 
 ### Store and receipt settings
 

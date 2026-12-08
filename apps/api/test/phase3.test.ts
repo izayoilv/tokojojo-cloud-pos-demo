@@ -15,6 +15,7 @@ import {
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
 import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { purgeExpiredWriteRequests } from "../src/idempotency/write-requests.ts";
 import { purgeExpiredStockRequests } from "../src/stock/idempotency.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
@@ -2464,6 +2465,27 @@ test("stock request ledger retention removes old rows", async () => {
   const [remaining] = await testSql`
     select count(*)::int as count
     from stock_request_ledger
+    where client_request_id = ${requestId}`;
+  assert.equal(remaining.count, 0);
+});
+
+test("write request ledger retention removes old rows", async () => {
+  const owner = await createUser("OWNER");
+  const requestId = crypto.randomUUID();
+  await testSql`
+    insert into write_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+    )
+    values (
+      ${owner.id}, 'createCashFlow', ${requestId},
+      ${"b".repeat(64)}, now() - interval '91 days'
+    )`;
+
+  const deleted = await purgeExpiredWriteRequests(90);
+  assert.ok(deleted >= 1);
+  const [remaining] = await testSql`
+    select count(*)::int as count
+    from write_request_ledger
     where client_request_id = ${requestId}`;
   assert.equal(remaining.count, 0);
 });

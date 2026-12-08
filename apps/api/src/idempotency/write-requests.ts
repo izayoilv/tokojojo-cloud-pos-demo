@@ -120,3 +120,15 @@ export async function runWriteRequest(
     };
   });
 }
+
+export async function purgeExpiredWriteRequests(
+  retentionDays = 90,
+): Promise<number> {
+  const days = Math.max(1, Math.trunc(retentionDays));
+  const client = await getSqlClient();
+  const deleted = await client`
+    delete from write_request_ledger
+    where created_at < now() - make_interval(days => ${days})
+    returning id`;
+  return deleted.length;
+}
