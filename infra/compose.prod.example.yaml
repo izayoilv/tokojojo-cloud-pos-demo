@@ -1,0 +1,132 @@
+# Production-shaped example. Copy it outside the repository, fill the
+# placeholders in your deployment environment, and review every value before
+# starting it. It is not a drop-in production secret store.
+#
+# Topology:
+#   browser -> https://<dashboard-host> -> [Cloudflare Access/Tunnel] -> caddy
+#   caddy -> static SPA + /graphql -> api (private app network)
+#   api -> postgres (private data network)
+#   native clients -> separate API host -> api (bearer tokens, not cookies)
+#
+# Only Caddy publishes host ports. The default bind is loopback-only so a
+# host-run Cloudflare Tunnel connector can reach it without exposing an origin
+# that bypasses Access. For direct public TLS, set CADDY_BIND_ADDRESS=0.0.0.0,
+# CADDY_HTTP_PORT=80, CADDY_HTTPS_PORT=443, and SITE_ADDRESS=https://...
+#
+# Build the web bundle before starting:
+#   pnpm --filter @tokojojo/web build
+# or point WEB_DIST_PATH at an extracted release artifact.
+
+services:
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    restart: unless-stopped
+    ports:
+      - "${CADDY_BIND_ADDRESS:-127.0.0.1}:${CADDY_HTTP_PORT:-8080}:80"
+      - "${CADDY_BIND_ADDRESS:-127.0.0.1}:${CADDY_HTTPS_PORT:-8443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://dashboard.example.com}
+      API_UPSTREAM: ${API_UPSTREAM:-api:3000}
+      WEB_ROOT: /srv/web
+      # CIDR of the Cloudflare Tunnel connector (or other trusted proxy) in
+      # front of Caddy. The default trusts nobody, so forwarded headers from a
+      # direct client cannot spoof the IP. With the tunnel profile below, set
+      # this to the edge subnet, for example 172.31.0.0/24.
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-192.0.2.1/32}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
+      - ${WEB_DIST_PATH:-../apps/web/dist}:/srv/web:ro,Z
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - edge
+      - app
+
+  api:
+    # Build or pull the API image from this repository outside this example.
+    image: ${API_IMAGE:?set API_IMAGE to the built API image}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to postgresql://user:password@postgres:5432/database}
+      PASSWORD_PEPPER: ${PASSWORD_PEPPER:?set PASSWORD_PEPPER to a 32-byte random secret}
+      PASSWORD_PEPPER_VERSION: ${PASSWORD_PEPPER_VERSION:-1}
+      PASETO_ACTIVE_KID: ${PASETO_ACTIVE_KID:?set PASETO_ACTIVE_KID}
+      PASETO_ACTIVE_PRIVATE_KEY: ${PASETO_ACTIVE_PRIVATE_KEY:?set PASETO_ACTIVE_PRIVATE_KEY}
+      PASETO_ACTIVE_PUBLIC_KEY: ${PASETO_ACTIVE_PUBLIC_KEY:?set PASETO_ACTIVE_PUBLIC_KEY}
+      PASETO_PREVIOUS_KID: ${PASETO_PREVIOUS_KID:-}
+      PASETO_PREVIOUS_PUBLIC_KEY: ${PASETO_PREVIOUS_PUBLIC_KEY:-}
+      # Caddy reaches the API over the app network. Keep this equal to the app
+      # subnet so the API trusts only Caddy's forwarded headers.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.0.0/24}
+      # Same-origin web traffic does not need CORS. Keep empty in production.
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      JSON_BODY_LIMIT: ${JSON_BODY_LIMIT:-1mb}
+    expose:
+      - "3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "fetch(''http://127.0.0.1:3000/healthz'').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - app
+      - data
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:19}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tokojojo}
+      POSTGRES_USER: ${POSTGRES_USER:-tokojojo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - data
+
+  # Optional outbound-only connector. The token is a deployment secret; never
+  # commit it. Enable with: podman-compose --profile tunnel up -d
+  # Then set TRUSTED_PROXY_CIDRS to the edge subnet (172.31.0.0/24 here).
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-set-me}
+    networks:
+      - edge
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.31.0.0/24}
+  app:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${APP_SUBNET:-172.30.0.0/24}
+  data:
+    internal: true
