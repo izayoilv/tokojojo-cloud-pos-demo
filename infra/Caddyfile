@@ -55,8 +55,9 @@
 		# Effective only over HTTPS; Cloudflare/Caddy terminate TLS for browsers.
 		Strict-Transport-Security "max-age=31536000"
 		# The inline theme bootstrap in apps/web/index.html needs this hash.
-		# Recompute it if that script changes; keep style-src unsafely-inline
-		# for runtime style attributes used by the UI primitives.
+		# Run `node infra/check-csp-hash.mjs` after changing that script.
+		# Keep style-src unsafely-inline for runtime style attributes used by
+		# the UI primitives.
 		Content-Security-Policy "default-src 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-Y2+Ev1hQTXto3JPNqWHdOkWGkqi4HHcsUvtNDA611+I='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:"
 		-Server
 	}

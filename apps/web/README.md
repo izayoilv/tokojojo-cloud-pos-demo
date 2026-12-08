@@ -41,6 +41,11 @@ host-only `__Host-tokojojo_csrf` cookie: the browser must not call a separate AP
 hostname. The edge configuration, environment variables, and Cloudflare
 Tunnel/Access notes live in [`../../infra/README.md`](../../infra/README.md).
 
+The Caddy CSP pins the hash of the inline theme bootstrap in `index.html`. If
+that script changes, run `node infra/check-csp-hash.mjs` and update
+`infra/Caddyfile`; otherwise the bootstrap is blocked in production without an
+obvious application error.
+
 ## Current mock boundary
 
 - The dashboard uses the in-memory mock repository; it does not call GraphQL or

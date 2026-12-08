@@ -111,6 +111,7 @@ the dashboard host just to reuse its Access session.
 | File                        | Purpose                                                     |
 | --------------------------- | ----------------------------------------------------------- |
 | `Caddyfile`                 | Static SPA, `/graphql` proxy, security headers, body limit  |
+| `check-csp-hash.mjs`        | Verifies the Caddy CSP hash matches `apps/web/index.html`   |
 | `compose.prod.example.yaml` | Caddy + API + PostgreSQL example with a private API network |
 | `README.md`                 | Topology, cookie rationale, environment table, verification |
 
@@ -119,6 +120,12 @@ The Caddyfile expects the built web bundle at `/srv/web` and the API at
 `${WEB_DIST_PATH:-../apps/web/dist}` into `/srv/web`. The `:Z` mount labels are
 for SELinux hosts; adjust them only if your runtime does not support
 relabeling.
+
+`node infra/check-csp-hash.mjs` recomputes the SHA-256 hash of every inline
+script in `apps/web/index.html` and compares it with the CSP in `Caddyfile`.
+Run it after changing the theme bootstrap; otherwise that script is blocked in
+production without an obvious application error. CI wiring is tracked
+separately, outside the workflow changes allowed in this PR.
 
 Apply database migrations as a one-off task before the first API start; this
 example does not run them automatically. Seeding is refused by default in
@@ -185,8 +192,9 @@ reachable around it.
 ## Verification checklist
 
 ```bash
-# 1. Build the SPA and validate the edge config.
+# 1. Build the SPA, check the pinned CSP hash, and validate the edge config.
 pnpm --filter @tokojojo/web build
+node infra/check-csp-hash.mjs
 caddy validate --config infra/Caddyfile --adapter caddyfile
 
 # 2. Check the compose model with placeholders in the environment.
