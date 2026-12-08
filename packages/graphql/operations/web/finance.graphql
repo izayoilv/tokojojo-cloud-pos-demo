@@ -45,3 +45,22 @@ query WebFinanceReport($range: DateRangeInput) {
     }
   }
 }
+
+mutation WebCreateCashFlow($input: CreateCashFlowInput!) {
+  createCashFlow(input: $input) {
+    id
+    createdAt
+    type
+    category
+    amount
+    paymentMethod
+    referenceType
+    referenceId
+    source
+    notes
+    createdBy {
+      id
+      name
+    }
+  }
+}
