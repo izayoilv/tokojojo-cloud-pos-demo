@@ -22,7 +22,7 @@ import { canViewCost } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import { stockStatus, totalStock } from "../../lib/calc";
-import { formatDate } from "../../lib/format";
+import { formatDate, formatOptionalText } from "../../lib/format";
 
 type InventoryTab = "STOK" | "MUTASI";
 
@@ -241,7 +241,7 @@ export function InventoryPage() {
                                   {movement.quantity}
                                 </Td>
                                 <Td class="font-mono text-xs">
-                                  {movement.reference}
+                                  {formatOptionalText(movement.reference)}
                                 </Td>
                                 <Td>{movement.createdBy}</Td>
                               </tr>

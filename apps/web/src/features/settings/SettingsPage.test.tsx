@@ -1,0 +1,137 @@
+// @vitest-environment happy-dom
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { PreferencesProvider, ToastProvider } from "@tokojojo/ui";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  revokeSession: vi.fn(async () => undefined),
+}));
+
+vi.mock("@solidjs/router", () => ({
+  useBeforeLeave: () => undefined,
+  useLocation: () => ({ pathname: "/pengaturan", query: { tab: "perangkat" } }),
+  useNavigate: () => () => undefined,
+}));
+
+vi.mock("../../app/auth", () => ({
+  useAuth: () => ({
+    user: () => ({
+      id: "usr-1",
+      name: "Owner",
+      username: "owner",
+      role: "OWNER",
+      email: "",
+      phone: "",
+      active: true,
+      lastLogin: "",
+    }),
+    ready: () => true,
+    notice: () => null,
+    clearNotice: () => undefined,
+    login: async () => undefined,
+    logout: async () => undefined,
+  }),
+}));
+
+vi.mock("../../data/repository", () => ({
+  repository: {
+    getSettings: async () => ({
+      name: "TOKO JOJO",
+      tagline: "",
+      address: "",
+      city: "",
+      phone: "",
+      taxId: "",
+      receiptSize: "",
+      showPrice: false,
+      defaultLocation: "WH-BACK",
+      lowStockPercent: null,
+    }),
+    getReceiptSettings: async () => ({
+      paperSize: "58mm",
+      showPrice: true,
+      footer: "",
+      autoPrint: false,
+    }),
+    listDevices: async () => [],
+    listSessions: async () => [
+      {
+        id: "ses-1",
+        device: "",
+        created: "2026-12-08T01:00:00Z",
+        lastSeen: "2026-12-08T01:00:00Z",
+        current: null,
+      },
+    ],
+    revokeSession: mocks.revokeSession,
+  },
+}));
+
+import { SettingsPage } from "./SettingsPage";
+
+const wait = (milliseconds = 30) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+let dispose: (() => void) | undefined;
+
+function mount() {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <PreferencesProvider>
+          <ToastProvider>
+            <SettingsPage />
+          </ToastProvider>
+        </PreferencesProvider>
+      </QueryClientProvider>
+    ),
+    root,
+  );
+  return root;
+}
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+  vi.clearAllMocks();
+});
+
+describe("session self-revoke", () => {
+  it("confirms before revoking a session whose current marker is unknown", async () => {
+    const root = mount();
+    await wait(100);
+
+    const revoke = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Cabut",
+    );
+    expect(revoke).toBeDefined();
+    revoke!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+    );
+    await wait(50);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain(
+      "Jika ini sesi aktif Anda, mencabutnya akan langsung mengeluarkan Anda.",
+    );
+    expect(mocks.revokeSession).not.toHaveBeenCalled();
+
+    const confirm = [...dialog!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Cabut sesi",
+    );
+    confirm!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+    );
+    await wait(50);
+
+    expect(mocks.revokeSession).toHaveBeenCalledWith("ses-1");
+  });
+});

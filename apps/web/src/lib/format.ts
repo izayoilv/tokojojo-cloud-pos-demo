@@ -23,6 +23,14 @@ export function formatRupiah(value: number): string {
   return `Rp ${rupiah.format(Math.round(value || 0))}`;
 }
 
+export function formatOptionalText(
+  value: string | number | null | undefined,
+): string {
+  return value === null || value === undefined || value === ""
+    ? "—"
+    : String(value);
+}
+
 export function formatDate(iso: string): string {
   if (!iso) {
     return "-";

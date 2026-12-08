@@ -444,6 +444,7 @@ export type WebSalesQuery = {
           saleItemId: string;
           qty: string;
           qtyBase: string;
+          refundAmount: string;
         }>;
       }>;
       payments: Array<{
@@ -2869,6 +2870,13 @@ export const WebSalesDocument = {
                                   {
                                     kind: "Field",
                                     name: { kind: "Name", value: "qtyBase" },
+                                  },
+                                  {
+                                    kind: "Field",
+                                    name: {
+                                      kind: "Name",
+                                      value: "refundAmount",
+                                    },
                                   },
                                 ],
                               },

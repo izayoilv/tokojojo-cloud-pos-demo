@@ -5,6 +5,7 @@ import {
   quantityToNumber,
   quantityToScaled,
   scaledPercentage,
+  scaledSubtract,
   scaledToNumber,
 } from "../lib/decimal";
 import type {
@@ -236,6 +237,21 @@ function returnedBySaleItem(returns: ReturnNode[]): Map<string, bigint> {
   return totals;
 }
 
+function refundedBySaleItem(returns: ReturnNode[]): Map<string, bigint> {
+  const totals = new Map<string, bigint>();
+
+  for (const entry of returns) {
+    for (const item of entry.items) {
+      totals.set(
+        item.saleItemId,
+        (totals.get(item.saleItemId) ?? 0n) + moneyToScaled(item.refundAmount),
+      );
+    }
+  }
+
+  return totals;
+}
+
 type SaleItemCore = {
   id: string;
   qty: string;
@@ -275,7 +291,14 @@ type SaleItemCoreNode = {
   subtotal: string;
 };
 
-function mapSaleCoreItem(item: SaleItemCoreNode, returned: bigint) {
+function mapSaleCoreItem(
+  item: SaleItemCoreNode,
+  returned: bigint,
+  refunded: bigint,
+) {
+  const subtotal = moneyToScaled(item.subtotal);
+  const remaining = scaledSubtract(subtotal, refunded);
+
   return {
     id: item.id,
     productId: item.productId,
@@ -287,7 +310,8 @@ function mapSaleCoreItem(item: SaleItemCoreNode, returned: bigint) {
     cost: 0,
     discount: moneyToNumber(item.discount),
     returned: returned === 0n ? 0 : scaledToNumber(returned, 3),
-    subtotal: moneyToNumber(item.subtotal),
+    subtotal: scaledToNumber(subtotal, 2),
+    remainingSubtotal: scaledToNumber(remaining, 2),
   };
 }
 
@@ -322,9 +346,11 @@ function mapSaleCore(
   payments: Array<{ cashReceived: string }>,
 ): Sale {
   const returned = returnedBySaleItem(returns);
+  const refunded = refundedBySaleItem(returns);
   const items = node.items.map((item) => {
     const back = returned.get(item.id) ?? 0n;
-    return mapSaleCoreItem(item, back);
+    const refund = refunded.get(item.id) ?? 0n;
+    return mapSaleCoreItem(item, back, refund);
   });
   const received = payments.reduce((total, payment) => {
     return total + moneyToScaled(payment.cashReceived);

@@ -74,15 +74,64 @@ export function percentToNumber(value: string | null | undefined): number {
   return scaledToNumber(decimalToScaled(value, 4), 4);
 }
 
+export function scaledAdd(left: bigint, right: bigint): bigint {
+  return left + right;
+}
+
+export function scaledSubtract(left: bigint, right: bigint): bigint {
+  return left - right;
+}
+
+export function scaledCompare(left: bigint, right: bigint): -1 | 0 | 1 {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function divideRounded(numerator: bigint, denominator: bigint): bigint {
+  if (denominator === 0n) throw new Error("Pembagi tidak boleh nol.");
+
+  const negative = numerator < 0n !== denominator < 0n;
+  const magnitude = numerator < 0n ? -numerator : numerator;
+  const divisor = denominator < 0n ? -denominator : denominator;
+  const quotient = magnitude / divisor;
+  const remainder = magnitude % divisor;
+  const rounded = remainder * 2n >= divisor ? quotient + 1n : quotient;
+
+  return negative ? -rounded : rounded;
+}
+
+/** Multiply a scaled value by a decimal quantity scaled at `quantityScale`. */
+export function scaledMultiply(
+  value: bigint,
+  quantity: bigint,
+  quantityScale: number,
+): bigint {
+  return divideRounded(value * quantity, powerOfTen(quantityScale));
+}
+
+/**
+ * Matches the server's dashboard/report margin rule:
+ * (grossProfit / sales) * 100, rounded to two decimals; zero sales -> 0.
+ */
 export function scaledPercentage(
   numerator: bigint,
   denominator: bigint,
-  scale = 4,
-): number | null {
-  if (denominator === 0n) return null;
+  scale = 2,
+): number {
+  if (denominator === 0n) return 0;
   const factor = powerOfTen(scale);
-  const scaled = (numerator * 100n * factor) / denominator;
+  const scaled = divideRounded(numerator * 100n * factor, denominator);
   return scaledToNumber(scaled, scale);
+}
+
+export function scaledToDecimalString(value: bigint, scale: number): string {
+  const factor = powerOfTen(scale);
+  const negative = value < 0n;
+  const magnitude = negative ? -value : value;
+  const whole = magnitude / factor;
+  const fraction = String(magnitude % factor).padStart(scale, "0");
+  const result = scale === 0 ? String(whole) : `${whole}.${fraction}`;
+
+  return negative ? `-${result}` : result;
 }
 
 export function scaledSum(values: bigint[]): bigint {

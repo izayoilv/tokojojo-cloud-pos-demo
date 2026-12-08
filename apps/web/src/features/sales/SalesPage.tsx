@@ -404,9 +404,11 @@ export function SalesPage() {
                             <Td align="right">{item.quantity}</Td>
                             <Td align="right">{formatRupiah(item.price)}</Td>
                             <Td align="right">
-                              {item.subtotal === undefined
-                                ? "—"
-                                : formatRupiah(item.subtotal)}
+                              {item.remainingSubtotal === undefined
+                                ? item.subtotal === undefined
+                                  ? "—"
+                                  : formatRupiah(item.subtotal)
+                                : formatRupiah(item.remainingSubtotal)}
                             </Td>
                           </tr>
                         )}
