@@ -25,10 +25,16 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
 import { canReviewOpname } from "../../app/rbac";
+import {
+  invalidateMutation,
+  isUnknownOutcome,
+  type MutationName,
+} from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { LocationCode, Transfer, TransferItem } from "../../data/types";
 import { baseUnit, productUnits, unitById } from "../../lib/calc";
+import { quantityToNumber } from "../../lib/decimal";
 import { formatDateTime } from "../../lib/format";
 import {
   validateOpnameDraft,
@@ -96,15 +102,16 @@ export function WarehousePage() {
   const failed = () =>
     transfersQuery.isError || opnamesQuery.isError || productsQuery.isError;
 
-  const mutate = async (action: () => Promise<unknown>, message: string) => {
-    const userId = auth.user()?.id;
+  const invalidateWarehouse = (mutation: MutationName) =>
+    invalidateMutation(queryClient, auth.user()?.id, mutation);
+
+  const mutate = async (
+    action: () => Promise<unknown>,
+    message: string,
+    mutation: MutationName,
+  ) => {
     await action();
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.transfers(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.opnames(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.products(userId) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.movements(userId) }),
-    ]);
+    await invalidateWarehouse(mutation);
     toast.notify(message);
   };
 
@@ -148,7 +155,7 @@ export function WarehousePage() {
   const createTransfer = async () => {
     if (saving()) return;
     const product = selectedProduct();
-    const quantity = Number(qty());
+    const quantity = quantityToNumber(qty());
     const error = validateTransferDraft({
       from: from(),
       to: to(),
@@ -179,9 +186,11 @@ export function WarehousePage() {
       await mutate(
         () => repository.createTransfer(from(), to(), [item]),
         "Mutasi dibuat — menunggu serah terima.",
+        "createTransfer",
       );
       setCreateOpen(false);
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidateWarehouse("createTransfer");
       setCreateError(
         caught instanceof Error ? caught.message : "Mutasi gagal dibuat.",
       );
@@ -209,9 +218,15 @@ export function WarehousePage() {
         action.type === "complete"
           ? "Mutasi selesai. Stok sudah dipindahkan."
           : "Mutasi dibatalkan.",
+        action.type === "complete" ? "completeTransfer" : "cancelTransfer",
       );
       setTransferAction(null);
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateWarehouse(
+          action.type === "complete" ? "completeTransfer" : "cancelTransfer",
+        );
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Mutasi gagal diproses.",
         "danger",
@@ -241,8 +256,14 @@ export function WarehousePage() {
       await mutate(
         () => repository.setOpnameStatus(opname.id, status),
         message,
+        status === "APPROVED" ? "approveOpname" : "rejectOpname",
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateWarehouse(
+          status === "APPROVED" ? "approveOpname" : "rejectOpname",
+        );
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Opname gagal diproses.",
         "danger",
@@ -301,9 +322,12 @@ export function WarehousePage() {
             items: opnameRows(),
           }),
         "Opname dibuat — menunggu review.",
+        "createOpname",
       );
       setOpnameOpen(false);
     } catch (caught) {
+      // A failed submit leaves a draft: refresh so the DRAFT row is visible.
+      await invalidateWarehouse("createOpname");
       setOpnameError(
         caught instanceof Error ? caught.message : "Opname gagal dibuat.",
       );
@@ -863,7 +887,9 @@ export function WarehousePage() {
                         value={row.physicalQty}
                         onInput={(event) =>
                           updateOpnameRow(index(), {
-                            physicalQty: Number(event.currentTarget.value),
+                            physicalQty: quantityToNumber(
+                              event.currentTarget.value,
+                            ),
                           })
                         }
                       />
