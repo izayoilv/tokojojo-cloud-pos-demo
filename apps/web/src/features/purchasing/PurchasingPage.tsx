@@ -23,6 +23,9 @@ import {
 import { Plus, Trash2 } from "lucide-solid";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
+import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
@@ -48,9 +51,13 @@ const emptyDraft = (): PurchaseDraft => ({
   items: [emptyLine()],
 });
 
+const purchaseOutstanding = (purchase: Purchase) =>
+  purchase.outstanding ?? purchase.total - purchase.paid;
+
 type PurchasingTab = "PEMBELIAN" | "SUPPLIER" | "HUTANG";
 
 export function PurchasingPage() {
+  const auth = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -86,20 +93,24 @@ export function PurchasingPage() {
   const [saving, setSaving] = createSignal(false);
 
   const purchasesQuery = createQuery(() => ({
-    queryKey: ["purchases"],
+    queryKey: queryKeys.purchases(auth.user()?.id),
     queryFn: () => repository.listPurchases(),
+    enabled: can(auth.user()?.role, "purchases:read"),
   }));
   const suppliersQuery = createQuery(() => ({
-    queryKey: ["suppliers"],
+    queryKey: queryKeys.suppliers(auth.user()?.id),
     queryFn: () => repository.listSuppliers(),
+    enabled: can(auth.user()?.role, "suppliers:read"),
   }));
   const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
+    queryKey: queryKeys.payables(auth.user()?.id),
     queryFn: () => repository.listPayables(),
+    enabled: can(auth.user()?.role, "purchases:read"),
   }));
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "catalog:read"),
   }));
 
   const loading = () =>
@@ -160,7 +171,9 @@ export function PurchasingPage() {
       payable: 0,
       active: true,
     });
-    await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.suppliers(auth.user()?.id),
+    });
     setModal(null);
     setForm({
       supplier: "",
@@ -174,13 +187,14 @@ export function PurchasingPage() {
   };
 
   const invalidatePurchasing = async () => {
+    const userId = auth.user()?.id;
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["purchases"] }),
-      queryClient.invalidateQueries({ queryKey: ["payables"] }),
-      queryClient.invalidateQueries({ queryKey: ["movements"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-      queryClient.invalidateQueries({ queryKey: ["cashFlows"] }),
-      queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.purchases(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.payables(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.movements(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.products(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.cashFlows(userId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.suppliers(userId) }),
     ]);
   };
 
@@ -245,7 +259,7 @@ export function PurchasingPage() {
 
   const openPayment = (purchase: Purchase) => {
     setPaymentTarget(purchase);
-    setPaymentAmount(String(purchase.total - purchase.paid));
+    setPaymentAmount(String(purchaseOutstanding(purchase)));
     setPaymentMethod("TUNAI");
     setPaymentError("");
     setModal("payment");
@@ -423,16 +437,14 @@ export function PurchasingPage() {
                                 class={
                                   purchase.status === "CANCELLED"
                                     ? "text-ink-muted"
-                                    : purchase.total - purchase.paid > 0
+                                    : purchaseOutstanding(purchase) > 0
                                       ? "font-bold text-danger"
                                       : "text-success"
                                 }
                               >
                                 {purchase.status === "CANCELLED"
                                   ? "—"
-                                  : formatRupiah(
-                                      purchase.total - purchase.paid,
-                                    )}
+                                  : formatRupiah(purchaseOutstanding(purchase))}
                               </Td>
                               <Td>
                                 <Badge
@@ -452,7 +464,7 @@ export function PurchasingPage() {
                                   <Show
                                     when={
                                       purchase.status !== "CANCELLED" &&
-                                      purchase.total - purchase.paid > 0
+                                      purchaseOutstanding(purchase) > 0
                                     }
                                     fallback={
                                       <span
@@ -586,7 +598,10 @@ export function PurchasingPage() {
                             <Td align="right">{formatRupiah(payable.total)}</Td>
                             <Td align="right">{formatRupiah(payable.paid)}</Td>
                             <Td align="right" class="font-bold text-danger">
-                              {formatRupiah(payable.total - payable.paid)}
+                              {formatRupiah(
+                                payable.outstanding ??
+                                  payable.total - payable.paid,
+                              )}
                             </Td>
                             <Td>
                               <Badge
