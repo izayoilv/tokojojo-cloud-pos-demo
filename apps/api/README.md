@@ -42,7 +42,9 @@ generated-SDL gate are implemented. All SDL operations now have a resolver.
 | Database  | PostgreSQL 19                                 |
 | Passwords | Argon2id + versioned server pepper (web auth) |
 
-PostgreSQL is the only service in `compose.dev.yaml` right now.
+PostgreSQL is the only service in `compose.dev.yaml` right now. The
+production-shaped Caddy/API/PostgreSQL example is
+[`../../infra/compose.prod.example.yaml`](../../infra/compose.prod.example.yaml).
 
 ## Local database
 
@@ -114,6 +116,18 @@ cross-origin request stops before GraphQL with HTTP 403 and the JSON body
 The CSRF cookie `__Host-tokojojo_csrf` is host-only (it has no `Domain`
 attribute), so the dashboard and the API must share one host, or the dashboard
 must proxy `/graphql` under its own host, for the documented CSRF scheme to work.
+
+`/healthz` returns HTTP 200 with `{ "status": "ok", "time", "version" }` when the
+database check passes, and HTTP 503 with
+`{ "status": "unavailable", "time", "version" }` when it fails or times out.
+
+The production edge is in [`../../infra/`](../../infra/README.md). Caddy serves
+the web build and proxies `/graphql` on the dashboard host, preserving the
+browser-facing `Host` and overwriting `CF-Connecting-IP` and `X-Forwarded-For`
+before forwarding to the API. Set `TRUSTED_PROXIES` to Caddy's private
+app-network CIDR (IPv4) and keep `CORS_ORIGINS` empty. Native clients use the
+separate API host with PASETO bearer tokens and device signatures, not the web
+cookies.
 
 | Command                                     | Purpose                                       |
 | ------------------------------------------- | --------------------------------------------- |

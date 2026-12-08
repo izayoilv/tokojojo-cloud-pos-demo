@@ -1,0 +1,260 @@
+# Production edge and same-origin topology
+
+This directory contains the production-shaped edge for the web dashboard. It is
+an example to review and adapt, not a finished deployment. No real secrets,
+tokens, private hostnames, or keys belong in this repository.
+
+The actual public hostnames are not named in the repository docs. The names
+below are placeholders:
+
+- `dashboard.example.com` — the browser-facing dashboard origin.
+- `api.example.com` — the separate API origin for native clients, if the
+  deployment uses one.
+
+Replace every `example.com` placeholder and every `<...>` value before
+deploying.
+
+## Topology
+
+```text
+Android / POS (native)                    Browser (web dashboard)
+bearer PASETO, device signature           HTTPS + __Host- cookies
+        |                                         |
+        v                                         v
+  api.example.com                        dashboard.example.com
+        |                                         |
+        |                              Cloudflare Access (dashboard host)
+        |                                         |
+        |                              Cloudflare Tunnel (outbound)
+        |                                         |
+        |                                         v
+        |                                  Caddy :80 (private)
+        |                                   |            |
+        |                         /graphql  |            |  everything else
+        |                                   v            v
+        |                              API :3000      /srv/web (SPA)
+        |                                   |
+        |                                   v
+        |                             PostgreSQL :5432
+        |                          (private data network)
+        |
+        +-------------------------------> API :3000 (same process, separate
+                                          ingress for native clients)
+```
+
+Only Caddy publishes host ports in `compose.prod.example.yaml`, and the default
+bind is `127.0.0.1` so a host-run tunnel connector can reach it without exposing
+an origin that bypasses Cloudflare Access. The API and PostgreSQL have no host
+ports. For direct public TLS, change the bind and ports as described in the
+compose file.
+
+## Why the web client needs one origin
+
+The API sets two cookies (`apps/api/src/auth/tokens.ts`):
+
+| Cookie                    | Flags                                                                |
+| ------------------------- | -------------------------------------------------------------------- |
+| `__Host-tokojojo_session` | `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`          |
+| `__Host-tokojojo_csrf`    | JavaScript-readable, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain` |
+
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute. That
+makes both cookies host-only: the browser sends them only to the host that set
+them. JavaScript on `dashboard.example.com` cannot read a CSRF cookie set by
+`api.example.com`, and a cross-site request will not carry the session cookie.
+
+The web app therefore calls `/graphql` on its own origin. Caddy proxies that path
+to the API on the private network. The API's same-origin check compares the
+browser `Origin` host with the request `Host` header, so Caddy must preserve the
+browser-facing `Host` (the default `reverse_proxy` behavior; do not rewrite it).
+Rewriting `Host` to `api:3000` makes the API reject browser mutations as
+cross-origin with HTTP 403.
+
+`CORS_ORIGINS` stays empty in the same-origin production topology. The API
+always accepts a same-origin request by comparing `Origin` and `Host`; CORS is
+only needed for an explicitly configured cross-origin browser client, which this
+cookie design does not support.
+
+## Native clients use a separate API host
+
+Android and the Tauri POS authenticate with PASETO bearer tokens, refresh tokens,
+and device signatures. They do not use the browser session or CSRF cookies, so
+they are not affected by the host-only cookie rule. They can use a separate
+`api.example.com` ingress that reaches the same API process.
+
+If Cloudflare Access protects the native API hostname, native clients need an
+Access service token or another machine-to-machine policy; the app's own PASETO
+and device checks are separate from Access. Do not route native clients through
+the dashboard host just to reuse its Access session.
+
+## Cloudflare Tunnel and Access
+
+- Apply the Access application to the whole dashboard hostname, including
+  `/graphql`. If Access protects only the static page, the API endpoint on the
+  same host is still reachable unless another rule blocks it.
+- The tunnel preserves the public `Host` and supplies the real client address in
+  `CF-Connecting-IP` (and `X-Forwarded-For`). Caddy trusts only the connector
+  CIDR, then overwrites both headers before forwarding to the API. The API sees
+  the real browser IP for rate limits, not the connector IP.
+- Do not publish Caddy directly when the tunnel is the intended ingress. A
+  directly reachable origin bypasses Access and can receive spoofed forwarding
+  headers from clients.
+- TLS terminates at Cloudflare for tunneled traffic. The browser still sees
+  HTTPS, so the API's `Secure` cookies are stored and sent. Caddy-to-API traffic
+  can stay HTTP inside the private compose network.
+- Bypass Cloudflare caching for `/graphql`, and do not transform or strip the
+  `Host`, `Origin`, `Cookie`, `Set-Cookie`, or `X-CSRF-Token` headers.
+- Access adds its own host-only cookie. It does not replace the API session
+  cookie; both are needed for the dashboard and the API respectively.
+
+## Files
+
+| File                        | Purpose                                                     |
+| --------------------------- | ----------------------------------------------------------- |
+| `Caddyfile`                 | Static SPA, `/graphql` proxy, security headers, body limit  |
+| `compose.prod.example.yaml` | Caddy + API + PostgreSQL example with a private API network |
+| `README.md`                 | Topology, cookie rationale, environment table, verification |
+
+The Caddyfile expects the built web bundle at `/srv/web` and the API at
+`api:3000` by default. The compose example bind-mounts
+`${WEB_DIST_PATH:-../apps/web/dist}` into `/srv/web`. The `:Z` mount labels are
+for SELinux hosts; adjust them only if your runtime does not support
+relabeling.
+
+Apply database migrations as a one-off task before the first API start; this
+example does not run them automatically. Seeding is refused by default in
+production. If you deliberately use the development seed as a one-off, set
+`SEED_ALLOW=1` only for that task and replace every seeded credential before the
+deployment is reachable.
+
+## Environment
+
+| Variable                     | Used by | Required | Notes                                                                                                                                |
+| ---------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `SITE_ADDRESS`               | Caddy   | yes      | `https://dashboard.example.com` for direct TLS, or `http://...` behind TLS termination. Never leave the local default in production. |
+| `API_UPSTREAM`               | Caddy   | yes      | Private API address, for example `api:3000`. Never the public API host.                                                              |
+| `WEB_ROOT`                   | Caddy   | no       | Built web bundle path; default `/srv/web`.                                                                                           |
+| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | CIDR(s) of the tunnel connector/load balancer. The default trusts nobody.                                                            |
+| `CADDY_IMAGE`                | Compose | no       | Caddy image; pin a reviewed version.                                                                                                 |
+| `CADDY_BIND_ADDRESS`         | Compose | no       | Host bind for Caddy; default `127.0.0.1`. Use `0.0.0.0` only for direct public TLS.                                                  |
+| `CADDY_HTTP_PORT`            | Compose | no       | Host HTTP port; default `8080`.                                                                                                      |
+| `CADDY_HTTPS_PORT`           | Compose | no       | Host HTTPS port; default `8443`.                                                                                                     |
+| `WEB_DIST_PATH`              | Compose | no       | Built web asset directory; default `../apps/web/dist`.                                                                               |
+| `API_IMAGE`                  | Compose | yes      | Built API image.                                                                                                                     |
+| `POSTGRES_IMAGE`             | Compose | no       | PostgreSQL image; default `postgres:19`.                                                                                             |
+| `POSTGRES_DB`                | Compose | no       | Database name; default `tokojojo`.                                                                                                   |
+| `POSTGRES_USER`              | Compose | no       | Database user; default `tokojojo`.                                                                                                   |
+| `POSTGRES_PASSWORD`          | Compose | yes      | Database password placeholder; generate a new secret.                                                                                |
+| `DATABASE_URL`               | API     | yes      | Full PostgreSQL URL using the private `postgres` hostname.                                                                           |
+| `PASSWORD_PEPPER`            | API     | yes      | 32-byte random secret placeholder; never reuse the development value.                                                                |
+| `PASSWORD_PEPPER_VERSION`    | API     | no       | Positive integer; default `1`.                                                                                                       |
+| `PASETO_ACTIVE_KID`          | API     | yes      | Active signing-key id.                                                                                                               |
+| `PASETO_ACTIVE_PRIVATE_KEY`  | API     | yes      | Base64url raw 32-byte Ed25519 seed, injected as a deployment secret.                                                                 |
+| `PASETO_ACTIVE_PUBLIC_KEY`   | API     | yes      | Matching base64url raw 32-byte public key.                                                                                           |
+| `PASETO_PREVIOUS_KID`        | API     | rotation | Previous key id while old tokens are still valid.                                                                                    |
+| `PASETO_PREVIOUS_PUBLIC_KEY` | API     | rotation | Previous public key only; never keep an old private key here.                                                                        |
+| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR, default `172.30.0.0/24` in the example.                                                                    |
+| `CORS_ORIGINS`               | API     | no       | Leave empty for same-origin web.                                                                                                     |
+| `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                        |
+| `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                   |
+| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                       |
+| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | tunnel   | Tunnel token secret; never commit it.                                                                                                |
+| `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; pin a reviewed version.                                                                                  |
+
+The API refuses to start in production without the pepper and PASETO keys. Do not
+copy values from a developer `.env`; generate production secrets separately.
+
+## TRUSTED_PROXIES limits
+
+`parseTrustedProxies` accepts a comma-separated list of:
+
+- an exact IP address;
+- an IPv4 CIDR such as `172.30.0.0/24`;
+- the literal `loopback` for `127.0.0.0/8` and `::1`.
+
+IPv6 CIDRs are not implemented and never match. The API only reads
+`CF-Connecting-IP` and `X-Forwarded-For` when the direct peer is in the trusted
+list. It prefers `CF-Connecting-IP`, then the first valid `X-Forwarded-For`
+entry, otherwise the socket address. Caddy must overwrite both headers, never
+append a client-supplied value. The Caddyfile does this with `{client_ip}` and
+`header_up`; the API's own trusted list contains only Caddy's app-network CIDR.
+
+If Caddy is directly exposed to the internet, leave `TRUSTED_PROXY_CIDRS` at the
+no-trust sentinel. Only trust the connector/load-balancer CIDR when Caddy is not
+reachable around it.
+
+## Verification checklist
+
+```bash
+# 1. Build the SPA and validate the edge config.
+pnpm --filter @tokojojo/web build
+caddy validate --config infra/Caddyfile --adapter caddyfile
+
+# 2. Check the compose model with placeholders in the environment.
+podman-compose -f infra/compose.prod.example.yaml config
+
+# 3. Health through Caddy (if /healthz is intentionally exposed).
+curl -fsS https://dashboard.example.com/healthz | jq .
+
+# 4. Login through the proxy. Inspect the two Set-Cookie headers.
+curl -i -c /tmp/tokojojo.cookies \
+  -H 'Content-Type: application/json' \
+  -H 'X-Client-Platform: WEB' \
+  --data '{"query":"mutation { login(input: { username: \"owner\", password: \"<dev-only-password>\" }) { user { id username } } }"}' \
+  https://dashboard.example.com/graphql
+
+# 5. A mutation with the CSRF cookie value succeeds.
+CSRF=$(awk '$6 == "__Host-tokojojo_csrf" { print $7 }' /tmp/tokojojo.cookies)
+curl -i -b /tmp/tokojojo.cookies \
+  -H 'Content-Type: application/json' \
+  -H "X-CSRF-Token: $CSRF" \
+  --data '{"query":"mutation { logout }"}' \
+  https://dashboard.example.com/graphql
+
+# 6. The same mutation without X-CSRF-Token returns FORBIDDEN.
+curl -i -b /tmp/tokojojo.cookies \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"mutation { logout }"}' \
+  https://dashboard.example.com/graphql
+
+# 7. A different Origin is rejected with HTTP 403 and the JSON error shape.
+curl -i -b /tmp/tokojojo.cookies \
+  -H 'Origin: https://attacker.example' \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"mutation { logout }"}' \
+  https://dashboard.example.com/graphql
+
+# 8. Spoofed forwarding headers do not change the IP the API uses.
+curl -i -H 'CF-Connecting-IP: 203.0.113.10' \
+  -H 'X-Forwarded-For: 203.0.113.10' \
+  https://dashboard.example.com/healthz
+
+# 9. SPA fallback and static assets.
+curl -fsS https://dashboard.example.com/some/client/route | grep -q '<div id="root">'
+ASSET=$(curl -fsS https://dashboard.example.com/ | grep -oE '/assets/[^" ]+\.js' | head -1)
+curl -fsSI "https://dashboard.example.com${ASSET}" | grep -i cache-control
+curl -sS -o /dev/null -w '%{http_code}\n' https://dashboard.example.com/assets/missing.js
+```
+
+For step 8, confirm the API log/rate-limit key shows the real connector-observed
+client address, not `203.0.113.10`. Locally, the equivalent check is the `ip`
+column of the newest `sessions` row after logging in with spoofed headers. If
+Caddy is reached directly without a trusted proxy, the socket address wins. If it
+is behind the tunnel, `TRUSTED_PROXY_CIDRS` must match the connector and the
+connector must be the only path to Caddy.
+
+Over plain HTTP, the API still emits `Secure` cookies. Browsers will not store
+them for an `http://` origin; curl may store a `Secure` cookie but will not send
+it over plain HTTP. Use HTTPS (or a local TLS test) when verifying the cookie
+flow.
+
+## Open deployment questions
+
+- Fill in the real dashboard and native API hostnames and DNS records; the repo
+  docs do not name them.
+- Decide whether `/healthz` should be public, Access-protected, or reachable only
+  from the private network.
+- Choose the API image build/publish process; this example only references an
+  `API_IMAGE`.
+- Decide how the PostgreSQL backup job runs and where its credentials live.
+- Confirm whether the native API host is outside Cloudflare Access or uses Access
+  service tokens.
