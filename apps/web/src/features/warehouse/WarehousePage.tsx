@@ -44,6 +44,8 @@ import {
 } from "../../lib/decimal";
 import { formatDateTime } from "../../lib/format";
 import {
+  opnameDifference,
+  opnameDifferenceSign,
   validateOpnameDraft,
   validateTransferDraft,
 } from "./warehouseValidation";
@@ -608,7 +610,7 @@ export function WarehousePage() {
                                   <Td
                                     align="right"
                                     class={
-                                      quantityCompare(
+                                      opnameDifferenceSign(
                                         item.physicalQty,
                                         item.systemQty,
                                       ) < 0
@@ -616,13 +618,13 @@ export function WarehousePage() {
                                         : "font-bold text-success"
                                     }
                                   >
-                                    {quantityCompare(
+                                    {opnameDifferenceSign(
                                       item.physicalQty,
                                       item.systemQty,
                                     ) > 0
                                       ? "+"
                                       : ""}
-                                    {quantitySubtract(
+                                    {opnameDifference(
                                       item.physicalQty,
                                       item.systemQty,
                                     )}

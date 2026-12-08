@@ -43,9 +43,12 @@ import {
   productUnits,
   stockStatus,
 } from "../../lib/calc";
-import { quantityCompare } from "../../lib/decimal";
 import { formatRupiah } from "../../lib/format";
 import { downloadCsv, productsToCsv } from "./productCsv";
+import {
+  matchesLocationFilter,
+  type ProductLocationFilter,
+} from "./productFilters";
 import { ProductFormModal } from "./ProductFormModal";
 
 const statusLabel = {
@@ -65,7 +68,8 @@ export function ProductsPage() {
   const [search, setSearch] = createSignal(queryParam());
   const [category, setCategory] = createSignal("Semua");
   const [status, setStatus] = createSignal("SEMUA");
-  const [locationFilter, setLocationFilter] = createSignal("SEMUA");
+  const [locationFilter, setLocationFilter] =
+    createSignal<ProductLocationFilter>("SEMUA");
   const [page, setPage] = createSignal(1);
   const [showArchived, setShowArchived] = createSignal(false);
   const [archiveConfirm, setArchiveConfirm] = createSignal(false);
@@ -124,12 +128,7 @@ export function ProductsPage() {
         category() === "Semua" || product.category === category();
       const matchesStatus =
         status() === "SEMUA" || stockStatus(product) === status();
-      const matchesLocation =
-        locationFilter() === "SEMUA" ||
-        (locationFilter() === "GUDANG" &&
-          quantityCompare(product.warehouseStock, 0) > 0) ||
-        (locationFilter() === "TOKO" &&
-          quantityCompare(product.storeStock, 0) > 0);
+      const matchesLocation = matchesLocationFilter(product, locationFilter());
       const matchesArchive = product.active || showArchived();
       return (
         matchesSearch &&
@@ -283,7 +282,9 @@ export function ProductsPage() {
                 aria-label="Lokasi"
                 value={locationFilter()}
                 onChange={(event) => {
-                  setLocationFilter(event.currentTarget.value);
+                  setLocationFilter(
+                    event.currentTarget.value as ProductLocationFilter,
+                  );
                   setPage(1);
                 }}
               >

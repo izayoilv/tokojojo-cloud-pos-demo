@@ -1,6 +1,10 @@
 import type { LocationCode, Product } from "../../data/types";
 import { productUnits } from "../../lib/calc";
-import { quantityCompare, quantityMultiply } from "../../lib/decimal";
+import {
+  quantityCompare,
+  quantityMultiply,
+  quantitySubtract,
+} from "../../lib/decimal";
 
 export function validateTransferDraft(draft: {
   from: LocationCode;
@@ -87,4 +91,18 @@ export function validateOpnameDraft(draft: {
   }
 
   return null;
+}
+
+export function opnameDifference(
+  physicalQty: number,
+  systemQty: number,
+): number {
+  return quantitySubtract(physicalQty, systemQty);
+}
+
+export function opnameDifferenceSign(
+  physicalQty: number,
+  systemQty: number,
+): -1 | 0 | 1 {
+  return quantityCompare(physicalQty, systemQty);
 }
