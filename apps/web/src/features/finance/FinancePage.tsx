@@ -23,9 +23,11 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod } from "../../data/types";
+import { decimalToNumber, moneyToScaled } from "../../lib/decimal";
 import {
   formatCompactRupiah,
   formatDate,
@@ -45,6 +47,7 @@ export function FinancePage() {
   const [method, setMethod] = createSignal<PaymentMethod>("TUNAI");
   const [amount, setAmount] = createSignal("");
   const [reference, setReference] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
 
   const flowsQuery = createQuery(() => ({
     queryKey: queryKeys.cashFlows(auth.user()?.id),
@@ -91,25 +94,41 @@ export function FinancePage() {
   }));
 
   const saveCash = async () => {
-    if (!(Number(amount()) > 0)) {
+    if (saving()) return;
+    if (moneyToScaled(amount()) <= 0n) {
       toast.notify("Nominal harus lebih dari nol.", "danger");
       return;
     }
-    await repository.createCashFlow({
-      time: new Date().toISOString(),
-      type: type(),
-      category: category(),
-      method: method(),
-      amount: Number(amount()),
-      reference: reference() || "MANUAL",
-    });
-    await queryClient.invalidateQueries({
-      queryKey: queryKeys.cashFlows(auth.user()?.id),
-    });
-    setModalOpen(false);
-    setAmount("");
-    setReference("");
-    toast.notify("Arus kas tersimpan.");
+    setSaving(true);
+    try {
+      await repository.createCashFlow({
+        time: new Date().toISOString(),
+        type: type(),
+        category: category(),
+        method: method(),
+        amount: decimalToNumber(amount(), 2),
+        reference: reference() || "MANUAL",
+      });
+      await invalidateMutation(queryClient, auth.user()?.id, "createCashFlow");
+      setModalOpen(false);
+      setAmount("");
+      setReference("");
+      toast.notify("Arus kas tersimpan.");
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "createCashFlow",
+        );
+      }
+      toast.notify(
+        caught instanceof Error ? caught.message : "Arus kas gagal disimpan.",
+        "danger",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -358,7 +377,11 @@ export function FinancePage() {
           footer={
             <>
               <Button onClick={() => setModalOpen(false)}>Batal</Button>
-              <Button variant="primary" onClick={() => void saveCash()}>
+              <Button
+                variant="primary"
+                loading={saving()}
+                onClick={() => void saveCash()}
+              >
                 Simpan
               </Button>
             </>
