@@ -23,7 +23,9 @@ import { KeyRound, Plus } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { assignableRoles, canAssignRole, roleMeta } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Role, User } from "../../data/types";
 import { formatDateTime } from "../../lib/format";
@@ -50,12 +52,14 @@ export function UsersPage() {
   });
 
   const usersQuery = createQuery(() => ({
-    queryKey: ["users"],
+    queryKey: queryKeys.users(auth.user()?.id),
     queryFn: () => repository.listUsers(),
+    enabled: can(auth.user()?.role, "users:read"),
   }));
   const auditQuery = createQuery(() => ({
-    queryKey: ["audit"],
+    queryKey: queryKeys.audit(auth.user()?.id),
     queryFn: () => repository.listAuditEvents(),
+    enabled: can(auth.user()?.role, "audit:read"),
   }));
 
   const users = createMemo(() => {
@@ -123,7 +127,9 @@ export function UsersPage() {
       );
       return;
     }
-    await queryClient.invalidateQueries({ queryKey: ["users"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.users(auth.user()?.id),
+    });
     setEditing(undefined);
     toast.notify("Pengguna tersimpan.");
   };
