@@ -2,5 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tokojojo_pos_lib::run()
+    if let Err(error) = tokojojo_pos_lib::run() {
+        tracing::error!(
+            code = error.code,
+            retryable = error.retryable,
+            "POS startup failed: {error}"
+        );
+        std::process::exit(1);
+    }
 }
