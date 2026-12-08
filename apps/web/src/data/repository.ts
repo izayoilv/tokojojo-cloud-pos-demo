@@ -19,7 +19,10 @@ import {
 import {
   moneyToScaled,
   quantityToNumber,
+  quantityToScaled,
+  scaledMultiply,
   scaledPercentage,
+  scaledToNumber,
 } from "../lib/decimal";
 import { createApiRepository } from "./apiRepository";
 import { payables, products, sales, settings, transfers, users } from "./mock";
@@ -510,13 +513,15 @@ const mockRepository = {
       lines,
       input.reason,
     );
-    const totalRefund = input.items.reduce((sum, line) => {
+    const totalRefundScaled = input.items.reduce((sum, line) => {
       const item = updated.items.find((entry) => entry.id === line.saleItemId);
-      return (
-        sum +
-        (item ? quantityToNumber(line.qty) * (item.price - item.discount) : 0)
-      );
-    }, 0);
+      if (!item) return sum;
+      const unitRefund =
+        moneyToScaled(String(item.price)) -
+        moneyToScaled(String(item.discount));
+      return sum + scaledMultiply(unitRefund, quantityToScaled(line.qty), 3);
+    }, 0n);
+    const totalRefund = scaledToNumber(totalRefundScaled, 2);
     return {
       id: `RET-${input.saleId}-${Date.now()}`,
       returnNo: `RET/2026/${String(Date.now()).slice(-4)}`,
