@@ -34,6 +34,7 @@ import {
 
 import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import { formatDateTime } from "../../lib/format";
 import { ForbiddenPage } from "../errors/ErrorPages";
@@ -159,24 +160,24 @@ export function SettingsPage() {
   });
 
   const settingsQuery = createQuery(() => ({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(auth.user()?.id),
     queryFn: () => repository.getSettings(),
     enabled: manage(),
     refetchOnReconnect: false,
   }));
   const receiptQuery = createQuery(() => ({
-    queryKey: ["receiptSettings"],
+    queryKey: queryKeys.receiptSettings(auth.user()?.id),
     queryFn: () => repository.getReceiptSettings(),
     enabled: manage(),
     refetchOnReconnect: false,
   }));
   const devicesQuery = createQuery(() => ({
-    queryKey: ["devices"],
+    queryKey: queryKeys.devices(auth.user()?.id),
     queryFn: () => repository.listDevices(),
     enabled: manage(),
   }));
   const sessionsQuery = createQuery(() => ({
-    queryKey: ["sessions"],
+    queryKey: queryKeys.sessions(auth.user()?.id),
     queryFn: () => repository.listSessions(),
     enabled: manage(),
   }));
@@ -217,7 +218,9 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.settings(auth.user()?.id),
+    });
     setStoreBaseline(storeForm());
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
@@ -228,7 +231,9 @@ export function SettingsPage() {
 
   const saveReceipt = async () => {
     await repository.saveReceiptSettings(receiptForm());
-    await queryClient.invalidateQueries({ queryKey: ["receiptSettings"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.receiptSettings(auth.user()?.id),
+    });
     setReceiptBaseline(receiptForm());
     toast.notify("Pengaturan struk tersimpan.");
   };
@@ -241,7 +246,9 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.settings(auth.user()?.id),
+    });
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
@@ -340,7 +347,9 @@ export function SettingsPage() {
   const changeDevice = async (id: string, status: "APPROVED" | "REVOKED") => {
     try {
       await repository.setDeviceStatus(id, status);
-      await queryClient.invalidateQueries({ queryKey: ["devices"] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.devices(auth.user()?.id),
+      });
       toast.notify(
         status === "APPROVED" ? "Perangkat disetujui." : "Perangkat dicabut.",
         status === "APPROVED" ? "success" : "warning",
@@ -358,7 +367,9 @@ export function SettingsPage() {
   const revokeSession = async (id: string) => {
     try {
       await repository.revokeSession(id);
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.sessions(auth.user()?.id),
+      });
       toast.notify("Sesi dicabut.", "warning");
     } catch (caught) {
       toast.notify(
