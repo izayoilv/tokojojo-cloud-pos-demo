@@ -21,3 +21,31 @@ query WebCustomers(
     }
   }
 }
+
+fragment WebCustomerFields on Customer {
+  id
+  name
+  phone
+  address
+  notes
+  isActive
+  outstandingReceivable
+}
+
+mutation WebCreateCustomer($input: CustomerInput!) {
+  createCustomer(input: $input) {
+    ...WebCustomerFields
+  }
+}
+
+mutation WebUpdateCustomer($id: ID!, $input: CustomerInput!) {
+  updateCustomer(id: $id, input: $input) {
+    ...WebCustomerFields
+  }
+}
+
+mutation WebSetCustomerActive($id: ID!, $active: Boolean!) {
+  setCustomerActive(id: $id, active: $active) {
+    ...WebCustomerFields
+  }
+}
