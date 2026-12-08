@@ -1,0 +1,90 @@
+query WebSales($filter: SaleFilter, $page: PageInput, $sort: SortInput) {
+  sales(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      invoiceNo
+      createdAt
+      status
+      settlementMethod
+      paymentStatus
+      subtotal
+      discount
+      totalAmount
+      paid
+      outstanding
+      user {
+        id
+        name
+      }
+      device {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productName
+        productUnitId
+        qty
+        qtyBase
+        unitName
+        unitPrice
+        discount
+        subtotal
+      }
+      returns {
+        id
+        returnNo
+        items {
+          id
+          saleItemId
+          qty
+          qtyBase
+        }
+      }
+      payments {
+        id
+        method
+        amount
+        cashReceived
+        change
+      }
+    }
+  }
+}
+
+query WebReceivables(
+  $filter: ReceivableFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  receivables(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      invoiceNo
+      totalAmount
+      paid
+      outstanding
+      paymentStatus
+      customer {
+        id
+        name
+      }
+      sale {
+        id
+        invoiceNo
+      }
+    }
+  }
+}

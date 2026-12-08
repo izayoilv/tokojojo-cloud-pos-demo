@@ -1,0 +1,68 @@
+query WebPurchases(
+  $filter: PurchaseFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  purchases(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      purchaseNo
+      supplierId
+      supplierName
+      supplierInvoiceNo
+      dueDate
+      receivedAt
+      createdAt
+      status
+      paymentStatus
+      totalAmount
+      paid
+      outstanding
+      items {
+        id
+        productId
+        productName
+        productUnitId
+        qty
+        qtyBase
+        unitCost
+        unitName
+        subtotal
+      }
+    }
+  }
+}
+
+query WebPayables($filter: PayableFilter, $page: PageInput, $sort: SortInput) {
+  payables(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      purchaseNo
+      supplierInvoiceNo
+      dueDate
+      totalAmount
+      paid
+      outstanding
+      paymentStatus
+      purchase {
+        id
+        purchaseNo
+      }
+      supplier {
+        id
+        name
+      }
+    }
+  }
+}

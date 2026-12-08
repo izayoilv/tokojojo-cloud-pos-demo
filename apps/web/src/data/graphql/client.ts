@@ -197,3 +197,10 @@ export async function requestLogout(): Promise<boolean> {
   const result = await send<LogoutMutation>(LogoutDocument);
   return result.logout;
 }
+
+export async function requestGraphQL<T>(
+  document: DocumentNode,
+  variables?: Record<string, unknown>,
+): Promise<T> {
+  return send<T>(document, variables);
+}

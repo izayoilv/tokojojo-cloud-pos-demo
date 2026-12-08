@@ -1,0 +1,47 @@
+query WebCashFlows(
+  $filter: CashFlowFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  cashFlows(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      createdAt
+      type
+      category
+      amount
+      paymentMethod
+      referenceType
+      referenceId
+      source
+      notes
+      createdBy {
+        id
+        name
+      }
+    }
+  }
+}
+
+query WebFinanceReport($range: DateRangeInput) {
+  financeReport(range: $range) {
+    generatedAt
+    cashIn
+    cashOut
+    netCash
+    payablesOutstanding
+    receivablesOutstanding
+    byCategory {
+      category
+      type
+      amount
+      count
+    }
+  }
+}

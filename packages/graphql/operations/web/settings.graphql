@@ -1,0 +1,58 @@
+query WebStoreSettings {
+  storeSettings {
+    storeName
+    tagline
+    address
+    city
+    phone
+    npwp
+    defaultLocation
+    lowStockGuidance
+    updatedAt
+  }
+}
+
+query WebReceiptSettings {
+  receiptSettings {
+    paperSize
+    showPrice
+    footerText
+    autoPrint
+    updatedAt
+  }
+}
+
+query WebDevices($filter: DeviceFilter, $page: PageInput) {
+  devices(filter: $filter, page: $page) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      platform
+      status
+      lastSeenAt
+      createdAt
+    }
+  }
+}
+
+query WebSessions {
+  sessions {
+    id
+    createdAt
+    lastSeenAt
+    expiresAt
+    revokedAt
+    userAgent
+    ip
+    user {
+      id
+      name
+    }
+  }
+}

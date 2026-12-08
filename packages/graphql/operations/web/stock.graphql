@@ -1,0 +1,119 @@
+query WebStockMovements(
+  $filter: StockMovementFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockMovements(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      createdAt
+      productId
+      location
+      movementType
+      qtyChange
+      referenceId
+      referenceType
+      notes
+      product {
+        id
+        name
+        sku
+      }
+      createdBy {
+        id
+        name
+      }
+    }
+  }
+}
+
+query WebTransfers(
+  $filter: TransferFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  transfers(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      transferNo
+      fromLocation
+      toLocation
+      status
+      createdAt
+      completedAt
+      createdBy {
+        id
+        name
+      }
+      reviewedBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productUnitId
+        qty
+        qtyBase
+        product {
+          id
+          name
+        }
+        unit {
+          id
+          unitName
+        }
+      }
+    }
+  }
+}
+
+query WebOpnames($filter: OpnameFilter, $page: PageInput, $sort: SortInput) {
+  opnames(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      opnameNo
+      location
+      status
+      createdAt
+      submittedAt
+      createdBy {
+        id
+        name
+      }
+      reviewedBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        physicalQty
+        systemQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
+    }
+  }
+}

@@ -1,11 +1,22 @@
+import { isMockDataSource } from "../app/dataSource";
 import { demoMode, demoPassword } from "../app/demoAuth";
 import { validateProductInput } from "../features/products/productValidation";
 import {
   baseUnit,
   baseUnitCost,
+  dailySalesSeries,
+  type DateRange,
+  inventoryValue,
+  lowStockProducts,
   productUnits,
   recordsCashRefund,
+  recordsInRange,
+  salesInRange,
+  salesKpis,
+  saleTotals,
+  stockStatus,
 } from "../lib/calc";
+import { createApiRepository } from "./apiRepository";
 import { payables, products, sales, settings, transfers, users } from "./mock";
 import {
   auditEvents,
@@ -24,8 +35,11 @@ import type {
   AuditEvent,
   CashFlow,
   Customer,
+  DashboardData,
   Device,
   DeviceStatus,
+  FinanceReportData,
+  InventoryReportData,
   LocationCode,
   Opname,
   Payable,
@@ -37,6 +51,8 @@ import type {
   Receivable,
   Sale,
   SaleItem,
+  SalesReportData,
+  SalesReportGroup,
   StockMovement,
   StoreSettings,
   Supplier,
@@ -125,7 +141,7 @@ function syncSupplierPayable(supplierName: string): void {
   ];
 }
 
-export const repository = {
+const mockRepository = {
   async login(username: string, password: string): Promise<User> {
     await delay();
     if (!demoMode) {
@@ -154,6 +170,13 @@ export const repository = {
   async listProducts(): Promise<Product[]> {
     await delay();
     return clone(localProducts);
+  },
+
+  async listCategories(): Promise<string[]> {
+    await delay();
+    return [
+      ...new Set(localProducts.map((product) => product.category)),
+    ].sort();
   },
 
   async saveProduct(product: Product): Promise<Product> {
@@ -1321,6 +1344,246 @@ export const repository = {
     localReceiptSettings = value;
     return clone(localReceiptSettings);
   },
+
+  async getDashboardSummary(range: DateRange): Promise<DashboardData> {
+    await delay();
+    const rangeSales = salesInRange(localSales, range).filter(
+      (sale) => sale.status !== "VOIDED",
+    );
+    const kpis = salesKpis(rangeSales);
+    const active = localProducts.filter((product) => product.active);
+    const lowStock = lowStockProducts(active);
+    const series = dailySalesSeries(localSales, range);
+    const countByDate = new Map<string, number>();
+
+    for (const sale of rangeSales) {
+      const date = sale.time.slice(0, 10);
+      countByDate.set(date, (countByDate.get(date) ?? 0) + 1);
+    }
+
+    return {
+      asOf: new Date().toISOString(),
+      salesTotal: kpis.revenue,
+      salesSeries: series.map((point) => ({
+        date: point.date,
+        total: point.revenue,
+        saleCount: countByDate.get(point.date) ?? 0,
+      })),
+      cogsTotal: kpis.cogs,
+      grossProfit: kpis.grossProfit,
+      marginPercent: kpis.margin,
+      lowStock: clone(lowStock),
+      stockStatus: {
+        aman: active.filter((product) => stockStatus(product) === "AMAN")
+          .length,
+        menipis: active.filter((product) => stockStatus(product) === "MENIPIS")
+          .length,
+        habis: active.filter((product) => stockStatus(product) === "HABIS")
+          .length,
+      },
+      recentSales: clone(
+        [...rangeSales]
+          .sort((a, b) => b.time.localeCompare(a.time))
+          .slice(0, 4),
+      ),
+    };
+  },
+
+  async getSalesReport(
+    groupBy: SalesReportGroup,
+    range: DateRange,
+  ): Promise<SalesReportData> {
+    await delay();
+    const reportSales = salesInRange(localSales, range).filter(
+      (sale) => sale.status !== "VOIDED",
+    );
+    const groups = new Map<
+      string,
+      {
+        groupKey: string;
+        groupLabel: string;
+        qtyBase: number;
+        saleCount: number;
+        sales: number;
+        cogs: number;
+        grossProfit: number;
+        discount: number;
+        returns: number;
+      }
+    >();
+    const emptyGroup = (key: string, label: string) => ({
+      groupKey: key,
+      groupLabel: label,
+      qtyBase: 0,
+      saleCount: 0,
+      sales: 0,
+      cogs: 0,
+      grossProfit: 0,
+      discount: 0,
+      returns: 0,
+    });
+
+    for (const sale of reportSales) {
+      const totals = saleTotals(sale);
+
+      if (groupBy === "DAY") {
+        const key = sale.time.slice(0, 10);
+        const group = groups.get(key) ?? emptyGroup(key, key);
+        group.saleCount += 1;
+        group.sales += totals.grandTotal;
+        group.cogs += totals.cogs;
+        group.grossProfit += totals.grandTotal - totals.cogs;
+        group.discount += totals.discount;
+        groups.set(key, group);
+        continue;
+      }
+
+      if (groupBy === "CASHIER") {
+        const group =
+          groups.get(sale.cashier) ?? emptyGroup(sale.cashier, sale.cashier);
+        group.saleCount += 1;
+        group.sales += totals.grandTotal;
+        group.cogs += totals.cogs;
+        group.grossProfit += totals.grandTotal - totals.cogs;
+        group.discount += totals.discount;
+        groups.set(sale.cashier, group);
+        continue;
+      }
+
+      for (const item of sale.items) {
+        const sold = Math.max(0, item.quantity - item.returned);
+        const group = groups.get(item.name) ?? emptyGroup(item.name, item.name);
+        group.qtyBase += sold;
+        group.sales += sold * (item.price - item.discount);
+        group.cogs += sold * item.cost;
+        group.grossProfit += sold * (item.price - item.discount - item.cost);
+        group.discount += sold * item.discount;
+        groups.set(item.name, group);
+      }
+    }
+
+    const rows = [...groups.values()].sort((a, b) => b.sales - a.sales);
+    const totals = reportSales.reduce(
+      (current, sale) => {
+        const saleTotal = saleTotals(sale);
+        current.salesTotal += saleTotal.grandTotal;
+        current.cogsTotal += saleTotal.cogs;
+        current.discountTotal += saleTotal.discount;
+        current.saleCount += 1;
+        return current;
+      },
+      {
+        salesTotal: 0,
+        cogsTotal: 0,
+        discountTotal: 0,
+        saleCount: 0,
+      },
+    );
+
+    return {
+      generatedAt: new Date().toISOString(),
+      salesTotal: totals.salesTotal,
+      cogsTotal: totals.cogsTotal,
+      grossProfitTotal: totals.salesTotal - totals.cogsTotal,
+      discountTotal: totals.discountTotal,
+      returnsTotal: 0,
+      saleCount: totals.saleCount,
+      rows,
+    };
+  },
+
+  async getInventoryReport(range: DateRange): Promise<InventoryReportData> {
+    await delay();
+    void range;
+    const rows = localProducts.flatMap((product) => {
+      const cost = baseUnitCost(product);
+      return (["WH-BACK", "STORE-FRONT"] as const).map((location) => {
+        const closing =
+          location === "WH-BACK" ? product.warehouseStock : product.storeStock;
+        const minQty =
+          location === "WH-BACK" ? product.minStock : product.minStoreStock;
+        return {
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          location,
+          openingQty: closing,
+          receivedQty: 0,
+          soldQty: 0,
+          adjustedQty: 0,
+          closingQty: closing,
+          minQty,
+          status: stockStatus(product),
+          avgCost: cost ?? 0,
+          value: cost === null ? 0 : closing * cost,
+        };
+      });
+    });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      totalValue: inventoryValue(localProducts) ?? 0,
+      lowCount: localProducts.filter(
+        (product) => stockStatus(product) === "MENIPIS",
+      ).length,
+      outCount: localProducts.filter(
+        (product) => stockStatus(product) === "HABIS",
+      ).length,
+      rows,
+    };
+  },
+
+  async getFinanceReport(range: DateRange): Promise<FinanceReportData> {
+    await delay();
+    const flows = recordsInRange(localCashFlows, (flow) => flow.time, range);
+    const byCategory = new Map<
+      string,
+      { category: string; type: "IN" | "OUT"; amount: number; count: number }
+    >();
+
+    for (const flow of flows) {
+      const key = `${flow.type}:${flow.category}`;
+      const row = byCategory.get(key) ?? {
+        category: flow.category,
+        type: flow.type,
+        amount: 0,
+        count: 0,
+      };
+      row.amount += flow.amount;
+      row.count += 1;
+      byCategory.set(key, row);
+    }
+
+    const cashIn = flows
+      .filter((flow) => flow.type === "IN")
+      .reduce((sum, flow) => sum + flow.amount, 0);
+    const cashOut = flows
+      .filter((flow) => flow.type === "OUT")
+      .reduce((sum, flow) => sum + flow.amount, 0);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      cashIn,
+      cashOut,
+      netCash: cashIn - cashOut,
+      payablesOutstanding: localPayables.reduce(
+        (sum, payable) => sum + Math.max(0, payable.total - payable.paid),
+        0,
+      ),
+      receivablesOutstanding: receivables.reduce(
+        (sum, receivable) =>
+          sum + Math.max(0, receivable.total - receivable.paid),
+        0,
+      ),
+      byCategory: [...byCategory.values()],
+    };
+  },
 };
 
-export type Repository = typeof repository;
+const mockRepositoryBase = mockRepository;
+
+export type Repository = typeof mockRepositoryBase;
+
+export const repository: Repository = isMockDataSource()
+  ? mockRepositoryBase
+  : createApiRepository(mockRepositoryBase);

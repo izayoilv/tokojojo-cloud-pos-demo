@@ -1,0 +1,48 @@
+query WebUsers($filter: UserFilter, $page: PageInput, $sort: SortInput) {
+  users(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      username
+      role
+      isActive
+      lastLoginAt
+      createdAt
+    }
+  }
+}
+
+query WebAuditEvents(
+  $filter: AuditEventFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  auditEvents(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      createdAt
+      eventType
+      entityType
+      entityId
+      metadata
+      deviceId
+      actor {
+        id
+        name
+        role
+      }
+    }
+  }
+}
