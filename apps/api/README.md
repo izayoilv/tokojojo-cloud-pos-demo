@@ -553,6 +553,13 @@ outside the viewer's shift scope still returns the generic `CONFLICT` and does n
 disclose the sale. A sale with a client order key but no stored fingerprint is
 treated as a mismatch; there is no legacy compatibility or backfill.
 
+### Inactive customers
+
+`createSale` checks the customer only when the settlement is `DEBT`. A DEBT sale
+with an inactive customer returns `CUSTOMER_INACTIVE` and writes nothing; a paid
+sale carrying the same customer is still accepted. Sync rejects and quarantines
+the order with the same code.
+
 ### Store and receipt settings
 
 `store_settings` and `receipt_settings` are singleton tables. The server provides

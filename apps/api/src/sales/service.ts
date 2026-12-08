@@ -955,8 +955,11 @@ export async function createSale(
       const paid = payments.reduce((sum, payment) => sum + payment.amount, 0);
       if (paid > total) throw validationFailed("Pembayaran melebihi total.");
       const settlement = settlementFor(total, payments);
-      if (settlement === "DEBT" && !customer) {
-        throw validationFailed("Penjualan DEBT memerlukan customer.");
+      if (settlement === "DEBT") {
+        if (!customer) {
+          throw validationFailed("Penjualan DEBT memerlukan customer.");
+        }
+        if (!customer.isActive) throw apiError("CUSTOMER_INACTIVE");
       }
 
       const seq =

@@ -391,6 +391,13 @@ function makeOrder(input: {
   clientSeq?: string;
   qty?: string;
   unitPrice?: string;
+  customerId?: string;
+  payments?: Array<{
+    method: "CASH" | "QRIS" | "TRANSFER" | "DEBIT";
+    amount: string;
+    cashReceived?: string;
+    paymentRef?: string;
+  }>;
 }): Record<string, unknown> {
   const qty = Number(input.qty ?? "2");
   const unitPrice = Number(input.unitPrice ?? "10000");
@@ -401,6 +408,7 @@ function makeOrder(input: {
       .toISOString()
       .replace(/\.\d{3}Z$/, "Z"),
     shiftId: input.shiftId,
+    ...(input.customerId ? { customerId: input.customerId } : {}),
     items: [
       {
         productId: input.productId,
@@ -409,7 +417,7 @@ function makeOrder(input: {
         unitPrice: String(unitPrice),
       },
     ],
-    payments: [
+    payments: input.payments ?? [
       {
         method: "CASH",
         amount: String(qty * unitPrice),
@@ -779,6 +787,106 @@ test("cashier password reset does not invalidate queued offline orders", async (
     const [sale] = await testSql`
       select user_id from sales where id = ${payload.orders[0]?.serverId}`;
     assert.equal(sale.user_id, cashier.id);
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync rejects inactive-customer DEBT orders and accepts their cash sales", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    const [customer] = await testSql`
+      insert into customers (name)
+      values (${`Customer ${randomSuffix()}`})
+      returning id`;
+    await testSql`
+      update customers set is_active = false, updated_at = now()
+      where id = ${customer.id}`;
+
+    const shiftId = crypto.randomUUID();
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    const debtClientOrderId = crypto.randomUUID();
+    const cashClientOrderId = crypto.randomUUID();
+    const debtOrder = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId: debtClientOrderId,
+      customerId: customer.id,
+      payments: [],
+    });
+    const cashOrder = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId: cashClientOrderId,
+      clientSeq: "2",
+      customerId: customer.id,
+    });
+
+    const result = await syncBatch(
+      server,
+      session,
+      makeBatch({ shifts: [shift], orders: [debtOrder, cashOrder] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        serverId: string | null;
+        code: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "REJECTED");
+    assert.equal(payload.orders[0]?.code, "CUSTOMER_INACTIVE");
+    assert.equal(payload.orders[0]?.serverId, null);
+    assert.equal(payload.orders[1]?.status, "ACCEPTED");
+    assert.equal(payload.orders[1]?.code, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${session.deviceId}
+        and client_order_id = ${debtClientOrderId}`;
+    assert.equal(debtSales.total, 0);
+
+    const [cashSale] = await testSql`
+      select customer_id, settlement_method, source
+      from sales
+      where device_id = ${session.deviceId}
+        and client_order_id = ${cashClientOrderId}`;
+    assert.equal(cashSale.customer_id, customer.id);
+    assert.equal(cashSale.settlement_method, "CASH");
+    assert.equal(cashSale.source, "OFFLINE");
+
+    const [quarantine] = await testSql`
+      select metadata from device_events
+      where device_id = ${session.deviceId}
+        and type = 'SYNC_QUARANTINE'
+        and metadata->>'clientOrderId' = ${debtClientOrderId}
+      order by created_at desc limit 1`;
+    assert.equal(quarantine?.metadata.code, "CUSTOMER_INACTIVE");
+    const [audit] = await testSql`
+      select count(*)::int as total from audit_events
+      where device_id = ${session.deviceId}
+        and event_type = 'SYNC_ORDER_REJECTED'
+        and metadata->>'clientOrderId' = ${debtClientOrderId}
+        and metadata->>'code' = 'CUSTOMER_INACTIVE'`;
+    assert.equal(audit.total, 1);
   } finally {
     await server.close();
   }

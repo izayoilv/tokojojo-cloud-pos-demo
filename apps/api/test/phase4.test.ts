@@ -928,6 +928,94 @@ test("sales support cash, partial DEBT, idempotency, discounts, and void rules",
   }
 });
 
+test("DEBT sales reject inactive customers while cash sales still work", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    const deactivated = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          setCustomerActive(id: $id, active: false) {
+            id
+            isActive
+          }
+        }
+      `,
+      { variables: { id: customer.id }, headers: auth.headers },
+    );
+    assert.equal(
+      deactivated.body.errors,
+      undefined,
+      JSON.stringify(deactivated.body),
+    );
+    assert.equal(
+      (deactivated.body.data?.setCustomerActive as { isActive: boolean })
+        .isActive,
+      false,
+    );
+
+    const debtSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+
+    const cashSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(
+      cashSale.body.errors,
+      undefined,
+      JSON.stringify(cashSale.body),
+    );
+    const cashPayload = cashSale.body.data?.createSale as {
+      sale: { id: string; settlementMethod: string; customer: { id: string } };
+    };
+    assert.equal(cashPayload.sale.settlementMethod, "CASH");
+    assert.equal(cashPayload.sale.customer.id, customer.id);
+
+    const [cashRow] = await testSql`
+      select customer_id, settlement_method from sales
+      where id = ${cashPayload.sale.id}`;
+    assert.equal(cashRow.customer_id, customer.id);
+    assert.equal(cashRow.settlement_method, "CASH");
+  } finally {
+    await server.close();
+  }
+});
+
 test("returns reduce net total before refunding cash and enforce caps", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");
