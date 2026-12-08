@@ -17,10 +17,12 @@ import {
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canViewCost } from "../../app/rbac";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import { baseUnitCost, stockStatus, totalStock } from "../../lib/calc";
-import { formatDate, formatRupiah } from "../../lib/format";
+import { stockStatus, totalStock } from "../../lib/calc";
+import { formatDate } from "../../lib/format";
 
 type InventoryTab = "STOK" | "MUTASI";
 
@@ -48,12 +50,14 @@ export function InventoryPage() {
   const [type, setType] = createSignal("SEMUA");
 
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "stock:read"),
   }));
   const movementsQuery = createQuery(() => ({
-    queryKey: ["movements"],
+    queryKey: queryKeys.movements(auth.user()?.id),
     queryFn: () => repository.listMovements(),
+    enabled: can(auth.user()?.role, "stock:read"),
   }));
 
   const products = createMemo(() => {
@@ -309,14 +313,7 @@ export function InventoryPage() {
                                 </Badge>
                               </Td>
                               <Show when={canSeeCost()}>
-                                <Td align="right">
-                                  {baseUnitCost(product) === null
-                                    ? "—"
-                                    : formatRupiah(
-                                        totalStock(product) *
-                                          baseUnitCost(product)!,
-                                      )}
-                                </Td>
+                                <Td align="right">—</Td>
                               </Show>
                             </tr>
                           )}
