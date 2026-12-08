@@ -15,7 +15,8 @@ SolidJS single-page admin dashboard.
 | UI           | Kobalte + Tailwind CSS 4                   |
 | Auth         | HttpOnly cookie + CSRF token               |
 
-No SSR. The dashboard is a static build served by Caddy.
+No SSR. In production, Caddy serves the static build and proxies `/graphql` on
+the same origin; see [`../../infra/README.md`](../../infra/README.md).
 
 ## Commands
 
@@ -31,6 +32,19 @@ pnpm --filter @tokojojo/web check:demo-bundle
 The Vite dev server proxies `/graphql` to `http://localhost:3000`. The API is
 implemented; this dashboard still uses its local mock repository until API wiring
 lands in #12.
+
+## Deployment
+
+The production topology serves the web build and `/graphql` from one dashboard
+origin through Caddy, with the API on a private network. This is required by the
+host-only `__Host-tokojojo_csrf` cookie: the browser must not call a separate API
+hostname. The edge configuration, environment variables, and Cloudflare
+Tunnel/Access notes live in [`../../infra/README.md`](../../infra/README.md).
+
+The Caddy CSP pins the hash of the inline theme bootstrap in `index.html`. If
+that script changes, run `node infra/check-csp-hash.mjs` and update
+`infra/Caddyfile`; otherwise the bootstrap is blocked in production without an
+obvious application error.
 
 ## Current mock boundary
 
@@ -52,8 +66,9 @@ lands in #12.
 - Mutations send the CSRF token required by the API.
 - GraphQL auth failures stay HTTP 200 and carry `extensions.code`, not an HTTP 401. On `UNAUTHENTICATED` or `USER_DISABLED`, clear local query state and route
   to login; show `FORBIDDEN` as an access error instead.
-- The dashboard and API share an origin through Caddy; do not call the native API
-  hostname from the browser.
+- The dashboard and `/graphql` share one origin through Caddy; do not call the
+  native API hostname from the browser. See
+  [`../../infra/README.md`](../../infra/README.md).
 
 ## Feature flow
 
