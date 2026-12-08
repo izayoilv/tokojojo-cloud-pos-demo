@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../app/demoAuth", () => ({
+vi.mock("./mock/demoAuth", () => ({
   demoMode: false,
   demoPassword: "",
 }));

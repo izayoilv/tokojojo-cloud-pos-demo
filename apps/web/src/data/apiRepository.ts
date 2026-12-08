@@ -362,8 +362,8 @@ async function runMutationWithRefresh<T>(
   }
 }
 
-export function createApiRepository(fallback: Repository): Repository {
-  const api: Partial<Repository> = {
+export function createApiRepository(): Repository {
+  const api: Repository = {
     async login(): Promise<never> {
       throw new Error(
         "Login mode API ditangani klien sesi W1, bukan repository mock.",
@@ -1307,5 +1307,5 @@ export function createApiRepository(fallback: Repository): Repository {
     },
   };
 
-  return { ...fallback, ...api } as Repository;
+  return api;
 }

@@ -11,7 +11,7 @@ import type {
   StockMovement,
   Supplier,
   WebSession,
-} from "./types";
+} from "../types";
 
 export const productUnits: Record<string, ProductUnit[]> = {
   "PRD-001": [

@@ -1,4 +1,3 @@
-import { productUnits } from "./mockExtra";
 import type {
   Payable,
   Product,
@@ -7,7 +6,8 @@ import type {
   StoreSettings,
   Transfer,
   User,
-} from "./types";
+} from "../types";
+import { productUnits } from "./mockExtra";
 
 export const users: User[] = [
   {
