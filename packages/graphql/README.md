@@ -74,6 +74,14 @@ totalPages }`; every list payload is `{ items, pageInfo }`.
   `clientRequestId`. Replay returns the same entity only for the same principal,
   device when present, operation, and payload fingerprint; a changed payload is
   `CONFLICT`. Do not reuse `clientOrderId` outside sales.
+- **Non-stock write idempotency:** `createPurchase`, `addPurchasePayment`,
+  `createSaleReturn`, and `createCashFlow` accept an optional `clientRequestId`.
+  Replay is scoped to the same effective principal, device when present,
+  operation, and key. The same key + canonical payload returns the existing
+  entity and writes nothing; the same key + changed payload is `CONFLICT`; an
+  invalid UUID is `VALIDATION_FAILED`. Omitting the key preserves the old
+  non-replay-safe behavior, and clients must not auto-retry without a key. Do not
+  reuse `clientOrderId` as a write key.
 - **Multi-unit:** sale and receive line inputs always carry `productUnitId`
   (even for single-unit products); the server derives `qtyBase`.
 - Add fields compatibly; coordinate before removing or renaming fields.

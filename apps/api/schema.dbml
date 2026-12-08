@@ -736,6 +736,23 @@ Table "sync_batches" {
   }
 }
 
+Table "write_request_ledger" {
+  "id" uuid [primary key, not null, default: `uuidv7()`]
+  "actor_user_id" uuid [not null]
+  "device_id" uuid
+  "operation" text [not null]
+  "client_request_id" uuid [not null]
+  "payload_fingerprint" text [not null]
+  "result_type" text
+  "result_id" uuid
+  "created_at" timestamptz [not null, default: `now()`]
+
+  indexes {
+    ("actor_user_id", "operation", "client_request_id") [unique, name: 'write_request_ledger_scope_unique']
+    ("created_at") [name: 'write_request_ledger_created_at_idx']
+  }
+}
+
 Ref: "audit_events"."actor_user_id" > "users"."id" [delete: restrict]
 Ref: "audit_events"."device_id" > "devices"."id" [delete: restrict]
 Ref: "auth_nonces"."device_id" > "devices"."id" [delete: restrict]
@@ -793,3 +810,5 @@ Ref: "stock_transfers"."reviewed_by" > "users"."id" [delete: restrict]
 Ref: "stock_transfers"."cancelled_by" > "users"."id" [delete: restrict]
 Ref: "store_settings"."updated_by" > "users"."id" [delete: set null]
 Ref: "sync_batches"."device_id" > "devices"."id" [delete: restrict]
+Ref: "write_request_ledger"."actor_user_id" > "users"."id" [delete: restrict]
+Ref: "write_request_ledger"."device_id" > "devices"."id" [delete: restrict]

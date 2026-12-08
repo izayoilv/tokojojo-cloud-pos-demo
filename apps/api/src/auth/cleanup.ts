@@ -1,3 +1,5 @@
+import { purgeExpiredWriteRequests } from "../idempotency/write-requests.ts";
+import { purgeExpiredStockRequests } from "../stock/idempotency.ts";
 import { getSqlClient } from "./repository.ts";
 
 export interface AuthCleanupOptions {
@@ -13,6 +15,21 @@ export interface AuthCleanupResult {
   sessions: number;
   refreshTokens: number;
   offlineTokens: number;
+}
+
+export interface ScheduledCleanupResult extends AuthCleanupResult {
+  stockRequests: number;
+  writeRequests: number;
+}
+
+export interface ScheduledCleanupHooks {
+  auth?: () => Promise<AuthCleanupResult>;
+  stockRequests?: () => Promise<number>;
+  writeRequests?: () => Promise<number>;
+  reportError?: (
+    step: "auth" | "stockRequests" | "writeRequests",
+    error: unknown,
+  ) => void;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -136,18 +153,71 @@ export async function purgeExpiredAuthArtifacts(
   });
 }
 
+const EMPTY_AUTH_CLEANUP: AuthCleanupResult = {
+  nonces: 0,
+  sessions: 0,
+  refreshTokens: 0,
+  offlineTokens: 0,
+};
+
+function reportScheduledCleanupError(
+  step: "auth" | "stockRequests" | "writeRequests",
+  error: unknown,
+): void {
+  console.error(
+    JSON.stringify({
+      level: "error",
+      message: "scheduled_cleanup_failed",
+      step,
+      errorName: error instanceof Error ? error.name : typeof error,
+    }),
+  );
+}
+
+export async function runScheduledCleanup(
+  options: AuthCleanupOptions = {},
+  hooks: ScheduledCleanupHooks = {},
+): Promise<ScheduledCleanupResult> {
+  const reportError = hooks.reportError ?? reportScheduledCleanupError;
+  let auth = EMPTY_AUTH_CLEANUP;
+  let stockRequests = 0;
+  let writeRequests = 0;
+
+  try {
+    auth = await (hooks.auth ?? (() => purgeExpiredAuthArtifacts(options)))();
+  } catch (error) {
+    reportError("auth", error);
+  }
+  try {
+    stockRequests = await (hooks.stockRequests ?? purgeExpiredStockRequests)();
+  } catch (error) {
+    reportError("stockRequests", error);
+  }
+  try {
+    writeRequests = await (hooks.writeRequests ?? purgeExpiredWriteRequests)();
+  } catch (error) {
+    reportError("writeRequests", error);
+  }
+
+  return { ...auth, stockRequests, writeRequests };
+}
+
 export function startAuthCleanupJob(
-  options: AuthCleanupOptions & { intervalMs?: number } = {},
+  options: AuthCleanupOptions & {
+    intervalMs?: number;
+    hooks?: ScheduledCleanupHooks;
+  } = {},
 ): () => void {
+  const { intervalMs: configuredIntervalMs, hooks, ...authOptions } = options;
   const intervalMs =
-    options.intervalMs ??
+    configuredIntervalMs ??
     envDuration(process.env, "AUTH_CLEANUP_INTERVAL_MS", 24 * HOUR_MS);
   const run = (): void => {
-    void purgeExpiredAuthArtifacts(options).catch((error: unknown) => {
+    void runScheduledCleanup(authOptions, hooks).catch((error: unknown) => {
       console.error(
         JSON.stringify({
           level: "error",
-          message: "auth_cleanup_failed",
+          message: "scheduled_cleanup_failed",
           errorName: error instanceof Error ? error.name : typeof error,
         }),
       );

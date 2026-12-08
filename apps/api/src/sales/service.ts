@@ -33,6 +33,10 @@ import {
   validationFailed,
 } from "../graphql/errors.ts";
 import {
+  runWriteRequest,
+  writeRequestFingerprint,
+} from "../idempotency/write-requests.ts";
+import {
   fingerprintMoney,
   fingerprintQuantity,
   fingerprintUuid,
@@ -1505,6 +1509,29 @@ export async function listReceivables(
   return { items, pageInfo: pageInfo(page, Number(countRow.total)) };
 }
 
+function saleReturnReplayFingerprint(input: {
+  saleId: string;
+  reason: string;
+  items: Array<{ saleItemId: string; qty: string }>;
+  refundMethod?: "CASH" | "QRIS" | "TRANSFER" | "DEBIT" | null;
+}): string {
+  return writeRequestFingerprint({
+    saleId: fingerprintUuid(input.saleId),
+    reason: input.reason.trim(),
+    refundMethod: input.refundMethod ?? null,
+    items: input.items
+      .map((item) => ({
+        saleItemId: fingerprintUuid(item.saleItemId),
+        qty: fingerprintQuantity(item.qty),
+      }))
+      .sort((left, right) =>
+        `${left.saleItemId}:${left.qty}`.localeCompare(
+          `${right.saleItemId}:${right.qty}`,
+        ),
+      ),
+  });
+}
+
 export async function createSaleReturn(
   context: RequestContext,
   input: {
@@ -1512,6 +1539,7 @@ export async function createSaleReturn(
     reason: string;
     items: Array<{ saleItemId: string; qty: string }>;
     refundMethod?: "CASH" | "QRIS" | "TRANSFER" | "DEBIT" | null;
+    clientRequestId?: string | null;
   },
 ): Promise<SaleReturnView> {
   if (!context.user) throw validationFailed("Pengguna tidak dikenal.");
@@ -1520,7 +1548,7 @@ export async function createSaleReturn(
     throw validationFailed("Item retur wajib diisi.");
 
   const client = await getSqlClient();
-  const returnId = await client.begin(async (transaction) => {
+  const write = async (transaction: DbClient) => {
     const [sale] = (await transaction`
       select id, status, user_id, total_amount
       from sales where id = ${input.saleId} for update`) as Array<{
@@ -1701,8 +1729,26 @@ export async function createSaleReturn(
       });
     }
 
-    return created.id as string;
-  });
+    return {
+      resultType: "SALE_RETURN" as const,
+      resultId: created.id as string,
+    };
+  };
+
+  let returnId: string;
+  if (input.clientRequestId != null) {
+    const outcome = await runWriteRequest(
+      context,
+      "createSaleReturn",
+      input.clientRequestId,
+      saleReturnReplayFingerprint(input),
+      write,
+    );
+    returnId = outcome.resultId;
+  } else {
+    const outcome = await client.begin(write);
+    returnId = outcome.resultId;
+  }
 
   const returnView = await getSaleReturn(returnId);
   if (!returnView) throw notFound("Retur tidak ditemukan.");

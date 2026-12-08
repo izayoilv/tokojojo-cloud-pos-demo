@@ -12,6 +12,11 @@ import {
 } from "../db/query.ts";
 import type { ContextUser, RequestContext } from "../graphql/context.ts";
 import { validationFailed } from "../graphql/errors.ts";
+import {
+  fingerprintMoney,
+  runWriteRequest,
+  writeRequestFingerprint,
+} from "../idempotency/write-requests.ts";
 
 export interface CashFlowView {
   id: string;
@@ -184,6 +189,29 @@ export async function insertAutoCashFlow(
     do nothing`;
 }
 
+function cashFlowReplayFingerprint(input: {
+  type: "IN" | "OUT";
+  paymentMethod: "CASH" | "QRIS" | "TRANSFER" | "DEBIT";
+  category:
+    | "SALES"
+    | "DEBT_PAYMENT"
+    | "REFUND"
+    | "PURCHASE"
+    | "EXPENSE"
+    | "CAPITAL"
+    | "OTHER";
+  amount: string;
+  notes?: string | null;
+}): string {
+  return writeRequestFingerprint({
+    type: input.type,
+    paymentMethod: input.paymentMethod,
+    category: input.category,
+    amount: fingerprintMoney(input.amount),
+    notes: input.notes?.trim() || null,
+  });
+}
+
 export async function createManualCashFlow(
   context: RequestContext,
   input: {
@@ -199,6 +227,7 @@ export async function createManualCashFlow(
       | "OTHER";
     amount: string;
     notes?: string | null;
+    clientRequestId?: string | null;
   },
 ): Promise<CashFlowView> {
   if (!context.user) throw validationFailed("Pengguna tidak dikenal.");
@@ -210,31 +239,47 @@ export async function createManualCashFlow(
     throw validationFailed("Kategori manual tidak valid.");
   }
 
+  const write = async (transaction: DbClient) => {
+    let shiftId: string | null = null;
+    if (input.paymentMethod === "CASH") {
+      const [shift] = await transaction`
+        select id from cashier_shifts
+        where user_id = ${context.user!.id} and status = 'OPEN'
+        order by opened_at desc limit 1`;
+      shiftId = shift?.id ?? null;
+    }
+
+    const [row] = (await transaction`
+      insert into cash_flows (
+        type, payment_method, category, amount, shift_id, reference_type,
+        source, notes, created_by
+      )
+      values (
+        ${input.type}, ${input.paymentMethod}, ${input.category}, ${amount},
+        ${shiftId}, 'MANUAL', 'MANUAL', ${input.notes ?? null},
+        ${context.user!.id}
+      )
+      returning id`) as Array<{ id: string }>;
+    return { resultType: "CASH_FLOW" as const, resultId: row.id };
+  };
+
   const client = await getSqlClient();
-  let shiftId: string | null = null;
-  if (input.paymentMethod === "CASH") {
-    const [shift] = await client`
-      select id from cashier_shifts
-      where user_id = ${context.user.id} and status = 'OPEN'
-      order by opened_at desc limit 1`;
-    shiftId = shift?.id ?? null;
+  let cashFlowId: string;
+  if (input.clientRequestId != null) {
+    const outcome = await runWriteRequest(
+      context,
+      "createCashFlow",
+      input.clientRequestId,
+      cashFlowReplayFingerprint(input),
+      write,
+    );
+    cashFlowId = outcome.resultId;
+  } else {
+    const outcome = await client.begin(write);
+    cashFlowId = outcome.resultId;
   }
 
-  const [row] = (await client`
-    insert into cash_flows (
-      type, payment_method, category, amount, shift_id, reference_type,
-      source, notes, created_by
-    )
-    values (
-      ${input.type}, ${input.paymentMethod}, ${input.category}, ${amount},
-      ${shiftId}, 'MANUAL', 'MANUAL', ${input.notes ?? null},
-      ${context.user.id}
-    )
-    returning
-      id, type, payment_method, category, amount, shift_id, reference_type,
-      reference_id, source, notes, created_by, created_at`) as CashFlowRow[];
-
-  const view = await buildCashFlow(row);
+  const view = await getCashFlow(cashFlowId);
   if (!view) throw validationFailed("Cash flow gagal dibuat.");
   return view;
 }

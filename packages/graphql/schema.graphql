@@ -5,6 +5,7 @@
 
 input AddPurchasePaymentInput {
   amount: String!
+  clientRequestId: ID
   paidAt: DateTime
   paymentMethod: PaymentMethod!
   purchaseId: ID!
@@ -177,6 +178,7 @@ input CloseShiftInput {
 input CreateCashFlowInput {
   amount: String!
   category: CashFlowCategory!
+  clientRequestId: ID
   notes: String
   paymentMethod: PaymentMethod!
   type: CashFlowType!
@@ -198,6 +200,7 @@ input CreateProductInput {
 }
 
 input CreatePurchaseInput {
+  clientRequestId: ID
   dueDate: String
   items: [PurchaseItemInput!]!
   supplierId: ID!
@@ -224,6 +227,7 @@ input CreateSaleItemInput {
 }
 
 input CreateSaleReturnInput {
+  clientRequestId: ID
   items: [CreateSaleReturnItemInput!]!
   reason: String!
   refundMethod: PaymentMethod
