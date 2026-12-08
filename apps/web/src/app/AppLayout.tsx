@@ -26,10 +26,12 @@ import {
   Show,
 } from "solid-js";
 
+import { queryKeys } from "../data/queryKeys";
 import { repository } from "../data/repository";
 import { useAuth } from "./auth";
 import { buildNotifications, type NotificationTone } from "./notifications";
 import { initials, moduleByPath, roleMeta, visibleSections } from "./rbac";
+import { appLayoutQueryPermissions } from "./screenQueries";
 
 const toneDot: Record<NotificationTone, string> = {
   danger: "bg-danger",
@@ -65,21 +67,27 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const sections = () => (user() ? visibleSections(user()!.role) : []);
   const activeModule = createMemo(() => moduleByPath(location.pathname));
 
+  const permissions = () => appLayoutQueryPermissions(user()?.role);
+
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: permissions().products,
   }));
   const transfersQuery = createQuery(() => ({
-    queryKey: ["transfers"],
+    queryKey: queryKeys.transfers(user()?.id),
     queryFn: () => repository.listTransfers(),
+    enabled: permissions().transfers,
   }));
   const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
+    queryKey: queryKeys.payables(user()?.id),
     queryFn: () => repository.listPayables(),
+    enabled: permissions().payables,
   }));
   const opnamesQuery = createQuery(() => ({
-    queryKey: ["opnames"],
+    queryKey: queryKeys.opnames(user()?.id),
     queryFn: () => repository.listOpnames(),
+    enabled: permissions().opnames,
   }));
 
   const notifications = createMemo(() =>
