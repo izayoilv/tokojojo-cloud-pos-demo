@@ -1,4 +1,5 @@
 import type { PurchaseItem } from "../../data/types";
+import { moneyCompare, quantityCompare } from "../../lib/decimal";
 
 export type PurchaseDraft = {
   supplierName: string;
@@ -38,9 +39,9 @@ export function validatePurchaseDraft(draft: PurchaseDraft): string | null {
         !item.productId ||
         !item.productUnitId ||
         !Number.isInteger(item.quantity) ||
-        item.quantity <= 0 ||
+        quantityCompare(item.quantity, 0) <= 0 ||
         !Number.isInteger(item.unitCost) ||
-        item.unitCost <= 0,
+        moneyCompare(item.unitCost, 0) <= 0,
     )
   ) {
     return "Lengkapi produk, satuan, jumlah, dan harga.";

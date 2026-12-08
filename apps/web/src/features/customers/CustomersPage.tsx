@@ -28,6 +28,7 @@ import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Customer } from "../../data/types";
+import { moneyCompare } from "../../lib/decimal";
 import { formatRupiah } from "../../lib/format";
 
 export function CustomersPage() {
@@ -206,7 +207,9 @@ export function CustomersPage() {
                           <Td align="right">
                             <b
                               class={
-                                customer.outstanding > 0 ? "text-danger" : ""
+                                moneyCompare(customer.outstanding, 0) > 0
+                                  ? "text-danger"
+                                  : ""
                               }
                             >
                               {formatRupiah(customer.outstanding)}

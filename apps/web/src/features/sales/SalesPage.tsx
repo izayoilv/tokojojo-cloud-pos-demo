@@ -37,7 +37,10 @@ import { repository } from "../../data/repository";
 import type { PaymentMethod, Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
 import {
+  moneyCompare,
   moneyToScaled,
+  quantityCompare,
+  quantitySubtract,
   scaledAdd,
   scaledSubtract,
   scaledToNumber,
@@ -135,7 +138,7 @@ export function SalesPage() {
     setReturnQuantities(
       Object.fromEntries(
         sale.items
-          .filter((item) => (item.remainingQuantity ?? 0) > 0)
+          .filter((item) => quantityCompare(item.remainingQuantity ?? 0, 0) > 0)
           .map((item) => [item.id, ""]),
       ),
     );
@@ -147,7 +150,7 @@ export function SalesPage() {
   };
 
   const remainingFor = (item: Sale["items"][number]) =>
-    item.remainingQuantity ?? item.quantity - item.returned;
+    item.remainingQuantity ?? quantitySubtract(item.quantity, item.returned);
 
   const setReturnQuantity = (item: Sale["items"][number], quantity: string) => {
     setReturnQuantities((current) => ({
@@ -426,7 +429,8 @@ export function SalesPage() {
               when={
                 canVoid() &&
                 selected()?.status === "COMPLETED" &&
-                selected()?.paid === 0
+                selected() !== null &&
+                moneyCompare(selected()!.paid, 0) === 0
               }
             >
               <Button size="sm" variant="soft-danger" onClick={openVoid}>
@@ -543,9 +547,10 @@ export function SalesPage() {
                 <For each={sale().items}>
                   {(item) => {
                     const remaining = () =>
-                      item.remainingQuantity ?? item.quantity - item.returned;
+                      item.remainingQuantity ??
+                      quantitySubtract(item.quantity, item.returned);
                     return (
-                      <Show when={remaining() > 0}>
+                      <Show when={quantityCompare(remaining(), 0) > 0}>
                         <div class="rounded-[6px] border border-line p-2">
                           <div class="grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_90px]">
                             <div>

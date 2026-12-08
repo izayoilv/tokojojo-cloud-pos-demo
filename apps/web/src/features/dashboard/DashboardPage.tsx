@@ -44,6 +44,13 @@ import { repository } from "../../data/repository";
 import type { Sale } from "../../data/types";
 import { type DateRange, saleTotals } from "../../lib/calc";
 import {
+  moneyCompare,
+  moneySubtract,
+  moneySum,
+  moneyToScaled,
+  scaledPercentage,
+} from "../../lib/decimal";
+import {
   formatCompactRupiah,
   formatDate,
   formatDateTime,
@@ -278,10 +285,10 @@ export function DashboardPage() {
                     value={
                       canPurchasing()
                         ? formatCompactRupiah(
-                            payables().reduce(
-                              (sum, payable) =>
-                                sum + (payable.outstanding ?? 0),
-                              0,
+                            moneySum(
+                              payables().map(
+                                (payable) => payable.outstanding ?? 0,
+                              ),
                             ),
                           )
                         : "—"
@@ -312,10 +319,13 @@ export function DashboardPage() {
                       data()?.cogsTotal === null ||
                       data()?.cogsTotal === undefined
                         ? "Tidak tersedia"
-                        : (data()!.salesTotal ?? 0) === 0
+                        : moneyCompare(data()!.salesTotal ?? 0, 0) === 0
                           ? "Belum ada penjualan"
                           : `${formatPercent(
-                              (data()!.cogsTotal! / data()!.salesTotal) * 100,
+                              scaledPercentage(
+                                moneyToScaled(String(data()!.cogsTotal!)),
+                                moneyToScaled(String(data()!.salesTotal)),
+                              ),
                             )} dari penjualan`
                     }
                   />
@@ -532,7 +542,7 @@ export function DashboardPage() {
                               <div class="text-sm font-bold tabular-nums text-ink">
                                 {formatRupiah(
                                   payable.outstanding ??
-                                    payable.total - payable.paid,
+                                    moneySubtract(payable.total, payable.paid),
                                 )}
                               </div>
                               <Badge tone="danger">

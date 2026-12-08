@@ -30,7 +30,14 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
-import { decimalToNumber, quantityToNumber } from "../../lib/decimal";
+import {
+  decimalToNumber,
+  moneyCompare,
+  moneyMultiplyByQuantity,
+  moneySubtract,
+  moneySum,
+  quantityToNumber,
+} from "../../lib/decimal";
 import { formatDate, formatOptionalText, formatRupiah } from "../../lib/format";
 import {
   type PurchaseDraft,
@@ -54,7 +61,7 @@ const emptyDraft = (): PurchaseDraft => ({
 });
 
 const purchaseOutstanding = (purchase: Purchase) =>
-  purchase.outstanding ?? purchase.total - purchase.paid;
+  purchase.outstanding ?? moneySubtract(purchase.total, purchase.paid);
 
 type PurchasingTab = "PEMBELIAN" | "SUPPLIER" | "HUTANG";
 
@@ -238,9 +245,10 @@ export function PurchasingPage() {
   };
 
   const purchaseTotal = () =>
-    purchaseDraft().items.reduce(
-      (sum, item) => sum + item.quantity * item.unitCost,
-      0,
+    moneySum(
+      purchaseDraft().items.map((item) =>
+        moneyMultiplyByQuantity(item.unitCost, item.quantity),
+      ),
     );
 
   const savePurchase = async () => {
@@ -504,7 +512,7 @@ export function PurchasingPage() {
                                   <Show
                                     when={
                                       purchase.status !== "CANCELLED" &&
-                                      purchase.paid === 0
+                                      moneyCompare(purchase.paid, 0) === 0
                                     }
                                   >
                                     <Button
@@ -619,7 +627,7 @@ export function PurchasingPage() {
                             <Td align="right" class="font-bold text-danger">
                               {formatRupiah(
                                 payable.outstanding ??
-                                  payable.total - payable.paid,
+                                  moneySubtract(payable.total, payable.paid),
                               )}
                             </Td>
                             <Td>
@@ -740,8 +748,10 @@ export function PurchasingPage() {
                             productUnitId: unit?.id ?? "",
                             unitName: unit?.name ?? "",
                             unitCost: unit
-                              ? (baseUnitCost(product!) ?? 0) *
-                                unit.conversionQty
+                              ? moneyMultiplyByQuantity(
+                                  baseUnitCost(product!) ?? 0,
+                                  unit.conversionQty,
+                                )
                               : item.unitCost,
                           });
                         }}
@@ -769,8 +779,10 @@ export function PurchasingPage() {
                           updateLine(index(), {
                             productUnitId: unit.id,
                             unitName: unit.name,
-                            unitCost:
-                              (baseUnitCost(product) ?? 0) * unit.conversionQty,
+                            unitCost: moneyMultiplyByQuantity(
+                              baseUnitCost(product) ?? 0,
+                              unit.conversionQty,
+                            ),
                           });
                         }}
                       >

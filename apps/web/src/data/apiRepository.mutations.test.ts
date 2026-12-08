@@ -300,6 +300,10 @@ describe("keyed stock writes", () => {
     );
     expect(ids[0]).toBe(ids[1]);
     expect(ids[2]).not.toBe(ids[0]);
+    const firstInput = stub.calls[0]?.body?.variables?.input as {
+      items: Array<{ qty: string }>;
+    };
+    expect(firstInput.items[0]?.qty).toBe("1.000");
   });
 
   it("keeps the same id after CONFLICT and never retries by itself", async () => {
@@ -352,6 +356,10 @@ describe("keyed stock writes", () => {
       "WebCreateOpname",
       "WebSubmitOpname",
     ]);
+    const opnameInput = stub.calls[0]?.body?.variables?.input as {
+      items: Array<{ physicalQty: string }>;
+    };
+    expect(opnameInput.items[0]?.physicalQty).toBe("1.000");
   });
 
   it("keeps a draft and refreshes when submit fails", async () => {
@@ -495,6 +503,46 @@ describe("non-keyed creates", () => {
     for (const call of stub.calls) {
       expect(call.body?.variables?.input).not.toHaveProperty("clientRequestId");
     }
+    const cashInput = stub.calls.find(
+      (call) => operation(call) === "WebCreateCashFlow",
+    )?.body?.variables?.input as Record<string, unknown>;
+    expect(cashInput.amount).toBe("25000.00");
+  });
+
+  it("sends purchase payment amounts as two-decimal strings", async () => {
+    stub = stubFetch((request) =>
+      operation(request) === "WebAddPurchasePayment"
+        ? graphqlData({
+            addPurchasePayment: {
+              id: "pur-1",
+              purchaseNo: "PO-1",
+              supplierId: "sup-1",
+              supplierName: "PT Sumber",
+              supplierInvoiceNo: null,
+              dueDate: null,
+              receivedAt: "2026-12-08T00:00:00Z",
+              createdAt: "2026-12-08T00:00:00Z",
+              status: "OPEN",
+              paymentStatus: "PARTIAL",
+              totalAmount: "100000.00",
+              paid: "20000.00",
+              outstanding: "80000.00",
+              items: [],
+            },
+          })
+        : (() => {
+            throw new Error(`unexpected ${operation(request)}`);
+          })(),
+    );
+
+    await repository().payPurchase("pur-1", 20000, "TUNAI");
+
+    const input = stub.calls[0]?.body?.variables?.input as {
+      amount: string;
+      paymentMethod: string;
+    };
+    expect(input.amount).toBe("20000.00");
+    expect(input.paymentMethod).toBe("CASH");
   });
 
   it("sends only SDL fields for products, suppliers, users and settings", async () => {
@@ -541,6 +589,18 @@ describe("non-keyed creates", () => {
       "sku",
       "thresholds",
       "units",
+    ]);
+    expect(productInput.units).toEqual([
+      {
+        unitName: "Kilogram",
+        conversionQty: "1.000",
+        sellingPrice: "15000.00",
+        barcode: "8990001",
+      },
+    ]);
+    expect(productInput.thresholds).toEqual([
+      { location: "WAREHOUSE", minQty: "10.000" },
+      { location: "STORE", minQty: "5.000" },
     ]);
 
     await api.saveSupplier({
