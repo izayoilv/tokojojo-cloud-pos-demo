@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import {
   purgeExpiredAuthArtifacts,
   runScheduledCleanup,
+  startAuthCleanupJob,
 } from "../src/auth/cleanup.ts";
 import type { DbClient } from "../src/db/query.ts";
 import type { RequestContext } from "../src/graphql/context.ts";
@@ -380,4 +381,63 @@ test("write replay survives cleanup inside the window and restarts after purge",
       and operation = 'createCashFlow'
       and client_request_id = ${clientRequestId}`;
   assert.equal(rows.count, 1);
+});
+
+test("a failing auth purge does not skip the ledger purges", async () => {
+  const calls: string[] = [];
+  const result = await runScheduledCleanup(
+    {},
+    {
+      auth: async () => {
+        calls.push("auth");
+        throw new Error("boom");
+      },
+      stockRequests: async () => {
+        calls.push("stock");
+        return 2;
+      },
+      writeRequests: async () => {
+        calls.push("write");
+        return 3;
+      },
+      reportError: (step) => {
+        calls.push(`error:${step}`);
+      },
+    },
+  );
+
+  assert.deepEqual(calls, ["auth", "error:auth", "stock", "write"]);
+  assert.equal(result.stockRequests, 2);
+  assert.equal(result.writeRequests, 3);
+});
+
+test("scheduled cleanup job stops on shutdown", async () => {
+  const sleep = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+  let runs = 0;
+  const stop = startAuthCleanupJob({
+    intervalMs: 15,
+    hooks: {
+      auth: async () => {
+        runs += 1;
+        return {
+          nonces: 0,
+          sessions: 0,
+          refreshTokens: 0,
+          offlineTokens: 0,
+        };
+      },
+      stockRequests: async () => 0,
+      writeRequests: async () => 0,
+      reportError: () => {},
+    },
+  });
+
+  await sleep(50);
+  stop();
+  const stoppedAt = runs;
+  await sleep(60);
+
+  assert.ok(stoppedAt >= 1);
+  assert.equal(runs, stoppedAt);
 });
