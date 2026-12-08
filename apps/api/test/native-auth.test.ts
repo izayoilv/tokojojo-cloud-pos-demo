@@ -19,11 +19,16 @@ import {
   hashPassword,
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
+import { findUserById } from "../src/auth/repository.ts";
+import { createAuthServices } from "../src/auth/services.ts";
 import {
   CSRF_COOKIE,
   generateRefreshToken,
   hashToken,
 } from "../src/auth/tokens.ts";
+import { userRowToContextUser } from "../src/auth/user-mapper.ts";
+import { logoutWeb } from "../src/auth/web.ts";
+import type { RequestContext } from "../src/graphql/context.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -1156,6 +1161,143 @@ test("concurrent TAURI refreshes leave one active offline token", async () => {
       );
     }
   } finally {
+    await server.close();
+  }
+});
+
+test("native logout waits for an in-flight offline rotation", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  let auth: ReturnType<typeof createAuthServices> | undefined;
+  let releaseHold: (() => void) | undefined;
+  let rotation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const otherDevice = await activeDeviceFor(server, owner, "TAURI");
+    await nativeLogin(server, owner, device, "TAURI");
+    await nativeLogin(server, owner, otherDevice, "TAURI");
+    const ownerRow = await findUserById(owner.id);
+    assert.ok(ownerRow);
+    const [userRow] = await testSql`
+      select credential_version from users where id = ${owner.id}`;
+    const credentialVersion = Number(userRow.credential_version);
+    auth = createAuthServices();
+    const context: RequestContext = {
+      requestId: randomUUID(),
+      user: userRowToContextUser(ownerRow, null),
+      role: "OWNER",
+      device: { id: device.id, platform: "TAURI", status: "ACTIVE" },
+      session: null,
+      authKind: "native",
+      authFailure: null,
+      origin: null,
+      originAllowed: false,
+      clientPlatform: "TAURI",
+      csrfToken: null,
+      deviceId: device.id,
+      deviceKeyId: device.key.keyId,
+      nonce: null,
+      clientTime: null,
+      deviceSignature: null,
+      offlineToken: null,
+      actingUserId: null,
+      actingUserBound: true,
+      tokenSubjectId: owner.id,
+      tokenSubjectRole: "OWNER",
+      ip: null,
+      userAgent: null,
+      auth,
+      setCookie: () => {},
+      clearAuthCookies: () => {},
+    };
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    rotation = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      const pendingRefresh = generateRefreshToken(owner.id, credentialVersion);
+      await transaction`
+        insert into refresh_tokens (
+          device_id, user_id, token_hash, family_id, expires_at
+        )
+        values (
+          ${device.id}, ${owner.id}, ${hashToken(pendingRefresh)},
+          ${randomUUID()}, now() + interval '1 day'
+        )`;
+      await transaction`
+        insert into offline_tokens (
+          jti, device_id, issued_to_user_id, credential_version, scope,
+          issued_at, expires_at, grace_until
+        )
+        values (
+          ${randomUUID()}, ${device.id}, ${owner.id}, ${credentialVersion},
+          ${["sales:create", "catalog:read", "inventory:read"]}::text[],
+          now(), now() + interval '1 day', now() + interval '2 days'
+        )`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    const logoutPromise = logoutWeb(context);
+    let waitingForDeviceLock = false;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const [waiting] = await sharedSql`
+        select count(*)::int as total
+        from pg_stat_activity
+        where state = 'active'
+          and wait_event_type = 'Lock'
+          and query ilike '%from devices%for update%'
+          and pid <> pg_backend_pid()`;
+      if (waiting.total > 0) {
+        waitingForDeviceLock = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(
+      waitingForDeviceLock,
+      true,
+      "logout must wait for the device row lock",
+    );
+
+    releaseHold?.();
+    releaseHold = undefined;
+    await rotation;
+    rotation = undefined;
+
+    assert.equal(await logoutPromise, true);
+
+    const [activeRefresh] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${device.id} and revoked_at is null`;
+    assert.equal(activeRefresh.total, 0);
+    const [activeOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(activeOffline.total, 0);
+
+    const [otherRefresh] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${otherDevice.id} and revoked_at is null`;
+    assert.equal(otherRefresh.total, 1);
+    const [otherOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${otherDevice.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(otherOffline.total, 1);
+  } finally {
+    releaseHold?.();
+    await rotation?.catch(() => {});
+    auth?.stop();
     await server.close();
   }
 });

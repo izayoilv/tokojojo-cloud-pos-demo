@@ -8,6 +8,7 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertSession,
+  lockDeviceById,
   revokeActiveOfflineTokensForDevice,
   revokeActiveSessionsForUser,
   revokeDeviceRefreshTokens,
@@ -155,6 +156,7 @@ export async function logoutWeb(context: RequestContext): Promise<boolean> {
     const device = context.device;
     const now = context.auth.now();
     await sql.begin(async (transaction) => {
+      await lockDeviceById(transaction, device.id);
       await revokeDeviceRefreshTokens(transaction, device.id);
       const revokedOffline = await revokeActiveOfflineTokensForDevice(
         transaction,

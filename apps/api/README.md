@@ -447,9 +447,11 @@ Sync validates the offline row against the device account
 cashier. A cashier password reset therefore does not invalidate queued orders;
 resetting the device account still does, because its offline tokens are revoked.
 
-Native `logout` revokes the current device's refresh tokens and active offline
-tokens in one transaction and writes `AUTH_LOGOUT` plus `OFFLINE_TOKENS_REVOKED`
-with reason `LOGOUT`. Another device on the same account is untouched.
+Native `logout` takes the device-row lock, then revokes the current device's
+refresh tokens and active offline tokens in one transaction and writes
+`AUTH_LOGOUT` plus `OFFLINE_TOKENS_REVOKED` with reason `LOGOUT`. An in-flight
+refresh therefore cannot commit new tokens after logout returns, and another
+device on the same account is untouched.
 
 ### Batch integrity
 
