@@ -23,6 +23,9 @@ const sale: Sale = {
       cost: 64200,
       discount: 0,
       returned: 0,
+      subtotal: 147000,
+      remainingSubtotal: 147000,
+      remainingQuantity: 2,
     },
   ],
 };
@@ -42,7 +45,15 @@ describe("buildReceiptHtml", () => {
     const returned: Sale = {
       ...sale,
       status: "PARTIAL_RETURN",
-      items: [{ ...sale.items[0]!, returned: 1, discount: 500 }],
+      items: [
+        {
+          ...sale.items[0]!,
+          returned: 1,
+          discount: 500,
+          remainingSubtotal: 73000,
+          remainingQuantity: 1,
+        },
+      ],
     };
     const html = buildReceiptHtml(returned, "TOKO JOJO");
 

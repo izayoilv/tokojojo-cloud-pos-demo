@@ -227,6 +227,7 @@ describe("sale adapter", () => {
     const sale = mapSale(partial);
     expect(sale.status).toBe("PARTIAL_RETURN");
     expect(sale.items[0]?.returned).toBe(0.5);
+    expect(sale.items[0]?.remainingQuantity).toBe(1);
     expect(sale.items[0]?.subtotal).toBe(22500);
     expect(sale.items[0]?.remainingSubtotal).toBe(15000);
     expect(sale.totals?.grandTotal).toBe(22500);
