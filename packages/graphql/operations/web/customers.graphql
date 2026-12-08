@@ -1,0 +1,23 @@
+query WebCustomers(
+  $filter: CustomerFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  customers(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      phone
+      address
+      notes
+      isActive
+      outstandingReceivable
+    }
+  }
+}

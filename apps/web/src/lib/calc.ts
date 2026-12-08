@@ -27,6 +27,7 @@ export type StockValuationSlice = {
 };
 
 export function saleTotals(sale: Sale): SaleTotals {
+  if (sale.totals) return sale.totals;
   if (sale.status === "VOIDED") {
     return { subtotal: 0, discount: 0, grandTotal: 0, cogs: 0 };
   }
@@ -108,6 +109,8 @@ export function toBaseQuantity(
 }
 
 export function stockStatus(product: Product): StockStatus {
+  if (product.status) return product.status;
+
   const total = totalStock(product);
 
   if (total === 0) {

@@ -38,6 +38,7 @@ export type Product = {
   color: string;
   units?: ProductUnit[];
   active?: boolean;
+  status?: StockStatus;
 };
 
 export type SaleItem = {
@@ -67,6 +68,7 @@ export type Sale = {
   received: number;
   paid: number;
   items: SaleItem[];
+  totals?: SaleTotals;
 };
 
 export type TransferItem = {
@@ -99,6 +101,7 @@ export type Payable = {
   total: number;
   paid: number;
   status: "PARTIAL" | "UNPAID" | "PAID";
+  outstanding?: number;
 };
 
 export type StoreSettings = {
@@ -176,6 +179,7 @@ export type Purchase = {
   payStatus: "PAID" | "PARTIAL" | "UNPAID";
   itemCount: number;
   items?: PurchaseItem[];
+  outstanding?: number;
 };
 
 export type StockMovementType =
@@ -221,6 +225,7 @@ export type Receivable = {
   due: string;
   total: number;
   paid: number;
+  outstanding?: number;
 };
 
 export type AuditEvent = {
@@ -269,9 +274,87 @@ export type Opname = {
   id: string;
   number: string;
   location: LocationCode;
-  status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+  status: "DRAFT" | "PENDING_REVIEW" | "APPROVED" | "REJECTED";
   created: string;
   createdBy: string;
   reviewedBy: string | null;
   items: OpnameItem[];
+};
+
+export type DashboardData = {
+  asOf: string;
+  salesTotal: number;
+  salesSeries: Array<{ date: string; total: number; saleCount: number }>;
+  cogsTotal: number | null;
+  grossProfit: number | null;
+  marginPercent: number | null;
+  lowStock: Product[];
+  stockStatus: { aman: number; menipis: number; habis: number };
+  recentSales: Sale[];
+};
+
+export type SalesReportGroup = "DAY" | "PRODUCT" | "CASHIER";
+
+export type SalesReportRow = {
+  groupKey: string;
+  groupLabel: string;
+  qtyBase: number;
+  saleCount: number;
+  sales: number;
+  cogs: number;
+  grossProfit: number;
+  discount: number;
+  returns: number;
+};
+
+export type SalesReportData = {
+  generatedAt: string;
+  salesTotal: number;
+  cogsTotal: number;
+  grossProfitTotal: number;
+  discountTotal: number;
+  returnsTotal: number;
+  saleCount: number;
+  rows: SalesReportRow[];
+};
+
+export type InventoryReportRow = {
+  productId: string;
+  productName: string;
+  sku: string;
+  location: LocationCode;
+  openingQty: number;
+  receivedQty: number;
+  soldQty: number;
+  adjustedQty: number;
+  closingQty: number;
+  minQty: number | null;
+  status: StockStatus;
+  avgCost: number;
+  value: number;
+};
+
+export type InventoryReportData = {
+  generatedAt: string;
+  totalValue: number;
+  lowCount: number;
+  outCount: number;
+  rows: InventoryReportRow[];
+};
+
+export type FinanceReportRow = {
+  category: string;
+  type: "IN" | "OUT";
+  amount: number;
+  count: number;
+};
+
+export type FinanceReportData = {
+  generatedAt: string;
+  cashIn: number;
+  cashOut: number;
+  netCash: number;
+  payablesOutstanding: number;
+  receivablesOutstanding: number;
+  byCategory: FinanceReportRow[];
 };

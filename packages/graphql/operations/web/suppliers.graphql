@@ -1,0 +1,22 @@
+query WebSuppliers(
+  $filter: SupplierFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  suppliers(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      phone
+      address
+      notes
+      isActive
+    }
+  }
+}
