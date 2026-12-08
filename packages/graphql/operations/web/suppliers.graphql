@@ -20,3 +20,30 @@ query WebSuppliers(
     }
   }
 }
+
+fragment WebSupplierFields on Supplier {
+  id
+  name
+  phone
+  address
+  notes
+  isActive
+}
+
+mutation WebCreateSupplier($input: SupplierInput!) {
+  createSupplier(input: $input) {
+    ...WebSupplierFields
+  }
+}
+
+mutation WebUpdateSupplier($id: ID!, $input: SupplierInput!) {
+  updateSupplier(id: $id, input: $input) {
+    ...WebSupplierFields
+  }
+}
+
+mutation WebSetSupplierActive($id: ID!, $active: Boolean!) {
+  setSupplierActive(id: $id, active: $active) {
+    ...WebSupplierFields
+  }
+}
