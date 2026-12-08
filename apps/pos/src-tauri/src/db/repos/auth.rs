@@ -1,22 +1,52 @@
+use std::fmt;
+
 use rusqlite::{OptionalExtension, params};
+use zeroize::Zeroizing;
 
 use super::call;
 use crate::db::PosDatabase;
 use crate::error::{DB_QUERY_FAILED, PosError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct AuthState {
     pub user_id: Option<String>,
-    pub access_token: Option<String>,
+    pub access_token: Option<Zeroizing<String>>,
     pub access_expires_at: Option<String>,
-    pub refresh_token: Option<String>,
+    pub refresh_token: Option<Zeroizing<String>>,
     pub refresh_expires_at: Option<String>,
-    pub offline_token: Option<String>,
+    pub offline_token: Option<Zeroizing<String>>,
     pub offline_expires_at: Option<String>,
     pub grace_until: Option<String>,
     pub key_set: Vec<serde_json::Value>,
     pub server_time: Option<String>,
     pub updated_at: String,
+}
+
+impl fmt::Debug for AuthState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthState")
+            .field("user_id", &self.user_id)
+            .field(
+                "access_token",
+                &self.access_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("access_expires_at", &self.access_expires_at)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("refresh_expires_at", &self.refresh_expires_at)
+            .field(
+                "offline_token",
+                &self.offline_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("offline_expires_at", &self.offline_expires_at)
+            .field("grace_until", &self.grace_until)
+            .field("key_set", &self.key_set)
+            .field("server_time", &self.server_time)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
 }
 
 pub struct AuthRepository {
@@ -57,6 +87,9 @@ impl AuthRepository {
         })?;
         let state = state.clone();
         call(&self.connection, move |connection| {
+            let access_token = state.access_token.as_ref().map(|token| token.as_str());
+            let refresh_token = state.refresh_token.as_ref().map(|token| token.as_str());
+            let offline_token = state.offline_token.as_ref().map(|token| token.as_str());
             connection.execute(
                 "INSERT INTO auth_state (
                     id, user_id, access_token, access_expires_at, refresh_token,
@@ -77,11 +110,11 @@ impl AuthRepository {
                     updated_at = excluded.updated_at",
                 params![
                     state.user_id,
-                    state.access_token,
+                    access_token,
                     state.access_expires_at,
-                    state.refresh_token,
+                    refresh_token,
                     state.refresh_expires_at,
-                    state.offline_token,
+                    offline_token,
                     state.offline_expires_at,
                     state.grace_until,
                     key_set_json,
@@ -97,11 +130,11 @@ impl AuthRepository {
 
 struct AuthStateRow {
     user_id: Option<String>,
-    access_token: Option<String>,
+    access_token: Option<Zeroizing<String>>,
     access_expires_at: Option<String>,
-    refresh_token: Option<String>,
+    refresh_token: Option<Zeroizing<String>>,
     refresh_expires_at: Option<String>,
-    offline_token: Option<String>,
+    offline_token: Option<Zeroizing<String>>,
     offline_expires_at: Option<String>,
     grace_until: Option<String>,
     key_set_json: String,
@@ -136,11 +169,11 @@ impl AuthStateRow {
 fn row_to_auth_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuthStateRow> {
     Ok(AuthStateRow {
         user_id: row.get(0)?,
-        access_token: row.get(1)?,
+        access_token: row.get::<_, Option<String>>(1)?.map(Zeroizing::new),
         access_expires_at: row.get(2)?,
-        refresh_token: row.get(3)?,
+        refresh_token: row.get::<_, Option<String>>(3)?.map(Zeroizing::new),
         refresh_expires_at: row.get(4)?,
-        offline_token: row.get(5)?,
+        offline_token: row.get::<_, Option<String>>(5)?.map(Zeroizing::new),
         offline_expires_at: row.get(6)?,
         grace_until: row.get(7)?,
         key_set_json: row.get(8)?,
@@ -158,11 +191,11 @@ mod tests {
     fn auth_state() -> AuthState {
         AuthState {
             user_id: Some("user-1".to_owned()),
-            access_token: Some("v4.public.access".to_owned()),
+            access_token: Some(Zeroizing::new("v4.public.access".to_owned())),
             access_expires_at: Some("2026-12-09T01:00:00.000Z".to_owned()),
-            refresh_token: Some("refresh-token".to_owned()),
+            refresh_token: Some(Zeroizing::new("refresh-token".to_owned())),
             refresh_expires_at: Some("2026-12-16T00:00:00.000Z".to_owned()),
-            offline_token: Some("offline-token".to_owned()),
+            offline_token: Some(Zeroizing::new("offline-token".to_owned())),
             offline_expires_at: Some("2026-12-16T00:00:00.000Z".to_owned()),
             grace_until: Some("2026-12-23T00:00:00.000Z".to_owned()),
             key_set: vec![serde_json::json!({
@@ -173,6 +206,23 @@ mod tests {
             server_time: Some(TIMESTAMP.to_owned()),
             updated_at: TIMESTAMP.to_owned(),
         }
+    }
+
+    #[test]
+    fn debug_output_redacts_bearer_tokens() {
+        let state = auth_state();
+        let rendered = format!("{state:?}");
+
+        for token in ["v4.public.access", "refresh-token", "offline-token"] {
+            assert!(
+                !rendered.contains(token),
+                "debug output leaked a bearer token: {rendered}"
+            );
+        }
+        assert!(
+            rendered.contains("[REDACTED]"),
+            "debug output must mark redacted fields: {rendered}"
+        );
     }
 
     #[tokio::test]

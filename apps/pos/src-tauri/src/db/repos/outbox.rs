@@ -70,6 +70,7 @@ impl OutboxRepository {
     }
 
     pub async fn list_pending(&self, limit: i64) -> Result<Vec<OutboxItem>, PosError> {
+        let limit = limit.max(0);
         call(&self.connection, move |connection| {
             let mut statement = connection.prepare(
                 "SELECT id, item_type, item_id, status, attempts, next_attempt_at,
@@ -83,10 +84,11 @@ impl OutboxRepository {
         .await
     }
 
+    /// Counts unsynced queue items, including orders already in flight.
     pub async fn pending_count(&self) -> Result<i64, PosError> {
         call(&self.connection, |connection| {
             connection.query_row(
-                "SELECT count(*) FROM sync_queue WHERE status = 'PENDING'",
+                "SELECT count(*) FROM sync_queue WHERE status IN ('PENDING', 'BATCHED')",
                 [],
                 |row| row.get(0),
             )
@@ -221,5 +223,103 @@ mod tests {
         );
 
         database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn clamps_negative_pending_limit() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Sale, "sale-1"))
+            .await
+            .expect("insert sale item");
+
+        assert!(
+            repositories
+                .outbox
+                .list_pending(-1)
+                .await
+                .expect("list with negative limit")
+                .is_empty(),
+            "a negative limit must not become unbounded"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn counts_batched_items_as_unsynced() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Sale, "sale-1"))
+            .await
+            .expect("insert sale item");
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Shift, "shift-1"))
+            .await
+            .expect("insert shift item");
+
+        set_status(&database, "sale-1", "BATCHED").await;
+        assert_eq!(
+            repositories
+                .outbox
+                .pending_count()
+                .await
+                .expect("pending count with batched item"),
+            2,
+            "in-flight BATCHED items are still unsynced"
+        );
+        let pending = repositories
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("list pending");
+        assert_eq!(pending.len(), 1, "only PENDING items are batchable");
+        assert_eq!(pending[0].item_id, "shift-1");
+
+        set_status(&database, "shift-1", "SYNCED").await;
+        assert_eq!(
+            repositories
+                .outbox
+                .pending_count()
+                .await
+                .expect("pending count with synced item"),
+            1
+        );
+
+        set_status(&database, "sale-1", "QUARANTINED").await;
+        assert_eq!(
+            repositories
+                .outbox
+                .pending_count()
+                .await
+                .expect("pending count with quarantined item"),
+            0
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    async fn set_status(database: &crate::db::PosDatabase, item_id: &str, status: &str) {
+        let item_id = item_id.to_owned();
+        let status = status.to_owned();
+        database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sync_queue SET status = ?1 WHERE item_id = ?2",
+                    params![status, item_id],
+                )
+            })
+            .await
+            .expect("set queue status");
     }
 }
