@@ -46,3 +46,40 @@ query WebAuditEvents(
     }
   }
 }
+
+fragment WebUserFields on User {
+  id
+  name
+  username
+  role
+  isActive
+  lastLoginAt
+  createdAt
+}
+
+mutation WebCreateUser($input: CreateUserInput!) {
+  createUser(input: $input) {
+    ...WebUserFields
+  }
+}
+
+mutation WebUpdateUser($id: ID!, $input: UpdateUserInput!) {
+  updateUser(id: $id, input: $input) {
+    ...WebUserFields
+  }
+}
+
+mutation WebSetUserActive($id: ID!, $active: Boolean!) {
+  setUserActive(id: $id, active: $active) {
+    ...WebUserFields
+  }
+}
+
+mutation WebResetUserPassword($id: ID!) {
+  resetUserPassword(id: $id) {
+    temporaryPassword
+    user {
+      ...WebUserFields
+    }
+  }
+}
