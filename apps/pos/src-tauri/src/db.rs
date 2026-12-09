@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use crate::crypto::DB_KEY_LEN;
 use crate::error::{
     DB_CLOSED, DB_KEY_INVALID, DB_MIGRATION_FAILED, DB_MISSING, DB_OPEN_FAILED, DB_QUERY_FAILED,
-    DB_SCHEMA_TOO_NEW, PosError,
+    DB_SCHEMA_TOO_NEW, PosError, STORAGE_FAILED,
 };
 
 pub const SUPPORTED_SCHEMA_VERSION: i64 = migrations::SUPPORTED_SCHEMA_VERSION;
@@ -182,10 +182,50 @@ impl PosDatabase {
             .map_err(map_call_error)
     }
 
+    /// Re-encrypts the database with a new raw 32-byte key.
+    ///
+    /// SQLCipher requires `PRAGMA rekey` on an already-keyed, readable
+    /// database; its `rekey-delete-and-query-wal-2` regression test covers WAL
+    /// mode, and the connection never leaves WAL. A PIN change promotes
+    /// `db-meta.next.json` only after this method returns, so the WAL must not
+    /// still hold re-encrypted pages: checkpoint it into the main file and
+    /// fsync that file first.
+    pub async fn rekey(&self, new_key: &[u8]) -> Result<(), PosError> {
+        if new_key.len() != DB_KEY_LEN {
+            return Err(PosError::new(
+                DB_KEY_INVALID,
+                format!(
+                    "database key must be {DB_KEY_LEN} bytes, got {}",
+                    new_key.len()
+                ),
+            ));
+        }
+
+        let key = Zeroizing::new(new_key.to_vec());
+        self.connection
+            .call(move |connection| {
+                let key_hex = Zeroizing::new(hex::encode(key.as_slice()));
+                let rekey_pragma =
+                    Zeroizing::new(format!("PRAGMA rekey = \"x'{}'\";", key_hex.as_str()));
+                connection.execute_batch(rekey_pragma.as_str())
+            })
+            .await
+            .map_err(map_rekey_error)?;
+
+        self.checkpoint().await?;
+        sync_database_file(&self.path)
+    }
+
     pub async fn close(self) -> Result<(), PosError> {
         self.connection.close().await.map_err(map_close_error)
     }
 
+    /// Returns the live connection for repository queries.
+    ///
+    /// Callers must never invoke `rusqlite::Connection::key` or any passphrase
+    /// keying/rekeying API on this connection. All key setting and rekeying go
+    /// through `open_connection` and [`PosDatabase::rekey`], which use the raw
+    /// 32-byte key blob form.
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
@@ -275,6 +315,42 @@ fn map_close_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
         tokio_rusqlite::Error::Close((_, error)) => query_error("close database", error),
         _ => PosError::new(DB_QUERY_FAILED, "failed to close database"),
     }
+}
+
+fn map_rekey_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
+    match error {
+        tokio_rusqlite::Error::Error(error) => {
+            let retryable = matches!(
+                &error,
+                rusqlite::Error::SqliteFailure(code, _)
+                    if matches!(
+                        code.code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    )
+            );
+            if retryable {
+                PosError::retryable(DB_QUERY_FAILED, format!("database rekey failed: {error}"))
+            } else {
+                PosError::new(DB_QUERY_FAILED, format!("database rekey failed: {error}"))
+            }
+        }
+        tokio_rusqlite::Error::ConnectionClosed => closed_error(),
+        _ => PosError::new(DB_QUERY_FAILED, "database rekey failed"),
+    }
+}
+
+fn sync_database_file(path: &Path) -> Result<(), PosError> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| {
+            PosError::new(
+                STORAGE_FAILED,
+                format!("cannot fsync database {}: {error}", path.display()),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -497,6 +573,90 @@ mod tests {
             database.schema_version().await.expect("schema version"),
             SUPPORTED_SCHEMA_VERSION
         );
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn rekey_changes_the_database_key() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        database.rekey(&OTHER_KEY).await.expect("rekey database");
+        database.close().await.expect("close database");
+
+        let error = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect_err("the old key must fail after rekey");
+        assert_eq!(error.code, DB_KEY_INVALID);
+
+        let database = PosDatabase::open_existing(&path, &OTHER_KEY)
+            .await
+            .expect("the new key must open the rekeyed database");
+        assert_eq!(
+            database.schema_version().await.expect("schema version"),
+            SUPPORTED_SCHEMA_VERSION
+        );
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn rekey_rejects_keys_that_are_not_32_bytes() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        for length in [0usize, 16, 31, 33, 64] {
+            let key = vec![0x11; length];
+            let error = database
+                .rekey(&key)
+                .await
+                .expect_err("invalid rekey length must fail");
+            assert_eq!(error.code, DB_KEY_INVALID);
+        }
+
+        database.close().await.expect("close database");
+        let database = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect("a rejected rekey must leave the old key intact");
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn rekey_preserves_existing_rows() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+
+        database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params!["probe.setting", "42", TIMESTAMP],
+                )?;
+                Ok::<_, rusqlite::Error>(())
+            })
+            .await
+            .expect("insert setting");
+
+        database.rekey(&OTHER_KEY).await.expect("first rekey");
+        database.rekey(&TEST_KEY).await.expect("second rekey");
+        database.checkpoint().await.expect("checkpoint");
+        database.close().await.expect("close database");
+
+        let database = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect("reopen rekeyed database");
+        let value: String = database
+            .connection()
+            .call(|connection| {
+                connection.query_row(
+                    "SELECT value FROM settings WHERE key = ?1",
+                    rusqlite::params!["probe.setting"],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .expect("read setting after rekeys");
+        assert_eq!(value, "42");
         database.close().await.expect("close database");
     }
 

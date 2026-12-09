@@ -4,8 +4,8 @@
 //! canonical JSON of every other field. Missing files, malformed salts, invalid
 //! KDF parameters, unknown fields, and MAC mismatches fail closed. The
 //! `db-meta.next.json` journal exists for crash-safe PIN changes: it is written
-//! and fsynced before a rekey and promoted afterwards. It is deliberately not
-//! resolved at startup, because resolution needs the PIN (Task 10a).
+//! and fsynced before a rekey and promoted afterwards. It is resolved only after
+//! PIN entry by `SessionManager::resolve_db_meta`, never during pre-PIN startup.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -224,6 +224,30 @@ impl DbMeta {
             parallelism: DEFAULT_PARALLELISM,
             hkdf: HKDF_SHA256.to_owned(),
             info: HKDF_INFO.to_owned(),
+            mac_b64: String::new(),
+        };
+        meta.sign_mac(pepper)?;
+        meta.validate()?;
+        Ok(meta)
+    }
+
+    /// Rotates the salt while carrying forward the verified KDF/HKDF parameters.
+    ///
+    /// PIN changes must not silently change an established database's Argon2
+    /// cost; only enrollment uses [`DbMeta::generate`]'s OS defaults.
+    pub fn with_fresh_salt(&self, pepper: &[u8; 32]) -> Result<Self, PosError> {
+        self.verify_mac(pepper)?;
+
+        let salt = generate_salt()?;
+        let mut meta = Self {
+            format: self.format,
+            kdf: self.kdf.clone(),
+            salt_b64: b64url_encode(&salt),
+            memory_kib: self.memory_kib,
+            iterations: self.iterations,
+            parallelism: self.parallelism,
+            hkdf: self.hkdf.clone(),
+            info: self.info.clone(),
             mac_b64: String::new(),
         };
         meta.sign_mac(pepper)?;
@@ -458,7 +482,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::crypto::{b64url_decode, b64url_encode, derive_pin_key};
+    use crate::crypto::{SALT_LEN, b64url_decode, b64url_encode, derive_pin_key};
     use crate::error::{
         DB_META_INVALID, DB_META_MISSING, LOCK_STATE_INVALID, LOCK_STATE_MISSING, STORAGE_FAILED,
     };
@@ -536,6 +560,35 @@ mod tests {
         );
         first.verify_mac(&TEST_PEPPER).expect("MAC");
         first.validate().expect("valid metadata");
+    }
+
+    #[test]
+    fn db_meta_fresh_salt_rotates_only_the_salt() {
+        let original = signed_meta();
+        let fresh = original
+            .with_fresh_salt(&TEST_PEPPER)
+            .expect("fresh-salt metadata");
+
+        assert_ne!(fresh.salt_b64, original.salt_b64);
+        assert_eq!(
+            b64url_decode(&fresh.salt_b64).expect("fresh salt").len(),
+            SALT_LEN
+        );
+        assert_eq!(fresh.format, original.format);
+        assert_eq!(fresh.kdf, original.kdf);
+        assert_eq!(fresh.memory_kib, original.memory_kib);
+        assert_eq!(fresh.iterations, original.iterations);
+        assert_eq!(fresh.parallelism, original.parallelism);
+        assert_eq!(fresh.hkdf, original.hkdf);
+        assert_eq!(fresh.info, original.info);
+        fresh.verify_mac(&TEST_PEPPER).expect("fresh MAC");
+        assert_eq!(
+            fresh
+                .verify_mac(&[0x5b; 32])
+                .expect_err("wrong pepper must fail")
+                .code,
+            DB_META_INVALID
+        );
     }
 
     #[test]
