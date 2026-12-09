@@ -174,6 +174,17 @@ describe("product adapter", () => {
     });
   });
 
+  it("keeps a null minQty null and uses the server status", () => {
+    const [product] = mapProducts(
+      [productNode({ thresholds: [] })],
+      [balanceNode({ minQty: null, status: "LOW" })],
+    );
+
+    expect(product?.minStock).toBeNull();
+    expect(product?.minStoreStock).toBeNull();
+    expect(product?.status).toBe("MENIPIS");
+  });
+
   it("maps null cost to null and OUT status without recomputing thresholds", () => {
     const [product] = mapProducts(
       [productNode({ avgCost: null })],

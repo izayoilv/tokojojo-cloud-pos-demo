@@ -36,8 +36,8 @@ export type Product = {
   storeStock: number;
   hasWarehouseStock?: boolean;
   hasStoreStock?: boolean;
-  minStock: number;
-  minStoreStock: number;
+  minStock: number | null;
+  minStoreStock: number | null;
   color: string;
   units?: ProductUnit[];
   active?: boolean;
@@ -193,6 +193,8 @@ export type PurchaseItem = {
   unitName?: string;
   quantity: number;
   unitCost: number;
+  /** Raw input text; absent means the legacy numeric value is the source. */
+  unitCostText?: string;
 };
 
 export type Purchase = {

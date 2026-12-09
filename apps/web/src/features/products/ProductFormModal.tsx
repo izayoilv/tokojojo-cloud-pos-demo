@@ -70,8 +70,16 @@ export function ProductFormModal(props: {
     brand: props.product?.brand ?? "",
     cost: props.product ? String(baseUnitCost(props.product) ?? "") : "",
     price: String(props.product ? baseUnitPrice(props.product) : 0),
-    minStock: String(props.product?.minStock ?? 20),
-    minStoreStock: String(props.product?.minStoreStock ?? 8),
+    minStock: props.product
+      ? props.product.minStock === null
+        ? ""
+        : String(props.product.minStock)
+      : "20",
+    minStoreStock: props.product
+      ? props.product.minStoreStock === null
+        ? ""
+        : String(props.product.minStoreStock)
+      : "8",
     active: props.product?.active ?? true,
   });
   const [productUnits, setProductUnits] = createSignal<ProductUnit[]>(
@@ -137,6 +145,8 @@ export function ProductFormModal(props: {
         : unit,
     );
     const base = units.find(isBaseUnit);
+    const minStockText = values.minStock.trim();
+    const minStoreStockText = values.minStoreStock.trim();
     const input = {
       id: props.product?.id ?? "",
       sku: values.sku.trim(),
@@ -149,14 +159,24 @@ export function ProductFormModal(props: {
       price,
       warehouseStock: props.product?.warehouseStock ?? 0,
       storeStock: props.product?.storeStock ?? 0,
-      minStock: quantityToNumber(values.minStock),
-      minStoreStock: quantityToNumber(values.minStoreStock),
+      minStock:
+        minStockText === "" ? Number.NaN : quantityToNumber(minStockText),
+      minStoreStock:
+        minStoreStockText === ""
+          ? Number.NaN
+          : quantityToNumber(minStoreStockText),
       color: props.product?.color ?? "#0F766E",
       units,
       active: values.active,
     };
     const existing = await repository.listProducts();
     const next = validateProductInput(input, existing, props.product?.id);
+    if (!minStockText) {
+      next.minStock = "Stok minimum gudang wajib diisi.";
+    }
+    if (!minStoreStockText) {
+      next.minStoreStock = "Stok minimum toko wajib diisi.";
+    }
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 

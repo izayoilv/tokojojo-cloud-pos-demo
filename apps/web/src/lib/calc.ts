@@ -154,8 +154,10 @@ export function stockStatus(product: Product): StockStatus {
   }
 
   if (
-    quantityCompare(total, product.minStock) <= 0 ||
-    quantityCompare(product.storeStock, product.minStoreStock) <= 0
+    (product.minStock !== null &&
+      quantityCompare(total, product.minStock) <= 0) ||
+    (product.minStoreStock !== null &&
+      quantityCompare(product.storeStock, product.minStoreStock) <= 0)
   ) {
     return "MENIPIS";
   }
@@ -164,11 +166,12 @@ export function stockStatus(product: Product): StockStatus {
 }
 
 export function inventoryValue(products: Product[]): number | null {
-  if (products.some((product) => baseUnitCost(product) === null)) return null;
+  const costs = products.map((product) => baseUnitCost(product));
+  if (costs.some((cost) => cost === null)) return null;
 
   return moneySum(
-    products.map((product) =>
-      moneyMultiplyByQuantity(baseUnitCost(product) ?? 0, totalStock(product)),
+    products.map((product, index) =>
+      moneyMultiplyByQuantity(costs[index]!, totalStock(product)),
     ),
   );
 }
@@ -308,17 +311,15 @@ export function stockValuationByLocation(
     ];
   }
 
+  const costs = products.map((product) => baseUnitCost(product));
   const warehouse = moneySum(
-    products.map((product) =>
-      moneyMultiplyByQuantity(
-        baseUnitCost(product) ?? 0,
-        product.warehouseStock,
-      ),
+    products.map((product, index) =>
+      moneyMultiplyByQuantity(costs[index]!, product.warehouseStock),
     ),
   );
   const store = moneySum(
-    products.map((product) =>
-      moneyMultiplyByQuantity(baseUnitCost(product) ?? 0, product.storeStock),
+    products.map((product, index) =>
+      moneyMultiplyByQuantity(costs[index]!, product.storeStock),
     ),
   );
 

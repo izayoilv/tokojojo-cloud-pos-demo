@@ -54,6 +54,7 @@ import {
   formatCompactRupiah,
   formatDate,
   formatDateTime,
+  formatOptionalText,
   formatPercent,
   formatRupiah,
 } from "../../lib/format";
@@ -287,7 +288,9 @@ export function DashboardPage() {
                         ? formatCompactRupiah(
                             moneySum(
                               payables().map(
-                                (payable) => payable.outstanding ?? 0,
+                                (payable) =>
+                                  payable.outstanding ??
+                                  moneySubtract(payable.total, payable.paid),
                               ),
                             ),
                           )
@@ -482,7 +485,9 @@ export function DashboardPage() {
                                   product.warehouseStock,
                                 )}
                               </Td>
-                              <Td align="right">{product.minStock}</Td>
+                              <Td align="right">
+                                {formatOptionalText(product.minStock)}
+                              </Td>
                               <Td>
                                 <Badge
                                   tone={

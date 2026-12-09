@@ -29,7 +29,7 @@ export function productsToCsv(
       baseUnitPrice(product),
       product.warehouseStock,
       product.storeStock,
-      product.minStock,
+      product.minStock ?? "",
     ];
 
     return [...identity, ...cost, ...pricing].map(escapeCsvCell).join(",");
