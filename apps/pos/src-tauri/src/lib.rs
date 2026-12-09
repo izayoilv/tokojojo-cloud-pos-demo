@@ -86,14 +86,7 @@ pub fn run() -> Result<(), PosError> {
     let exit_code = app.run_return(|_app_handle, _event| {});
     tracing::info!(exit_code, "Tauri event loop exited");
 
-    if let Some(report) = tauri::async_runtime::block_on(kiosk::stop_lifecycle(&lifecycle_slot)) {
-        tracing::info!(
-            checkpoint = report.checkpoint.is_ok(),
-            close = report.close.is_ok(),
-            heartbeat = report.heartbeat.is_ok(),
-            "POS lifecycle stopped"
-        );
-    }
+    let _ = finish_lifecycle(&lifecycle_slot);
 
     if exit_code == 0 {
         Ok(())
@@ -105,21 +98,84 @@ pub fn run() -> Result<(), PosError> {
     }
 }
 
+/// Normal-exit counterpart of the SIGTERM path. Kept separate from the Tauri
+/// event loop so the shutdown sequence can be tested without a display.
+fn finish_lifecycle(slot: &kiosk::KioskLifecycleSlot) -> Option<kiosk::ShutdownReport> {
+    let report = tauri::async_runtime::block_on(kiosk::stop_lifecycle(slot));
+    if let Some(report) = &report {
+        tracing::info!(
+            checkpoint = report.checkpoint.is_ok(),
+            close = report.close.is_ok(),
+            heartbeat = report.heartbeat.is_ok(),
+            "POS lifecycle stopped"
+        );
+    }
+    report
+}
+
 fn start_kiosk(guard: kiosk::KioskGuard, slot: kiosk::KioskLifecycleSlot) -> Result<(), PosError> {
     let runtime = kiosk::runtime_handle()?;
-    let lifecycle = kiosk::KioskLifecycle::with_guard(
+    kiosk::install_shutdown_handler(&runtime, slot.clone())?;
+
+    let heartbeat = kiosk::Heartbeat::start_with_handle(
         &runtime,
-        guard,
         kiosk::runtime_dir(),
         kiosk::HEARTBEAT_INTERVAL,
-        None,
     )?;
+    let lifecycle = kiosk::KioskLifecycle::new(guard, heartbeat, None);
     kiosk::store_lifecycle(&slot, lifecycle);
 
-    if let Err(error) = kiosk::install_shutdown_handler(&runtime, slot.clone()) {
-        let _ = tauri::async_runtime::block_on(kiosk::stop_lifecycle(&slot));
-        return Err(error);
-    }
-
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::db::repos::test_support::{open_migrated, temp_db};
+    use crate::error::DB_CLOSED;
+
+    #[test]
+    fn finish_lifecycle_removes_heartbeat_and_closes_database() {
+        let runtime = tokio::runtime::Runtime::new().expect("test runtime");
+        let handle = runtime.handle().clone();
+        let (_database_dir, database_path) = temp_db();
+        let database = runtime.block_on(open_migrated(&database_path));
+        let probe = database.clone();
+        let data = tempfile::tempdir().expect("temp data dir");
+        let runtime_dir = tempfile::tempdir().expect("temp runtime dir");
+        let heartbeat_path = runtime_dir.path().join(kiosk::HEARTBEAT_FILE_NAME);
+
+        let lifecycle = kiosk::KioskLifecycle::start(
+            &handle,
+            data.path(),
+            runtime_dir.path(),
+            Duration::from_secs(10),
+            Some(database),
+        )
+        .expect("start lifecycle");
+        let slot = kiosk::lifecycle_slot();
+        kiosk::store_lifecycle(&slot, lifecycle);
+        assert!(heartbeat_path.exists(), "heartbeat must be published");
+
+        let report = finish_lifecycle(&slot).expect("normal-exit cleanup");
+
+        assert!(
+            report.checkpoint.is_ok(),
+            "checkpoint: {:?}",
+            report.checkpoint
+        );
+        assert!(report.close.is_ok(), "close: {:?}", report.close);
+        assert!(
+            report.heartbeat.is_ok(),
+            "heartbeat: {:?}",
+            report.heartbeat
+        );
+        assert!(!heartbeat_path.exists(), "cleanup must remove heartbeat");
+        let error = runtime
+            .block_on(probe.schema_version())
+            .expect_err("database must be closed after cleanup");
+        assert_eq!(error.code, DB_CLOSED);
+    }
 }

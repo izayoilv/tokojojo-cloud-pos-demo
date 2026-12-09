@@ -349,11 +349,15 @@ impl KioskLifecycle {
         database: Option<PosDatabase>,
     ) -> Result<Self, PosError> {
         let heartbeat = Heartbeat::start_with_handle(runtime, runtime_dir, interval)?;
-        Ok(Self {
+        Ok(Self::new(guard, heartbeat, database))
+    }
+
+    pub fn new(guard: KioskGuard, heartbeat: Heartbeat, database: Option<PosDatabase>) -> Self {
+        Self {
             _guard: guard,
             heartbeat,
             database,
-        })
+        }
     }
 
     pub async fn stop(self) -> ShutdownReport {
@@ -372,13 +376,14 @@ pub struct KioskLifecycleSlot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShutdownPhase {
+    Starting,
     Ready,
     Stopping,
     Stopped,
 }
 
 pub fn lifecycle_slot() -> KioskLifecycleSlot {
-    let (phase, _receiver) = tokio::sync::watch::channel(ShutdownPhase::Ready);
+    let (phase, _receiver) = tokio::sync::watch::channel(ShutdownPhase::Starting);
     KioskLifecycleSlot {
         lifecycle: Arc::new(Mutex::new(None)),
         phase,
@@ -401,7 +406,7 @@ pub async fn stop_lifecycle(slot: &KioskLifecycleSlot) -> Option<ShutdownReport>
             };
             match current {
                 ShutdownPhase::Stopped => return None,
-                ShutdownPhase::Stopping => None,
+                ShutdownPhase::Starting | ShutdownPhase::Stopping => None,
                 ShutdownPhase::Ready => match guard.take() {
                     Some(lifecycle) => {
                         let _ = slot.phase.send_replace(ShutdownPhase::Stopping);
@@ -494,9 +499,62 @@ mod tests {
     const CROSS_PROCESS_DIR_ENV: &str = "POS_TEST_LOCK_DIR";
     const SIGTERM_HELPER: &str = "kiosk::tests::sigterm_helper";
     const SIGTERM_ROOT_ENV: &str = "POS_TEST_SIGTERM_ROOT";
+    const SIGTERM_STARTUP_HELPER: &str = "kiosk::tests::sigterm_startup_helper";
+    const SIGTERM_STARTUP_ROOT_ENV: &str = "POS_TEST_SIGTERM_STARTUP_ROOT";
+    const HANDLER_READY_FILE: &str = "handler-ready";
+    const STARTUP_COMPLETE_FILE: &str = "startup-complete";
+    const START_TRIGGER_FILE: &str = "start-trigger";
 
     fn data_dir() -> TempDir {
         tempfile::tempdir().expect("temp data dir")
+    }
+
+    fn spawn_helper(helper: &str, env: &str, root: &Path) -> std::process::Child {
+        Command::new(std::env::current_exe().expect("test executable"))
+            .arg(helper)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(env, root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn helper")
+    }
+
+    fn wait_for_file(child: &mut std::process::Child, path: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !path.exists() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("timed out waiting for {}", path.display());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_for_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().expect("poll helper") {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("helper did not exit in time");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn send_sigterm(child: &std::process::Child) {
+        let status = Command::new("kill")
+            .arg("-TERM")
+            .arg(child.id().to_string())
+            .status()
+            .expect("send SIGTERM");
+        assert!(status.success(), "kill must deliver SIGTERM");
     }
 
     fn run_lock_helper(directory: &Path) -> std::process::ExitStatus {
@@ -566,12 +624,48 @@ mod tests {
         fs::create_dir_all(&runtime_dir).expect("create helper runtime dir");
 
         let runtime = runtime_handle().expect("resolve async runtime");
+        let slot = lifecycle_slot();
+        install_shutdown_handler(&runtime, slot.clone()).expect("install helper SIGTERM handler");
+        fs::write(root.join(HANDLER_READY_FILE), b"ready").expect("write handler marker");
+
         let lifecycle =
             KioskLifecycle::start(&runtime, &data, &runtime_dir, HEARTBEAT_INTERVAL, None)
                 .expect("start helper lifecycle");
-        let slot = lifecycle_slot();
         store_lifecycle(&slot, lifecycle);
-        install_shutdown_handler(&runtime, slot).expect("install helper SIGTERM handler");
+        fs::write(root.join(STARTUP_COMPLETE_FILE), b"done").expect("write startup marker");
+
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    fn sigterm_startup_helper() {
+        let Ok(root) = std::env::var(SIGTERM_STARTUP_ROOT_ENV) else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let data = root.join("data");
+        let runtime_dir = root.join("run");
+        fs::create_dir_all(&data).expect("create startup helper data dir");
+        fs::create_dir_all(&runtime_dir).expect("create startup helper runtime dir");
+
+        let runtime = runtime_handle().expect("resolve async runtime");
+        let slot = lifecycle_slot();
+        install_shutdown_handler(&runtime, slot.clone())
+            .expect("install startup helper SIGTERM handler");
+        fs::write(root.join(HANDLER_READY_FILE), b"ready").expect("write handler marker");
+
+        let trigger = root.join(START_TRIGGER_FILE);
+        while !trigger.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let lifecycle =
+            KioskLifecycle::start(&runtime, &data, &runtime_dir, HEARTBEAT_INTERVAL, None)
+                .expect("start delayed helper lifecycle");
+        store_lifecycle(&slot, lifecycle);
+        fs::write(root.join(STARTUP_COMPLETE_FILE), b"done").expect("write startup marker");
 
         loop {
             std::thread::park();
@@ -581,51 +675,51 @@ mod tests {
     #[test]
     fn sigterm_removes_heartbeat_and_exits_zero() {
         let root = tempfile::tempdir().expect("temp sigterm root");
+        let ready = root.path().join(HANDLER_READY_FILE);
+        let started = root.path().join(STARTUP_COMPLETE_FILE);
         let heartbeat = root.path().join("run").join(HEARTBEAT_FILE_NAME);
-        let mut child = Command::new(std::env::current_exe().expect("test executable"))
-            .arg(SIGTERM_HELPER)
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(SIGTERM_ROOT_ENV, root.path())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn SIGTERM helper");
+        let mut child = spawn_helper(SIGTERM_HELPER, SIGTERM_ROOT_ENV, root.path());
 
-        let start_deadline = Instant::now() + Duration::from_secs(10);
-        while !heartbeat.exists() {
-            if Instant::now() >= start_deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("SIGTERM helper did not create the heartbeat");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for_file(&mut child, &ready);
+        wait_for_file(&mut child, &started);
+        assert!(heartbeat.exists(), "steady state must have a heartbeat");
 
-        let signal_status = Command::new("kill")
-            .arg("-TERM")
-            .arg(child.id().to_string())
-            .status()
-            .expect("send SIGTERM");
-        assert!(signal_status.success(), "kill must deliver SIGTERM");
-
-        let exit_deadline = Instant::now() + Duration::from_secs(10);
-        let status = loop {
-            if let Some(status) = child.try_wait().expect("poll SIGTERM helper") {
-                break status;
-            }
-            if Instant::now() >= exit_deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("SIGTERM helper did not exit after SIGTERM");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        };
+        send_sigterm(&child);
+        let status = wait_for_exit(&mut child);
 
         assert_eq!(status.code(), Some(0), "SIGTERM exit: {status:?}");
         assert!(
             !heartbeat.exists(),
             "SIGTERM must remove the heartbeat before exit"
+        );
+    }
+
+    #[test]
+    fn sigterm_before_heartbeat_readiness_waits_and_cleans_up() {
+        let root = tempfile::tempdir().expect("temp sigterm startup root");
+        let ready = root.path().join(HANDLER_READY_FILE);
+        let started = root.path().join(STARTUP_COMPLETE_FILE);
+        let trigger = root.path().join(START_TRIGGER_FILE);
+        let heartbeat = root.path().join("run").join(HEARTBEAT_FILE_NAME);
+        let mut child = spawn_helper(
+            SIGTERM_STARTUP_HELPER,
+            SIGTERM_STARTUP_ROOT_ENV,
+            root.path(),
+        );
+
+        wait_for_file(&mut child, &ready);
+        send_sigterm(&child);
+        fs::write(&trigger, b"go").expect("trigger delayed startup");
+        let status = wait_for_exit(&mut child);
+
+        assert_eq!(status.code(), Some(0), "SIGTERM exit: {status:?}");
+        assert!(
+            started.exists(),
+            "startup must complete after the early SIGTERM"
+        );
+        assert!(
+            !heartbeat.exists(),
+            "early SIGTERM must still remove the heartbeat published later"
         );
     }
 
