@@ -1,0 +1,79 @@
+# Panduan API Test Showcase
+
+## 1. Tujuan
+
+Script ini memverifikasi API secara end-to-end dengan dua profil klien, **web** dan **Android**, termasuk operasi GraphQL, aturan role, biaya null, replay, keamanan dasar, dan halaman `/altair`. Script tidak menguji UI, perangkat Android fisik, atau deployment nyata.
+
+## 2. Prasyarat
+
+Node 26+, pnpm 12+, dan Podman dengan image `docker.io/library/postgres:19`. Tidak perlu mengisi secret; script memakai kredensial seed development yang sudah terdokumentasi untuk container lokal.
+
+## 3. Cara menjalankan
+
+Dari root repo:
+
+```bash
+node scripts/api-test/runner.mjs --spawn --showcase
+node scripts/api-test/runner.mjs --spawn --client web
+node scripts/api-test/runner.mjs --spawn --client android
+node scripts/api-test/runner.mjs --spawn --client all
+```
+
+Untuk API yang sudah berjalan lokal:
+
+```bash
+node scripts/api-test/runner.mjs --base-url http://127.0.0.1:3000 --client all
+```
+
+`--spawn` membuat PostgreSQL dan API sementara, menjalankan migrasi + seed, lalu menghapus container, volume, proses, dan port saat selesai. `--showcase` hanya menampilkan ringkasan area dan verdict akhir.
+
+## 4. Cara membaca hasil
+
+- **PASS**: perilaku sesuai kontrak.
+- **FAIL**: perilaku tidak sesuai; lihat detail dan `report.md`.
+- **NOT APPLICABLE**: tidak dijalankan pada profil ini atau hanya untuk Tauri; alasannya tertulis.
+- Tabel **Operation coverage** harus berisi semua operasi dari `packages/graphql/schema.graphql`. Jika ada yang hilang, `coverage.operations` FAIL.
+- Tabel **Role matrix** menunjukkan role yang diizinkan dan hasil probe `FORBIDDEN`.
+- Tabel **Error codes** menunjukkan kode yang berhasil dipicu atau alasannya tidak dapat dipicu.
+- Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap.
+
+## 5. Demo showcase (5 menit)
+
+1. Jalankan `node scripts/api-test/runner.mjs --spawn --showcase` dan tunjukkan verdict `ALL API TESTS PASSED`.
+2. Buka `http://127.0.0.1:<port>/altair/` dari log/report; jalankan query `{ me { id role } }` setelah login web.
+3. Jalankan satu query role berbeda (mis. CASHIER) dan tunjukkan `FORBIDDEN` untuk `payables`.
+4. Tunjukkan `avgCost` CASHIER bernilai `null` dan `avgCost` OWNER/WAREHOUSE bernilai angka.
+5. Tunjukkan satu mutation replay dengan `clientRequestId` yang sama dan hasil yang sama.
+
+## 6. Menambah test untuk operasi baru
+
+Tambahkan test operation di `scripts/api-test/tests/` dan daftarkan lewat `ctx.covered.add("<namaOperasi>")`. Coverage check akan FAIL sampai operasi baru muncul di report.
+
+## 7. Troubleshooting
+
+- **Port terpakai**: hentikan proses lama atau gunakan `--base-url` lain; `--spawn` memilih port acak.
+- **Container tertinggal**: `podman ps -a`, lalu hapus container/volume `tokojojo-showcase-*`; script normalnya membersihkan sendiri.
+- **DB tidak siap**: periksa `scripts/api-test/out/<timestamp>/api.log`; hapus volume sisa lalu ulangi.
+- **401/INVALID_SIGNATURE Android**: pastikan device di-approve dan nonce tidak dipakai ulang.
+- **CORS**: origin web development adalah `http://localhost:5173`; gunakan `CORS_ORIGINS` bila berbeda.
+
+## 8. Batasan yang diketahui
+
+UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak dicakup. Keputusan owner yang masih pending: cakupan piutang CASHIER (own-shift vs store-wide), apakah pembelian harga 0 sah, dan kebijakan kunci perangkat (`KEYSTORE_SOFTWARE` vs `secure=true`/StrongBox).
+
+## 9. Daftar ID test
+
+- `op.<operation>`: happy path operasi GraphQL.
+- `unauth.<operation>`: operasi tanpa sesi harus `UNAUTHENTICATED`.
+- `role.<operation>.<ROLE>`: probe role terlarang harus `FORBIDDEN`.
+- `errors.<CODE>`: kode galat terdokumentasi berhasil dipicu.
+- `http.*`, `altair.*`, `auth.*`: keamanan, session, dan halaman Altair.
+- `coverage.operations`: semua operasi SDL muncul di report.
+
+## Checklist showcase
+
+- [ ] `--spawn --showcase` selesai dengan exit code 0.
+- [ ] Tabel coverage tidak punya FAIL.
+- [ ] Role matrix dan error-code table ditunjukkan.
+- [ ] `/altair/` terbuka dan query contoh berjalan.
+- [ ] Tidak ada container/volume/port tersisa.
