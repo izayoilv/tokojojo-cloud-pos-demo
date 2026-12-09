@@ -178,15 +178,26 @@ pub fn write_db_meta_next(
 
 /// Promotes a verified journal over `db-meta.json`.
 ///
-/// The journal is read and MAC-verified again before the rename, so a tampered
-/// `.next` file is never promoted. The caller must still prove the new key opens
-/// the DB before calling this.
-pub fn promote_db_meta_next(dir: &Path, pepper: &[u8; 32]) -> Result<(), PosError> {
+/// The journal is read and MAC-verified again before the rename, and it must
+/// equal the exact `expected` metadata whose key the caller just proved. Any
+/// mismatch returns `DB_META_INVALID` and leaves both files in place, closing
+/// the probe-to-rename race. The caller must still prove the new key opens and
+/// durably flushes the DB before calling this.
+pub fn promote_db_meta_next(
+    dir: &Path,
+    expected: &DbMeta,
+    pepper: &[u8; 32],
+) -> Result<(), PosError> {
     let next = db_meta_next_path(dir);
     let current = db_meta_path(dir);
 
     let meta = read_db_meta(&next)?;
     verify_db_meta(&meta, pepper)?;
+    if &meta != expected {
+        return Err(meta_invalid(
+            "db-meta journal does not match the metadata proven by the key probe",
+        ));
+    }
 
     fs::rename(&next, &current).map_err(|error| {
         if error.kind() == ErrorKind::NotFound {
@@ -844,7 +855,7 @@ mod tests {
         )
         .expect("verify journal");
 
-        promote_db_meta_next(dir.path(), &TEST_PEPPER).expect("promote");
+        promote_db_meta_next(dir.path(), &next, &TEST_PEPPER).expect("promote");
 
         assert!(!next_path.exists());
         assert_eq!(
@@ -879,8 +890,9 @@ mod tests {
     fn db_meta_journal_promote_fails_closed_without_journal() {
         let dir = TempDir::new().expect("temp dir");
 
+        let expected = signed_meta();
         assert_eq!(
-            promote_db_meta_next(dir.path(), &TEST_PEPPER)
+            promote_db_meta_next(dir.path(), &expected, &TEST_PEPPER)
                 .expect_err("missing journal")
                 .code,
             DB_META_MISSING
@@ -947,7 +959,7 @@ mod tests {
         .expect("tamper journal");
 
         assert_eq!(
-            promote_db_meta_next(dir.path(), &TEST_PEPPER)
+            promote_db_meta_next(dir.path(), &next, &TEST_PEPPER)
                 .expect_err("tampered journal")
                 .code,
             DB_META_INVALID
@@ -957,6 +969,34 @@ mod tests {
             current
         );
         assert!(next_path.exists());
+    }
+
+    #[test]
+    fn db_meta_journal_promote_rejects_a_different_mac_valid_journal() {
+        let dir = TempDir::new().expect("temp dir");
+        let current = signed_meta();
+        write_db_meta_atomic(&db_meta_path(dir.path()), &current, &TEST_PEPPER)
+            .expect("write current");
+
+        let mut expected = unsigned_meta(128, 2, &[0x44u8; 32]);
+        expected.sign_mac(&TEST_PEPPER).expect("sign expected");
+
+        let mut actual = unsigned_meta(256, 3, &[0x55u8; 32]);
+        actual.sign_mac(&TEST_PEPPER).expect("sign actual");
+        let next_path =
+            write_db_meta_next(dir.path(), &actual, &TEST_PEPPER).expect("write journal");
+
+        assert_eq!(
+            promote_db_meta_next(dir.path(), &expected, &TEST_PEPPER)
+                .expect_err("a swapped journal must not be promoted")
+                .code,
+            DB_META_INVALID
+        );
+        assert_eq!(
+            read_db_meta(&db_meta_path(dir.path())).expect("current survives"),
+            current
+        );
+        assert_eq!(read_db_meta(&next_path).expect("journal survives"), actual);
     }
 
     #[test]

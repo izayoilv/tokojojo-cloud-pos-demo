@@ -194,9 +194,9 @@ impl PosDatabase {
     /// can report success without applying the new key, callers must prove the
     /// new key opens the database before promoting `db-meta.next.json`.
     ///
-    /// This is `pub(crate)` because it is only safe through the PIN-change
-    /// journal protocol in [`crate::auth::SessionManager::change_pin`]: the WAL
-    /// is checkpointed and the main file fsynced before the journal is promoted.
+    /// `pub(crate)` is a code-review boundary, not an IPC barrier. This method
+    /// is not an IPC surface; only [`crate::auth::SessionManager::change_pin`]
+    /// may call it, and only through the PIN-change journal protocol.
     pub(crate) async fn rekey(&self, new_key: &[u8]) -> Result<(), PosError> {
         if new_key.len() != DB_KEY_LEN {
             return Err(PosError::new(
@@ -219,6 +219,15 @@ impl PosDatabase {
             .await
             .map_err(map_rekey_error)?;
 
+        self.flush().await
+    }
+
+    /// Durably flushes the WAL into the main database file.
+    ///
+    /// A PIN journal must not be promoted until the re-encrypted pages are on
+    /// stable storage. The checkpoint reports busy as a retryable error; the
+    /// caller then keeps `db-meta.next.json` as the recovery record.
+    pub(crate) async fn flush(&self) -> Result<(), PosError> {
         self.checkpoint().await?;
         sync_database_file(&self.path)
     }
@@ -355,18 +364,17 @@ fn map_rekey_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
     }
 }
 
-/// Formats a rusqlite error without the SQL text or offset.
+/// Formats a rusqlite error without SQL input details.
 ///
-/// `rusqlite::Error::SqlInputError` Display embeds the full SQL string, which
-/// would copy `PRAGMA key/rekey = "x'<64 hex>'"` key material into a `PosError`
-/// or log line when statement preparation fails.
+/// `rusqlite::Error::SqlInputError` Display embeds the full SQL string and its
+/// `msg` may quote the offending token. For `PRAGMA key/rekey = "x'<64 hex>'"`
+/// a prepare error must not copy any of that into a `PosError` or log line.
 fn redact_sql_error(error: &rusqlite::Error) -> String {
     match error {
         rusqlite::Error::SqlInputError {
             error: sqlite_error,
-            msg,
             ..
-        } => format!("{msg} ({sqlite_error})"),
+        } => format!("SQL input error ({sqlite_error})"),
         other => other.to_string(),
     }
 }
@@ -699,14 +707,18 @@ mod tests {
         let key_hex = hex::encode(TEST_KEY);
         let sql_error = || rusqlite::Error::SqlInputError {
             error: rusqlite::ffi::Error::new(1),
-            msg: "near \"PRAGMA\": syntax error".to_owned(),
+            msg: format!("near \"x'{key_hex}'\": syntax error"),
             sql: format!("PRAGMA key = \"x'{}'\";", key_hex),
             offset: 0,
         };
 
         let open_error = map_open_error(sql_error());
         assert_eq!(open_error.code, DB_OPEN_FAILED);
-        assert!(open_error.message.contains("syntax error"));
+        assert!(
+            open_error.message.contains("SQL input error"),
+            "generic message expected: {}",
+            open_error.message
+        );
         assert!(
             !open_error.message.contains(&key_hex),
             "open error leaked key material: {}",
