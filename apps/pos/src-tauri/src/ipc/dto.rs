@@ -8,6 +8,14 @@ use ts_rs::TS;
 
 use crate::error::PosError;
 
+/// Directory (relative to the ts-rs export base) holding the committed view
+/// bindings.
+pub const BINDINGS_DIR: &str = "bindings";
+
+/// Repository directory that owns the committed bindings; `TS_RS_EXPORT_DIR`
+/// is set to this path when bindings are committed.
+pub const BINDINGS_EXPORT_BASE: &str = "apps/pos/src/lib";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[ts(export_to = "bindings/")]
@@ -185,7 +193,10 @@ pub struct SaleView {
     pub subtotal: String,
     pub discount: String,
     pub total_amount: String,
+    /// Sum of `sale_payments.change` for this sale.
     pub change: String,
+    /// Receivable remainder for `DEBT`/`MIXED` settlements:
+    /// `total_amount - sum(sale_payments.amount)`, otherwise `None`.
     pub outstanding: Option<String>,
     pub sync_state: SyncState,
     pub sync_error_code: Option<String>,
@@ -209,10 +220,9 @@ pub struct ShiftView {
     pub status: ShiftStatus,
     pub source: ShiftSource,
     pub opening_cash: String,
-    pub cash_sales: String,
-    pub refunds: String,
     pub expected_cash: Option<String>,
     pub actual_cash: Option<String>,
+    /// `actual_cash - expected_cash` when both are present.
     pub difference: Option<String>,
     pub opened_at: String,
     pub closed_at: Option<String>,
@@ -251,12 +261,20 @@ pub struct RejectedItemView {
 pub struct SyncStatusView {
     pub connection: ConnectionState,
     pub last_sync_at: Option<String>,
+    /// `sync_queue` rows with status `PENDING` or `BATCHED`.
     pub pending: u32,
+    /// Cumulative `sync_batch_items.status` counts for this device.
     pub accepted: u32,
+    /// Cumulative `sync_batch_items.status` counts for this device.
     pub duplicate: u32,
+    /// Cumulative `sync_batch_items.status` counts for this device.
     pub flagged: u32,
+    /// Cumulative `sync_batch_items.status` counts for this device.
     pub rejected: u32,
+    /// `sync_queue` rows with status `QUARANTINED`; `reason` comes from
+    /// `last_error_message`, falling back to `last_error_code`.
     pub quarantine: Vec<QuarantineItemView>,
+    /// `sync_batch_items` rows with status `REJECTED`.
     pub rejected_items: Vec<RejectedItemView>,
     pub device_status: Option<DeviceStatus>,
     pub server_time: Option<String>,
@@ -344,7 +362,10 @@ mod tests {
         PosErrorView::export_all(&config).expect("export PosErrorView");
 
         for name in REQUIRED_BINDINGS {
-            let path = directory.path().join("bindings").join(format!("{name}.ts"));
+            let path = directory
+                .path()
+                .join(BINDINGS_DIR)
+                .join(format!("{name}.ts"));
             assert!(path.is_file(), "missing binding {}", path.display());
             let contents = fs::read_to_string(&path).expect("read binding");
             assert!(
@@ -353,26 +374,35 @@ mod tests {
             );
         }
 
-        let role_path = directory.path().join("bindings/Role.ts");
+        let role_path = directory.path().join(BINDINGS_DIR).join("Role.ts");
         let role = fs::read_to_string(&role_path).expect("role dependency binding");
         assert!(
             role.contains("\"CASHIER\""),
             "role union must use wire values: {role}"
         );
 
-        let user_path = directory.path().join("bindings/PosUserView.ts");
+        let user_path = directory.path().join(BINDINGS_DIR).join("PosUserView.ts");
         let user = fs::read_to_string(&user_path).expect("user binding");
         assert!(
             user.contains("username") && user.contains("name"),
             "user fields must use camelCase wire names: {user}"
         );
 
-        let sale_path = directory.path().join("bindings/SaleView.ts");
+        let sale_path = directory.path().join(BINDINGS_DIR).join("SaleView.ts");
         let sale = fs::read_to_string(&sale_path).expect("sale binding");
         assert!(
             sale.contains("clientOrderId") && sale.contains("totalAmount"),
             "sale fields must use camelCase wire names: {sale}"
         );
+    }
+
+    #[test]
+    fn pins_bindings_inside_the_export_base() {
+        assert_eq!(BINDINGS_DIR, "bindings");
+        assert_eq!(BINDINGS_EXPORT_BASE, "apps/pos/src/lib");
+
+        let expected = std::path::Path::new(BINDINGS_DIR).join("PosUserView.ts");
+        assert_eq!(PosUserView::output_path(), Some(expected));
     }
 
     #[test]

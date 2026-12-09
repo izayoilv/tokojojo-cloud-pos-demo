@@ -54,13 +54,61 @@ pub fn run() -> Result<(), PosError> {
         "runtime configuration loaded"
     );
 
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_info])
-        .run(tauri::generate_context!())
-        .map_err(|tauri_error| {
-            PosError::new(
-                error::APP_START_FAILED,
-                format!("Tauri application failed: {tauri_error}"),
-            )
+    let data_dir = kiosk::data_dir();
+    let guard = kiosk::KioskGuard::acquire(&data_dir)?;
+    tracing::info!(data_dir = %data_dir.display(), "single-instance lock acquired");
+
+    let lifecycle_slot = kiosk::lifecycle_slot();
+    let setup_slot = lifecycle_slot.clone();
+
+    let run_result = tauri::Builder::default()
+        .setup(move |_app| {
+            if let Err(error) = start_kiosk(guard, setup_slot) {
+                tracing::error!(
+                    code = error.code,
+                    retryable = error.retryable,
+                    "kiosk startup failed: {}",
+                    error.message
+                );
+                std::process::exit(1);
+            }
+            Ok(())
         })
+        .invoke_handler(tauri::generate_handler![app_info])
+        .run(tauri::generate_context!());
+
+    if let Some(report) = tauri::async_runtime::block_on(kiosk::stop_lifecycle(&lifecycle_slot)) {
+        tracing::info!(
+            checkpoint = report.checkpoint.is_ok(),
+            close = report.close.is_ok(),
+            heartbeat = report.heartbeat.is_ok(),
+            "POS lifecycle stopped"
+        );
+    }
+
+    run_result.map_err(|tauri_error| {
+        PosError::new(
+            error::APP_START_FAILED,
+            format!("Tauri application failed: {tauri_error}"),
+        )
+    })
+}
+
+fn start_kiosk(guard: kiosk::KioskGuard, slot: kiosk::KioskLifecycleSlot) -> Result<(), PosError> {
+    let runtime = kiosk::runtime_handle()?;
+    let lifecycle = kiosk::KioskLifecycle::with_guard(
+        &runtime,
+        guard,
+        kiosk::runtime_dir(),
+        kiosk::HEARTBEAT_INTERVAL,
+        None,
+    )?;
+    kiosk::store_lifecycle(&slot, lifecycle);
+
+    if let Err(error) = kiosk::install_shutdown_handler(&runtime, slot.clone()) {
+        let _ = tauri::async_runtime::block_on(kiosk::stop_lifecycle(&slot));
+        return Err(error);
+    }
+
+    Ok(())
 }
