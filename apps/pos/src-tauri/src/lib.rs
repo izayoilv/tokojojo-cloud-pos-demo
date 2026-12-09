@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod ipc;
+pub mod kiosk;
 pub mod metadata;
 pub mod outbox;
 pub mod sales;
@@ -34,7 +35,8 @@ fn app_info() -> AppInfo {
 /// Installs the global tracing subscriber; returns `true` when installed here.
 pub fn init_tracing() -> bool {
     tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
+        .with_writer(std::io::stdout)
+        .with_ansi(false)
         .with_target(false)
         .try_init()
         .is_ok()

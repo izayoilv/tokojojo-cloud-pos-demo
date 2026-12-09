@@ -10,23 +10,24 @@ fn fatal_config_exits_non_zero_without_panicking() {
         .output()
         .expect("run POS binary");
 
+    let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(
         !output.status.success(),
-        "binary must exit non-zero, stderr: {stderr}"
+        "binary must exit non-zero, stdout: {stdout}, stderr: {stderr}"
     );
     assert_eq!(
         output.status.code(),
         Some(1),
-        "binary must exit with status 1, stderr: {stderr}"
+        "binary must exit with status 1, stdout: {stdout}, stderr: {stderr}"
     );
     assert!(
-        stderr.contains("CONFIG_MISSING"),
-        "stderr must contain the config error code, stderr: {stderr}"
+        stdout.contains("CONFIG_MISSING"),
+        "stdout must contain the config error code, stdout: {stdout}, stderr: {stderr}"
     );
     assert!(
-        !stderr.contains("panicked"),
-        "startup must not panic, stderr: {stderr}"
+        !stderr.contains("panicked") && !stdout.contains("panicked"),
+        "startup must not panic, stdout: {stdout}, stderr: {stderr}"
     );
 }

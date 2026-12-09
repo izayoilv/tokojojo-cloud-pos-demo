@@ -44,6 +44,7 @@ impl PosDatabase {
                 let key_hex = Zeroizing::new(hex::encode(key.as_slice()));
                 let key_pragma =
                     Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", key_hex.as_str()));
+                connection.execute_batch("PRAGMA cipher_log_level = NONE;")?;
                 connection.execute_batch(key_pragma.as_str())?;
                 connection.pragma_update(None, "cipher_memory_security", "ON")?;
                 connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -180,14 +181,21 @@ fn ensure_database_file(path: &Path) -> Result<(), PosError> {
 }
 
 fn map_open_error(error: rusqlite::Error) -> PosError {
-    if is_not_a_database(&error) {
+    let mapped = if is_not_a_database(&error) {
         PosError::new(
             DB_KEY_INVALID,
             format!("database key is invalid (NOTADB): {error}"),
         )
     } else {
         PosError::new(DB_OPEN_FAILED, format!("failed to open database: {error}"))
-    }
+    };
+    tracing::warn!(
+        code = mapped.code,
+        retryable = mapped.retryable,
+        "database open failed: {}",
+        mapped.message
+    );
+    mapped
 }
 
 fn is_not_a_database(error: &rusqlite::Error) -> bool {
@@ -353,6 +361,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disables_sqlcipher_core_logging() {
+        let (_directory, path) = temp_db();
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("open database");
+
+        let log_level: String = database
+            .connection()
+            .call(|connection| {
+                connection.query_row("PRAGMA cipher_log_level", [], |row| row.get(0))
+            })
+            .await
+            .expect("read cipher log level");
+        assert!(
+            log_level.eq_ignore_ascii_case("none") || log_level == "0",
+            "SQLCipher C logging must be disabled, got {log_level}"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
     async fn rejects_wrong_key_as_notadb() {
         let (_directory, path) = temp_db();
         open_migrated(&path).await.close().await.expect("close");
@@ -364,6 +394,11 @@ mod tests {
         assert!(
             error.message.contains("NOTADB"),
             "unexpected message: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains(&hex::encode(OTHER_KEY)),
+            "error message must not leak key material: {}",
             error.message
         );
     }
