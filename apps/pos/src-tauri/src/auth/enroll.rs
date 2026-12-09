@@ -9,6 +9,7 @@ use rusqlite::{OptionalExtension, params};
 use zeroize::Zeroizing;
 
 use super::device::DeviceKey;
+use super::validate_pin;
 use crate::api::error::{API_INVALID_RESPONSE, CONFLICT};
 use crate::api::operations::{EnrollDevice, enroll_device as enroll_device_operation};
 use crate::api::{ApiClient, RequestContext};
@@ -77,6 +78,7 @@ pub async fn enroll_device(
     device_name: &str,
     pin: &str,
 ) -> Result<EnrollmentOutcome, PosError> {
+    validate_pin(pin)?;
     let pepper = store.pepper()?;
     let database = open_or_create_database(store.data_dir(), pepper, pin).await?;
 
@@ -711,6 +713,28 @@ mod tests {
         assert_eq!(outcome.key_id, attempted_key);
         let success_requests = success_server.received_requests().await.expect("requests");
         assert_eq!(request_input(&success_requests[0])["keyId"], attempted_key);
+    }
+
+    #[tokio::test]
+    async fn invalid_pin_fails_before_creating_files_or_calling_the_api() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", "123")
+            .await
+            .expect_err("invalid PIN must fail before enrollment");
+        assert_eq!(error.code, crate::error::PIN_INVALID);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+        assert!(!db_meta_path(directory.path()).exists());
+        assert!(!directory.path().join(DATABASE_FILE_NAME).exists());
     }
 
     #[tokio::test]

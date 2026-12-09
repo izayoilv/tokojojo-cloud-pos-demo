@@ -106,7 +106,11 @@ impl PosDatabase {
             return Err(match error {
                 tokio_rusqlite::Error::Error(error) => map_open_error(error),
                 tokio_rusqlite::Error::ConnectionClosed => closed_error(),
-                other => PosError::new(DB_OPEN_FAILED, format!("database setup failed: {other}")),
+                tokio_rusqlite::Error::Close((_, error)) => PosError::new(
+                    DB_OPEN_FAILED,
+                    format!("database setup failed: {}", redact_sql_error(&error)),
+                ),
+                _ => PosError::new(DB_OPEN_FAILED, "database setup failed"),
             });
         }
 
@@ -185,12 +189,15 @@ impl PosDatabase {
     /// Re-encrypts the database with a new raw 32-byte key.
     ///
     /// SQLCipher requires `PRAGMA rekey` on an already-keyed, readable
-    /// database; its `rekey-delete-and-query-wal-2` regression test covers WAL
-    /// mode, and the connection never leaves WAL. A PIN change promotes
-    /// `db-meta.next.json` only after this method returns, so the WAL must not
-    /// still hold re-encrypted pages: checkpoint it into the main file and
-    /// fsync that file first.
-    pub async fn rekey(&self, new_key: &[u8]) -> Result<(), PosError> {
+    /// database. Its `rekey-delete-and-query-wal-2` regression test is
+    /// functional WAL coverage, not a crash test. Because `sqlite3_rekey_v2`
+    /// can report success without applying the new key, callers must prove the
+    /// new key opens the database before promoting `db-meta.next.json`.
+    ///
+    /// This is `pub(crate)` because it is only safe through the PIN-change
+    /// journal protocol in [`crate::auth::SessionManager::change_pin`]: the WAL
+    /// is checkpointed and the main file fsynced before the journal is promoted.
+    pub(crate) async fn rekey(&self, new_key: &[u8]) -> Result<(), PosError> {
         if new_key.len() != DB_KEY_LEN {
             return Err(PosError::new(
                 DB_KEY_INVALID,
@@ -266,13 +273,17 @@ fn ensure_database_file(path: &Path) -> Result<(), PosError> {
 }
 
 fn map_open_error(error: rusqlite::Error) -> PosError {
+    let message = redact_sql_error(&error);
     let mapped = if is_not_a_database(&error) {
         PosError::new(
             DB_KEY_INVALID,
-            format!("database key is invalid (NOTADB): {error}"),
+            format!("database key is invalid (NOTADB): {message}"),
         )
     } else {
-        PosError::new(DB_OPEN_FAILED, format!("failed to open database: {error}"))
+        PosError::new(
+            DB_OPEN_FAILED,
+            format!("failed to open database: {message}"),
+        )
     };
     tracing::warn!(
         code = mapped.code,
@@ -320,6 +331,7 @@ fn map_close_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
 fn map_rekey_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
     match error {
         tokio_rusqlite::Error::Error(error) => {
+            let message = redact_sql_error(&error);
             let retryable = matches!(
                 &error,
                 rusqlite::Error::SqliteFailure(code, _)
@@ -329,13 +341,33 @@ fn map_rekey_error(error: tokio_rusqlite::Error<rusqlite::Error>) -> PosError {
                     )
             );
             if retryable {
-                PosError::retryable(DB_QUERY_FAILED, format!("database rekey failed: {error}"))
+                PosError::retryable(DB_QUERY_FAILED, format!("database rekey failed: {message}"))
             } else {
-                PosError::new(DB_QUERY_FAILED, format!("database rekey failed: {error}"))
+                PosError::new(DB_QUERY_FAILED, format!("database rekey failed: {message}"))
             }
         }
         tokio_rusqlite::Error::ConnectionClosed => closed_error(),
+        tokio_rusqlite::Error::Close((_, error)) => PosError::new(
+            DB_QUERY_FAILED,
+            format!("database rekey failed: {}", redact_sql_error(&error)),
+        ),
         _ => PosError::new(DB_QUERY_FAILED, "database rekey failed"),
+    }
+}
+
+/// Formats a rusqlite error without the SQL text or offset.
+///
+/// `rusqlite::Error::SqlInputError` Display embeds the full SQL string, which
+/// would copy `PRAGMA key/rekey = "x'<64 hex>'"` key material into a `PosError`
+/// or log line when statement preparation fails.
+fn redact_sql_error(error: &rusqlite::Error) -> String {
+    match error {
+        rusqlite::Error::SqlInputError {
+            error: sqlite_error,
+            msg,
+            ..
+        } => format!("{msg} ({sqlite_error})"),
+        other => other.to_string(),
     }
 }
 
@@ -360,7 +392,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::error::{DB_KEY_INVALID, DB_MISSING, DB_SCHEMA_TOO_NEW};
+    use crate::error::{
+        DB_KEY_INVALID, DB_MISSING, DB_OPEN_FAILED, DB_QUERY_FAILED, DB_SCHEMA_TOO_NEW,
+    };
 
     const TEST_KEY: [u8; 32] = [0x42; 32];
     const OTHER_KEY: [u8; 32] = [0x24; 32];
@@ -658,6 +692,34 @@ mod tests {
             .expect("read setting after rekeys");
         assert_eq!(value, "42");
         database.close().await.expect("close database");
+    }
+
+    #[test]
+    fn sql_input_errors_never_include_key_material() {
+        let key_hex = hex::encode(TEST_KEY);
+        let sql_error = || rusqlite::Error::SqlInputError {
+            error: rusqlite::ffi::Error::new(1),
+            msg: "near \"PRAGMA\": syntax error".to_owned(),
+            sql: format!("PRAGMA key = \"x'{}'\";", key_hex),
+            offset: 0,
+        };
+
+        let open_error = map_open_error(sql_error());
+        assert_eq!(open_error.code, DB_OPEN_FAILED);
+        assert!(open_error.message.contains("syntax error"));
+        assert!(
+            !open_error.message.contains(&key_hex),
+            "open error leaked key material: {}",
+            open_error.message
+        );
+
+        let rekey_error = map_rekey_error(tokio_rusqlite::Error::Error(sql_error()));
+        assert_eq!(rekey_error.code, DB_QUERY_FAILED);
+        assert!(
+            !rekey_error.message.contains(&key_hex),
+            "rekey error leaked key material: {}",
+            rekey_error.message
+        );
     }
 
     #[tokio::test]

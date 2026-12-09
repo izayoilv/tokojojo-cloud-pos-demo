@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 use super::device::DeviceKey;
 use super::enroll::DATABASE_FILE_NAME;
 use super::nonce::{self, DeviceOperation};
+use super::validate_pin;
 use crate::api::ApiClient;
 use crate::api::error::{
     DEVICE_REVOKED, GRACE_EXPIRED, INVALID_SIGNATURE, UNAUTHENTICATED, USER_DISABLED,
@@ -38,7 +39,7 @@ use crate::db::repos::auth::AuthState;
 use crate::db::repos::meta::DeviceStatus;
 use crate::error::{
     AUTH_REQUIRED, BLOCKED, DB_KEY_INVALID, DB_MISSING, DEVICE_KEY_MISSING, DEVICE_NOT_ENROLLED,
-    LOCK_STATE_INVALID, LOGOUT_PENDING, PosError, SESSION_LOCKED, STORAGE_FAILED,
+    LOCK_STATE_INVALID, LOGOUT_PENDING, PosError, REKEY_FAILED, SESSION_LOCKED, STORAGE_FAILED,
 };
 use crate::metadata::{
     DbMeta, LockState, cleanup_db_meta_next, db_meta_next_path, db_meta_path, lock_state_path,
@@ -299,7 +300,10 @@ impl SessionManager {
         Ok(outcome_from_state(&reset, true))
     }
 
-    /// Resolves the verified `db-meta.json` that matches `pin` before opening.
+    /// Pre-open resolver for the verified `db-meta.json` that matches `pin`.
+    ///
+    /// Callers must hold the session mutex; this is not an IPC entry point.
+    /// Task 17 must call [`SessionManager::unlock`], never this method.
     ///
     /// A MAC-verified `db-meta.next.json` is tried first because a crash may
     /// have rekeyed the database before the journal could be promoted. If the
@@ -307,7 +311,7 @@ impl SessionManager {
     /// journal was written before the rekey and is stale. If neither opens, the
     /// journal is left in place: it may be the only record of the key for a
     /// database that was rekeyed just before the crash.
-    pub async fn resolve_db_meta(&self, pin: &str) -> Result<DbMeta, PosError> {
+    pub(crate) async fn resolve_db_meta(&self, pin: &str) -> Result<DbMeta, PosError> {
         let next = match read_db_meta(&db_meta_next_path(&self.data_dir)) {
             Ok(meta) => match verify_db_meta(&meta, &self.pepper) {
                 Ok(()) => Some(meta),
@@ -392,28 +396,70 @@ impl SessionManager {
 
     /// Changes the PIN for an unlocked terminal through a crash-safe journal.
     ///
-    /// Ordering is fixed: verify the old PIN, write and fsync the MACed
-    /// `db-meta.next.json`, rekey the live connection (checkpoint plus fsync),
-    /// atomically promote the journal, then reset `lock-state.json`. A failure
-    /// after the journal is written leaves it in place. Before retrying after a
-    /// failure, call [`SessionManager::resolve_db_meta`] with the PIN being
-    /// retried: the journal holds the new key if the rekey applied, and the old
-    /// PIN resolves against the current metadata if it did not.
+    /// Ordering: validate the new PIN, read and MAC-verify `lock-state.json`,
+    /// resolve any pending journal with the old PIN, prove the old PIN, reset
+    /// `lock-state.json`, write and fsync the MACed `db-meta.next.json`, rekey
+    /// the live connection, prove the new key opens the database, promote the
+    /// journal, and return. Resetting the lock state before the journal closes
+    /// the window where a crash after promotion would leave a support lock.
+    ///
+    /// A failure before promotion leaves `db-meta.next.json` in place. After
+    /// promotion the PIN is the new one even if a later step fails. Retry by
+    /// calling `change_pin` again (it resolves a pending journal with the PIN
+    /// being retried) or, after locking, by calling `unlock`.
     pub async fn change_pin(&self, old_pin: &str, new_pin: &str) -> Result<(), PosError> {
         let session = self.inner.lock().await;
         let inner = session.as_ref().ok_or_else(session_locked)?;
+        let now = self.now();
 
-        let current = self.read_meta()?;
+        let mut lock_state = match read_lock_state(&lock_state_path(&self.data_dir)) {
+            Ok(state) => {
+                verify_lock_state(&state, &self.pepper)?;
+                state
+            }
+            Err(error) if error.code == crate::error::LOCK_STATE_MISSING => LockState::default(),
+            Err(error) => return Err(error),
+        };
+        if lock_state.failed_attempts >= MAX_UNLOCK_ATTEMPTS {
+            return Err(PosError::new(
+                LOCK_STATE_INVALID,
+                "unlock attempts are exhausted; support must reset the terminal before the PIN can change",
+            ));
+        }
+
+        validate_pin(new_pin)?;
+
+        let current = match self.resolve_db_meta(old_pin).await {
+            Ok(current) => current,
+            Err(error) if error.code == DB_KEY_INVALID => {
+                self.record_failure(&mut lock_state, now)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+
         let old_pin_key = derive_pin_key(old_pin, &current)?;
         let old_db_key = derive_db_key(old_pin_key.as_slice(), &self.pepper);
         drop(old_pin_key);
-        let probe = PosDatabase::open_existing(
+        let probe = match PosDatabase::open_existing(
             &self.data_dir.join(DATABASE_FILE_NAME),
             old_db_key.as_slice(),
         )
-        .await?;
+        .await
+        {
+            Ok(probe) => probe,
+            Err(error) if error.code == DB_KEY_INVALID => {
+                self.record_failure(&mut lock_state, now)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         drop(old_db_key);
         probe.close().await?;
+
+        let mut reset = LockState::default();
+        reset.sign_mac(&self.pepper)?;
+        write_lock_state_atomic(&lock_state_path(&self.data_dir), &reset, &self.pepper)?;
 
         let next = current.with_fresh_salt(&self.pepper)?;
         let new_pin_key = derive_pin_key(new_pin, &next)?;
@@ -421,12 +467,50 @@ impl SessionManager {
         drop(new_pin_key);
 
         write_db_meta_next(&self.data_dir, &next, &self.pepper)?;
-        inner.database.rekey(new_db_key.as_slice()).await?;
-        promote_db_meta_next(&self.data_dir, &self.pepper)?;
+        let rekey_result = inner.database.rekey(new_db_key.as_slice()).await;
+        self.finish_pin_change(&next, new_pin, rekey_result).await
+    }
 
-        let mut reset = LockState::default();
-        reset.sign_mac(&self.pepper)?;
-        write_lock_state_atomic(&lock_state_path(&self.data_dir), &reset, &self.pepper)
+    /// Proves the rekeyed database opens with the new key before promoting.
+    ///
+    /// `sqlite3_rekey_v2` can return `SQLITE_OK` without applying the key or
+    /// committing, so the rekey return value alone is not proof. Conversely, a
+    /// reported failure followed by a successful probe means the rekey landed
+    /// and the journal must still be promoted.
+    async fn finish_pin_change(
+        &self,
+        next: &DbMeta,
+        new_pin: &str,
+        rekey_result: Result<(), PosError>,
+    ) -> Result<(), PosError> {
+        let probe_result = self.probe_database_key(next, new_pin).await;
+
+        match (rekey_result, probe_result) {
+            (Ok(()), Ok(())) => {
+                promote_db_meta_next(&self.data_dir, &self.pepper)?;
+                Ok(())
+            }
+            (Ok(()), Err(error)) if error.code == DB_KEY_INVALID => Err(PosError::new(
+                REKEY_FAILED,
+                "the PIN change did not complete; the old PIN may still work",
+            )),
+            (Ok(()), Err(error)) => Err(error),
+            (Err(rekey_error), Ok(())) => {
+                tracing::warn!(
+                    code = rekey_error.code,
+                    retryable = rekey_error.retryable,
+                    "database rekey reported an error but the new key opens; promoting the PIN journal"
+                );
+                promote_db_meta_next(&self.data_dir, &self.pepper)?;
+                Ok(())
+            }
+            (Err(rekey_error), Err(error)) if error.code == DB_KEY_INVALID => Err(PosError {
+                code: REKEY_FAILED,
+                message: "the PIN change did not complete; the old PIN may still work".to_owned(),
+                retryable: rekey_error.retryable,
+            }),
+            (Err(_rekey_error), Err(error)) => Err(error),
+        }
     }
 
     pub async fn database(&self) -> Result<PosDatabase, PosError> {
@@ -1336,9 +1420,13 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::crypto::{b64url_encode, derive_db_key, derive_pin_key};
     use crate::db::repos::meta::DeviceStatus;
-    use crate::error::{DB_KEY_INVALID, DB_META_MISSING, DB_MISSING, LOGOUT_PENDING};
+    use crate::error::{
+        DB_KEY_INVALID, DB_META_MISSING, DB_MISSING, DB_QUERY_FAILED, LOCK_STATE_INVALID,
+        LOGOUT_PENDING, PIN_INVALID, REKEY_FAILED,
+    };
     use crate::metadata::{
-        DB_META_FORMAT, HKDF_INFO, HKDF_SHA256, KDF_ARGON2ID, db_meta_next_path, write_db_meta_next,
+        DB_META_FORMAT, HKDF_INFO, HKDF_SHA256, KDF_ARGON2ID, db_meta_next_path,
+        promote_db_meta_next, write_db_meta_next,
     };
 
     const TEST_PEPPER: [u8; 32] = [0x5a; 32];
@@ -2066,8 +2154,8 @@ mod tests {
         let lock_state = read_lock_state(&lock_state_path(directory.path())).expect("lock state");
         verify_lock_state(&lock_state, &TEST_PEPPER).expect("lock state MAC");
         assert_eq!(
-            lock_state.failed_attempts, 3,
-            "change_pin must not touch lock-state attempts"
+            lock_state.failed_attempts, 4,
+            "change_pin must persist a wrong old-PIN attempt"
         );
 
         manager.lock().await.expect("lock");
@@ -2155,7 +2243,247 @@ mod tests {
         manager.lock().await.expect("lock");
     }
 
-    async fn simulate_crash_between_rekey_and_promotion(directory: &TempDir) -> (DbMeta, DbMeta) {
+    #[tokio::test]
+    async fn change_pin_rejects_invalid_new_pins_before_touching_the_database() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("db-meta");
+
+        for invalid in ["", "123", "1234567", "12a45"] {
+            let error = manager
+                .change_pin(PIN, invalid)
+                .await
+                .expect_err("invalid new PIN must be rejected");
+            assert_eq!(error.code, PIN_INVALID, "PIN {invalid:?}");
+            assert!(
+                !db_meta_next_path(directory.path()).exists(),
+                "an invalid new PIN must not write the journal"
+            );
+            assert_eq!(
+                read_db_meta(&db_meta_path(directory.path())).expect("db-meta"),
+                current,
+                "an invalid new PIN must not rewrite db-meta"
+            );
+            let lock_state =
+                read_lock_state(&lock_state_path(directory.path())).expect("lock state");
+            verify_lock_state(&lock_state, &TEST_PEPPER).expect("lock state MAC");
+            assert_eq!(lock_state.failed_attempts, 0);
+        }
+
+        manager
+            .change_pin(PIN, "1234")
+            .await
+            .expect("a 4-digit new PIN must be accepted");
+        manager.lock().await.expect("lock");
+        let old_outcome = manager.unlock(PIN).await.expect("old PIN outcome");
+        assert!(!old_outcome.unlocked);
+        let new_outcome = manager.unlock("1234").await.expect("4-digit PIN unlocks");
+        assert!(new_outcome.unlocked);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn change_pin_refuses_a_support_locked_terminal() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("db-meta");
+
+        let mut support = LockState {
+            failed_attempts: MAX_UNLOCK_ATTEMPTS,
+            locked_until: None,
+            mac_b64: String::new(),
+        };
+        support.sign_mac(&TEST_PEPPER).expect("sign support lock");
+        write_lock_state_atomic(&lock_state_path(directory.path()), &support, &TEST_PEPPER)
+            .expect("write support lock");
+
+        let error = manager
+            .change_pin(PIN, NEW_PIN)
+            .await
+            .expect_err("a support lock must block PIN changes");
+        assert_eq!(error.code, LOCK_STATE_INVALID);
+        assert!(
+            error.message.contains("support"),
+            "support message: {}",
+            error.message
+        );
+        assert!(!db_meta_next_path(directory.path()).exists());
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("db-meta"),
+            current
+        );
+        let lock_state = read_lock_state(&lock_state_path(directory.path())).expect("lock state");
+        verify_lock_state(&lock_state, &TEST_PEPPER).expect("support lock survives");
+        assert_eq!(lock_state.failed_attempts, MAX_UNLOCK_ATTEMPTS);
+
+        let database = open_database_with(&directory, &current, PIN).await;
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn change_pin_refuses_a_tampered_lock_state() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("db-meta");
+
+        let tampered = json!({
+            "failed_attempts": 0,
+            "locked_until": null,
+            "mac_b64": b64url_encode(&[0u8; 32]),
+        });
+        std::fs::write(
+            lock_state_path(directory.path()),
+            serde_json::to_vec(&tampered).expect("tampered lock state"),
+        )
+        .expect("write tampered lock state");
+
+        let error = manager
+            .change_pin(PIN, NEW_PIN)
+            .await
+            .expect_err("a tampered lock state must fail closed");
+        assert_eq!(error.code, LOCK_STATE_INVALID);
+        assert!(!db_meta_next_path(directory.path()).exists());
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("db-meta"),
+            current
+        );
+
+        let database = open_database_with(&directory, &current, PIN).await;
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn lock_state_is_already_reset_when_a_crash_follows_journal_promotion() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current.with_fresh_salt(&TEST_PEPPER).expect("next db-meta");
+
+        let mut reset = LockState::default();
+        reset.sign_mac(&TEST_PEPPER).expect("sign reset");
+        write_lock_state_atomic(&lock_state_path(directory.path()), &reset, &TEST_PEPPER)
+            .expect("write pre-journal reset");
+
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write journal");
+        let database = open_database_with(&directory, &current, PIN).await;
+        database
+            .rekey(key_for(NEW_PIN, &next).as_slice())
+            .await
+            .expect("rekey database");
+        database.close().await.expect("close database");
+        promote_db_meta_next(directory.path(), &TEST_PEPPER).expect("simulate promotion");
+        assert!(!db_meta_next_path(directory.path()).exists());
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        let outcome = manager
+            .unlock(NEW_PIN)
+            .await
+            .expect("new PIN works after the simulated promotion crash");
+        assert!(outcome.unlocked);
+        assert_eq!(outcome.failed_attempts, 0);
+        assert_eq!(outcome.attempts_remaining, MAX_UNLOCK_ATTEMPTS);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn change_pin_retries_after_a_rekey_completed_before_promotion() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let (current, next) = simulate_completed_rekey_before_promotion(&directory).await;
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager
+            .unlock(NEW_PIN)
+            .await
+            .expect("unlock the rekeyed database");
+        // Recreate the on-disk pre-promotion state while the live session keeps
+        // the already-rekeyed connection, as after a failed promotion.
+        std::fs::write(
+            db_meta_path(directory.path()),
+            serde_json::to_vec(&current).expect("current db-meta"),
+        )
+        .expect("restore current db-meta");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("restore pending journal");
+
+        manager
+            .change_pin(NEW_PIN, "112233")
+            .await
+            .expect("the retry must resolve the pending journal");
+        assert!(
+            !db_meta_next_path(directory.path()).exists(),
+            "the retry must leave no journal"
+        );
+        let promoted = read_db_meta(&db_meta_path(directory.path())).expect("promoted db-meta");
+        verify_db_meta(&promoted, &TEST_PEPPER).expect("promoted db-meta MAC");
+        assert_ne!(promoted, next, "the retry must apply another fresh salt");
+
+        manager.lock().await.expect("lock");
+        let old_outcome = manager.unlock(PIN).await.expect("old PIN outcome");
+        assert!(!old_outcome.unlocked);
+        let new_outcome = manager
+            .unlock(NEW_PIN)
+            .await
+            .expect("intermediate PIN outcome");
+        assert!(!new_outcome.unlocked);
+        let final_outcome = manager.unlock("112233").await.expect("retry PIN unlocks");
+        assert!(final_outcome.unlocked);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn change_pin_persists_an_attempt_when_resolution_fails() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current
+            .with_fresh_salt(&TEST_PEPPER)
+            .expect("stale journal");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write stale journal");
+
+        let error = manager
+            .change_pin("000000", NEW_PIN)
+            .await
+            .expect_err("the wrong old PIN must fail during resolution");
+        assert_eq!(error.code, DB_KEY_INVALID);
+        assert!(
+            db_meta_next_path(directory.path()).exists(),
+            "a journal that neither key opens must be retained"
+        );
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("db-meta"),
+            current
+        );
+        let lock_state = read_lock_state(&lock_state_path(directory.path())).expect("lock state");
+        verify_lock_state(&lock_state, &TEST_PEPPER).expect("lock state MAC");
+        assert_eq!(
+            lock_state.failed_attempts, 1,
+            "resolution failure must persist one attempt"
+        );
+    }
+
+    async fn simulate_completed_rekey_before_promotion(directory: &TempDir) -> (DbMeta, DbMeta) {
         let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
         let database = open_database_with(directory, &current, PIN).await;
         seed_setting(&database, "probe.setting", "survives-crash").await;
@@ -2173,11 +2501,160 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn finish_pin_change_keeps_the_journal_when_the_new_key_does_not_open() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current.with_fresh_salt(&TEST_PEPPER).expect("next db-meta");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write journal");
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        let error = manager
+            .finish_pin_change(&next, NEW_PIN, Ok(()))
+            .await
+            .expect_err("an unproven rekey must not promote");
+        assert_eq!(error.code, REKEY_FAILED);
+        assert!(!error.retryable);
+        assert!(
+            error.message.contains("old PIN may still work"),
+            "error message: {}",
+            error.message
+        );
+        assert!(
+            db_meta_next_path(directory.path()).exists(),
+            "the journal must survive a failed key probe"
+        );
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("current db-meta"),
+            current,
+            "a failed probe must not promote the journal"
+        );
+
+        let outcome = manager.unlock(PIN).await.expect("old PIN still works");
+        assert!(outcome.unlocked);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn finish_pin_change_trusts_the_probe_when_rekey_reported_an_error() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current.with_fresh_salt(&TEST_PEPPER).expect("next db-meta");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write journal");
+        let database = open_database_with(&directory, &current, PIN).await;
+        database
+            .rekey(key_for(NEW_PIN, &next).as_slice())
+            .await
+            .expect("apply the rekey");
+        database.close().await.expect("close database");
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager
+            .finish_pin_change(
+                &next,
+                NEW_PIN,
+                Err(PosError::retryable(
+                    DB_QUERY_FAILED,
+                    "simulated rekey error",
+                )),
+            )
+            .await
+            .expect("a probe that opens the database proves the rekey applied");
+        assert!(!db_meta_next_path(directory.path()).exists());
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("promoted db-meta"),
+            next
+        );
+
+        let outcome = manager.unlock(NEW_PIN).await.expect("new PIN unlocks");
+        assert!(outcome.unlocked);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn finish_pin_change_preserves_retryability_when_rekey_and_probe_fail() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current.with_fresh_salt(&TEST_PEPPER).expect("next db-meta");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write journal");
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        let error = manager
+            .finish_pin_change(
+                &next,
+                NEW_PIN,
+                Err(PosError::retryable(
+                    DB_QUERY_FAILED,
+                    "simulated rekey error",
+                )),
+            )
+            .await
+            .expect_err("both the rekey and the probe failed");
+        assert_eq!(error.code, REKEY_FAILED);
+        assert!(error.retryable, "the original retryability must survive");
+        assert!(db_meta_next_path(directory.path()).exists());
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("current db-meta"),
+            current
+        );
+
+        let outcome = manager.unlock(PIN).await.expect("old PIN still works");
+        assert!(outcome.unlocked);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn finish_pin_change_propagates_non_key_probe_errors() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let current = read_db_meta(&db_meta_path(directory.path())).expect("current db-meta");
+        let next = current.with_fresh_salt(&TEST_PEPPER).expect("next db-meta");
+        write_db_meta_next(directory.path(), &next, &TEST_PEPPER).expect("write journal");
+        let database = open_database_with(&directory, &current, PIN).await;
+        database
+            .rekey(key_for(NEW_PIN, &next).as_slice())
+            .await
+            .expect("rekey database");
+        let future_version = crate::db::SUPPORTED_SCHEMA_VERSION + 1;
+        database
+            .connection()
+            .call(move |connection| connection.pragma_update(None, "user_version", future_version))
+            .await
+            .expect("set future schema version");
+        database.close().await.expect("close database");
+
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        let error = manager
+            .finish_pin_change(&next, NEW_PIN, Ok(()))
+            .await
+            .expect_err("schema-too-new must propagate");
+        assert_eq!(error.code, crate::error::DB_SCHEMA_TOO_NEW);
+        assert!(
+            db_meta_next_path(directory.path()).exists(),
+            "non-key probe errors must not promote the journal"
+        );
+        assert_eq!(
+            read_db_meta(&db_meta_path(directory.path())).expect("current db-meta"),
+            current
+        );
+    }
+
+    #[tokio::test]
     async fn resolve_db_meta_promotes_the_journal_after_a_crash_between_rekey_and_promotion() {
         let server = MockServer::start().await;
         let directory = TempDir::new().expect("temp dir");
         create_store(&directory, None).await;
-        let (current, next) = simulate_crash_between_rekey_and_promotion(&directory).await;
+        let (current, next) = simulate_completed_rekey_before_promotion(&directory).await;
 
         let clock = TestClock::new();
         let manager = session_manager(&server, &directory, &clock);
@@ -2223,7 +2700,7 @@ mod tests {
         let server = MockServer::start().await;
         let directory = TempDir::new().expect("temp dir");
         create_store(&directory, None).await;
-        let (current, _next) = simulate_crash_between_rekey_and_promotion(&directory).await;
+        let (current, _next) = simulate_completed_rekey_before_promotion(&directory).await;
 
         let clock = TestClock::new();
         let manager = session_manager(&server, &directory, &clock);
@@ -2256,7 +2733,7 @@ mod tests {
         let server = MockServer::start().await;
         let directory = TempDir::new().expect("temp dir");
         create_store(&directory, None).await;
-        let (_current, next) = simulate_crash_between_rekey_and_promotion(&directory).await;
+        let (_current, next) = simulate_completed_rekey_before_promotion(&directory).await;
 
         let clock = TestClock::new();
         let manager = session_manager(&server, &directory, &clock);
