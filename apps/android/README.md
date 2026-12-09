@@ -69,6 +69,10 @@ platform work.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
   demo credentials/UI strings. No demo/mock data or demo approval controls ship
   in `src/main`; test doubles live only under `src/test` and `src/androidTest`.
+- A release build requires `-PTOKOJOJO_API_BASE_URL=https://<host>`; the build
+  fails with a clear error when it is missing, not HTTPS, contains credentials
+  or a query/fragment, or still points at `api.tokojojo.example`. Debug keeps
+  `http://10.0.2.2:3000`.
 
 ## Auth flow
 
@@ -283,7 +287,8 @@ combination. SDK versions live in `gradle/libs.versions.toml`;
 ```bash
 cd apps/android
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
-./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings --no-daemon
+./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings \
+  -PTOKOJOJO_API_BASE_URL=https://api.example.test --no-daemon
 ```
 
 CI runs the same Android gates. Also run the repository pre-commit hooks;

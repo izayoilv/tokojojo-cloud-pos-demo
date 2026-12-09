@@ -3,6 +3,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URI
 import java.util.zip.ZipFile
 
 plugins {
@@ -13,6 +14,42 @@ plugins {
     alias(libs.plugins.metro)
     alias(libs.plugins.ksp)
 }
+
+fun validatedReleaseApiBaseUrl(): String {
+    val value =
+        providers
+            .gradleProperty("TOKOJOJO_API_BASE_URL")
+            .orNull
+            ?.trim()
+            .orEmpty()
+    if (value.isEmpty()) {
+        throw GradleException(
+            "TOKOJOJO_API_BASE_URL is required for release builds. " +
+                "Pass -PTOKOJOJO_API_BASE_URL=https://your-api-host.",
+        )
+    }
+    val uri =
+        runCatching { URI(value) }.getOrNull()
+            ?: throw GradleException("TOKOJOJO_API_BASE_URL must be a valid URL.")
+    if (uri.scheme != "https" ||
+        uri.host.isNullOrBlank() ||
+        uri.userInfo != null ||
+        uri.query != null ||
+        uri.fragment != null ||
+        value.contains("api.tokojojo.example")
+    ) {
+        throw GradleException(
+            "TOKOJOJO_API_BASE_URL must be a plain https:// host URL without " +
+                "credentials, query, fragment, or the example placeholder.",
+        )
+    }
+    return value.trimEnd('/')
+}
+
+val releaseRequested =
+    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+val releaseApiBaseUrl =
+    if (releaseRequested) validatedReleaseApiBaseUrl() else "https://api.tokojojo.example"
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
@@ -59,6 +96,11 @@ android {
             )
         }
         release {
+            buildConfigField(
+                "String",
+                "API_BASE_URL",
+                "\"$releaseApiBaseUrl\"",
+            )
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
