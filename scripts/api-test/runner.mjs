@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+
+import { loadSchema, operationList } from "./lib/graphql.mjs";
+import { webLogin } from "./lib/auth.mjs";
+import { newRunId } from "./lib/native.mjs";
+import { isLocalUrl, startThrowaway } from "./lib/spawn.mjs";
+import { Recorder, printConsole, writeReports } from "./lib/report.mjs";
+import { runWebFlow } from "./tests/web.mjs";
+import { runAndroidFlow } from "./tests/android.mjs";
+import { runRoleMatrix } from "./tests/matrix.mjs";
+import { runUnauthenticatedProbes } from "./tests/unauth.mjs";
+import { runHttpChecks } from "./tests/http.mjs";
+import { runErrorChecks } from "./tests/errors.mjs";
+import { checkCoverage } from "./tests/coverage.mjs";
+
+const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const args = process.argv.slice(2);
+const value = (name, fallback = null) => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : fallback;
+};
+const flag = (name) => args.includes(name);
+const clientProfile = value("--client", "all");
+if (!["web", "android", "all"].includes(clientProfile)) {
+  console.error(`invalid --client ${clientProfile}; use web, android, or all`);
+  process.exit(2);
+}
+const baseUrlArg = value("--base-url", "http://localhost:3000");
+if (!isLocalUrl(baseUrlArg) && !flag("--i-know-this-is-not-production")) {
+  console.error(
+    "refusing non-local --base-url without --i-know-this-is-not-production",
+  );
+  process.exit(2);
+}
+if (
+  flag("--spawn") &&
+  !isLocalUrl(baseUrlArg) &&
+  baseUrlArg !== "http://localhost:3000"
+) {
+  console.error("--spawn cannot be combined with a non-local --base-url");
+  process.exit(2);
+}
+
+const stamp = new Date()
+  .toISOString()
+  .replace(/[-:.TZ]/g, "")
+  .slice(0, 15);
+const outDir = join(root, "scripts/api-test/out", stamp);
+mkdirSync(outDir, { recursive: true });
+const rec = new Recorder(clientProfile);
+const runId = newRunId("showcase");
+let spawned = null;
+let exitCode = 1;
+
+try {
+  let baseUrl = baseUrlArg;
+  if (flag("--spawn")) {
+    console.log("Starting throwaway PostgreSQL and API...");
+    spawned = await startThrowaway({ root, outDir });
+    baseUrl = spawned.baseUrl;
+  }
+  const health = await fetch(`${baseUrl}/healthz`);
+  if (!health.ok) throw new Error(`healthz returned ${health.status}`);
+
+  const schema = loadSchema(root);
+  const operations = operationList(schema);
+  const clients = {
+    owner: await webLogin(baseUrl, "owner"),
+    admin: await webLogin(baseUrl, "admin"),
+    cashier: await webLogin(baseUrl, "kasir"),
+    warehouse: await webLogin(baseUrl, "gudang"),
+  };
+  const ctx = {
+    root,
+    baseUrl,
+    schema,
+    operations,
+    clients,
+    rec,
+    profile: clientProfile,
+    covered: new Set(),
+    errorReached: new Set(),
+    ids: {},
+    runId,
+    errorCodes: [],
+    roleMatrix: [],
+  };
+
+  if (clientProfile === "web" || clientProfile === "all") {
+    try {
+      await runWebFlow(ctx);
+      // The logout test rotates the gudang session; restore the warehouse client
+      // before the role matrix uses it.
+      ctx.clients.warehouse = await webLogin(baseUrl, "gudang");
+      rec.pass("flow.web", "flow", "web business flow completed", Date.now());
+    } catch (error) {
+      rec.fail(
+        "flow.web",
+        "flow",
+        "web flow crashed",
+        { message: error.message },
+        Date.now(),
+      );
+    }
+  }
+  if (clientProfile === "android" || clientProfile === "all") {
+    try {
+      await runAndroidFlow(ctx);
+      rec.pass(
+        "flow.android",
+        "flow",
+        "android flow completed",
+        Date.now(),
+        "android",
+      );
+    } catch (error) {
+      rec.fail(
+        "flow.android",
+        "flow",
+        "android flow crashed",
+        { message: error.message },
+        Date.now(),
+        "android",
+      );
+    }
+  }
+
+  await runRoleMatrix(ctx);
+  await runUnauthenticatedProbes(ctx);
+  await runHttpChecks(ctx);
+  await runErrorChecks(ctx);
+
+  const coverage = checkCoverage(ctx);
+  const summary = rec.summary();
+  const meta = {
+    gitSha: execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim(),
+    branch:
+      execFileSync("git", ["branch", "--show-current"], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim() || "(detached)",
+    date: new Date().toISOString(),
+    profile: clientProfile,
+    baseUrl,
+    records: rec.records,
+    coverage,
+    roleMatrix: ctx.roleMatrix,
+    errorCodes: ctx.errorCodes,
+    summary,
+    findings: [
+      {
+        id: "API-1",
+        severity: "behavior / owner decision",
+        detail:
+          "createPurchase accepts unitCost 0; the service rejects only values < 0",
+        file: "apps/api/src/purchasing/service.ts:384",
+      },
+    ],
+    outDir,
+  };
+  writeReports(outDir, meta);
+  const green = printConsole(rec.records, flag("--showcase"));
+  console.log(`report: ${outDir}/report.json`);
+  exitCode =
+    green &&
+    summary.FAIL === 0 &&
+    coverage.every((row) => row.status !== "FAIL")
+      ? 0
+      : 1;
+} catch (error) {
+  console.error(`FATAL: ${error.message}`);
+  console.error(error.stack);
+  try {
+    const fallback = {
+      gitSha: "unknown",
+      branch: "unknown",
+      date: new Date().toISOString(),
+      profile: clientProfile,
+      baseUrl: baseUrlArg,
+      records: rec.records,
+      coverage: [],
+      roleMatrix: [],
+      errorCodes: [],
+      summary: rec.summary(),
+      outDir,
+    };
+    writeReports(outDir, fallback);
+  } catch {}
+  exitCode = 1;
+} finally {
+  if (spawned) await spawned.cleanup();
+}
+process.exit(exitCode);
