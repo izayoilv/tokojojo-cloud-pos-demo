@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 const baseUrl = process.env.TOKOJOJO_API_URL;
 const username = process.env.TOKOJOJO_API_USERNAME;
 const password = process.env.TOKOJOJO_API_PASSWORD;
+const CSRF_COOKIE = "__Host-tokojojo_csrf";
 
 function cookieJar() {
   const cookies = new Map<string, string>();
@@ -16,11 +17,23 @@ function cookieJar() {
   return {
     store(response: Response) {
       for (const header of response.headers.getSetCookie?.() ?? []) {
-        const pair = header.split(";")[0];
+        const [pair = "", ...attributes] = header.split(";");
         const separator = pair.indexOf("=");
         if (separator === -1) continue;
-        cookies.set(pair.slice(0, separator).trim(), pair.slice(separator + 1));
+        const name = pair.slice(0, separator).trim();
+        const value = pair.slice(separator + 1);
+        const expired =
+          value === "" ||
+          attributes.some((attribute) => /^\s*max-age=0\s*$/i.test(attribute));
+        if (expired) {
+          cookies.delete(name);
+        } else {
+          cookies.set(name, value);
+        }
       }
+    },
+    get(name: string): string | undefined {
+      return cookies.get(name);
     },
     header(): string {
       return [...cookies.entries()]
@@ -37,6 +50,7 @@ async function graphql(
   jar: ReturnType<typeof cookieJar>,
   query: string,
   variables: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ): Promise<Response> {
   const response = await fetch(new URL("/graphql", baseUrl), {
     method: "POST",
@@ -45,6 +59,7 @@ async function graphql(
       "X-Client-Platform": "WEB",
       Origin: new URL(baseUrl!).origin,
       ...(jar.header() ? { Cookie: jar.header() } : {}),
+      ...headers,
     },
     body: JSON.stringify({ query, variables }),
   });
@@ -55,7 +70,7 @@ async function graphql(
 describe.skipIf(!baseUrl)(
   "live API (skipped unless TOKOJOJO_API_URL is set)",
   () => {
-    it("logs in, reads me, and logs out over HTTP cookies", async () => {
+    it("logs in, rejects a CSRF-less logout, logs out, and reads me as signed out", async () => {
       if (!username || !password) {
         throw new Error(
           "Set TOKOJOJO_API_USERNAME and TOKOJOJO_API_PASSWORD to run the live test.",
@@ -86,6 +101,37 @@ describe.skipIf(!baseUrl)(
         errors?: unknown;
       };
       expect(meBody.data?.me?.id).toBe(loginBody.data?.login?.user?.id);
+
+      const rejected = await graphql(jar, "mutation LiveLogout { logout }", {});
+      const rejectedBody = (await rejected.json()) as {
+        errors?: Array<{ extensions?: { code?: string } }>;
+      };
+      expect(rejectedBody.errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+
+      const csrf = jar.get(CSRF_COOKIE);
+      expect(csrf).toBeTruthy();
+      const logout = await graphql(
+        jar,
+        "mutation LiveLogout { logout }",
+        {},
+        { "X-CSRF-Token": csrf! },
+      );
+      const logoutBody = (await logout.json()) as {
+        data?: { logout?: boolean };
+        errors?: unknown;
+      };
+      expect(logoutBody.errors).toBeUndefined();
+      expect(logoutBody.data?.logout).toBe(true);
+
+      const signedOut = await graphql(jar, "query LiveMe { me { id } }", {});
+      const signedOutBody = (await signedOut.json()) as {
+        data?: { me?: unknown };
+        errors?: Array<{ extensions?: { code?: string } }>;
+      };
+      expect(signedOutBody.data?.me ?? null).toBeNull();
+      expect(signedOutBody.errors?.[0]?.extensions?.code).toBe(
+        "UNAUTHENTICATED",
+      );
 
       jar.clear();
     });
