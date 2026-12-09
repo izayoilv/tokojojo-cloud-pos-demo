@@ -61,7 +61,7 @@ pub fn run() -> Result<(), PosError> {
     let lifecycle_slot = kiosk::lifecycle_slot();
     let setup_slot = lifecycle_slot.clone();
 
-    let run_result = tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(move |_app| {
             if let Err(error) = start_kiosk(guard, setup_slot) {
                 tracing::error!(
@@ -75,7 +75,16 @@ pub fn run() -> Result<(), PosError> {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![app_info])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map_err(|tauri_error| {
+            PosError::new(
+                error::APP_START_FAILED,
+                format!("Tauri application failed to build: {tauri_error}"),
+            )
+        })?;
+
+    let exit_code = app.run_return(|_app_handle, _event| {});
+    tracing::info!(exit_code, "Tauri event loop exited");
 
     if let Some(report) = tauri::async_runtime::block_on(kiosk::stop_lifecycle(&lifecycle_slot)) {
         tracing::info!(
@@ -86,12 +95,14 @@ pub fn run() -> Result<(), PosError> {
         );
     }
 
-    run_result.map_err(|tauri_error| {
-        PosError::new(
+    if exit_code == 0 {
+        Ok(())
+    } else {
+        Err(PosError::new(
             error::APP_START_FAILED,
-            format!("Tauri application failed: {tauri_error}"),
-        )
-    })
+            format!("Tauri application exited with code {exit_code}"),
+        ))
+    }
 }
 
 fn start_kiosk(guard: kiosk::KioskGuard, slot: kiosk::KioskLifecycleSlot) -> Result<(), PosError> {

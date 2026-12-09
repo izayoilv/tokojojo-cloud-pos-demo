@@ -362,25 +362,73 @@ impl KioskLifecycle {
 }
 
 /// Slot shared by the Tauri setup hook, the SIGTERM task, and the normal exit
-/// path. Whichever path runs first takes the lifecycle; the other becomes a
-/// no-op.
-pub type KioskLifecycleSlot = Arc<Mutex<Option<KioskLifecycle>>>;
+/// path. Whichever path runs first takes the lifecycle; the other waits for the
+/// same shutdown to finish instead of racing it.
+#[derive(Clone)]
+pub struct KioskLifecycleSlot {
+    lifecycle: Arc<Mutex<Option<KioskLifecycle>>>,
+    phase: tokio::sync::watch::Sender<ShutdownPhase>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownPhase {
+    Ready,
+    Stopping,
+    Stopped,
+}
 
 pub fn lifecycle_slot() -> KioskLifecycleSlot {
-    Arc::new(Mutex::new(None))
+    let (phase, _receiver) = tokio::sync::watch::channel(ShutdownPhase::Ready);
+    KioskLifecycleSlot {
+        lifecycle: Arc::new(Mutex::new(None)),
+        phase,
+    }
 }
 
 pub fn store_lifecycle(slot: &KioskLifecycleSlot, lifecycle: KioskLifecycle) {
     *lifecycle_guard(slot) = Some(lifecycle);
+    let _ = slot.phase.send_replace(ShutdownPhase::Ready);
 }
 
 pub async fn stop_lifecycle(slot: &KioskLifecycleSlot) -> Option<ShutdownReport> {
-    let lifecycle = lifecycle_guard(slot).take()?;
-    Some(lifecycle.stop().await)
+    let mut phase = slot.phase.subscribe();
+    loop {
+        let lifecycle = {
+            let mut guard = lifecycle_guard(slot);
+            let current = {
+                let phase_ref = phase.borrow_and_update();
+                *phase_ref
+            };
+            match current {
+                ShutdownPhase::Stopped => return None,
+                ShutdownPhase::Stopping => None,
+                ShutdownPhase::Ready => match guard.take() {
+                    Some(lifecycle) => {
+                        let _ = slot.phase.send_replace(ShutdownPhase::Stopping);
+                        Some(lifecycle)
+                    }
+                    None => {
+                        let _ = slot.phase.send_replace(ShutdownPhase::Stopped);
+                        return None;
+                    }
+                },
+            }
+        };
+
+        if let Some(lifecycle) = lifecycle {
+            let report = lifecycle.stop().await;
+            let _ = slot.phase.send_replace(ShutdownPhase::Stopped);
+            return Some(report);
+        }
+
+        if phase.changed().await.is_err() {
+            return None;
+        }
+    }
 }
 
 fn lifecycle_guard(slot: &KioskLifecycleSlot) -> MutexGuard<'_, Option<KioskLifecycle>> {
-    match slot.lock() {
+    match slot.lifecycle.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
@@ -432,8 +480,8 @@ pub fn install_shutdown_handler(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::process::Command;
-    use std::time::Duration;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
 
     use chrono::{DateTime, Utc};
     use tempfile::TempDir;
@@ -444,6 +492,8 @@ mod tests {
 
     const CROSS_PROCESS_HELPER: &str = "kiosk::tests::cross_process_lock_helper";
     const CROSS_PROCESS_DIR_ENV: &str = "POS_TEST_LOCK_DIR";
+    const SIGTERM_HELPER: &str = "kiosk::tests::sigterm_helper";
+    const SIGTERM_ROOT_ENV: &str = "POS_TEST_SIGTERM_ROOT";
 
     fn data_dir() -> TempDir {
         tempfile::tempdir().expect("temp data dir")
@@ -501,6 +551,81 @@ mod tests {
             child.code(),
             Some(0),
             "another process must acquire the released lock"
+        );
+    }
+
+    #[test]
+    fn sigterm_helper() {
+        let Ok(root) = std::env::var(SIGTERM_ROOT_ENV) else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let data = root.join("data");
+        let runtime_dir = root.join("run");
+        fs::create_dir_all(&data).expect("create helper data dir");
+        fs::create_dir_all(&runtime_dir).expect("create helper runtime dir");
+
+        let runtime = runtime_handle().expect("resolve async runtime");
+        let lifecycle =
+            KioskLifecycle::start(&runtime, &data, &runtime_dir, HEARTBEAT_INTERVAL, None)
+                .expect("start helper lifecycle");
+        let slot = lifecycle_slot();
+        store_lifecycle(&slot, lifecycle);
+        install_shutdown_handler(&runtime, slot).expect("install helper SIGTERM handler");
+
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    fn sigterm_removes_heartbeat_and_exits_zero() {
+        let root = tempfile::tempdir().expect("temp sigterm root");
+        let heartbeat = root.path().join("run").join(HEARTBEAT_FILE_NAME);
+        let mut child = Command::new(std::env::current_exe().expect("test executable"))
+            .arg(SIGTERM_HELPER)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(SIGTERM_ROOT_ENV, root.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn SIGTERM helper");
+
+        let start_deadline = Instant::now() + Duration::from_secs(10);
+        while !heartbeat.exists() {
+            if Instant::now() >= start_deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("SIGTERM helper did not create the heartbeat");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let signal_status = Command::new("kill")
+            .arg("-TERM")
+            .arg(child.id().to_string())
+            .status()
+            .expect("send SIGTERM");
+        assert!(signal_status.success(), "kill must deliver SIGTERM");
+
+        let exit_deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll SIGTERM helper") {
+                break status;
+            }
+            if Instant::now() >= exit_deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("SIGTERM helper did not exit after SIGTERM");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        assert_eq!(status.code(), Some(0), "SIGTERM exit: {status:?}");
+        assert!(
+            !heartbeat.exists(),
+            "SIGTERM must remove the heartbeat before exit"
         );
     }
 
@@ -649,6 +774,32 @@ mod tests {
             .await
             .expect_err("database must be closed after lifecycle stop");
         assert_eq!(error.code, DB_CLOSED);
+    }
+
+    #[tokio::test]
+    async fn concurrent_stop_paths_share_one_shutdown() {
+        let data = data_dir();
+        let runtime = data_dir();
+        let heartbeat_path = runtime.path().join(HEARTBEAT_FILE_NAME);
+        let lifecycle = KioskLifecycle::start(
+            &Handle::current(),
+            data.path(),
+            runtime.path(),
+            Duration::from_secs(10),
+            None,
+        )
+        .expect("start lifecycle");
+        let slot = lifecycle_slot();
+        store_lifecycle(&slot, lifecycle);
+
+        let (first, second) = tokio::join!(stop_lifecycle(&slot), stop_lifecycle(&slot));
+
+        assert!(
+            first.is_some() ^ second.is_some(),
+            "exactly one stop path must perform shutdown"
+        );
+        assert!(!heartbeat_path.exists(), "shutdown must remove heartbeat");
+        KioskGuard::acquire(data.path()).expect("shutdown must release the lock");
     }
 
     #[tokio::test]
