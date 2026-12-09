@@ -37,6 +37,7 @@ use crate::db::PosDatabase;
 use crate::db::repos::Repositories;
 use crate::db::repos::auth::AuthState;
 use crate::db::repos::meta::DeviceStatus;
+use crate::db::repos::users::LocalUser;
 use crate::error::{
     AUTH_REQUIRED, BLOCKED, DB_KEY_INVALID, DB_MISSING, DEVICE_KEY_MISSING, DEVICE_NOT_ENROLLED,
     LOCK_STATE_INVALID, LOGOUT_PENDING, PIN_LOCKED, PosError, REKEY_FAILED, SESSION_LOCKED,
@@ -536,6 +537,70 @@ impl SessionManager {
             .as_ref()
             .map(|inner| inner.database.clone())
             .ok_or_else(session_locked)
+    }
+
+    /// Builds a crate-internal request context for native service calls.
+    ///
+    /// This is plumbing for code such as local-user refresh and the acting-user
+    /// policy. It is deliberately `pub(crate)` and must never be exposed over
+    /// IPC: the webview must neither receive the access token nor choose an
+    /// arbitrary acting user. [`crate::api::RequestContext`] Debug redacts the
+    /// token.
+    pub(crate) async fn request_context(
+        &self,
+        acting_user_id: Option<&str>,
+    ) -> Result<crate::api::RequestContext, PosError> {
+        let session = self.inner.lock().await;
+        let inner = session.as_ref().ok_or_else(session_locked)?;
+        let access_token = inner.access_token.clone().ok_or_else(|| {
+            PosError::new(
+                AUTH_REQUIRED,
+                "an access token is required for this request",
+            )
+        })?;
+        let meta = Repositories::new(&inner.database).meta.load_meta().await?;
+        let device_id = meta
+            .device_id
+            .ok_or_else(|| PosError::new(DEVICE_NOT_ENROLLED, "this terminal is not enrolled"))?;
+
+        Ok(crate::api::RequestContext {
+            access_token: Some(access_token),
+            device_id: Some(device_id),
+            acting_user: acting_user_id.map(str::to_owned),
+            ..crate::api::RequestContext::default()
+        })
+    }
+
+    /// Selects and persists the active cashier for this terminal.
+    pub async fn select_local_user(&self, id: &str) -> Result<LocalUser, PosError> {
+        super::local_users::select_local_user(&self.database().await?, id).await
+    }
+
+    /// Returns the persisted cashier when it is still active.
+    pub async fn default_local_user(&self) -> Result<Option<LocalUser>, PosError> {
+        super::local_users::default_local_user(&self.database().await?).await
+    }
+
+    /// Test-only session installer for service tests without an unlock flow.
+    #[cfg(test)]
+    pub(crate) async fn install_test_session(
+        &self,
+        database: PosDatabase,
+        user_id: Option<&str>,
+        access_token: Option<&str>,
+    ) {
+        let auth = user_id.map(|user_id| AuthState {
+            user_id: Some(user_id.to_owned()),
+            updated_at: now_rfc3339(self.now()),
+            ..AuthState::default()
+        });
+        let access_token = access_token.map(|token| Zeroizing::new(token.to_owned()));
+        let mut session = self.inner.lock().await;
+        *session = Some(SessionInner {
+            database,
+            auth,
+            access_token,
+        });
     }
 
     #[cfg(test)]
@@ -4390,5 +4455,59 @@ mod tests {
                 .and_then(|name| name.to_str()),
             Some("db-meta.json")
         );
+    }
+
+    #[tokio::test]
+    async fn request_context_requires_a_token_and_enrollment_and_redacts_the_token() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        let (_database_directory, path) = crate::db::repos::test_support::temp_db();
+        let database = crate::db::repos::test_support::open_migrated(&path).await;
+
+        manager
+            .install_test_session(database.clone(), Some("user-1"), None)
+            .await;
+        let error = manager
+            .request_context(None)
+            .await
+            .expect_err("no access token");
+        assert_eq!(error.code, AUTH_REQUIRED);
+
+        manager
+            .install_test_session(database.clone(), Some("user-1"), Some("secret-access"))
+            .await;
+        let error = manager
+            .request_context(None)
+            .await
+            .expect_err("no device id");
+        assert_eq!(error.code, DEVICE_NOT_ENROLLED);
+
+        Repositories::new(&database)
+            .meta
+            .set_device_state(Some(DEVICE_ID), Some(DeviceStatus::Active), SERVER_TIME)
+            .await
+            .expect("seed device");
+
+        let context = manager.request_context(None).await.expect("context");
+        assert_eq!(context.device_id.as_deref(), Some(DEVICE_ID));
+        assert_eq!(
+            context.access_token.as_ref().map(|token| token.as_str()),
+            Some("secret-access")
+        );
+        assert!(context.acting_user.is_none());
+        let debug = format!("{context:?}");
+        assert!(
+            !debug.contains("secret-access"),
+            "debug leaked the access token: {debug}"
+        );
+        assert!(debug.contains("[REDACTED]"), "debug: {debug}");
+
+        let acting = manager
+            .request_context(Some("cashier-1"))
+            .await
+            .expect("acting context");
+        assert_eq!(acting.acting_user.as_deref(), Some("cashier-1"));
     }
 }

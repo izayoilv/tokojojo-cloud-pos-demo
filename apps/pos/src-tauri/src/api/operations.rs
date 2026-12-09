@@ -63,6 +63,14 @@ pub struct Logout;
 )]
 pub struct RotateDeviceKey;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/pos_users.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct PosUsers;
+
 #[cfg(test)]
 mod tests {
     fn operation_attribute(source: &str, marker: &str) -> String {

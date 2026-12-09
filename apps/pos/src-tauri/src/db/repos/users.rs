@@ -107,6 +107,68 @@ impl UsersRepository {
         })
         .await
     }
+
+    /// Reconciles the local mirror with a complete server snapshot.
+    ///
+    /// Rows in the snapshot are upserted and missing rows are deactivated in one
+    /// transaction. Rows are never deleted: queued shifts and sales keep their
+    /// `user_id` reference, and `created_at` survives every refresh.
+    pub async fn sync_local_users(
+        &self,
+        users: &[LocalUser],
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let users = users.to_vec();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            for user in &users {
+                transaction.execute(
+                    "INSERT INTO local_users (
+                        id, username, name, role, is_active, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT (id) DO UPDATE SET
+                        username = excluded.username,
+                        name = excluded.name,
+                        role = excluded.role,
+                        is_active = excluded.is_active,
+                        updated_at = excluded.updated_at",
+                    params![
+                        user.id,
+                        user.username,
+                        user.name,
+                        user.role.as_str(),
+                        user.is_active,
+                        user.created_at,
+                        updated_at,
+                    ],
+                )?;
+            }
+
+            // Missing rows are only deactivated. Deletes would break the
+            // `user_id` references kept by queued shifts and sales.
+            let sql = if users.is_empty() {
+                "UPDATE local_users SET is_active = 0, updated_at = ?1".to_owned()
+            } else {
+                let placeholders = std::iter::repeat_n("?", users.len())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "UPDATE local_users SET is_active = 0, updated_at = ?1
+                     WHERE id NOT IN ({placeholders})"
+                )
+            };
+            let mut values: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(users.len() + 1);
+            values.push(&updated_at);
+            for user in &users {
+                values.push(&user.id);
+            }
+            transaction.execute(&sql, values.as_slice())?;
+
+            transaction.commit()
+        })
+        .await
+    }
 }
 
 fn row_to_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalUser> {
@@ -199,6 +261,87 @@ mod tests {
             .expect("deactivated user exists");
         assert!(!deactivated.is_active);
         assert_eq!(deactivated.updated_at, "2026-12-09T02:00:00.000Z");
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn sync_upserts_snapshot_and_deactivates_missing_users() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        let old_created_at = "2026-01-01T00:00:00.000Z";
+
+        let mut existing = user("user-1", "admin", "Admin Lama", UserRole::Admin);
+        existing.created_at = old_created_at.to_owned();
+        existing.updated_at = old_created_at.to_owned();
+        repositories
+            .users
+            .upsert_user(&existing)
+            .await
+            .expect("seed existing user");
+        repositories
+            .users
+            .upsert_user(&user(
+                "user-stale",
+                "stale",
+                "Kasir Lama",
+                UserRole::Cashier,
+            ))
+            .await
+            .expect("seed stale user");
+
+        let synced_at = "2026-12-09T03:00:00.000Z";
+        let snapshot = vec![
+            user("user-1", "admin", "Admin Baru", UserRole::Admin),
+            user("user-2", "cashier", "Kasir Baru", UserRole::Cashier),
+        ];
+        repositories
+            .users
+            .sync_local_users(&snapshot, synced_at)
+            .await
+            .expect("sync users");
+
+        let existing = repositories
+            .users
+            .find_user("user-1")
+            .await
+            .expect("find existing")
+            .expect("existing user remains");
+        assert_eq!(existing.name, "Admin Baru");
+        assert_eq!(existing.created_at, old_created_at);
+        assert_eq!(existing.updated_at, synced_at);
+        assert!(existing.is_active);
+
+        let stale = repositories
+            .users
+            .find_user("user-stale")
+            .await
+            .expect("find stale")
+            .expect("stale user is retained, not deleted");
+        assert!(!stale.is_active);
+        assert_eq!(stale.updated_at, synced_at);
+
+        let new_user = repositories
+            .users
+            .find_user("user-2")
+            .await
+            .expect("find new")
+            .expect("new user inserted");
+        assert!(new_user.is_active);
+        assert_eq!(new_user.created_at, TIMESTAMP);
+        assert_eq!(new_user.updated_at, synced_at);
+
+        assert_eq!(
+            repositories
+                .users
+                .list_users()
+                .await
+                .expect("list users")
+                .len(),
+            3,
+            "reconciliation must deactivate, never delete"
+        );
 
         database.close().await.expect("close database");
     }

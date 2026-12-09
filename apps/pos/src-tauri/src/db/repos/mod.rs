@@ -49,6 +49,7 @@ pub mod customers;
 pub mod meta;
 pub mod outbox;
 pub mod sales;
+pub mod settings;
 pub mod shifts;
 pub mod stock;
 pub mod users;
@@ -67,6 +68,7 @@ pub struct Repositories {
     pub auth: auth::AuthRepository,
     pub outbox: outbox::OutboxRepository,
     pub meta: meta::MetaRepository,
+    pub settings: settings::SettingsRepository,
 }
 
 impl Repositories {
@@ -81,6 +83,7 @@ impl Repositories {
             auth: auth::AuthRepository::new(database),
             outbox: outbox::OutboxRepository::new(database),
             meta: meta::MetaRepository::new(database),
+            settings: settings::SettingsRepository::new(database),
         }
     }
 }
