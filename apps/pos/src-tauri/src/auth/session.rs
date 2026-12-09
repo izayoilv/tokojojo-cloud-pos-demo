@@ -38,7 +38,7 @@ use crate::db::repos::auth::AuthState;
 use crate::db::repos::meta::DeviceStatus;
 use crate::error::{
     AUTH_REQUIRED, BLOCKED, DB_KEY_INVALID, DB_MISSING, DEVICE_KEY_MISSING, DEVICE_NOT_ENROLLED,
-    LOCK_STATE_INVALID, PosError, SESSION_LOCKED, STORAGE_FAILED,
+    LOCK_STATE_INVALID, LOGOUT_PENDING, PosError, SESSION_LOCKED, STORAGE_FAILED,
 };
 use crate::metadata::{
     DbMeta, LockState, db_meta_path, lock_state_path, read_db_meta, read_lock_state,
@@ -53,6 +53,14 @@ pub const RETIRED_KEY_WINDOW_DAYS: i64 = 14;
 pub const OFFLINE_TOKEN_SCOPE: [&str; 3] = ["sales:create", "catalog:read", "inventory:read"];
 
 type ClockFn = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfflineTokenPolicy {
+    /// Replace the cached offline token with the response (login/refresh).
+    Replace,
+    /// Keep the old offline token when the response omits one (grace-only upgrade).
+    KeepOnMissing,
+}
 
 pub struct SessionManager {
     data_dir: PathBuf,
@@ -95,6 +103,27 @@ pub struct AuthOutcome {
 pub struct RotatedKey {
     pub key_id: String,
     pub public_key_b64: String,
+}
+
+/// Sanitized session state for the IPC layer and UI.
+///
+/// Deliberately excludes access, refresh, and offline token strings. Task 17
+/// must use [`SessionManager::view`] instead of token-bearing accessors.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub unlocked: bool,
+    pub user_id: Option<String>,
+    pub device_id: Option<String>,
+    pub device_status: Option<String>,
+    pub access_expires_at: Option<String>,
+    pub refresh_expires_at: Option<String>,
+    pub offline_expires_at: Option<String>,
+    pub grace_until: Option<String>,
+    pub server_time: Option<String>,
+    pub has_access_token: bool,
+    pub has_refresh_token: bool,
+    pub has_offline_token: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -287,7 +316,8 @@ impl SessionManager {
             .ok_or_else(session_locked)
     }
 
-    pub async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
+    #[cfg(test)]
+    async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
         let session = self.inner.lock().await;
         session
             .as_ref()
@@ -295,7 +325,8 @@ impl SessionManager {
             .ok_or_else(session_locked)
     }
 
-    pub async fn access_token(&self) -> Result<Option<Zeroizing<String>>, PosError> {
+    #[cfg(test)]
+    async fn access_token(&self) -> Result<Option<Zeroizing<String>>, PosError> {
         let session = self.inner.lock().await;
         session
             .as_ref()
@@ -303,11 +334,43 @@ impl SessionManager {
             .ok_or_else(session_locked)
     }
 
+    /// Sanitized session state for IPC. This never exposes bearer tokens.
+    pub async fn view(&self) -> SessionView {
+        let session = self.inner.lock().await;
+        let Some(inner) = session.as_ref() else {
+            return SessionView::default();
+        };
+        let meta = Repositories::new(&inner.database)
+            .meta
+            .load_meta()
+            .await
+            .ok();
+        let auth = inner.auth.as_ref();
+
+        SessionView {
+            unlocked: true,
+            user_id: auth.and_then(|auth| auth.user_id.clone()),
+            device_id: meta.as_ref().and_then(|meta| meta.device_id.clone()),
+            device_status: meta
+                .as_ref()
+                .and_then(|meta| meta.device_status)
+                .map(|status| status.as_str().to_owned()),
+            access_expires_at: auth.and_then(|auth| auth.access_expires_at.clone()),
+            refresh_expires_at: auth.and_then(|auth| auth.refresh_expires_at.clone()),
+            offline_expires_at: auth.and_then(|auth| auth.offline_expires_at.clone()),
+            grace_until: auth.and_then(|auth| auth.grace_until.clone()),
+            server_time: auth.and_then(|auth| auth.server_time.clone()),
+            has_access_token: inner.access_token.is_some(),
+            has_refresh_token: auth.is_some_and(|auth| auth.refresh_token.is_some()),
+            has_offline_token: auth.is_some_and(|auth| auth.offline_token.is_some()),
+        }
+    }
+
     pub async fn login(&self, username: &str, password: &str) -> Result<AuthOutcome, PosError> {
         let mut session = self.inner.lock().await;
         let inner = session.as_mut().ok_or_else(session_locked)?;
         let identity = load_identity(&inner.database).await?;
-        let proof = nonce::sign_request(
+        let proof = match nonce::sign_request(
             &self.client,
             &identity.key,
             &identity.device_id,
@@ -316,24 +379,22 @@ impl SessionManager {
             self.now(),
         )
         .await
-        .map_err(map_blocked)?;
-        let context = proof.context(
-            inner.access_token.clone(),
-            None,
-            &identity.device_id,
-            identity.key.key_id(),
-        );
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
+        // Login is unauthenticated by design; never forward a stale bearer.
+        let context = proof.context(None, None, &identity.device_id, identity.key.key_id());
         let variables = login::Variables {
             input: login::LoginInput {
                 username: username.to_owned(),
                 password: password.to_owned(),
             },
         };
-        let response = self
-            .client
-            .graphql::<Login>(&context, variables)
-            .await
-            .map_err(map_blocked)?;
+        let response = match self.client.graphql::<Login>(&context, variables).await {
+            Ok(response) => response,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let payload = response.login;
         let status = payload
             .device
@@ -357,20 +418,30 @@ impl SessionManager {
                     .map(|key| (key.alg, key.kid, key.public_key)),
             ),
         };
-        self.apply_auth_response(inner, &identity.device_id, status, issued)
-            .await
+        self.apply_auth_response(
+            inner,
+            &identity.device_id,
+            status,
+            issued,
+            OfflineTokenPolicy::Replace,
+        )
+        .await
     }
 
     pub async fn refresh(&self) -> Result<AuthOutcome, PosError> {
         let mut session = self.inner.lock().await;
         let inner = session.as_mut().ok_or_else(session_locked)?;
+        self.refresh_inner(inner).await
+    }
+
+    async fn refresh_inner(&self, inner: &mut SessionInner) -> Result<AuthOutcome, PosError> {
         let refresh_token = inner
             .auth
             .as_ref()
             .and_then(|auth| auth.refresh_token.clone())
             .ok_or_else(|| PosError::new(AUTH_REQUIRED, "no refresh token is stored"))?;
         let identity = load_identity(&inner.database).await?;
-        let proof = nonce::sign_request(
+        let proof = match nonce::sign_request(
             &self.client,
             &identity.key,
             &identity.device_id,
@@ -379,7 +450,10 @@ impl SessionManager {
             self.now(),
         )
         .await
-        .map_err(map_blocked)?;
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let context = proof.context(
             inner.access_token.clone(),
             None,
@@ -391,11 +465,10 @@ impl SessionManager {
                 refresh_token: refresh_token.as_str().to_owned(),
             },
         };
-        let response = self
-            .client
-            .graphql::<Refresh>(&context, variables)
-            .await
-            .map_err(map_blocked)?;
+        let response = match self.client.graphql::<Refresh>(&context, variables).await {
+            Ok(response) => response,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let payload = response.refresh;
         let status = if payload.access_token.is_some() {
             DeviceStatus::Active
@@ -419,8 +492,14 @@ impl SessionManager {
                     .map(|key| (key.alg, key.kid, key.public_key)),
             ),
         };
-        self.apply_auth_response(inner, &identity.device_id, status, issued)
-            .await
+        self.apply_auth_response(
+            inner,
+            &identity.device_id,
+            status,
+            issued,
+            OfflineTokenPolicy::Replace,
+        )
+        .await
     }
 
     pub async fn upgrade(&self, username: &str, password: &str) -> Result<AuthOutcome, PosError> {
@@ -437,7 +516,7 @@ impl SessionManager {
                 )
             })?;
         let identity = load_identity(&inner.database).await?;
-        let proof = nonce::sign_request(
+        let proof = match nonce::sign_request(
             &self.client,
             &identity.key,
             &identity.device_id,
@@ -446,7 +525,10 @@ impl SessionManager {
             self.now(),
         )
         .await
-        .map_err(map_blocked)?;
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let context = proof.context(
             inner.access_token.clone(),
             Some(offline_token),
@@ -459,11 +541,14 @@ impl SessionManager {
                 password: password.to_owned(),
             },
         };
-        let response = self
+        let response = match self
             .client
             .graphql::<UpgradeOfflineSession>(&context, variables)
             .await
-            .map_err(map_blocked)?;
+        {
+            Ok(response) => response,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let payload = response.upgrade_offline_session;
         let status = if payload.access_token.is_some() {
             DeviceStatus::Active
@@ -487,37 +572,112 @@ impl SessionManager {
                     .map(|key| (key.alg, key.kid, key.public_key)),
             ),
         };
-        self.apply_auth_response(inner, &identity.device_id, status, issued)
-            .await
+        self.apply_auth_response(
+            inner,
+            &identity.device_id,
+            status,
+            issued,
+            OfflineTokenPolicy::KeepOnMissing,
+        )
+        .await
     }
 
     pub async fn logout(&self) -> Result<(), PosError> {
         let mut session = self.inner.lock().await;
         let inner = session.as_mut().ok_or_else(session_locked)?;
-        let meta = Repositories::new(&inner.database).meta.load_meta().await?;
-        let device_id = meta.device_id;
-        let access_token = inner.access_token.clone();
+        let mut refreshed = false;
 
-        let mut server_result = Ok(());
-        if let Some(access_token) = access_token {
+        if inner.access_token.is_none() {
+            let has_refresh = inner
+                .auth
+                .as_ref()
+                .is_some_and(|auth| auth.refresh_token.is_some());
+            let has_offline = inner
+                .auth
+                .as_ref()
+                .is_some_and(|auth| auth.offline_token.is_some());
+
+            if has_refresh {
+                match self.refresh_inner(inner).await {
+                    Ok(_) => refreshed = true,
+                    Err(error) if error.code == BLOCKED => return Err(error),
+                    Err(error) => {
+                        return Err(logout_pending(format!(
+                            "cannot revoke the server session because refresh failed: {}",
+                            error.message
+                        )));
+                    }
+                }
+            } else if has_offline {
+                return Err(logout_pending(
+                    "cannot revoke the server session without an access or refresh token",
+                ));
+            }
+
+            if inner.access_token.is_none() {
+                self.clear_local_tokens(inner).await?;
+                return Ok(());
+            }
+        }
+
+        loop {
+            let access_token = inner
+                .access_token
+                .clone()
+                .expect("logout has an access token after the credential preflight");
+            let device_id = Repositories::new(&inner.database)
+                .meta
+                .load_meta()
+                .await?
+                .device_id;
             let context = crate::api::RequestContext {
                 access_token: Some(access_token),
                 device_id,
                 ..crate::api::RequestContext::default()
             };
+
             match self
                 .client
                 .graphql::<Logout>(&context, logout::Variables {})
                 .await
             {
-                Ok(_) => {}
-                Err(error)
-                    if matches!(error.code, UNAUTHENTICATED | DEVICE_REVOKED | USER_DISABLED) => {}
-                Err(error) => server_result = Err(map_blocked(error)),
+                Ok(_) => {
+                    self.clear_local_tokens(inner).await?;
+                    return Ok(());
+                }
+                Err(error) if error.code == UNAUTHENTICATED && !refreshed => {
+                    match self.refresh_inner(inner).await {
+                        Ok(_) if inner.access_token.is_none() => {
+                            self.clear_local_tokens(inner).await?;
+                            return Ok(());
+                        }
+                        Ok(_) => {
+                            refreshed = true;
+                            continue;
+                        }
+                        Err(error) if error.code == BLOCKED => return Err(error),
+                        Err(error) => {
+                            return Err(logout_pending(format!(
+                                "cannot revoke the server session because refresh failed: {}",
+                                error.message
+                            )));
+                        }
+                    }
+                }
+                Err(error) if error.code == UNAUTHENTICATED => {
+                    return Err(logout_pending(
+                        "the server rejected logout after a successful refresh",
+                    ));
+                }
+                Err(error) if matches!(error.code, DEVICE_REVOKED | USER_DISABLED) => {
+                    return Err(self.api_error(inner, error).await);
+                }
+                Err(error) => return Err(error),
             }
         }
+    }
 
-        let now = self.now();
+    async fn clear_local_tokens(&self, inner: &mut SessionInner) -> Result<(), PosError> {
         let cleared = AuthState {
             key_set: inner
                 .auth
@@ -528,17 +688,15 @@ impl SessionManager {
                 .auth
                 .as_ref()
                 .and_then(|auth| auth.server_time.clone()),
-            updated_at: now_rfc3339(now),
+            updated_at: now_rfc3339(self.now()),
             ..AuthState::default()
         };
+        inner.auth = Some(cleared.clone());
+        inner.access_token = None;
         Repositories::new(&inner.database)
             .auth
             .save_auth_state(&cleared)
-            .await?;
-        inner.auth = Some(cleared);
-        inner.access_token = None;
-
-        server_result
+            .await
     }
 
     pub async fn rotate_key(&self) -> Result<RotatedKey, PosError> {
@@ -553,7 +711,7 @@ impl SessionManager {
         let new_key_id = new_key.key_id().to_owned();
         let new_public_key = new_key.public_key_b64();
         let payload = format!("{new_key_id}:{new_public_key}");
-        let proof = nonce::sign_request(
+        let proof = match nonce::sign_request(
             &self.client,
             &identity.key,
             &identity.device_id,
@@ -562,7 +720,10 @@ impl SessionManager {
             self.now(),
         )
         .await
-        .map_err(map_blocked)?;
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
         let context = proof.context(
             Some(access_token),
             None,
@@ -576,10 +737,13 @@ impl SessionManager {
                 public_key: new_public_key.clone(),
             },
         };
-        self.client
+        if let Err(error) = self
+            .client
             .graphql::<RotateDeviceKey>(&context, variables)
             .await
-            .map_err(map_blocked)?;
+        {
+            return Err(self.api_error(inner, error).await);
+        }
 
         let now = proof
             .server_time
@@ -636,6 +800,9 @@ impl SessionManager {
             return Ok(None);
         };
         let meta = Repositories::new(&inner.database).meta.load_meta().await?;
+        if meta.device_status != Some(DeviceStatus::Active) {
+            return Ok(None);
+        }
         let device_id = meta
             .device_id
             .ok_or_else(|| PosError::new(DEVICE_NOT_ENROLLED, "this terminal is not enrolled"))?;
@@ -688,12 +855,15 @@ impl SessionManager {
         device_id: &str,
         status: DeviceStatus,
         issued: IssuedAuth,
+        offline_policy: OfflineTokenPolicy,
     ) -> Result<AuthOutcome, PosError> {
         let repositories = Repositories::new(&inner.database);
         if issued.access_token.is_none() {
+            inner.auth = None;
+            inner.access_token = None;
             repositories
-                .meta
-                .set_device_state(Some(device_id), Some(status), &issued.server_time)
+                .auth
+                .delete_auth_state_and_meta(Some(device_id), Some(status), &issued.server_time)
                 .await?;
             return Ok(AuthOutcome {
                 user_id: Some(issued.user_id),
@@ -707,20 +877,20 @@ impl SessionManager {
         }
 
         let previous = inner.auth.clone().unwrap_or_default();
-        let has_new_refresh = issued.refresh_token.is_some();
-        let refresh_token = issued.refresh_token.or(previous.refresh_token);
-        let refresh_expires_at = if has_new_refresh {
-            issued.refresh_expires_at
-        } else {
-            previous.refresh_expires_at
-        };
-        let (offline_token, offline_expires_at, grace_until) = match issued.offline_token {
-            Some(token) => (Some(token), issued.offline_expires_at, issued.grace_until),
-            None => (
-                previous.offline_token,
-                previous.offline_expires_at,
-                issued.grace_until.or(previous.grace_until),
+        let (offline_token, offline_expires_at, grace_until) = match offline_policy {
+            OfflineTokenPolicy::Replace => (
+                issued.offline_token,
+                issued.offline_expires_at,
+                issued.grace_until,
             ),
+            OfflineTokenPolicy::KeepOnMissing => match issued.offline_token {
+                Some(token) => (Some(token), issued.offline_expires_at, issued.grace_until),
+                None => (
+                    previous.offline_token,
+                    previous.offline_expires_at,
+                    issued.grace_until.or(previous.grace_until),
+                ),
+            },
         };
         let key_set = if issued.key_set.is_empty() {
             previous.key_set
@@ -731,8 +901,8 @@ impl SessionManager {
             user_id: Some(issued.user_id),
             access_token: None,
             access_expires_at: Some(issued.access_expires_at),
-            refresh_token,
-            refresh_expires_at,
+            refresh_token: issued.refresh_token,
+            refresh_expires_at: issued.refresh_expires_at,
             offline_token,
             offline_expires_at,
             grace_until,
@@ -741,10 +911,10 @@ impl SessionManager {
             updated_at: issued.server_time.clone(),
         };
 
-        repositories.auth.save_auth_state(&state).await?;
         repositories
-            .meta
-            .set_device_state(
+            .auth
+            .save_auth_state_and_meta(
+                &state,
                 Some(device_id),
                 Some(DeviceStatus::Active),
                 &issued.server_time,
@@ -762,6 +932,53 @@ impl SessionManager {
             offline_expires_at: state.offline_expires_at,
             grace_until: state.grace_until,
         })
+    }
+
+    async fn api_error(&self, inner: &mut SessionInner, error: PosError) -> PosError {
+        match error.code {
+            DEVICE_REVOKED => {
+                let now = now_rfc3339(self.now());
+                let device_id = Repositories::new(&inner.database)
+                    .meta
+                    .load_meta()
+                    .await
+                    .ok()
+                    .and_then(|meta| meta.device_id);
+                inner.auth = None;
+                inner.access_token = None;
+                if let Err(persist_error) = Repositories::new(&inner.database)
+                    .auth
+                    .delete_auth_state_and_meta(
+                        device_id.as_deref(),
+                        Some(DeviceStatus::Revoked),
+                        &now,
+                    )
+                    .await
+                {
+                    tracing::error!(
+                        code = persist_error.code,
+                        "failed to persist a revoked device state and clear tokens"
+                    );
+                }
+                PosError::new(BLOCKED, error.message)
+            }
+            USER_DISABLED => {
+                inner.auth = None;
+                inner.access_token = None;
+                if let Err(persist_error) = Repositories::new(&inner.database)
+                    .auth
+                    .delete_auth_state()
+                    .await
+                {
+                    tracing::error!(
+                        code = persist_error.code,
+                        "failed to clear tokens for a disabled device account"
+                    );
+                }
+                PosError::new(BLOCKED, error.message)
+            }
+            _ => error,
+        }
     }
 }
 
@@ -969,12 +1186,8 @@ async fn load_identity(database: &PosDatabase) -> Result<DeviceIdentity, PosErro
     Ok(DeviceIdentity { device_id, key })
 }
 
-fn map_blocked(error: PosError) -> PosError {
-    if error.code == DEVICE_REVOKED || error.code == USER_DISABLED {
-        PosError::new(BLOCKED, error.message)
-    } else {
-        error
-    }
+fn logout_pending(message: impl Into<String>) -> PosError {
+    PosError::retryable(LOGOUT_PENDING, message)
 }
 
 fn session_locked() -> PosError {
@@ -1002,7 +1215,7 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::crypto::{b64url_encode, derive_db_key, derive_pin_key};
     use crate::db::repos::meta::DeviceStatus;
-    use crate::error::{DB_KEY_INVALID, DB_META_MISSING, DB_MISSING};
+    use crate::error::{DB_KEY_INVALID, DB_META_MISSING, DB_MISSING, LOGOUT_PENDING};
     use crate::metadata::{DB_META_FORMAT, HKDF_INFO, HKDF_SHA256, KDF_ARGON2ID};
 
     const TEST_PEPPER: [u8; 32] = [0x5a; 32];
@@ -1152,6 +1365,22 @@ mod tests {
         }
         database.close().await.expect("close database");
         key
+    }
+
+    async fn set_stored_device_status(directory: &TempDir, status: DeviceStatus) {
+        let meta = meta();
+        let database = PosDatabase::open(
+            &directory.path().join(DATABASE_FILE_NAME),
+            db_key(&meta).as_slice(),
+        )
+        .await
+        .expect("open database");
+        Repositories::new(&database)
+            .meta
+            .set_device_state(Some(DEVICE_ID), Some(status), SERVER_TIME)
+            .await
+            .expect("set device status");
+        database.close().await.expect("close database");
     }
 
     fn auth_state(refresh: &str, offline: &str, key_set: Vec<Value>) -> AuthState {
@@ -1317,6 +1546,14 @@ mod tests {
         json!({"data": {"refresh": auth_payload("access-2", "refresh-2", "offline-2", "ACTIVE")}})
     }
 
+    fn refresh_body_without_offline() -> Value {
+        let mut payload = auth_payload("access-2", "refresh-2", "", "ACTIVE");
+        payload["offlineToken"] = json!(null);
+        payload["offlineExpiresAt"] = json!(null);
+        payload["graceUntil"] = json!(null);
+        json!({"data": {"refresh": payload}})
+    }
+
     fn upgrade_body(offline: Option<&str>) -> Value {
         let mut payload = auth_payload("access-3", "refresh-3", "offline-3", "ACTIVE");
         payload["offlineToken"] = json!(offline);
@@ -1353,6 +1590,21 @@ mod tests {
                     .unwrap_or(false)
             })
             .unwrap_or_else(|| panic!("missing {operation} request"))
+    }
+
+    fn requests_for<'a>(
+        requests: &'a [wiremock::Request],
+        operation: &str,
+    ) -> Vec<&'a wiremock::Request> {
+        requests
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body)
+                    .ok()
+                    .and_then(|body| body["operationName"].as_str().map(|name| name == operation))
+                    .unwrap_or(false)
+            })
+            .collect()
     }
 
     fn assert_signed(request: &wiremock::Request, operation: DeviceOperation, payload: &str) {
@@ -1714,6 +1966,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_login_clears_a_prior_session_and_offline_authorization() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Login", pending_login_body()).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        let outcome = manager
+            .login("owner", "secret")
+            .await
+            .expect("pending login");
+        assert!(!outcome.tokens_issued);
+        assert_eq!(outcome.device_status, "PENDING");
+        assert!(
+            manager.auth_state().await.expect("auth state").is_none(),
+            "PENDING must clear a prior inactive session"
+        );
+        assert!(manager.access_token().await.expect("access").is_none());
+        assert!(
+            manager
+                .offline_token()
+                .await
+                .expect("offline token")
+                .is_none(),
+            "PENDING must not authorize cached offline tokens"
+        );
+        let view = manager.view().await;
+        assert!(!view.has_access_token);
+        assert!(!view.has_refresh_token);
+        assert!(!view.has_offline_token);
+        assert_eq!(view.device_status.as_deref(), Some("PENDING"));
+
+        let database = manager.database().await.expect("database");
+        let meta = Repositories::new(&database)
+            .meta
+            .load_meta()
+            .await
+            .expect("meta");
+        assert_eq!(meta.device_status, Some(DeviceStatus::Pending));
+        drop(database);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
     async fn revoked_device_maps_to_blocked() {
         let server = MockServer::start().await;
         mount_nonce(&server).await;
@@ -1732,6 +2035,153 @@ mod tests {
         assert!(!error.retryable);
         assert!(manager.access_token().await.expect("token").is_none());
         manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn revoked_error_clears_prior_tokens_and_persists_revoked_status() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql_error(&server, "Login", DEVICE_REVOKED, 200).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        let error = manager
+            .login("owner", "secret")
+            .await
+            .expect_err("revoked device");
+        assert_eq!(error.code, BLOCKED);
+        assert!(manager.auth_state().await.expect("auth state").is_none());
+        assert!(manager.access_token().await.expect("access").is_none());
+        assert!(manager.offline_token().await.expect("offline").is_none());
+
+        let database = manager.database().await.expect("database");
+        let meta = Repositories::new(&database)
+            .meta
+            .load_meta()
+            .await
+            .expect("meta");
+        assert_eq!(meta.device_status, Some(DeviceStatus::Revoked));
+        drop(database);
+        let view = manager.view().await;
+        assert_eq!(view.device_status.as_deref(), Some("REVOKED"));
+        assert!(!view.has_refresh_token);
+        assert!(!view.has_offline_token);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn user_disabled_error_clears_prior_tokens() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql_error(&server, "Login", USER_DISABLED, 200).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        let error = manager
+            .login("owner", "secret")
+            .await
+            .expect_err("disabled account");
+        assert_eq!(error.code, BLOCKED);
+        assert!(manager.auth_state().await.expect("auth state").is_none());
+        assert!(manager.access_token().await.expect("access").is_none());
+
+        let database = manager.database().await.expect("database");
+        let meta = Repositories::new(&database)
+            .meta
+            .load_meta()
+            .await
+            .expect("meta");
+        assert_eq!(
+            meta.device_status,
+            Some(DeviceStatus::Active),
+            "a disabled account must not mark the device revoked"
+        );
+        drop(database);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn login_never_forwards_an_existing_bearer() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Login", active_login_body()).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        manager.login("owner", "secret").await.expect("first login");
+        manager
+            .login("owner", "secret")
+            .await
+            .expect("second login");
+
+        let requests = server.received_requests().await.expect("requests");
+        let logins = requests_for(&requests, "Login");
+        assert_eq!(logins.len(), 2);
+        for login in logins {
+            assert!(
+                login.headers.get("authorization").is_none(),
+                "login must not forward a bearer token"
+            );
+        }
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn session_view_is_sanitized_for_ipc() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Login", active_login_body()).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        manager.login("owner", "secret").await.expect("login");
+
+        let view = manager.view().await;
+        assert!(view.unlocked);
+        assert_eq!(view.user_id.as_deref(), Some("user-1"));
+        assert_eq!(view.device_id.as_deref(), Some(DEVICE_ID));
+        assert_eq!(view.device_status.as_deref(), Some("ACTIVE"));
+        assert_eq!(view.access_expires_at.as_deref(), Some(ACCESS_EXPIRES));
+        assert_eq!(view.refresh_expires_at.as_deref(), Some(REFRESH_EXPIRES));
+        assert_eq!(view.offline_expires_at.as_deref(), Some(OFFLINE_EXPIRES));
+        assert_eq!(view.grace_until.as_deref(), Some(GRACE_UNTIL));
+        assert_eq!(view.server_time.as_deref(), Some(SERVER_TIME));
+        assert!(view.has_access_token);
+        assert!(view.has_refresh_token);
+        assert!(view.has_offline_token);
+
+        let rendered = format!("{view:?}");
+        let json = serde_json::to_string(&view).expect("serialize view");
+        for secret in ["access-1", "refresh-1", "offline-1"] {
+            assert!(!rendered.contains(secret), "view debug leaked {secret}");
+            assert!(!json.contains(secret), "view JSON leaked {secret}");
+        }
+
+        manager.lock().await.expect("lock");
+        let locked = manager.view().await;
+        assert!(!locked.unlocked);
+        assert!(locked.user_id.is_none());
+        assert!(!locked.has_access_token);
+        assert!(!locked.has_refresh_token);
+        assert!(!locked.has_offline_token);
     }
 
     #[tokio::test]
@@ -1795,6 +2245,31 @@ mod tests {
                 .as_ref()
                 .map(|token| token.as_str()),
             Some("access-2")
+        );
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_rotated_offline_token_clears_the_previous_one() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Refresh", refresh_body_without_offline()).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        manager.refresh().await.expect("refresh");
+
+        let stored = stored_auth(&manager).await;
+        assert!(
+            stored.offline_token.is_none(),
+            "refresh rotation must not keep an offline token the server did not reissue"
         );
         manager.lock().await.expect("lock");
     }
@@ -1929,7 +2404,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logout_clears_local_tokens_even_when_the_server_is_unavailable() {
+    async fn logout_keeps_local_tokens_when_server_revocation_fails() {
         let server = MockServer::start().await;
         mount_nonce(&server).await;
         mount_graphql(&server, "Login", active_login_body()).await;
@@ -1948,7 +2423,209 @@ mod tests {
 
         let error = manager.logout().await.expect_err("server unavailable");
         assert_eq!(error.code, API_UNAVAILABLE);
+        assert!(error.retryable);
 
+        let stored = stored_auth(&manager).await;
+        assert_eq!(
+            stored.refresh_token.as_ref().map(|token| token.as_str()),
+            Some("refresh-1"),
+            "failed revocation must keep the refresh token for retry"
+        );
+        assert_eq!(
+            stored.offline_token.as_ref().map(|token| token.as_str()),
+            Some("offline-1"),
+            "failed revocation must keep the offline token for retry"
+        );
+        assert_eq!(
+            manager
+                .access_token()
+                .await
+                .expect("access")
+                .as_ref()
+                .map(|token| token.as_str()),
+            Some("access-1")
+        );
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn logout_after_restart_refreshes_before_revoking() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Refresh", refresh_body()).await;
+        mount_graphql(&server, "Logout", json!({"data": {"logout": true}})).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        assert!(
+            manager.access_token().await.expect("access").is_none(),
+            "access tokens do not survive a restart"
+        );
+
+        manager.logout().await.expect("logout");
+
+        let requests = server.received_requests().await.expect("requests");
+        let refresh = request_for(&requests, "Refresh");
+        assert_signed(refresh, DeviceOperation::Refresh, "refresh-old");
+        let logout = request_for(&requests, "Logout");
+        assert_eq!(
+            header(logout, "authorization"),
+            "Bearer access-2",
+            "logout must use the access token obtained by refresh"
+        );
+
+        let stored = stored_auth(&manager).await;
+        assert!(stored.refresh_token.is_none());
+        assert!(stored.offline_token.is_none());
+        assert!(manager.access_token().await.expect("access").is_none());
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn logout_with_an_expired_access_token_refreshes_and_retries() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Login", active_login_body()).await;
+        mount_graphql(&server, "Refresh", refresh_body()).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "Logout"})))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "data": null,
+                "errors": [{
+                    "message": "Sesi berakhir.",
+                    "extensions": {"code": "UNAUTHENTICATED"}
+                }]
+            })))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "Logout"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"logout": true}})),
+            )
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        manager.login("owner", "secret").await.expect("login");
+
+        manager.logout().await.expect("logout after refresh retry");
+
+        let requests = server.received_requests().await.expect("requests");
+        let logout_requests = requests_for(&requests, "Logout");
+        assert_eq!(logout_requests.len(), 2);
+        assert_eq!(
+            header(logout_requests[0], "authorization"),
+            "Bearer access-1"
+        );
+        assert_eq!(
+            header(logout_requests[1], "authorization"),
+            "Bearer access-2"
+        );
+        assert_eq!(
+            requests_for(&requests, "Refresh").len(),
+            1,
+            "the expired bearer must trigger exactly one refresh"
+        );
+
+        let stored = stored_auth(&manager).await;
+        assert!(stored.refresh_token.is_none());
+        assert!(stored.offline_token.is_none());
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn logout_refresh_failure_keeps_tokens_for_retry() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql_error(&server, "Refresh", UNAUTHENTICATED, 200).await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", "offline-old", key_set())),
+        )
+        .await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        let error = manager.logout().await.expect_err("refresh failed");
+        assert_eq!(error.code, LOGOUT_PENDING);
+        assert!(error.retryable);
+
+        let stored = stored_auth(&manager).await;
+        assert_eq!(
+            stored.refresh_token.as_ref().map(|token| token.as_str()),
+            Some("refresh-old")
+        );
+        assert_eq!(
+            stored.offline_token.as_ref().map(|token| token.as_str()),
+            Some("offline-old")
+        );
+        let requests = server.received_requests().await.expect("requests");
+        assert!(
+            requests_for(&requests, "Logout").is_empty(),
+            "logout must not be sent without a server-revocable session"
+        );
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn logout_successful_retry_clears_tokens() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_graphql(&server, "Login", active_login_body()).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "Logout"})))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "Logout"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": {"logout": true}})),
+            )
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let directory = TempDir::new().expect("temp dir");
+        create_store(&directory, None).await;
+        let clock = TestClock::new();
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+        manager.login("owner", "secret").await.expect("login");
+
+        let error = manager.logout().await.expect_err("first attempt fails");
+        assert_eq!(error.code, API_UNAVAILABLE);
+        assert!(
+            manager
+                .auth_state()
+                .await
+                .expect("auth state")
+                .expect("still authenticated")
+                .refresh_token
+                .is_some()
+        );
+
+        manager.logout().await.expect("retry succeeds");
         let stored = stored_auth(&manager).await;
         assert!(stored.refresh_token.is_none());
         assert!(stored.offline_token.is_none());
@@ -2165,6 +2842,48 @@ mod tests {
             .await
             .expect("offline token")
             .expect("offline token exists");
+        assert_eq!(verified.state, OfflineTokenState::Valid);
+        manager.lock().await.expect("lock");
+    }
+
+    #[tokio::test]
+    async fn offline_token_requires_an_active_device_status() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        let token = sign_offline(PASETO_SEED, &offline_claims(PASETO_KID));
+        create_store(
+            &directory,
+            Some(auth_state("refresh-old", &token, key_set())),
+        )
+        .await;
+        set_stored_device_status(&directory, DeviceStatus::Pending).await;
+        let clock = TestClock::new();
+        clock.advance(Duration::days(1));
+        let manager = session_manager(&server, &directory, &clock);
+        manager.unlock(PIN).await.expect("unlock");
+
+        assert!(
+            manager
+                .offline_token()
+                .await
+                .expect("offline token")
+                .is_none(),
+            "a PENDING device must not use a cached offline token"
+        );
+
+        let database = manager.database().await.expect("database");
+        Repositories::new(&database)
+            .meta
+            .set_device_state(Some(DEVICE_ID), Some(DeviceStatus::Active), SERVER_TIME)
+            .await
+            .expect("reactivate device");
+        drop(database);
+
+        let verified = manager
+            .offline_token()
+            .await
+            .expect("offline token")
+            .expect("active device token");
         assert_eq!(verified.state, OfflineTokenState::Valid);
         manager.lock().await.expect("lock");
     }

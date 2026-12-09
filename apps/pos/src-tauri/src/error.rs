@@ -28,6 +28,7 @@ pub const SESSION_LOCKED: &str = "SESSION_LOCKED";
 pub const DEVICE_NOT_ENROLLED: &str = "DEVICE_NOT_ENROLLED";
 pub const DEVICE_KEY_MISSING: &str = "DEVICE_KEY_MISSING";
 pub const AUTH_REQUIRED: &str = "AUTH_REQUIRED";
+pub const LOGOUT_PENDING: &str = "LOGOUT_PENDING";
 pub const BLOCKED: &str = "BLOCKED";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

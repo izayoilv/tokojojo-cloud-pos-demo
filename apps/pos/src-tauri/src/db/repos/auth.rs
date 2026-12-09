@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 
 use super::call;
 use crate::db::PosDatabase;
+use crate::db::repos::meta::DeviceStatus;
 use crate::error::{DB_QUERY_FAILED, PosError};
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -79,53 +80,143 @@ impl AuthRepository {
     }
 
     pub async fn save_auth_state(&self, state: &AuthState) -> Result<(), PosError> {
-        let key_set_json = serde_json::to_string(&state.key_set).map_err(|error| {
-            PosError::new(
-                DB_QUERY_FAILED,
-                format!("failed to serialize auth key set: {error}"),
-            )
-        })?;
+        let key_set_json = serialize_key_set(state)?;
         let state = state.clone();
         call(&self.connection, move |connection| {
-            let access_token = state.access_token.as_ref().map(|token| token.as_str());
-            let refresh_token = state.refresh_token.as_ref().map(|token| token.as_str());
-            let offline_token = state.offline_token.as_ref().map(|token| token.as_str());
-            connection.execute(
-                "INSERT INTO auth_state (
-                    id, user_id, access_token, access_expires_at, refresh_token,
-                    refresh_expires_at, offline_token, offline_expires_at, grace_until,
-                    key_set_json, server_time, updated_at
-                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                 ON CONFLICT (id) DO UPDATE SET
-                    user_id = excluded.user_id,
-                    access_token = excluded.access_token,
-                    access_expires_at = excluded.access_expires_at,
-                    refresh_token = excluded.refresh_token,
-                    refresh_expires_at = excluded.refresh_expires_at,
-                    offline_token = excluded.offline_token,
-                    offline_expires_at = excluded.offline_expires_at,
-                    grace_until = excluded.grace_until,
-                    key_set_json = excluded.key_set_json,
-                    server_time = excluded.server_time,
-                    updated_at = excluded.updated_at",
-                params![
-                    state.user_id,
-                    access_token,
-                    state.access_expires_at,
-                    refresh_token,
-                    state.refresh_expires_at,
-                    offline_token,
-                    state.offline_expires_at,
-                    state.grace_until,
-                    key_set_json,
-                    state.server_time,
-                    state.updated_at,
-                ],
+            write_auth_state(connection, &state, &key_set_json)
+        })
+        .await
+    }
+
+    /// Saves the auth row and the device status in one transaction so a rotated
+    /// refresh token can never be persisted without the matching meta state.
+    pub async fn save_auth_state_and_meta(
+        &self,
+        state: &AuthState,
+        device_id: Option<&str>,
+        device_status: Option<DeviceStatus>,
+        meta_updated_at: &str,
+    ) -> Result<(), PosError> {
+        let key_set_json = serialize_key_set(state)?;
+        let state = state.clone();
+        let device_id = device_id.map(str::to_owned);
+        let meta_updated_at = meta_updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            write_auth_state(&transaction, &state, &key_set_json)?;
+            update_meta_state(
+                &transaction,
+                device_id.as_deref(),
+                device_status,
+                &meta_updated_at,
             )?;
+            transaction.commit()
+        })
+        .await
+    }
+
+    pub async fn delete_auth_state(&self) -> Result<(), PosError> {
+        call(&self.connection, |connection| {
+            connection.execute("DELETE FROM auth_state", [])?;
             Ok(())
         })
         .await
     }
+
+    /// Clears all tokens and updates the device status in one transaction.
+    pub async fn delete_auth_state_and_meta(
+        &self,
+        device_id: Option<&str>,
+        device_status: Option<DeviceStatus>,
+        meta_updated_at: &str,
+    ) -> Result<(), PosError> {
+        let device_id = device_id.map(str::to_owned);
+        let meta_updated_at = meta_updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute("DELETE FROM auth_state", [])?;
+            update_meta_state(
+                &transaction,
+                device_id.as_deref(),
+                device_status,
+                &meta_updated_at,
+            )?;
+            transaction.commit()
+        })
+        .await
+    }
+}
+
+fn serialize_key_set(state: &AuthState) -> Result<String, PosError> {
+    serde_json::to_string(&state.key_set).map_err(|error| {
+        PosError::new(
+            DB_QUERY_FAILED,
+            format!("failed to serialize auth key set: {error}"),
+        )
+    })
+}
+
+fn write_auth_state(
+    connection: &rusqlite::Connection,
+    state: &AuthState,
+    key_set_json: &str,
+) -> rusqlite::Result<()> {
+    let access_token = state.access_token.as_ref().map(|token| token.as_str());
+    let refresh_token = state.refresh_token.as_ref().map(|token| token.as_str());
+    let offline_token = state.offline_token.as_ref().map(|token| token.as_str());
+    connection.execute(
+        "INSERT INTO auth_state (
+            id, user_id, access_token, access_expires_at, refresh_token,
+            refresh_expires_at, offline_token, offline_expires_at, grace_until,
+            key_set_json, server_time, updated_at
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT (id) DO UPDATE SET
+            user_id = excluded.user_id,
+            access_token = excluded.access_token,
+            access_expires_at = excluded.access_expires_at,
+            refresh_token = excluded.refresh_token,
+            refresh_expires_at = excluded.refresh_expires_at,
+            offline_token = excluded.offline_token,
+            offline_expires_at = excluded.offline_expires_at,
+            grace_until = excluded.grace_until,
+            key_set_json = excluded.key_set_json,
+            server_time = excluded.server_time,
+            updated_at = excluded.updated_at",
+        params![
+            state.user_id,
+            access_token,
+            state.access_expires_at,
+            refresh_token,
+            state.refresh_expires_at,
+            offline_token,
+            state.offline_expires_at,
+            state.grace_until,
+            key_set_json,
+            state.server_time,
+            state.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_meta_state(
+    connection: &rusqlite::Connection,
+    device_id: Option<&str>,
+    device_status: Option<DeviceStatus>,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    let changed = connection.execute(
+        "UPDATE meta SET device_id = ?1, device_status = ?2, updated_at = ?3 WHERE id = 1",
+        params![
+            device_id,
+            device_status.map(DeviceStatus::as_str),
+            updated_at
+        ],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
 }
 
 struct AuthStateRow {
@@ -276,6 +367,77 @@ mod tests {
         assert_eq!(loaded, cleared);
         assert!(loaded.access_token.is_none());
         assert!(loaded.offline_expires_at.is_none());
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn auth_and_device_meta_writes_are_atomic() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        database
+            .connection()
+            .call(|connection| -> rusqlite::Result<()> {
+                connection.execute("DELETE FROM meta WHERE id = 1", [])?;
+                Ok(())
+            })
+            .await
+            .expect("remove meta row");
+
+        repositories
+            .auth
+            .save_auth_state_and_meta(
+                &auth_state(),
+                Some("device-1"),
+                Some(DeviceStatus::Active),
+                TIMESTAMP,
+            )
+            .await
+            .expect_err("meta update must fail");
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none(),
+            "the auth row must roll back when the meta update fails"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn delete_auth_state_and_meta_clears_tokens_and_updates_status() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .auth
+            .save_auth_state(&auth_state())
+            .await
+            .expect("save auth state");
+
+        repositories
+            .auth
+            .delete_auth_state_and_meta(Some("device-1"), Some(DeviceStatus::Revoked), TIMESTAMP)
+            .await
+            .expect("clear auth and meta");
+
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none()
+        );
+        let meta = repositories.meta.load_meta().await.expect("meta");
+        assert_eq!(meta.device_id.as_deref(), Some("device-1"));
+        assert_eq!(meta.device_status, Some(DeviceStatus::Revoked));
+        assert_eq!(meta.updated_at, TIMESTAMP);
 
         database.close().await.expect("close database");
     }

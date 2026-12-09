@@ -8,6 +8,6 @@ pub mod session;
 pub use device::DeviceKey;
 pub use enroll::{EnrollmentOutcome, EnrollmentStore, enroll_device};
 pub use session::{
-    AuthOutcome, OfflineTokenState, RotatedKey, SessionManager, UnlockOutcome,
+    AuthOutcome, OfflineTokenState, RotatedKey, SessionManager, SessionView, UnlockOutcome,
     VerifiedOfflineToken, verify_offline_token,
 };
