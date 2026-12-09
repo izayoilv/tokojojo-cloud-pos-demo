@@ -1,0 +1,30 @@
+mutation Login($input: LoginInput!) {
+  login(input: $input) {
+    accessToken
+    refreshToken
+    offlineToken
+    accessExpiresAt
+    refreshExpiresAt
+    offlineExpiresAt
+    graceUntil
+    serverTime
+    keySet {
+      alg
+      kid
+      publicKey
+    }
+    user {
+      id
+      username
+      name
+      role
+      isActive
+    }
+    device {
+      id
+      name
+      platform
+      status
+    }
+  }
+}

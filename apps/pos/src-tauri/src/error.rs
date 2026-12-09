@@ -15,6 +15,7 @@ pub const INVALID_MAC: &str = "INVALID_MAC";
 pub const INVALID_SIGNATURE: &str = "INVALID_SIGNATURE";
 pub const CLOCK_ANOMALY: &str = "CLOCK_ANOMALY";
 pub const DB_OPEN_FAILED: &str = "DB_OPEN_FAILED";
+pub const DB_MISSING: &str = "DB_MISSING";
 pub const DB_KEY_INVALID: &str = "DB_KEY_INVALID";
 pub const DB_SCHEMA_TOO_NEW: &str = "DB_SCHEMA_TOO_NEW";
 pub const DB_MIGRATION_FAILED: &str = "DB_MIGRATION_FAILED";
@@ -23,6 +24,11 @@ pub const DB_CLOSED: &str = "DB_CLOSED";
 pub const SINGLE_INSTANCE_LOCKED: &str = "SINGLE_INSTANCE_LOCKED";
 pub const HEARTBEAT_FAILED: &str = "HEARTBEAT_FAILED";
 pub const ENROLLMENT_RECONCILE: &str = "ENROLLMENT_RECONCILE";
+pub const SESSION_LOCKED: &str = "SESSION_LOCKED";
+pub const DEVICE_NOT_ENROLLED: &str = "DEVICE_NOT_ENROLLED";
+pub const DEVICE_KEY_MISSING: &str = "DEVICE_KEY_MISSING";
+pub const AUTH_REQUIRED: &str = "AUTH_REQUIRED";
+pub const BLOCKED: &str = "BLOCKED";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {

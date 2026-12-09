@@ -2,6 +2,12 @@
 
 pub mod device;
 pub mod enroll;
+pub mod nonce;
+pub mod session;
 
 pub use device::DeviceKey;
 pub use enroll::{EnrollmentOutcome, EnrollmentStore, enroll_device};
+pub use session::{
+    AuthOutcome, OfflineTokenState, RotatedKey, SessionManager, UnlockOutcome,
+    VerifiedOfflineToken, verify_offline_token,
+};

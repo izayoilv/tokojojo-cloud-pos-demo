@@ -22,22 +22,84 @@ pub struct Me;
 )]
 pub struct EnrollDevice;
 
+// Auth payload responses also carry bearer tokens, so they stay without Debug.
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/login.graphql",
+    response_derives = "Clone, PartialEq, Eq"
+)]
+pub struct Login;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/refresh.graphql",
+    response_derives = "Clone, PartialEq, Eq"
+)]
+pub struct Refresh;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/upgrade_offline_session.graphql",
+    response_derives = "Clone, PartialEq, Eq"
+)]
+pub struct UpgradeOfflineSession;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/logout.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct Logout;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/rotate_device_key.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct RotateDeviceKey;
+
 #[cfg(test)]
 mod tests {
+    fn operation_attribute(source: &str, marker: &str) -> String {
+        let operation = source
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker} must exist"));
+        let attribute_start = source[..operation]
+            .rfind("#[graphql(")
+            .unwrap_or_else(|| panic!("{marker} graphql attribute must exist"));
+        source[attribute_start..operation].to_owned()
+    }
+
     #[test]
     fn enrollment_response_does_not_derive_debug() {
         let source = include_str!("operations.rs");
-        let operation = source
-            .find("pub struct EnrollDevice;")
-            .expect("EnrollDevice operation must exist");
-        let attribute_start = source[..operation]
-            .rfind("#[graphql(")
-            .expect("EnrollDevice graphql attribute must exist");
-        let attribute = &source[attribute_start..operation];
+        let attribute = operation_attribute(source, "pub struct EnrollDevice;");
 
         assert!(
             !attribute.contains("Debug"),
             "EnrollDevice must not derive Debug because its response carries tokens: {attribute}"
         );
+    }
+
+    #[test]
+    fn auth_payload_responses_do_not_derive_debug() {
+        let source = include_str!("operations.rs");
+
+        for marker in [
+            "pub struct Login;",
+            "pub struct Refresh;",
+            "pub struct UpgradeOfflineSession;",
+        ] {
+            let attribute = operation_attribute(source, marker);
+            assert!(
+                !attribute.contains("Debug"),
+                "{marker} must not derive Debug because its response carries tokens: {attribute}"
+            );
+        }
     }
 }

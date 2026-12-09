@@ -78,6 +78,13 @@ impl DeviceKey {
             sign_ed25519(&self.signing_key, bytes)
         )
     }
+
+    /// Signs a native request header. The server expects the two-part
+    /// `v1:<signature>` form without the key id; the key id travels in
+    /// `X-Device-Key-Id`.
+    pub fn sign_header(&self, bytes: &[u8]) -> String {
+        format!("v1:{}", sign_ed25519(&self.signing_key, bytes))
+    }
 }
 
 impl fmt::Debug for DeviceKey {
@@ -110,11 +117,27 @@ mod tests {
         expected_output: String,
     }
 
+    #[derive(Deserialize)]
+    struct NativeSignatureVector {
+        seed_b64: String,
+        key_id: String,
+        public_key_b64: String,
+        canonical: String,
+        signature_b64: String,
+    }
+
     fn node_vector() -> NodeVector {
         serde_json::from_str(include_str!(
             "../../tests/fixtures/ed25519-node-vector.json"
         ))
         .expect("node vector fixture must parse")
+    }
+
+    fn native_signature_vector() -> NativeSignatureVector {
+        serde_json::from_str(include_str!(
+            "../../tests/fixtures/native-signature-vector.json"
+        ))
+        .expect("native signature fixture must parse")
     }
 
     #[test]
@@ -137,6 +160,35 @@ mod tests {
             &vector.expected_output,
         )
         .expect("node signature must verify in Rust");
+    }
+
+    #[test]
+    fn header_signature_matches_the_api_node_vector_and_has_two_parts() {
+        let vector = native_signature_vector();
+        let seed = b64url_decode_array::<32>(&vector.seed_b64).expect("vector seed");
+        let key = DeviceKey::from_seed(seed, vector.key_id.clone()).expect("seed key");
+
+        let header = key.sign_header(vector.canonical.as_bytes());
+        assert_eq!(header, format!("v1:{}", vector.signature_b64));
+        assert_eq!(
+            header.split(':').count(),
+            2,
+            "header signature must not include the key id: {header}"
+        );
+
+        let verifying_key = verifying_key_from_b64(&vector.public_key_b64).expect("public key");
+        verify_ed25519(
+            &verifying_key,
+            vector.canonical.as_bytes(),
+            header.strip_prefix("v1:").expect("v1 header prefix"),
+        )
+        .expect("node header signature must verify in Rust");
+
+        assert_ne!(
+            header,
+            key.sign(vector.canonical.as_bytes()),
+            "header signing must not reuse the three-part order signature"
+        );
     }
 
     #[test]

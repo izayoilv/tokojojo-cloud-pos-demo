@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::DB_KEY_LEN;
 use crate::error::{
-    DB_CLOSED, DB_KEY_INVALID, DB_MIGRATION_FAILED, DB_OPEN_FAILED, DB_QUERY_FAILED,
+    DB_CLOSED, DB_KEY_INVALID, DB_MIGRATION_FAILED, DB_MISSING, DB_OPEN_FAILED, DB_QUERY_FAILED,
     DB_SCHEMA_TOO_NEW, PosError,
 };
 
@@ -26,6 +26,41 @@ pub struct PosDatabase {
 
 impl PosDatabase {
     pub async fn open(path: &Path, db_key: &[u8]) -> Result<Self, PosError> {
+        Self::open_connection(path, db_key, true).await
+    }
+
+    /// Opens an existing encrypted database without ever creating a file.
+    ///
+    /// A missing file is `DB_MISSING`; a zero-length file or a wrong key is
+    /// `DB_KEY_INVALID`. Only enrollment may use [`PosDatabase::open`], which
+    /// creates the file.
+    pub async fn open_existing(path: &Path, db_key: &[u8]) -> Result<Self, PosError> {
+        let metadata = std::fs::metadata(path).map_err(|error| {
+            let code = if error.kind() == std::io::ErrorKind::NotFound {
+                DB_MISSING
+            } else {
+                DB_OPEN_FAILED
+            };
+            PosError::new(
+                code,
+                format!("cannot open database {}: {error}", path.display()),
+            )
+        })?;
+
+        if metadata.len() == 0 {
+            return Err(PosError::new(
+                DB_KEY_INVALID,
+                format!(
+                    "database {} is empty; the PIN or key is invalid",
+                    path.display()
+                ),
+            ));
+        }
+
+        Self::open_connection(path, db_key, false).await
+    }
+
+    async fn open_connection(path: &Path, db_key: &[u8], create: bool) -> Result<Self, PosError> {
         if db_key.len() != DB_KEY_LEN {
             return Err(PosError::new(
                 DB_KEY_INVALID,
@@ -36,8 +71,18 @@ impl PosDatabase {
             ));
         }
 
-        ensure_database_file(path)?;
-        let connection = Connection::open(path).await.map_err(map_open_error)?;
+        let connection = if create {
+            ensure_database_file(path)?;
+            Connection::open(path).await
+        } else {
+            Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .await
+        }
+        .map_err(map_open_error)?;
         let key = Zeroizing::new(db_key.to_vec());
         let setup = connection
             .call(move |connection| -> rusqlite::Result<()> {
@@ -239,7 +284,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::error::{DB_KEY_INVALID, DB_SCHEMA_TOO_NEW};
+    use crate::error::{DB_KEY_INVALID, DB_MISSING, DB_SCHEMA_TOO_NEW};
 
     const TEST_KEY: [u8; 32] = [0x42; 32];
     const OTHER_KEY: [u8; 32] = [0x24; 32];
@@ -401,6 +446,58 @@ mod tests {
             "error message must not leak key material: {}",
             error.message
         );
+    }
+
+    #[tokio::test]
+    async fn open_existing_never_creates_a_missing_database() {
+        let (_directory, path) = temp_db();
+
+        let error = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect_err("missing database must fail closed");
+
+        assert_eq!(error.code, DB_MISSING);
+        assert!(
+            !path.exists(),
+            "opening an existing database must not create a blank file"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_existing_rejects_a_zero_length_database_as_a_wrong_key() {
+        let (_directory, path) = temp_db();
+        std::fs::write(&path, b"").expect("write zero-length database");
+
+        let error = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect_err("zero-length database must fail closed");
+
+        assert_eq!(error.code, DB_KEY_INVALID);
+        assert_eq!(
+            std::fs::metadata(&path).expect("metadata").len(),
+            0,
+            "a rejected zero-length database must not be initialized"
+        );
+    }
+
+    #[tokio::test]
+    async fn open_existing_opens_only_with_the_matching_key() {
+        let (_directory, path) = temp_db();
+        open_migrated(&path).await.close().await.expect("close");
+
+        let error = PosDatabase::open_existing(&path, &OTHER_KEY)
+            .await
+            .expect_err("wrong key must fail");
+        assert_eq!(error.code, DB_KEY_INVALID);
+
+        let database = PosDatabase::open_existing(&path, &TEST_KEY)
+            .await
+            .expect("right key must open");
+        assert_eq!(
+            database.schema_version().await.expect("schema version"),
+            SUPPORTED_SCHEMA_VERSION
+        );
+        database.close().await.expect("close database");
     }
 
     #[tokio::test]
