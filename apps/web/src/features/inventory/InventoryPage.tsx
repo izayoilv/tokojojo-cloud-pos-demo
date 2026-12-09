@@ -21,7 +21,12 @@ import { can } from "../../app/permissions";
 import { canViewCost } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import { stockStatus, totalStock } from "../../lib/calc";
+import {
+  hasStoreStock,
+  hasWarehouseStock,
+  stockStatus,
+  totalStock,
+} from "../../lib/calc";
 import { quantityCompare } from "../../lib/decimal";
 import { formatDate, formatOptionalText } from "../../lib/format";
 
@@ -71,8 +76,8 @@ export function InventoryPage() {
       const matchesLocation =
         location() === "SEMUA" ||
         (location() === "WH-BACK"
-          ? product.warehouseStock !== 0
-          : product.storeStock !== 0);
+          ? hasWarehouseStock(product)
+          : hasStoreStock(product));
       return matchesSearch && matchesLocation;
     });
   });

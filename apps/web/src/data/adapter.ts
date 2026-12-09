@@ -1,7 +1,9 @@
 import {
+  decimalToScaled,
   moneyToNumber,
   moneyToScaled,
   percentToNumber,
+  quantityCompare,
   quantityToNumber,
   quantityToScaled,
   scaledPercentage,
@@ -128,6 +130,7 @@ function mapUnits(node: ApiProductNode): ProductUnit[] {
     conversionQty: quantityToNumber(unit.conversionQty),
     sellingPrice: moneyToNumber(unit.sellingPrice),
     barcode: unit.barcode ?? "",
+    isBase: quantityCompare(unit.conversionQty, 1) === 0,
   }));
 }
 
@@ -173,6 +176,9 @@ export function mapProduct(
     price: base ? moneyToNumber(base.sellingPrice) : 0,
     warehouseStock: warehouse?.qty ?? 0,
     storeStock: store?.qty ?? 0,
+    hasWarehouseStock:
+      warehouse !== undefined && quantityCompare(warehouse.qty, 0) > 0,
+    hasStoreStock: store !== undefined && quantityCompare(store.qty, 0) > 0,
     minStock: warehouseThreshold
       ? quantityToNumber(warehouseThreshold.minQty)
       : (warehouse?.minQty ?? 0),
@@ -365,6 +371,10 @@ function mapSaleCore(
   const received = payments.reduce((total, payment) => {
     return total + moneyToScaled(payment.cashReceived);
   }, 0n);
+  const totalRefunded = [...refunded.values()].reduce(
+    (sum, value) => sum + value,
+    0n,
+  );
 
   return {
     id: node.id,
@@ -375,7 +385,11 @@ function mapSaleCore(
     method: paymentMethodFromApi[node.settlementMethod] ?? "TUNAI",
     status: saleStatus(node.status, node.items, returns),
     received: scaledToNumber(received, 2),
-    paid: moneyToNumber(node.paid ?? "0"),
+    paid: node.paid === null ? null : moneyToNumber(node.paid),
+    netTotal: scaledToNumber(
+      scaledSubtract(moneyToScaled(node.totalAmount), totalRefunded),
+      2,
+    ),
     items,
     payments: payments.map((payment) => ({
       id: payment.id,
@@ -680,6 +694,15 @@ export function mapReceiptSettings(
   };
 }
 
+function hppPercentFromMargin(margin: string | null): number | null {
+  if (margin === null) return null;
+
+  return scaledToNumber(
+    scaledSubtract(decimalToScaled("100", 4), decimalToScaled(margin, 4)),
+    4,
+  );
+}
+
 export function mapDashboardSummary(
   node: WebDashboardSummaryQuery["dashboardSummary"],
 ): DashboardData {
@@ -696,6 +719,7 @@ export function mapDashboardSummary(
       node.grossProfit === null ? null : moneyToNumber(node.grossProfit),
     marginPercent:
       node.marginPercent === null ? null : percentToNumber(node.marginPercent),
+    hppPercent: hppPercentFromMargin(node.marginPercent),
     lowStock: node.lowStock.map((balance) =>
       mapProduct(balance.product, [
         {

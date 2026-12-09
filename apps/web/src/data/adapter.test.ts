@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { moneySum } from "../lib/decimal";
 import {
   mapAuditEvent,
   mapCashFlow,
@@ -182,6 +183,22 @@ describe("product adapter", () => {
     expect(product?.cost).toBeNull();
     expect(product?.status).toBe("HABIS");
   });
+
+  it("marks the base unit and stock presence with decimal comparisons", () => {
+    const [product] = mapProducts(
+      [productNode()],
+      [balanceNode(), balanceNode({ location: "STORE", qty: "0.000" })],
+    );
+
+    expect(
+      product?.units?.find((unit) => unit.id === "unit-base")?.isBase,
+    ).toBe(true);
+    expect(
+      product?.units?.find((unit) => unit.id === "unit-sack")?.isBase,
+    ).toBe(false);
+    expect(product?.hasWarehouseStock).toBe(true);
+    expect(product?.hasStoreStock).toBe(false);
+  });
 });
 
 describe("sale adapter", () => {
@@ -244,6 +261,32 @@ describe("sale adapter", () => {
       mapSale(saleNode({ paymentStatus: "UNPAID", status: "COMPLETED" }))
         .status,
     ).toBe("COMPLETED");
+  });
+
+  it("keeps nullable paid and derives net total from server returns", () => {
+    const sale = mapSale(
+      saleNode({
+        paid: null,
+        returns: [
+          {
+            id: "ret-1",
+            returnNo: "RET-1",
+            items: [
+              {
+                id: "ri-1",
+                saleItemId: "si-1",
+                qty: "0.500",
+                qtyBase: "0.500",
+                refundAmount: "7500.00",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(sale.paid).toBeNull();
+    expect(sale.netTotal).toBe(15000);
   });
 });
 
@@ -607,6 +650,24 @@ describe("dashboard and report adapters", () => {
     expect(dashboard.recentSales[0]?.number).toBe("INV-1");
   });
 
+  it("derives HPP from the same server margin string", () => {
+    const dashboard = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "22500.00",
+      cogsTotal: "12000.00",
+      grossProfit: "10500.00",
+      marginPercent: "46.6700",
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 0, out: 0 },
+      lowStock: [],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+
+    expect(dashboard.marginPercent).toBe(46.67);
+    expect(dashboard.hppPercent).toBe(53.33);
+    expect(dashboard.marginPercent! + dashboard.hppPercent!).toBe(100);
+  });
+
   it("maps sales/inventory/finance report DTOs", () => {
     const sales = mapSalesReport({
       generatedAt: "2026-12-08T01:00:00Z",
@@ -652,6 +713,19 @@ describe("dashboard and report adapters", () => {
           value: "144000.00",
           product: productNode(),
         },
+        {
+          location: "STORE",
+          openingQty: "1.000",
+          receivedQty: "0.000",
+          soldQty: "0.500",
+          adjustedQty: "0.000",
+          closingQty: "0.500",
+          minQty: "4.000",
+          status: "LOW",
+          avgCost: "12000.00",
+          value: "6000.00",
+          product: productNode(),
+        },
       ],
     } as unknown as WebInventoryReportQuery["inventoryReport"]);
     expect(inventory.rows[0]).toMatchObject({
@@ -660,6 +734,10 @@ describe("dashboard and report adapters", () => {
       status: "AMAN",
       value: 144000,
     });
+    expect(inventory.totalValue).toBe(150000);
+    expect(moneySum(inventory.rows.map((row) => row.value))).toBe(
+      inventory.totalValue,
+    );
 
     const finance = mapFinanceReport({
       generatedAt: "2026-12-08T01:00:00Z",

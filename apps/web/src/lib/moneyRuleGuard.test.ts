@@ -10,6 +10,17 @@ const BANNED =
   /\b(?:parseFloat|Number\s*\(|toFixed|Math\.round|Math\.floor|Math\.ceil)\b/;
 const MONEY_ARITH =
   /\.(?:total|paid|outstanding|quantity|qty|price|cost|amount|revenue|grandTotal|subtotal|discount|cogs|value|storeStock|warehouseStock|minStock|minStoreStock|conversionQty|returned|remainingQuantity|closingQty|physicalQty|systemQty|receivedQty|soldQty|adjustedQty)\s*(?:\+|-|\*|\/|>=|<=|>|<)/;
+const NULLABLE_SERVER_FIELDS = [
+  "marginPercent",
+  "cogsTotal",
+  "grossProfit",
+  "paid",
+  "avgCost",
+  "lowStockPercent",
+];
+const NULLABLE_ZERO = new RegExp(
+  `\\b(?:${NULLABLE_SERVER_FIELDS.join("|")})\\b\\s*(?:\\?\\?|\\|\\|)\\s*(?:0(?:\\.0+)?|["']0(?:\\.0+)?["'])`,
+);
 
 const MOCK_ONLY_FILES = new Set([
   "data/mock/mock.ts",
@@ -98,6 +109,24 @@ function isAllowed(file: string, functionName: string): boolean {
   );
 }
 
+function guardHits(file: string, lines: string[]): string[] {
+  const hits: string[] = [];
+
+  lines.forEach((line, index) => {
+    const isNullableZero = NULLABLE_ZERO.test(line);
+    if (!BANNED.test(line) && !MONEY_ARITH.test(line) && !isNullableZero) {
+      return;
+    }
+    const functionName = functionNameAt(lines, index);
+    if (isAllowed(file, functionName)) return;
+    hits.push(
+      `${file}:${index + 1} in ${functionName}: ${line.trim()}${isNullableZero ? " [nullable zero]" : ""}`,
+    );
+  });
+
+  return hits;
+}
+
 describe("money/quantity float guard", () => {
   it("only allows banned conversions at documented display boundaries", () => {
     const hits: string[] = [];
@@ -106,15 +135,21 @@ describe("money/quantity float guard", () => {
       const file = relative(SRC, full).replaceAll("\\", "/");
       if (MOCK_ONLY_FILES.has(file)) continue;
 
-      const lines = readFileSync(full, "utf8").split("\n");
-      lines.forEach((line, index) => {
-        if (!BANNED.test(line) && !MONEY_ARITH.test(line)) return;
-        const functionName = functionNameAt(lines, index);
-        if (isAllowed(file, functionName)) return;
-        hits.push(`${file}:${index + 1} in ${functionName}: ${line.trim()}`);
-      });
+      hits.push(...guardHits(file, readFileSync(full, "utf8").split("\n")));
     }
 
     expect(hits).toEqual([]);
+  });
+
+  it("flags a nullable server field coerced to zero", () => {
+    const hits = guardHits("features/injected.ts", [
+      "function load() {",
+      "  return payload.marginPercent ?? 0;",
+      "}",
+    ]);
+
+    expect(hits).toEqual([
+      "features/injected.ts:2 in load: return payload.marginPercent ?? 0; [nullable zero]",
+    ]);
   });
 });

@@ -16,8 +16,17 @@ import { isMockDataSource } from "../../app/dataSource";
 import { isUnknownOutcome } from "../../data/mutations";
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
-import { baseUnit, baseUnitCost, baseUnitPrice } from "../../lib/calc";
-import { decimalToNumber, quantityToNumber } from "../../lib/decimal";
+import {
+  baseUnit,
+  baseUnitCost,
+  baseUnitPrice,
+  isBaseUnit,
+} from "../../lib/calc";
+import {
+  decimalToNumber,
+  quantityCompare,
+  quantityToNumber,
+} from "../../lib/decimal";
 import { validateProductInput } from "./productValidation";
 
 let unitSequence = 1;
@@ -75,6 +84,7 @@ export function ProductFormModal(props: {
             conversionQty: 1,
             sellingPrice: props.product?.price ?? 0,
             barcode: props.product ? baseUnit(props.product).barcode : "",
+            isBase: true,
           },
         ],
   );
@@ -86,7 +96,7 @@ export function ProductFormModal(props: {
     if (key === "barcode" && typeof value === "string") {
       setProductUnits((current) =>
         current.map((unit) =>
-          unit.conversionQty === 1 ? { ...unit, barcode: value } : unit,
+          isBaseUnit(unit) ? { ...unit, barcode: value } : unit,
         ),
       );
     }
@@ -99,7 +109,15 @@ export function ProductFormModal(props: {
   ) => {
     setProductUnits((current) =>
       current.map((unit, unitIndex) =>
-        unitIndex === index ? { ...unit, [key]: value } : unit,
+        unitIndex === index
+          ? {
+              ...unit,
+              [key]: value,
+              ...(key === "conversionQty"
+                ? { isBase: quantityCompare(value, 1) === 0 }
+                : {}),
+            }
+          : unit,
       ),
     );
   };
@@ -110,7 +128,7 @@ export function ProductFormModal(props: {
     const cost =
       values.cost.trim() === "" ? null : decimalToNumber(values.cost, 2);
     const units = productUnits().map((unit) =>
-      unit.conversionQty === 1
+      isBaseUnit(unit)
         ? {
             ...unit,
             sellingPrice: price,
@@ -118,7 +136,7 @@ export function ProductFormModal(props: {
           }
         : unit,
     );
-    const base = units.find((unit) => unit.conversionQty === 1);
+    const base = units.find(isBaseUnit);
     const input = {
       id: props.product?.id ?? "",
       sku: values.sku.trim(),
@@ -313,6 +331,7 @@ export function ProductFormModal(props: {
                       conversionQty: 1,
                       sellingPrice: decimalToNumber(form().price, 2),
                       barcode: "",
+                      isBase: true,
                     },
                   ])
                 }
@@ -350,11 +369,11 @@ export function ProductFormModal(props: {
                     aria-label="Harga jual satuan"
                     type="number"
                     value={
-                      unit.conversionQty === 1
+                      isBaseUnit(unit)
                         ? decimalToNumber(form().price, 2)
                         : unit.sellingPrice
                     }
-                    disabled={readOnly || unit.conversionQty === 1}
+                    disabled={readOnly || isBaseUnit(unit)}
                     onInput={(event) =>
                       updateUnit(
                         index(),
@@ -366,10 +385,8 @@ export function ProductFormModal(props: {
                   <Input
                     aria-label="Barcode satuan"
                     class="font-mono"
-                    value={
-                      unit.conversionQty === 1 ? form().barcode : unit.barcode
-                    }
-                    disabled={readOnly || unit.conversionQty === 1}
+                    value={isBaseUnit(unit) ? form().barcode : unit.barcode}
+                    disabled={readOnly || isBaseUnit(unit)}
                     onInput={(event) =>
                       updateUnit(index(), "barcode", event.currentTarget.value)
                     }

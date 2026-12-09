@@ -47,9 +47,8 @@ import {
   moneyCompare,
   moneySubtract,
   moneySum,
-  moneyToScaled,
+  percentCompare,
   quantityAdd,
-  scaledPercentage,
 } from "../../lib/decimal";
 import {
   formatCompactRupiah,
@@ -317,17 +316,12 @@ export function DashboardPage() {
                         : formatCompactRupiah(data()!.cogsTotal!)
                     }
                     foot={
-                      data()?.cogsTotal === null ||
-                      data()?.cogsTotal === undefined
+                      data()?.hppPercent === null ||
+                      data()?.hppPercent === undefined
                         ? "Tidak tersedia"
-                        : moneyCompare(data()!.salesTotal ?? 0, 0) === 0
+                        : moneyCompare(data()!.salesTotal, 0) === 0
                           ? "Belum ada penjualan"
-                          : `${formatPercent(
-                              scaledPercentage(
-                                moneyToScaled(String(data()!.cogsTotal!)),
-                                moneyToScaled(String(data()!.salesTotal)),
-                              ),
-                            )} dari penjualan`
+                          : `${formatPercent(data()!.hppPercent!)} dari penjualan`
                     }
                   />
                   <KpiCard
@@ -384,17 +378,22 @@ export function DashboardPage() {
                     title="Tren penjualan"
                     description={ranges.find((r) => r.value === range())?.label}
                     actions={
-                      <Show
-                        when={canSeeProfit() && data()?.marginPercent != null}
-                      >
+                      <Show when={canSeeProfit()}>
                         <Badge
                           tone={
-                            (data()?.marginPercent ?? 0) >= 30
-                              ? "success"
-                              : "warning"
+                            data()?.marginPercent == null
+                              ? "neutral"
+                              : percentCompare(data()!.marginPercent!, 30) >= 0
+                                ? "success"
+                                : "warning"
                           }
                         >
-                          Margin {formatPercent(data()!.marginPercent!)}
+                          <Show
+                            when={data()?.marginPercent != null}
+                            fallback="Margin —"
+                          >
+                            Margin {formatPercent(data()!.marginPercent!)}
+                          </Show>
                         </Badge>
                       </Show>
                     }

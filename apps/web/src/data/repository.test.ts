@@ -748,7 +748,8 @@ describe("repository sales", () => {
 
   it("rejects voiding a paid sale", async () => {
     const sale = (await repository.listSales()).find(
-      (item) => item.status === "COMPLETED" && item.paid > 0,
+      (item) =>
+        item.status === "COMPLETED" && item.paid !== null && item.paid > 0,
     )!;
 
     await expect(repository.voidSale(sale.id, "Ulang")).rejects.toThrow(

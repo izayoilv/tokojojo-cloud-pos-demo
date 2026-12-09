@@ -57,16 +57,18 @@ import { DashboardPage } from "./DashboardPage";
 const wait = (milliseconds = 20) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-const summary = (): DashboardData => ({
+const summary = (overrides: Partial<DashboardData> = {}): DashboardData => ({
   asOf: "2026-12-08T01:00:00Z",
   salesTotal: 22500,
   salesSeries: [{ date: "2026-12-08", total: 22500, saleCount: 1 }],
   cogsTotal: null,
   grossProfit: null,
   marginPercent: null,
+  hppPercent: null,
   lowStock: [],
   stockStatus: { aman: 3, menipis: 0, habis: 0 },
   recentSales: [],
+  ...overrides,
 });
 
 let dispose: (() => void) | undefined;
@@ -111,6 +113,70 @@ describe("dashboard section isolation", () => {
     expect(root.textContent).toContain("Tidak tersedia");
     expect(root.textContent).toContain("Hutang supplier tidak dapat dimuat.");
     expect(root.textContent).not.toContain("Ringkasan tidak dapat dimuat.");
+
+    const marginBadge = [...root.querySelectorAll("span")].find((element) =>
+      element.textContent?.includes("Margin —"),
+    );
+    expect(marginBadge?.className).toContain("bg-subtle");
+    expect(marginBadge?.className).not.toContain("bg-warning-soft");
+    expect(marginBadge?.className).not.toContain("bg-success-soft");
+  });
+
+  it("uses warning below 30 and success at 30 without float comparison", async () => {
+    for (const [marginPercent, expectedTone] of [
+      [29.9999, "bg-warning-soft"],
+      [30, "bg-success-soft"],
+    ] as const) {
+      dispose?.();
+      dispose = undefined;
+      document.body.innerHTML = "";
+      mocks.role = "OWNER";
+      mocks.summary.mockResolvedValue(
+        summary({
+          cogsTotal: 12000,
+          grossProfit: 10500,
+          marginPercent,
+          hppPercent: 100 - marginPercent,
+        }),
+      );
+      mocks.payables.mockResolvedValue([]);
+      mocks.transfers.mockResolvedValue([]);
+      mocks.opnames.mockResolvedValue([]);
+
+      const root = mount();
+      await wait(200);
+
+      const marginBadge = [...root.querySelectorAll("span")].find((element) =>
+        element.textContent?.includes("Margin"),
+      );
+      expect(marginBadge?.className).toContain(expectedTone);
+      expect(marginBadge?.className).not.toContain(
+        expectedTone === "bg-warning-soft"
+          ? "bg-success-soft"
+          : "bg-warning-soft",
+      );
+    }
+  });
+
+  it("shows HPP from the same server margin value", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        cogsTotal: 12000,
+        grossProfit: 10500,
+        marginPercent: 46.67,
+        hppPercent: 53.33,
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Margin 46,7%");
+    expect(root.textContent).toContain("53,3% dari penjualan");
   });
 
   it("does not fire payables for a CASHIER", async () => {

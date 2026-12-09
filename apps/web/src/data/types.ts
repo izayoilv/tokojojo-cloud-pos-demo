@@ -19,6 +19,7 @@ export type ProductUnit = {
   conversionQty: number;
   sellingPrice: number;
   barcode: string;
+  isBase?: boolean;
 };
 
 export type Product = {
@@ -33,6 +34,8 @@ export type Product = {
   price: number;
   warehouseStock: number;
   storeStock: number;
+  hasWarehouseStock?: boolean;
+  hasStoreStock?: boolean;
   minStock: number;
   minStoreStock: number;
   color: string;
@@ -78,7 +81,8 @@ export type Sale = {
   method: PaymentMethod;
   status: SaleStatus;
   received: number;
-  paid: number;
+  paid: number | null;
+  netTotal?: number;
   items: SaleItem[];
   payments?: SalePayment[];
   totals?: SaleTotals;
@@ -313,6 +317,7 @@ export type DashboardData = {
   cogsTotal: number | null;
   grossProfit: number | null;
   marginPercent: number | null;
+  hppPercent: number | null;
   lowStock: Product[];
   stockStatus: { aman: number; menipis: number; habis: number };
   recentSales: Sale[];
