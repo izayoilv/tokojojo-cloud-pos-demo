@@ -262,16 +262,21 @@ export function ReportsPage() {
     }
 
     if (report.kind === "STOCK") {
+      const rows: Array<Array<string | number>> = stockRows().map((row) => [
+        row.name,
+        row.sku,
+        row.warehouse,
+        row.store,
+        quantityAdd(row.warehouse, row.store),
+        formatRupiah(row.value),
+      ]);
+      const totalValue = inventoryReportQuery.data?.totalValue;
+      if (totalValue !== undefined) {
+        rows.push(["Total", "", "", "", "", formatRupiah(totalValue)]);
+      }
       return {
         header: ["Produk", "SKU", "Gudang", "Toko", "Total", "Nilai HPP"],
-        rows: stockRows().map((row) => [
-          row.name,
-          row.sku,
-          row.warehouse,
-          row.store,
-          quantityAdd(row.warehouse, row.store),
-          formatRupiah(row.value),
-        ]),
+        rows,
       };
     }
 
@@ -318,16 +323,16 @@ export function ReportsPage() {
 
     if (report.kind === "PROFIT") {
       const reportData = salesReportQuery.data;
+      if (!reportData) return { header: ["Komponen", "Nilai"], rows: [] };
       return {
         header: ["Komponen", "Nilai"],
         rows: [
-          ["Penjualan Bersih", formatRupiah(reportData?.salesTotal ?? 0)],
-          ["HPP", formatRupiah(reportData?.cogsTotal ?? 0)],
-          ["Laba Kotor", formatRupiah(reportData?.grossProfitTotal ?? 0)],
+          ["Penjualan Bersih", formatRupiah(reportData.salesTotal)],
+          ["HPP", formatRupiah(reportData.cogsTotal)],
+          ["Laba Kotor", formatRupiah(reportData.grossProfitTotal)],
           [
             "Margin",
-            reportData?.marginPercent === null ||
-            reportData?.marginPercent === undefined
+            reportData.marginPercent === null
               ? "—"
               : formatPercent(reportData.marginPercent),
           ],

@@ -10,6 +10,7 @@ import {
   moneySum,
   moneyToNumber,
   moneyToScaled,
+  percentCompare,
   quantityAdd,
   quantityCompare,
   quantityDivideFloor,
@@ -62,6 +63,9 @@ describe("decimal strings", () => {
   });
 
   it("computes the server margin shape with two decimals and no float", () => {
+    expect(percentCompare("29.9999", 30)).toBe(-1);
+    expect(percentCompare("30.0000", 30)).toBe(0);
+    expect(percentCompare("30.0001", 30)).toBe(1);
     expect(scaledPercentage(1_050_000n, 2_250_000n)).toBe(46.67);
     expect(scaledPercentage(1n, 0n)).toBe(0);
     expect(scaledPercentage(-1n, 3n)).toBe(-33.33);

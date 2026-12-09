@@ -91,6 +91,20 @@ export function productUnits(product: Product): ProductUnit[] {
       ];
 }
 
+export function isBaseUnit(unit: ProductUnit): boolean {
+  return unit.isBase ?? quantityCompare(unit.conversionQty, 1) === 0;
+}
+
+export function hasWarehouseStock(product: Product): boolean {
+  return (
+    product.hasWarehouseStock ?? quantityCompare(product.warehouseStock, 0) > 0
+  );
+}
+
+export function hasStoreStock(product: Product): boolean {
+  return product.hasStoreStock ?? quantityCompare(product.storeStock, 0) > 0;
+}
+
 export function baseUnit(product: Product): ProductUnit {
   return productUnits(product).reduce((base, unit) =>
     quantityCompare(unit.conversionQty, base.conversionQty) < 0 ? unit : base,

@@ -169,6 +169,17 @@ export function percentToNumber(value: string | null | undefined): number {
   return scaledToNumber(decimalToScaled(value, 4), 4);
 }
 
+/** Exact percentage comparison at four decimals, never a float comparison. */
+export function percentCompare(
+  left: DecimalValue,
+  right: DecimalValue,
+): -1 | 0 | 1 {
+  return scaledCompare(
+    decimalToScaled(decimalText(left), 4),
+    decimalToScaled(decimalText(right), 4),
+  );
+}
+
 export function scaledAdd(left: bigint, right: bigint): bigint {
   return left + right;
 }

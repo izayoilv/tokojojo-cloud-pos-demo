@@ -2,9 +2,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  listSales: vi.fn(),
   createSaleReturn: vi.fn(async () => ({
     id: "ret-1",
     returnNo: "RET-1",
@@ -45,45 +46,47 @@ vi.mock("../../app/auth", () => ({
   }),
 }));
 
+const saleData = (overrides: Record<string, unknown> = {}) => ({
+  id: "sale-1",
+  number: "POS-1",
+  time: "2026-12-08T00:00:00Z",
+  cashier: "Dewi",
+  terminal: "KASIR-1",
+  method: "CAMPURAN",
+  status: "COMPLETED",
+  received: 60000,
+  paid: 60000,
+  netTotal: 30000,
+  items: [
+    {
+      id: "si-1",
+      productId: "prd-1",
+      name: "Beras",
+      productUnitId: "unit-1",
+      unit: "Kilogram",
+      quantity: 2,
+      price: 15000,
+      cost: 0,
+      discount: 0,
+      returned: 0,
+      remainingQuantity: 2,
+      subtotal: 30000,
+      remainingSubtotal: 30000,
+    },
+  ],
+  payments: mocks.payments,
+  totals: {
+    subtotal: 30000,
+    discount: 0,
+    grandTotal: 30000,
+    cogs: 0,
+  },
+  ...overrides,
+});
+
 vi.mock("../../data/repository", () => ({
   repository: {
-    listSales: async () => [
-      {
-        id: "sale-1",
-        number: "POS-1",
-        time: "2026-12-08T00:00:00Z",
-        cashier: "Dewi",
-        terminal: "KASIR-1",
-        method: "CAMPURAN",
-        status: "COMPLETED",
-        received: 60000,
-        paid: 60000,
-        items: [
-          {
-            id: "si-1",
-            productId: "prd-1",
-            name: "Beras",
-            productUnitId: "unit-1",
-            unit: "Kilogram",
-            quantity: 2,
-            price: 15000,
-            cost: 0,
-            discount: 0,
-            returned: 0,
-            remainingQuantity: 2,
-            subtotal: 30000,
-            remainingSubtotal: 30000,
-          },
-        ],
-        payments: mocks.payments,
-        totals: {
-          subtotal: 30000,
-          discount: 0,
-          grandTotal: 30000,
-          cogs: 0,
-        },
-      },
-    ],
+    listSales: () => mocks.listSales(),
     getSettings: async () => ({
       name: "Toko",
       tagline: "",
@@ -152,6 +155,10 @@ async function openReturnForm(root: HTMLElement) {
     ) ?? null
   );
 }
+
+beforeEach(() => {
+  mocks.listSales.mockImplementation(async () => [saleData()]);
+});
 
 afterEach(() => {
   dispose?.();
@@ -239,5 +246,79 @@ describe("sale return form", () => {
       "Jumlah retur melebihi sisa penjualan.",
     );
     expect(mocks.createSaleReturn).not.toHaveBeenCalled();
+  });
+
+  it("shows the refetched server net total in the return toast", async () => {
+    mocks.listSales.mockReset();
+    mocks.listSales
+      .mockResolvedValueOnce([saleData()])
+      .mockResolvedValue([saleData({ netTotal: 19000 })]);
+    mocks.createSaleReturn.mockResolvedValueOnce({
+      id: "ret-1",
+      returnNo: "RET-1",
+      saleId: "sale-1",
+      reason: "Rusak",
+      totalRefund: 10000,
+      cashRefund: 10000,
+      refundMethod: "QRIS",
+      refundedAt: "2026-12-08T00:00:00Z",
+      createdAt: "2026-12-08T00:00:00Z",
+    });
+    const root = mount();
+    const dialog = await openReturnForm(root);
+    const quantity = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah retur Beras"]',
+    );
+    quantity!.value = "1.5";
+    quantity!.dispatchEvent(new Event("input", { bubbles: true }));
+    const reason = dialog!.querySelector<HTMLTextAreaElement>("textarea")!;
+    reason.value = "Rusak";
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+
+    click(
+      [...dialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan retur",
+      )!,
+    );
+    await wait(120);
+
+    expect(document.body.textContent).toContain("refund Rp 10.000");
+    expect(document.body.textContent).toContain("total bersih Rp 19.000");
+  });
+
+  it("shows only the server refund when the refetched net total is unavailable", async () => {
+    mocks.listSales.mockReset();
+    mocks.listSales.mockResolvedValue([saleData({ netTotal: undefined })]);
+    mocks.createSaleReturn.mockResolvedValueOnce({
+      id: "ret-1",
+      returnNo: "RET-1",
+      saleId: "sale-1",
+      reason: "Rusak",
+      totalRefund: 10000,
+      cashRefund: 10000,
+      refundMethod: "QRIS",
+      refundedAt: "2026-12-08T00:00:00Z",
+      createdAt: "2026-12-08T00:00:00Z",
+    });
+    const root = mount();
+    const dialog = await openReturnForm(root);
+    const quantity = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah retur Beras"]',
+    );
+    quantity!.value = "1.5";
+    quantity!.dispatchEvent(new Event("input", { bubbles: true }));
+    const reason = dialog!.querySelector<HTMLTextAreaElement>("textarea")!;
+    reason.value = "Rusak";
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+
+    click(
+      [...dialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan retur",
+      )!,
+    );
+    await wait(120);
+
+    expect(document.body.textContent).toContain("refund Rp 10.000");
+    expect(document.body.textContent).not.toContain("total bersih");
   });
 });

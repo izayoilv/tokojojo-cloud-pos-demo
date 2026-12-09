@@ -1,4 +1,5 @@
 import type { Product } from "../../data/types";
+import { isBaseUnit } from "../../lib/calc";
 import {
   moneyCompare,
   moneyToScaled,
@@ -78,7 +79,7 @@ export function validateProductInput(
   if (units.length === 0) {
     errors.units = "Tambahkan minimal satu satuan.";
   } else {
-    const baseUnits = units.filter((unit) => unit.conversionQty === 1);
+    const baseUnits = units.filter(isBaseUnit);
     if (baseUnits.length !== 1) {
       errors.units = "Harus ada tepat satu satuan dengan konversi 1.";
     }

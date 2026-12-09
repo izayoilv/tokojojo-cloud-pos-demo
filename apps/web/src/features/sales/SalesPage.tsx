@@ -38,12 +38,8 @@ import type { PaymentMethod, Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
 import {
   moneyCompare,
-  moneyToScaled,
   quantityCompare,
   quantitySubtract,
-  scaledAdd,
-  scaledSubtract,
-  scaledToNumber,
 } from "../../lib/decimal";
 import { formatDateTime, formatRupiah } from "../../lib/format";
 import { buildReceiptHtml, printReceipt } from "./receiptPrint";
@@ -206,27 +202,20 @@ export function SalesPage() {
         reason: returnReason(),
         refundMethod,
       });
-      const serverTotals = sale.items.every(
-        (item) => item.remainingSubtotal !== undefined,
-      );
-      const netTotal = serverTotals
-        ? scaledToNumber(
-            scaledSubtract(
-              sale.items.reduce(
-                (sum, item) =>
-                  scaledAdd(sum, moneyToScaled(String(item.remainingSubtotal))),
-                0n,
-              ),
-              moneyToScaled(String(result.totalRefund)),
-            ),
-            2,
-          )
-        : null;
       await invalidateSales();
+      let netTotal: number | undefined;
+      try {
+        const refreshed = await salesQuery.refetch();
+        netTotal = refreshed.data?.find(
+          (entry) => entry.id === sale.id,
+        )?.netTotal;
+      } catch {
+        netTotal = undefined;
+      }
       setReturnOpen(false);
       setSelected(null);
       toast.notify(
-        netTotal === null
+        netTotal === undefined
           ? `Retur ${result.returnNo}: refund ${formatRupiah(result.totalRefund)}.`
           : `Retur ${result.returnNo}: refund ${formatRupiah(
               result.totalRefund,
@@ -430,7 +419,8 @@ export function SalesPage() {
                 canVoid() &&
                 selected()?.status === "COMPLETED" &&
                 selected() !== null &&
-                moneyCompare(selected()!.paid, 0) === 0
+                selected()!.paid !== null &&
+                moneyCompare(selected()!.paid!, 0) === 0
               }
             >
               <Button size="sm" variant="soft-danger" onClick={openVoid}>
