@@ -1,0 +1,793 @@
+//! First-run device enrollment.
+
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{OptionalExtension, params};
+use zeroize::Zeroizing;
+
+use super::device::DeviceKey;
+use crate::api::error::{API_INVALID_RESPONSE, CONFLICT};
+use crate::api::operations::{EnrollDevice, enroll_device as enroll_device_operation};
+use crate::api::{ApiClient, RequestContext};
+use crate::crypto::{derive_db_key, derive_pin_key};
+use crate::db::PosDatabase;
+use crate::db::repos::Repositories;
+use crate::db::repos::meta::DeviceStatus;
+use crate::error::{CONFIG_MISSING, DB_META_INVALID, DB_META_MISSING, PosError, STORAGE_FAILED};
+use crate::metadata::{DbMeta, db_meta_path, read_db_meta, verify_db_meta, write_db_meta_atomic};
+
+pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
+
+pub struct EnrollmentStore {
+    data_dir: PathBuf,
+    pepper: Option<Zeroizing<[u8; 32]>>,
+}
+
+impl EnrollmentStore {
+    pub fn new(data_dir: impl Into<PathBuf>, pepper: Option<Zeroizing<[u8; 32]>>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            pepper,
+        }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    fn pepper(&self) -> Result<&[u8; 32], PosError> {
+        self.pepper.as_deref().ok_or_else(|| {
+            PosError::new(
+                CONFIG_MISSING,
+                "the device pepper is required before device enrollment",
+            )
+        })
+    }
+}
+
+impl fmt::Debug for EnrollmentStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnrollmentStore")
+            .field("data_dir", &self.data_dir)
+            .field("pepper", &self.pepper.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrollmentOutcome {
+    pub device_id: String,
+    pub device_status: DeviceStatus,
+    pub key_id: String,
+    pub public_key_b64: String,
+    pub server_time: String,
+}
+
+pub async fn enroll_device(
+    client: &ApiClient,
+    store: &EnrollmentStore,
+    admin_username: &str,
+    admin_password: &str,
+    device_name: &str,
+    pin: &str,
+) -> Result<EnrollmentOutcome, PosError> {
+    let pepper = store.pepper()?;
+    let database = open_or_create_database(store.data_dir(), pepper, pin).await?;
+
+    let result = enroll_against_database(
+        client,
+        &database,
+        admin_username,
+        admin_password,
+        device_name,
+    )
+    .await;
+    let close = database.close().await;
+
+    match result {
+        Ok(outcome) => {
+            close?;
+            Ok(outcome)
+        }
+        Err(error) => {
+            if let Err(close_error) = close {
+                tracing::warn!(
+                    code = close_error.code,
+                    "failed to close the database after enrollment failure"
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn enroll_against_database(
+    client: &ApiClient,
+    database: &PosDatabase,
+    admin_username: &str,
+    admin_password: &str,
+    device_name: &str,
+) -> Result<EnrollmentOutcome, PosError> {
+    if let Some(outcome) = load_existing_enrollment(database).await? {
+        return Ok(outcome);
+    }
+
+    let key = load_or_create_key(database).await?;
+    let variables = enroll_device_operation::Variables {
+        input: enroll_device_operation::EnrollDeviceInput {
+            key_id: key.key_id().to_owned(),
+            name: device_name.to_owned(),
+            password: admin_password.to_owned(),
+            platform: enroll_device_operation::DevicePlatform::TAURI,
+            public_key: key.public_key_b64(),
+            username: admin_username.to_owned(),
+        },
+    };
+
+    let response = client
+        .graphql::<EnrollDevice>(&RequestContext::default(), variables)
+        .await;
+
+    match response {
+        Ok(payload) => apply_enrollment(database, &key, payload.enroll_device).await,
+        Err(error) => {
+            // Enrollment is not idempotent on the server. A lost response can
+            // leave an unknown PENDING device; rotating the unbound local key
+            // lets the next explicit attempt proceed without claiming success.
+            if error.code == CONFLICT
+                && let Err(cleanup) = discard_unbound_key(database, key.key_id()).await
+            {
+                tracing::warn!(
+                    code = cleanup.code,
+                    "failed to discard a conflicting unbound device key"
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+async fn open_or_create_database(
+    data_dir: &Path,
+    pepper: &[u8; 32],
+    pin: &str,
+) -> Result<PosDatabase, PosError> {
+    fs::create_dir_all(data_dir).map_err(|error| {
+        PosError::new(
+            STORAGE_FAILED,
+            format!(
+                "cannot create the POS data directory {}: {error}",
+                data_dir.display()
+            ),
+        )
+    })?;
+
+    let meta_path = db_meta_path(data_dir);
+    let database_path = data_dir.join(DATABASE_FILE_NAME);
+    let meta = if meta_path.exists() {
+        let meta = read_db_meta(&meta_path)?;
+        verify_db_meta(&meta, pepper)?;
+        meta
+    } else {
+        if database_path.exists() {
+            return Err(PosError::new(
+                DB_META_MISSING,
+                format!(
+                    "database {} exists without {}",
+                    database_path.display(),
+                    meta_path.display()
+                ),
+            ));
+        }
+        let meta = DbMeta::generate(pepper)?;
+        write_db_meta_atomic(&meta_path, &meta, pepper)?;
+        meta
+    };
+
+    let pin_key = derive_pin_key(pin, &meta)?;
+    let db_key = derive_db_key(pin_key.as_slice(), pepper);
+    let database = PosDatabase::open(&database_path, db_key.as_slice()).await?;
+    database.migrate().await?;
+    Ok(database)
+}
+
+async fn load_existing_enrollment(
+    database: &PosDatabase,
+) -> Result<Option<EnrollmentOutcome>, PosError> {
+    let meta = Repositories::new(database).meta.load_meta().await?;
+    let Some(device_id) = meta.device_id else {
+        return Ok(None);
+    };
+    let device_status = meta.device_status.ok_or_else(|| {
+        PosError::new(DB_META_INVALID, "meta has a device id but no device status")
+    })?;
+
+    let device_id_for_query = device_id.clone();
+    let (key_id, public_key_b64) =
+        crate::db::repos::call(database.connection(), move |connection| {
+            connection.query_row(
+                "SELECT key_id, public_key FROM device_keys
+                 WHERE device_id = ?1
+                 ORDER BY created_at DESC LIMIT 1",
+                params![device_id_for_query],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .await?;
+
+    Ok(Some(EnrollmentOutcome {
+        device_id,
+        device_status,
+        key_id,
+        public_key_b64,
+        server_time: meta.updated_at,
+    }))
+}
+
+async fn load_or_create_key(database: &PosDatabase) -> Result<DeviceKey, PosError> {
+    let existing = crate::db::repos::call(database.connection(), |connection| {
+        connection
+            .query_row(
+                "SELECT key_id, private_seed FROM device_keys
+                 WHERE device_id IS NULL
+                 ORDER BY created_at DESC LIMIT 1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+    })
+    .await?;
+
+    if let Some((key_id, seed_b64)) = existing {
+        let seed_b64 = Zeroizing::new(seed_b64);
+        return DeviceKey::from_seed_b64(&seed_b64, key_id);
+    }
+
+    let key = DeviceKey::generate()?;
+    let key_id = key.key_id().to_owned();
+    let public_key = key.public_key_b64();
+    let seed_b64 = key.seed_b64();
+    let now = now_rfc3339();
+
+    crate::db::repos::call(database.connection(), move |connection| {
+        connection.execute(
+            "INSERT INTO device_keys (
+                key_id, key_alg, public_key, private_seed, status, created_at, updated_at
+             ) VALUES (?1, 'ed25519', ?2, ?3, 'ACTIVE', ?4, ?4)",
+            params![key_id, public_key, seed_b64.as_str(), now],
+        )?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(key)
+}
+
+async fn apply_enrollment(
+    database: &PosDatabase,
+    key: &DeviceKey,
+    payload: enroll_device_operation::EnrollDeviceEnrollDevice,
+) -> Result<EnrollmentOutcome, PosError> {
+    if payload.access_token.is_some()
+        || payload.refresh_token.is_some()
+        || payload.offline_token.is_some()
+    {
+        return Err(PosError::new(
+            API_INVALID_RESPONSE,
+            "enrollment returned tokens before the device is ACTIVE",
+        ));
+    }
+
+    let device = payload.device.ok_or_else(|| {
+        PosError::new(
+            API_INVALID_RESPONSE,
+            "enrollment response did not contain a device",
+        )
+    })?;
+    let device_status = map_device_status(device.status)?;
+    let device_id = device.id;
+    let key_id = key.key_id().to_owned();
+    let public_key_b64 = key.public_key_b64();
+    let server_time = payload.server_time;
+
+    let device_id_for_db = device_id.clone();
+    let key_id_for_db = key_id.clone();
+    let server_time_for_db = server_time.clone();
+    crate::db::repos::call(database.connection(), move |connection| {
+        let transaction = connection.transaction()?;
+        let updated = transaction.execute(
+            "UPDATE meta SET device_id = ?1, device_status = ?2, updated_at = ?3
+             WHERE id = 1",
+            params![device_id_for_db, device_status.as_str(), server_time_for_db],
+        )?;
+        if updated != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let updated = transaction.execute(
+            "UPDATE device_keys
+             SET device_id = ?1, activated_at = COALESCE(activated_at, ?2), updated_at = ?2
+             WHERE key_id = ?3 AND device_id IS NULL",
+            params![device_id_for_db, server_time_for_db, key_id_for_db],
+        )?;
+        if updated != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        transaction.execute("DELETE FROM auth_state", [])?;
+        transaction.commit()
+    })
+    .await?;
+
+    Ok(EnrollmentOutcome {
+        device_id,
+        device_status,
+        key_id,
+        public_key_b64,
+        server_time,
+    })
+}
+
+async fn discard_unbound_key(database: &PosDatabase, key_id: &str) -> Result<(), PosError> {
+    let key_id = key_id.to_owned();
+    crate::db::repos::call(database.connection(), move |connection| {
+        connection.execute(
+            "DELETE FROM device_keys WHERE key_id = ?1 AND device_id IS NULL",
+            params![key_id],
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+fn map_device_status(
+    status: enroll_device_operation::DeviceStatus,
+) -> Result<DeviceStatus, PosError> {
+    match status {
+        enroll_device_operation::DeviceStatus::ACTIVE => Ok(DeviceStatus::Active),
+        enroll_device_operation::DeviceStatus::PENDING => Ok(DeviceStatus::Pending),
+        enroll_device_operation::DeviceStatus::REVOKED => Ok(DeviceStatus::Revoked),
+        enroll_device_operation::DeviceStatus::Other(other) => Err(PosError::new(
+            API_INVALID_RESPONSE,
+            format!("enrollment returned an unknown device status {other:?}"),
+        )),
+    }
+}
+
+fn now_rfc3339() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::api::error::{API_INVALID_RESPONSE, API_UNAVAILABLE, CONFLICT};
+    use crate::config::RuntimeConfig;
+    use crate::crypto::{b64url_decode, derive_db_key, derive_pin_key};
+    use crate::db::PosDatabase;
+    use crate::db::repos::Repositories;
+    use crate::metadata::{db_meta_path, read_db_meta, verify_db_meta};
+
+    const TEST_PEPPER: [u8; 32] = [0x5a; 32];
+    const PIN: &str = "123456";
+    const SERVER_TIME: &str = "2026-12-09T10:00:00.000Z";
+
+    fn store(directory: &TempDir) -> EnrollmentStore {
+        EnrollmentStore::new(directory.path(), Some(Zeroizing::new(TEST_PEPPER)))
+    }
+
+    fn runtime_config(server: &MockServer) -> RuntimeConfig {
+        RuntimeConfig {
+            api_base_url: reqwest::Url::parse(&format!("{}/graphql", server.uri()))
+                .expect("graphql url"),
+            support_phone: None,
+            support_qr: None,
+        }
+    }
+
+    fn enrollment_body() -> Value {
+        json!({
+            "data": {
+                "enrollDevice": {
+                    "accessToken": null,
+                    "refreshToken": null,
+                    "offlineToken": null,
+                    "serverTime": SERVER_TIME,
+                    "keySet": [{
+                        "alg": "Ed25519",
+                        "kid": "paseto-key-1",
+                        "publicKey": "paseto-public-key"
+                    }],
+                    "user": {
+                        "id": "user-1",
+                        "username": "owner",
+                        "name": "Owner",
+                        "role": "OWNER",
+                        "isActive": true
+                    },
+                    "device": {
+                        "id": "device-1",
+                        "name": "Kasir Depan",
+                        "platform": "TAURI",
+                        "status": "PENDING"
+                    }
+                }
+            }
+        })
+    }
+
+    fn mount_enrollment(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_partial_json(json!({"operationName": "EnrollDevice"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body()))
+            .mount(server)
+    }
+
+    async fn open_database(store: &EnrollmentStore) -> PosDatabase {
+        let meta = read_db_meta(&db_meta_path(store.data_dir())).expect("db-meta");
+        verify_db_meta(&meta, store.pepper().expect("pepper")).expect("verified db-meta");
+        let pin_key = derive_pin_key(PIN, &meta).expect("pin key");
+        let db_key = derive_db_key(pin_key.as_slice(), store.pepper().expect("pepper"));
+
+        PosDatabase::open(
+            &store.data_dir().join(DATABASE_FILE_NAME),
+            db_key.as_slice(),
+        )
+        .await
+        .expect("open enrolled database")
+    }
+
+    fn request_input(request: &wiremock::Request) -> Value {
+        let body: Value = serde_json::from_slice(&request.body).expect("request JSON");
+        body["variables"]["input"].clone()
+    }
+
+    #[tokio::test]
+    async fn enrollment_posts_the_exact_input_and_stores_pending_without_tokens() {
+        let server = MockServer::start().await;
+        mount_enrollment(&server).await;
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let outcome = enroll_device(
+            &client,
+            &store,
+            "owner",
+            "admin-password",
+            "Kasir Depan",
+            PIN,
+        )
+        .await
+        .expect("enrollment succeeds");
+
+        assert_eq!(outcome.device_id, "device-1");
+        assert_eq!(outcome.device_status, DeviceStatus::Pending);
+        assert_eq!(outcome.server_time, SERVER_TIME);
+        assert_eq!(outcome.public_key_b64.len(), 43);
+
+        let requests = server.received_requests().await.expect("requests");
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        let input = request_input(request);
+
+        let mut fields: Vec<&str> = input
+            .as_object()
+            .expect("input object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            [
+                "keyId",
+                "name",
+                "password",
+                "platform",
+                "publicKey",
+                "username"
+            ]
+        );
+        assert_eq!(input["username"], "owner");
+        assert_eq!(input["password"], "admin-password");
+        assert_eq!(input["name"], "Kasir Depan");
+        assert_eq!(input["platform"], "TAURI");
+        assert_eq!(input["keyId"], outcome.key_id);
+        assert_eq!(input["publicKey"], outcome.public_key_b64);
+        assert_eq!(
+            b64url_decode(input["publicKey"].as_str().expect("public key"))
+                .expect("raw public key")
+                .len(),
+            32
+        );
+
+        assert_eq!(
+            request
+                .headers
+                .get("x-client-platform")
+                .expect("platform header"),
+            "TAURI"
+        );
+        assert!(request.headers.get("x-request-id").is_some());
+        assert!(request.headers.get("x-nonce").is_none());
+        assert!(request.headers.get("authorization").is_none());
+        assert!(request.headers.get("x-device-id").is_none());
+
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        let meta = repositories.meta.load_meta().await.expect("meta");
+        assert_eq!(meta.device_id.as_deref(), Some("device-1"));
+        assert_eq!(meta.device_status, Some(DeviceStatus::Pending));
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none(),
+            "PENDING enrollment must not store tokens"
+        );
+
+        let (key_id, device_id, public_key, status, activated_at): (
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+        ) = database
+            .connection()
+            .call(|connection| {
+                connection.query_row(
+                    "SELECT key_id, device_id, public_key, status, activated_at
+                     FROM device_keys",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+            })
+            .await
+            .expect("device key row");
+        assert_eq!(key_id, outcome.key_id);
+        assert_eq!(device_id.as_deref(), Some("device-1"));
+        assert_eq!(public_key, outcome.public_key_b64);
+        assert_eq!(status, "ACTIVE");
+        assert_eq!(activated_at.as_deref(), Some(SERVER_TIME));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn repeated_enrollment_after_pending_does_not_call_the_api_again() {
+        let server = MockServer::start().await;
+        mount_enrollment(&server).await;
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let first = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect("first enrollment");
+        let second = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect("second enrollment");
+
+        assert_eq!(first, second);
+        let requests = server.received_requests().await.expect("requests");
+        assert_eq!(
+            requests.len(),
+            1,
+            "an already enrolled device must not be enrolled twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_key_conflict_leaves_the_database_retryable() {
+        let conflict_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{
+                    "message": "keyId sudah dipakai perangkat lain.",
+                    "extensions": {"code": "CONFLICT"}
+                }]
+            })))
+            .mount(&conflict_server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&conflict_server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("duplicate key must fail");
+        assert_eq!(error.code, CONFLICT);
+        assert!(!error.retryable);
+
+        let conflict_requests = conflict_server.received_requests().await.expect("requests");
+        let conflict_request_input = request_input(&conflict_requests[0]);
+        let conflict_key = conflict_request_input["keyId"]
+            .as_str()
+            .expect("key id")
+            .to_owned();
+
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        let meta = repositories.meta.load_meta().await.expect("meta");
+        assert!(meta.device_id.is_none());
+        assert!(meta.device_status.is_none());
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none()
+        );
+        let key_count: i64 = database
+            .connection()
+            .call(|connection| {
+                connection.query_row("SELECT count(*) FROM device_keys", [], |row| row.get(0))
+            })
+            .await
+            .expect("key count");
+        assert_eq!(key_count, 0, "a conflicting key must be discarded");
+        database.close().await.expect("close database");
+
+        let success_server = MockServer::start().await;
+        mount_enrollment(&success_server).await;
+        let client = ApiClient::new(runtime_config(&success_server)).expect("client");
+        let outcome = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect("retry with a fresh key succeeds");
+
+        assert_eq!(outcome.device_status, DeviceStatus::Pending);
+        let success_requests = success_server.received_requests().await.expect("requests");
+        let retry_input = request_input(&success_requests[0]);
+        let retry_key = retry_input["keyId"].as_str().expect("key id");
+        assert_ne!(
+            retry_key, conflict_key,
+            "a retry after CONFLICT must use a fresh key"
+        );
+    }
+
+    #[tokio::test]
+    async fn network_failure_keeps_the_unbound_key_for_retry() {
+        let offline_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&offline_server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&offline_server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("network failure must fail");
+        assert_eq!(error.code, API_UNAVAILABLE);
+        assert!(error.retryable);
+
+        let offline_requests = offline_server.received_requests().await.expect("requests");
+        let offline_input = request_input(&offline_requests[0]);
+        let attempted_key = offline_input["keyId"].as_str().expect("key id").to_owned();
+
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        let meta = repositories.meta.load_meta().await.expect("meta");
+        assert!(meta.device_id.is_none());
+        let (key_id, device_id): (String, Option<String>) = database
+            .connection()
+            .call(|connection| {
+                connection.query_row("SELECT key_id, device_id FROM device_keys", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+            })
+            .await
+            .expect("unbound key row");
+        assert_eq!(key_id, attempted_key);
+        assert!(device_id.is_none());
+        database.close().await.expect("close database");
+
+        let success_server = MockServer::start().await;
+        mount_enrollment(&success_server).await;
+        let client = ApiClient::new(runtime_config(&success_server)).expect("client");
+        let outcome = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect("retry succeeds");
+
+        assert_eq!(outcome.key_id, attempted_key);
+        let success_requests = success_server.received_requests().await.expect("requests");
+        assert_eq!(request_input(&success_requests[0])["keyId"], attempted_key);
+    }
+
+    #[tokio::test]
+    async fn missing_pepper_fails_before_network_and_before_creating_files() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        let store = EnrollmentStore::new(directory.path(), None);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("missing pepper must fail");
+        assert_eq!(error.code, CONFIG_MISSING);
+
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+        assert!(!db_meta_path(directory.path()).exists());
+        assert!(!directory.path().join(DATABASE_FILE_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn enrollment_response_with_tokens_is_rejected_and_not_stored() {
+        let server = MockServer::start().await;
+        let mut body = enrollment_body();
+        body["data"]["enrollDevice"]["accessToken"] = json!("unexpected-token");
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("tokens must not be accepted before ACTIVE");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        let meta = repositories.meta.load_meta().await.expect("meta");
+        assert!(meta.device_id.is_none());
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none()
+        );
+        database.close().await.expect("close database");
+    }
+
+    #[test]
+    fn debug_redacts_the_pepper() {
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+
+        let rendered = format!("{store:?}");
+        assert!(rendered.contains("[REDACTED]"), "debug: {rendered}");
+        assert!(
+            !rendered.contains("90, 90"),
+            "debug leaked pepper: {rendered}"
+        );
+    }
+}
