@@ -38,22 +38,21 @@ impl RequestContext {
         }
     }
 
-    pub fn headers(&self) -> Result<HeaderMap, PosError> {
+    /// Builds the native headers. Generates and stores a UUIDv7 request id when
+    /// the context does not have one yet.
+    pub fn headers(&mut self) -> Result<HeaderMap, PosError> {
+        let request_id = self.ensure_request_id();
         let mut headers = HeaderMap::new();
         headers.insert(
             "x-client-platform",
             HeaderValue::from_static(CLIENT_PLATFORM),
         );
-        headers.insert(
-            "x-request-id",
-            header_value("request id", &self.request_id_or_generated())?,
-        );
+        headers.insert("x-request-id", header_value("request id", &request_id)?);
 
         if let Some(token) = &self.access_token {
-            headers.insert(
-                "authorization",
-                header_value("access token", &format!("Bearer {}", token.as_str()))?,
-            );
+            let mut value = header_value("access token", &format!("Bearer {}", token.as_str()))?;
+            value.set_sensitive(true);
+            headers.insert("authorization", value);
         }
         if let Some(value) = &self.device_id {
             headers.insert("x-device-id", header_value("device id", value)?);
@@ -83,19 +82,12 @@ impl RequestContext {
             headers.insert("x-acting-user-id", header_value("acting user", value)?);
         }
         if let Some(token) = &self.offline_token {
-            headers.insert(
-                "x-offline-token",
-                header_value("offline token", token.as_str())?,
-            );
+            let mut value = header_value("offline token", token.as_str())?;
+            value.set_sensitive(true);
+            headers.insert("x-offline-token", value);
         }
 
         Ok(headers)
-    }
-
-    fn request_id_or_generated(&self) -> String {
-        self.request_id
-            .clone()
-            .unwrap_or_else(|| Uuid::now_v7().to_string())
     }
 }
 
@@ -112,9 +104,12 @@ impl fmt::Debug for RequestContext {
             )
             .field("device_id", &self.device_id)
             .field("key_id", &self.key_id)
-            .field("nonce", &self.nonce)
+            .field("nonce", &self.nonce.as_ref().map(|_| "[REDACTED]"))
             .field("client_time", &self.client_time)
-            .field("device_signature", &self.device_signature)
+            .field(
+                "device_signature",
+                &self.device_signature.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("acting_user", &self.acting_user)
             .field("request_id", &self.request_id)
             .finish()
@@ -160,7 +155,8 @@ mod tests {
 
     #[test]
     fn headers_include_all_native_values() {
-        let headers = full_context().headers().expect("build headers");
+        let mut context = full_context();
+        let headers = context.headers().expect("build headers");
 
         assert_eq!(header(&headers, "authorization"), "Bearer access-token");
         assert_eq!(header(&headers, "x-client-platform"), "TAURI");
@@ -175,19 +171,20 @@ mod tests {
 
     #[test]
     fn client_time_has_seconds_precision() {
-        let headers = full_context().headers().expect("build headers");
+        let mut context = full_context();
+        let headers = context.headers().expect("build headers");
 
         assert_eq!(header(&headers, "x-client-time"), "2026-12-09T10:30:45Z");
     }
 
     #[test]
-    fn omitted_values_are_not_sent_and_request_id_is_generated() {
+    fn headers_generate_and_persist_request_id_without_optional_values() {
         let mut context = RequestContext::default();
-        let request_id = context.ensure_request_id();
         let headers = context.headers().expect("build headers");
+        let request_id = header(&headers, "x-request-id").to_owned();
 
         assert_eq!(header(&headers, "x-client-platform"), "TAURI");
-        assert_eq!(header(&headers, "x-request-id"), request_id);
+        assert_eq!(context.request_id.as_deref(), Some(request_id.as_str()));
         for name in [
             "authorization",
             "x-device-id",
@@ -203,14 +200,43 @@ mod tests {
 
         let parsed = Uuid::parse_str(&request_id).expect("request id must be a UUID");
         assert_eq!(parsed.get_version_num(), 7);
+
+        let second = context.headers().expect("build headers again");
+        assert_eq!(header(&second, "x-request-id"), request_id);
     }
 
     #[test]
-    fn debug_redacts_tokens() {
+    fn token_headers_are_marked_sensitive() {
+        let mut context = full_context();
+        let headers = context.headers().expect("build headers");
+
+        assert!(
+            headers
+                .get("authorization")
+                .expect("authorization header")
+                .is_sensitive()
+        );
+        assert!(
+            headers
+                .get("x-offline-token")
+                .expect("offline header")
+                .is_sensitive()
+        );
+        assert!(
+            !headers
+                .get("x-device-id")
+                .expect("device header")
+                .is_sensitive()
+        );
+    }
+
+    #[test]
+    fn debug_redacts_tokens_nonce_and_signature() {
         let debug = format!("{:?}", full_context());
 
-        assert!(!debug.contains("access-token"), "debug: {debug}");
-        assert!(!debug.contains("offline-token"), "debug: {debug}");
+        for secret in ["access-token", "offline-token", "nonce-1", "v1:signature"] {
+            assert!(!debug.contains(secret), "debug leaked {secret}: {debug}");
+        }
         assert!(debug.contains("[REDACTED]"), "debug: {debug}");
     }
 

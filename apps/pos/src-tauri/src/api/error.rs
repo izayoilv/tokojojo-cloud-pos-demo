@@ -87,7 +87,7 @@ pub(crate) fn map_graphql_error_value(body: &Value) -> PosError {
     match extension_code {
         Some(raw) => match documented_code(&raw) {
             Some(code) => with_retryability(code, message),
-            None => PosError::new(API_ERROR, format!("{raw}: {message}")),
+            None => PosError::new(API_ERROR, message),
         },
         None => PosError::new(API_ERROR, message),
     }
@@ -114,7 +114,10 @@ pub(crate) fn map_http_error(status: StatusCode, body: &[u8]) -> PosError {
         let message = server_message.unwrap_or("API request failed").to_owned();
         return match documented_code(raw) {
             Some(code) => with_retryability(code, message),
-            None => PosError::new(API_ERROR, format!("{raw}: {message}")),
+            None if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT => {
+                with_retryability(API_UNAVAILABLE, message)
+            }
+            None => PosError::new(API_ERROR, message),
         };
     }
 
@@ -123,6 +126,7 @@ pub(crate) fn map_http_error(status: StatusCode, body: &[u8]) -> PosError {
         StatusCode::UNAUTHORIZED => (UNAUTHENTICATED, false),
         StatusCode::FORBIDDEN => (FORBIDDEN, false),
         StatusCode::NOT_FOUND => (NOT_FOUND, false),
+        StatusCode::REQUEST_TIMEOUT => (API_UNAVAILABLE, true),
         StatusCode::CONFLICT => (CONFLICT, false),
         StatusCode::TOO_MANY_REQUESTS => (RATE_LIMITED, true),
         status if status.is_server_error() => (API_UNAVAILABLE, true),
@@ -232,19 +236,40 @@ mod tests {
     }
 
     #[test]
-    fn keeps_unknown_extension_code_in_the_message() {
+    fn unknown_extension_code_keeps_server_message() {
         let error = map_graphql_error(
             r#"{"errors":[{"message":"Server baru.","extensions":{"code":"NEW_CODE"}}]}"#,
         );
 
         assert_eq!(error.code, API_ERROR);
+        assert_eq!(error.message, "Server baru.");
         assert!(
-            error.message.contains("NEW_CODE"),
+            !error.message.contains("NEW_CODE"),
             "message: {}",
             error.message
         );
+    }
+
+    #[test]
+    fn maps_http_408_as_retryable() {
+        let error = map_http_error(StatusCode::REQUEST_TIMEOUT, b"");
+
+        assert_eq!(error.code, API_UNAVAILABLE);
+        assert!(error.retryable);
+    }
+
+    #[test]
+    fn maps_unknown_5xx_code_as_unavailable() {
+        let error = map_http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            br#"{"error":{"code":"NEW_5XX","message":"Coba lagi."}}"#,
+        );
+
+        assert_eq!(error.code, API_UNAVAILABLE);
+        assert!(error.retryable);
+        assert_eq!(error.message, "Coba lagi.");
         assert!(
-            error.message.contains("Server baru."),
+            !error.message.contains("NEW_5XX"),
             "message: {}",
             error.message
         );

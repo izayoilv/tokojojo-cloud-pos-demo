@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use graphql_client::GraphQLQuery;
-use reqwest::Url;
+use reqwest::{StatusCode, Url};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -40,6 +40,7 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT.min(request_timeout))
             .timeout(request_timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("tokojojo-pos/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| {
@@ -188,6 +189,14 @@ impl ApiClient {
             "health request completed"
         );
 
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            if let Ok(health) = serde_json::from_slice::<HealthResponse>(&bytes)
+                && health.status == HealthStatus::Unavailable
+            {
+                return Ok(health);
+            }
+            return Err(map_http_error(status, &bytes));
+        }
         if !status.is_success() {
             return Err(map_http_error(status, &bytes));
         }
@@ -323,6 +332,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_503_returns_unavailable_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+                "status": "unavailable",
+                "time": "2026-12-09T10:00:00.000Z",
+                "version": "0.1.0"
+            })))
+            .mount(&server)
+            .await;
+
+        let client = ApiClient::new(runtime_config(&server)).expect("build client");
+        let health = client.health().await.expect("503 health body");
+
+        assert_eq!(health.status, HealthStatus::Unavailable);
+        assert_eq!(health.version, "0.1.0");
+    }
+
+    #[tokio::test]
     async fn nonce_sends_device_headers_and_parses_response() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -406,6 +435,40 @@ mod tests {
             .await;
 
         assert!(result.is_ok(), "request failed: {result:?}");
+    }
+
+    #[tokio::test]
+    async fn graphql_does_not_follow_redirects() {
+        let target = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(me_body()))
+            .mount(&target)
+            .await;
+
+        let redirector = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/graphql", target.uri())),
+            )
+            .mount(&redirector)
+            .await;
+
+        let client = ApiClient::new(runtime_config(&redirector)).expect("build client");
+        let error = client
+            .graphql::<Me>(&test_context(), me::Variables {})
+            .await
+            .expect_err("redirects must not be followed");
+
+        assert_eq!(error.code, super::super::error::API_ERROR);
+        let received = target.received_requests().await.expect("recorded requests");
+        assert!(
+            received.is_empty(),
+            "redirect target received {} requests",
+            received.len()
+        );
     }
 
     #[tokio::test]
