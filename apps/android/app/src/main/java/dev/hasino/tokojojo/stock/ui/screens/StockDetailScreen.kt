@@ -26,7 +26,6 @@ import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockMovement
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.StockSummaryData
-import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatStockValue
 import dev.hasino.tokojojo.stock.data.stockAt
@@ -40,6 +39,7 @@ import dev.hasino.tokojojo.stock.ui.components.ProductAvatar
 import dev.hasino.tokojojo.stock.ui.components.SecondaryButton
 import dev.hasino.tokojojo.stock.ui.components.StatusBadge
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
+import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
@@ -155,7 +155,7 @@ fun StockDetailScreen(
             Column(modifier = Modifier.padding(14.dp)) {
                 Text("Total fisik", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "${formatQuantity(totalStock(product))} ${product.baseUnit.name}",
+                    "${formatQuantityDisplay(totalStock(product))} ${product.baseUnit.name}",
                     color = colors.ink,
                     fontFamily = PlusJakarta,
                     fontSize = 19.sp,
@@ -231,14 +231,14 @@ private fun LocationCard(
                 letterSpacing = 0.5.sp,
             )
             Text(
-                formatQuantity(quantity),
+                formatQuantityDisplay(quantity),
                 color = colors.ink,
                 fontFamily = PlusJakarta,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
             Text(
-                "$unit · min ${formatQuantity(minimum)}",
+                "$unit · min ${formatQuantityDisplay(minimum)}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
