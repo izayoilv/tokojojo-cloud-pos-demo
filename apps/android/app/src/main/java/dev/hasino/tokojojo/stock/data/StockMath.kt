@@ -125,6 +125,18 @@ fun searchProducts(
 
 fun formatThousands(value: Long): String = String.format(Locale.US, "%,d", value).replace(',', '.')
 
+/**
+ * Whole-rupiah input only. Accepts plain digits and dot thousands groups;
+ * rejects empty text, signs, letters and any fractional part.
+ */
+fun parseUnitCost(raw: String): Long? {
+    val text = raw.trim()
+    if (!UNIT_COST_PATTERN.matches(text)) return null
+    return text.replace(".", "").toLongOrNull()?.takeIf { it >= 0 }
+}
+
+private val UNIT_COST_PATTERN = Regex("^\\d{1,3}(?:\\.\\d{3})*$|^\\d+$")
+
 private val QUANTITY_PATTERN = Regex("^\\d+([.,]\\d{1,3})?$")
 
 fun parseQuantity(

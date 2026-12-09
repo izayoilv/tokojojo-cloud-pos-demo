@@ -56,6 +56,17 @@ class StockMathTest {
     }
 
     @Test
+    fun `unit cost parser accepts whole rupiah and rejects invalid text`() {
+        assertEquals(5_000L, parseUnitCost("5000"))
+        assertEquals(5_000L, parseUnitCost("5.000"))
+        assertNull(parseUnitCost(""))
+        assertNull(parseUnitCost("-5000"))
+        assertNull(parseUnitCost("5.000,50"))
+        assertNull(parseUnitCost("5000.50"))
+        assertNull(parseUnitCost("abc"))
+    }
+
+    @Test
     fun `inventory value is null when any cost is missing`() {
         assertNull(inventoryValue(listOf(indomie, indomie.copy(id = "PRD-999", cost = null))))
     }

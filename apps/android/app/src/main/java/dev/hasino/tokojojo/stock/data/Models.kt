@@ -85,6 +85,8 @@ data class ReceiveLine(
     val unitId: String,
     val quantity: BigDecimal,
     val unitCost: Long,
+    /** Raw input text; null means show the numeric value. Empty means unknown. */
+    val unitCostText: String? = null,
 )
 
 data class ReceiveDraft(

@@ -50,6 +50,7 @@ import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
 import dev.hasino.tokojojo.stock.data.parseQuantity
+import dev.hasino.tokojojo.stock.data.parseUnitCost
 import dev.hasino.tokojojo.stock.data.receiptTotal
 import dev.hasino.tokojojo.stock.data.unitFor
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -121,10 +122,14 @@ fun ReceiveScreen(
             } else {
                 lines +
                     ReceiveLine(
-                        product.id,
-                        unit.id,
-                        BigDecimal.ONE,
-                        convertUnitCost(product.cost ?: 0, unit.conversionQty),
+                        productId = product.id,
+                        unitId = unit.id,
+                        quantity = BigDecimal.ONE,
+                        unitCost =
+                            product.cost?.let {
+                                convertUnitCost(it, unit.conversionQty)
+                            } ?: 0,
+                        unitCostText = if (product.cost == null) "" else null,
                     )
             }
         validation = null
@@ -310,6 +315,10 @@ fun ReceiveScreen(
                             validation = "Jumlah harus lebih dari nol."
                         }
 
+                        lines.any { it.unitCost <= 0 } -> {
+                            validation = "Harga satuan wajib diisi."
+                        }
+
                         else -> {
                             validation = null
                             onSubmit(supplierId, reference, notes, lines)
@@ -391,10 +400,22 @@ private fun ReceiveLineCard(
                                     )
                                 },
                                 onClick = {
+                                    val knownCost = product.cost
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = convertUnitCost(product.cost ?: 0, option.conversionQty),
+                                            unitCost =
+                                                knownCost?.let {
+                                                    convertUnitCost(it, option.conversionQty)
+                                                } ?: 0,
+                                            unitCostText =
+                                                if (knownCost == null) {
+                                                    ""
+                                                } else {
+                                                    formatThousands(
+                                                        convertUnitCost(knownCost, option.conversionQty),
+                                                    )
+                                                },
                                         ),
                                     )
                                     onUnitMenuChange(false)
@@ -418,10 +439,14 @@ private fun ReceiveLineCard(
             }
 
             OutlinedTextField(
-                value = formatThousands(line.unitCost),
+                value = line.unitCostText ?: formatThousands(line.unitCost),
                 onValueChange = { raw ->
-                    val cost = raw.filter(Char::isDigit).toLongOrNull() ?: 0
-                    onChange(line.copy(unitCost = cost))
+                    onChange(
+                        line.copy(
+                            unitCost = parseUnitCost(raw) ?: 0,
+                            unitCostText = raw,
+                        ),
+                    )
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = { Text("Harga satuan (${unit.name})", fontSize = 14.sp) },
