@@ -396,8 +396,20 @@ pub fn store_lifecycle(slot: &KioskLifecycleSlot, lifecycle: KioskLifecycle) {
 }
 
 pub async fn stop_lifecycle(slot: &KioskLifecycleSlot) -> Option<ShutdownReport> {
+    stop_lifecycle_observing_startup(slot, || {}).await
+}
+
+/// `on_starting_wait` runs once, after `Starting` is observed and the mutex is
+/// released, immediately before the wait for a stored lifecycle. Tests use it
+/// as a barrier proving the handler is blocked in the startup window.
+async fn stop_lifecycle_observing_startup(
+    slot: &KioskLifecycleSlot,
+    on_starting_wait: impl FnOnce(),
+) -> Option<ShutdownReport> {
+    let mut on_starting_wait = Some(on_starting_wait);
     let mut phase = slot.phase.subscribe();
     loop {
+        let mut waiting_for_startup = false;
         let lifecycle = {
             let mut guard = lifecycle_guard(slot);
             let current = {
@@ -406,7 +418,11 @@ pub async fn stop_lifecycle(slot: &KioskLifecycleSlot) -> Option<ShutdownReport>
             };
             match current {
                 ShutdownPhase::Stopped => return None,
-                ShutdownPhase::Starting | ShutdownPhase::Stopping => None,
+                ShutdownPhase::Starting => {
+                    waiting_for_startup = true;
+                    None
+                }
+                ShutdownPhase::Stopping => None,
                 ShutdownPhase::Ready => match guard.take() {
                     Some(lifecycle) => {
                         let _ = slot.phase.send_replace(ShutdownPhase::Stopping);
@@ -419,6 +435,10 @@ pub async fn stop_lifecycle(slot: &KioskLifecycleSlot) -> Option<ShutdownReport>
                 },
             }
         };
+
+        if waiting_for_startup && let Some(observer) = on_starting_wait.take() {
+            observer();
+        }
 
         if let Some(lifecycle) = lifecycle {
             let report = lifecycle.stop().await;
@@ -443,6 +463,14 @@ pub fn install_shutdown_handler(
     runtime: &Handle,
     slot: KioskLifecycleSlot,
 ) -> Result<(), PosError> {
+    install_shutdown_handler_observing_startup(runtime, slot, || {})
+}
+
+fn install_shutdown_handler_observing_startup(
+    runtime: &Handle,
+    slot: KioskLifecycleSlot,
+    on_starting_wait: impl FnOnce() + Send + 'static,
+) -> Result<(), PosError> {
     #[cfg(unix)]
     {
         let runtime_guard = runtime.enter();
@@ -458,7 +486,7 @@ pub fn install_shutdown_handler(
         runtime.spawn(async move {
             let _ = signal.recv().await;
             tracing::info!("SIGTERM received; stopping POS");
-            if let Some(report) = stop_lifecycle(&slot).await {
+            if let Some(report) = stop_lifecycle_observing_startup(&slot, on_starting_wait).await {
                 tracing::info!(
                     checkpoint = report.checkpoint.is_ok(),
                     close = report.close.is_ok(),
@@ -474,7 +502,7 @@ pub fn install_shutdown_handler(
 
     #[cfg(not(unix))]
     {
-        let _ = (runtime, slot);
+        let _ = (runtime, slot, on_starting_wait);
         Err(PosError::new(
             APP_START_FAILED,
             "SIGTERM handling is only supported on Unix",
@@ -502,11 +530,29 @@ mod tests {
     const SIGTERM_STARTUP_HELPER: &str = "kiosk::tests::sigterm_startup_helper";
     const SIGTERM_STARTUP_ROOT_ENV: &str = "POS_TEST_SIGTERM_STARTUP_ROOT";
     const HANDLER_READY_FILE: &str = "handler-ready";
+    const HANDLER_WAITING_FILE: &str = "handler-waiting";
     const STARTUP_COMPLETE_FILE: &str = "startup-complete";
     const START_TRIGGER_FILE: &str = "start-trigger";
 
     fn data_dir() -> TempDir {
         tempfile::tempdir().expect("temp data dir")
+    }
+
+    /// The harness spawns helper processes in parallel; a child briefly shares
+    /// an inherited open file description between `fork` and `exec`, so a
+    /// released `flock` can look contended for a moment. Retry with a bounded
+    /// deadline, which still fails on a real leaked guard.
+    fn acquire_after_release(path: &Path) -> KioskGuard {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match KioskGuard::acquire(path) {
+                Ok(guard) => return guard,
+                Err(error) if error.code == SINGLE_INSTANCE_LOCKED && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("lock {} was not released: {error:?}", path.display()),
+            }
+        }
     }
 
     fn spawn_helper(helper: &str, env: &str, root: &Path) -> std::process::Child {
@@ -652,8 +698,11 @@ mod tests {
 
         let runtime = runtime_handle().expect("resolve async runtime");
         let slot = lifecycle_slot();
-        install_shutdown_handler(&runtime, slot.clone())
-            .expect("install startup helper SIGTERM handler");
+        let waiting = root.join(HANDLER_WAITING_FILE);
+        install_shutdown_handler_observing_startup(&runtime, slot.clone(), move || {
+            fs::write(&waiting, b"waiting").expect("write handler waiting marker");
+        })
+        .expect("install startup helper SIGTERM handler");
         fs::write(root.join(HANDLER_READY_FILE), b"ready").expect("write handler marker");
 
         let trigger = root.join(START_TRIGGER_FILE);
@@ -664,8 +713,10 @@ mod tests {
         let lifecycle =
             KioskLifecycle::start(&runtime, &data, &runtime_dir, HEARTBEAT_INTERVAL, None)
                 .expect("start delayed helper lifecycle");
-        store_lifecycle(&slot, lifecycle);
+        // Publish readiness only after the marker: a handler waiting in
+        // `Starting` may exit the process as soon as the slot becomes `Ready`.
         fs::write(root.join(STARTUP_COMPLETE_FILE), b"done").expect("write startup marker");
+        store_lifecycle(&slot, lifecycle);
 
         loop {
             std::thread::park();
@@ -698,6 +749,7 @@ mod tests {
     fn sigterm_before_heartbeat_readiness_waits_and_cleans_up() {
         let root = tempfile::tempdir().expect("temp sigterm startup root");
         let ready = root.path().join(HANDLER_READY_FILE);
+        let waiting = root.path().join(HANDLER_WAITING_FILE);
         let started = root.path().join(STARTUP_COMPLETE_FILE);
         let trigger = root.path().join(START_TRIGGER_FILE);
         let heartbeat = root.path().join("run").join(HEARTBEAT_FILE_NAME);
@@ -709,6 +761,9 @@ mod tests {
 
         wait_for_file(&mut child, &ready);
         send_sigterm(&child);
+        // Blocks until the handler is parked in the `Starting` wait, so startup
+        // below deterministically races against that phase.
+        wait_for_file(&mut child, &waiting);
         fs::write(&trigger, b"go").expect("trigger delayed startup");
         let status = wait_for_exit(&mut child);
 
@@ -730,7 +785,7 @@ mod tests {
 
         drop(guard);
 
-        KioskGuard::acquire(directory.path()).expect("lock must be released");
+        acquire_after_release(directory.path());
     }
 
     #[test]
@@ -862,7 +917,7 @@ mod tests {
             report.heartbeat
         );
         assert!(!heartbeat_path.exists(), "clean stop must remove heartbeat");
-        KioskGuard::acquire(data.path()).expect("clean stop must release the lock");
+        acquire_after_release(data.path());
         let error = probe
             .schema_version()
             .await
@@ -893,7 +948,59 @@ mod tests {
             "exactly one stop path must perform shutdown"
         );
         assert!(!heartbeat_path.exists(), "shutdown must remove heartbeat");
-        KioskGuard::acquire(data.path()).expect("shutdown must release the lock");
+        acquire_after_release(data.path());
+    }
+
+    #[tokio::test]
+    async fn stop_waits_for_a_lifecycle_that_is_still_starting() {
+        let data = data_dir();
+        let runtime = data_dir();
+        let heartbeat_path = runtime.path().join(HEARTBEAT_FILE_NAME);
+        let slot = lifecycle_slot();
+        let (waiting_tx, waiting_rx) = tokio::sync::oneshot::channel();
+        let stop_slot = slot.clone();
+        let stop = tokio::spawn(async move {
+            stop_lifecycle_observing_startup(&stop_slot, move || {
+                let _ = waiting_tx.send(());
+            })
+            .await
+        });
+
+        waiting_rx
+            .await
+            .expect("stop must observe the Starting phase before the lifecycle exists");
+        assert!(
+            !stop.is_finished(),
+            "stop must wait instead of exiting while the lifecycle is starting"
+        );
+
+        let lifecycle = KioskLifecycle::start(
+            &Handle::current(),
+            data.path(),
+            runtime.path(),
+            Duration::from_secs(10),
+            None,
+        )
+        .expect("start lifecycle");
+        store_lifecycle(&slot, lifecycle);
+
+        let report = stop.await.expect("stop task").expect("shutdown report");
+        assert!(
+            report.checkpoint.is_ok(),
+            "checkpoint: {:?}",
+            report.checkpoint
+        );
+        assert!(report.close.is_ok(), "close: {:?}", report.close);
+        assert!(
+            report.heartbeat.is_ok(),
+            "heartbeat: {:?}",
+            report.heartbeat
+        );
+        assert!(
+            !heartbeat_path.exists(),
+            "shutdown must remove the heartbeat"
+        );
+        acquire_after_release(data.path());
     }
 
     #[tokio::test]
