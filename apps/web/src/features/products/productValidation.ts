@@ -59,18 +59,22 @@ export function validateProductInput(
     errors.cost = "HPP harus bilangan bulat nol atau lebih.";
   }
 
+  const minStock = input.minStock;
   if (
-    !Number.isInteger(input.minStock) ||
-    quantityToScaled(String(input.minStock)) % 1000n !== 0n ||
-    quantityCompare(input.minStock, 0) < 0
+    minStock === null ||
+    !Number.isInteger(minStock) ||
+    quantityToScaled(String(minStock)) % 1000n !== 0n ||
+    quantityCompare(minStock, 0) < 0
   ) {
     errors.minStock = "Stok minimum gudang harus nol atau lebih.";
   }
 
+  const minStoreStock = input.minStoreStock;
   if (
-    !Number.isInteger(input.minStoreStock) ||
-    quantityToScaled(String(input.minStoreStock)) % 1000n !== 0n ||
-    quantityCompare(input.minStoreStock, 0) < 0
+    minStoreStock === null ||
+    !Number.isInteger(minStoreStock) ||
+    quantityToScaled(String(minStoreStock)) % 1000n !== 0n ||
+    quantityCompare(minStoreStock, 0) < 0
   ) {
     errors.minStoreStock = "Stok minimum toko harus nol atau lebih.";
   }

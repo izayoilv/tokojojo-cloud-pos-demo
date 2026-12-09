@@ -302,7 +302,9 @@ export function InventoryPage() {
                               <Td align="right">
                                 <b>{totalStock(product)}</b>
                               </Td>
-                              <Td align="right">{product.minStock}</Td>
+                              <Td align="right">
+                                {formatOptionalText(product.minStock)}
+                              </Td>
                               <Td>
                                 <Badge
                                   tone={

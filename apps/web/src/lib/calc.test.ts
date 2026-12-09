@@ -189,6 +189,32 @@ describe("inventoryValue", () => {
   it("returns zero for an empty catalogue", () => {
     expect(inventoryValue([])).toBe(0);
   });
+
+  it("returns null when any contributing cost is null", () => {
+    expect(inventoryValue([product({ cost: null })])).toBeNull();
+  });
+});
+
+describe("stockStatus", () => {
+  it("does not turn a null threshold into MENIPIS", () => {
+    expect(
+      stockStatus(
+        product({ minStock: null, minStoreStock: null, status: undefined }),
+      ),
+    ).toBe("AMAN");
+  });
+
+  it("keeps a server-provided status for a null threshold", () => {
+    expect(
+      stockStatus(
+        product({
+          minStock: null,
+          minStoreStock: null,
+          status: "MENIPIS",
+        }),
+      ),
+    ).toBe("MENIPIS");
+  });
 });
 
 describe("lowStockProducts", () => {
@@ -328,5 +354,13 @@ describe("stockValuationByLocation", () => {
     expect(stockValuationByLocation([]).map((slice) => slice.value)).toEqual([
       0, 0,
     ]);
+  });
+
+  it("returns null slices when any contributing cost is null", () => {
+    expect(
+      stockValuationByLocation([product({ cost: null })]).map(
+        (slice) => slice.value,
+      ),
+    ).toEqual([null, null]);
   });
 });

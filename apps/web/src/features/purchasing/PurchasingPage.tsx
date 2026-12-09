@@ -28,7 +28,12 @@ import { can } from "../../app/permissions";
 import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
+import type {
+  PaymentMethod,
+  Product,
+  Purchase,
+  PurchaseItem,
+} from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
 import {
   decimalToNumber,
@@ -51,7 +56,21 @@ const emptyLine = (): PurchaseItem => ({
   unitName: "",
   quantity: 1,
   unitCost: 0,
+  unitCostText: "",
 });
+
+const costPrefill = (
+  product: Product | undefined,
+  conversionQty: number,
+): Pick<PurchaseItem, "unitCost" | "unitCostText"> => {
+  const cost = product ? baseUnitCost(product) : null;
+  if (cost === null) {
+    return { unitCost: 0, unitCostText: "" };
+  }
+
+  const value = moneyMultiplyByQuantity(cost, conversionQty);
+  return { unitCost: value, unitCostText: String(value) };
+};
 
 const emptyDraft = (): PurchaseDraft => ({
   supplierName: "",
@@ -747,12 +766,7 @@ export function PurchasingPage() {
                             productName: product?.name ?? "",
                             productUnitId: unit?.id ?? "",
                             unitName: unit?.name ?? "",
-                            unitCost: unit
-                              ? moneyMultiplyByQuantity(
-                                  baseUnitCost(product!) ?? 0,
-                                  unit.conversionQty,
-                                )
-                              : item.unitCost,
+                            ...costPrefill(product, unit?.conversionQty ?? 1),
                           });
                         }}
                       >
@@ -779,10 +793,7 @@ export function PurchasingPage() {
                           updateLine(index(), {
                             productUnitId: unit.id,
                             unitName: unit.name,
-                            unitCost: moneyMultiplyByQuantity(
-                              baseUnitCost(product) ?? 0,
-                              unit.conversionQty,
-                            ),
+                            ...costPrefill(product, unit.conversionQty),
                           });
                         }}
                       >
@@ -822,15 +833,19 @@ export function PurchasingPage() {
                         aria-label="Harga satuan"
                         type="number"
                         min="0"
-                        value={item.unitCost}
-                        onInput={(event) =>
-                          updateLine(index(), {
-                            unitCost: decimalToNumber(
-                              event.currentTarget.value,
-                              2,
-                            ),
-                          })
+                        value={
+                          item.unitCostText ??
+                          (item.unitCost === 0 ? "" : String(item.unitCost))
                         }
+                        placeholder="Harga satuan"
+                        onInput={(event) => {
+                          const raw = event.currentTarget.value;
+                          updateLine(index(), {
+                            unitCostText: raw,
+                            unitCost:
+                              raw.trim() === "" ? 0 : decimalToNumber(raw, 2),
+                          });
+                        }}
                       />
                       <Button
                         size="sm"

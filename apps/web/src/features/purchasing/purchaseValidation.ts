@@ -33,6 +33,18 @@ export function validatePurchaseDraft(draft: PurchaseDraft): string | null {
     return "Produk tidak boleh duplikat dalam satu pembelian.";
   }
 
+  for (const item of draft.items) {
+    if (item.unitCostText === undefined) continue;
+
+    const text = item.unitCostText.trim();
+    if (!text) {
+      return "Harga satuan wajib diisi.";
+    }
+    if (!/^\d+$/.test(text)) {
+      return "Harga satuan harus rupiah bulat tanpa desimal.";
+    }
+  }
+
   if (
     draft.items.some(
       (item) =>

@@ -570,6 +570,7 @@ export const payables: Payable[] = [
     total: 3850000,
     paid: 1000000,
     status: "PARTIAL",
+    outstanding: 2850000,
   },
   {
     id: "PAY-002",
@@ -579,6 +580,7 @@ export const payables: Payable[] = [
     total: 2150000,
     paid: 0,
     status: "UNPAID",
+    outstanding: 2150000,
   },
   {
     id: "PAY-003",
@@ -588,6 +590,7 @@ export const payables: Payable[] = [
     total: 1250000,
     paid: 410000,
     status: "PARTIAL",
+    outstanding: 840000,
   },
 ];
 

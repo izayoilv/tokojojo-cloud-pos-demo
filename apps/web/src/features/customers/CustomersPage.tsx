@@ -95,7 +95,7 @@ export function CustomersPage() {
         phone: values.phone.trim(),
         address: values.address.trim(),
         notes: values.notes.trim(),
-        outstanding: current?.outstanding ?? 0,
+        outstanding: current ? current.outstanding : 0,
         active: values.active,
       });
       await invalidateMutation(
@@ -333,7 +333,7 @@ export function CustomersPage() {
                 <div class="flex items-center justify-between">
                   <span class="text-ink-secondary">Piutang berjalan</span>
                   <b class="text-danger">
-                    {formatRupiah(editing()?.outstanding ?? 0)}
+                    {editing() ? formatRupiah(editing()!.outstanding) : "—"}
                   </b>
                 </div>
                 <p class="mt-1 text-xs text-ink-muted">

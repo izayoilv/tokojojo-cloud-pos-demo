@@ -2,24 +2,41 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { buildSchema, isNonNullType, isObjectType } from "graphql";
 import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
+const SCHEMA = buildSchema(
+  readFileSync(
+    fileURLToPath(
+      new URL("../../../../packages/graphql/schema.graphql", import.meta.url),
+    ),
+    "utf8",
+  ),
+);
 
 const BANNED =
   /\b(?:parseFloat|Number\s*\(|toFixed|Math\.round|Math\.floor|Math\.ceil)\b/;
 const MONEY_ARITH =
   /\.(?:total|paid|outstanding|quantity|qty|price|cost|amount|revenue|grandTotal|subtotal|discount|cogs|value|storeStock|warehouseStock|minStock|minStoreStock|conversionQty|returned|remainingQuantity|closingQty|physicalQty|systemQty|receivedQty|soldQty|adjustedQty)\s*(?:\+|-|\*|\/|>=|<=|>|<)/;
-const NULLABLE_SERVER_FIELDS = [
-  "marginPercent",
-  "cogsTotal",
-  "grossProfit",
-  "paid",
-  "avgCost",
-  "lowStockPercent",
-];
+
+/**
+ * Derive the nullable field-name set from the SDL instead of maintaining it by
+ * hand. A nullable server value means "not available"; coercing it to zero is
+ * only legal at an explicitly allow-listed form/display boundary.
+ */
+const NULLABLE_SERVER_FIELDS = (() => {
+  const names = new Set<string>();
+  for (const type of Object.values(SCHEMA.getTypeMap())) {
+    if (!isObjectType(type) || type.name.startsWith("__")) continue;
+    for (const field of Object.values(type.getFields())) {
+      if (!isNonNullType(field.type)) names.add(field.name);
+    }
+  }
+  return [...names].sort((left, right) => right.length - left.length);
+})();
 const NULLABLE_ZERO = new RegExp(
-  `\\b(?:${NULLABLE_SERVER_FIELDS.join("|")})\\b\\s*(?:\\?\\?|\\|\\|)\\s*(?:0(?:\\.0+)?|["']0(?:\\.0+)?["'])`,
+  `\\b(?:${NULLABLE_SERVER_FIELDS.join("|")})\\b\\s*(?:\\?\\?|\\|\\|)\\s*(?:0(?:\\.0+)?n?|["']0(?:\\.0+)?["'])(?![.\\d])`,
 );
 
 const MOCK_ONLY_FILES = new Set([
@@ -150,6 +167,21 @@ describe("money/quantity float guard", () => {
 
     expect(hits).toEqual([
       "features/injected.ts:2 in load: return payload.marginPercent ?? 0; [nullable zero]",
+    ]);
+  });
+
+  it("flags Product.avgCost and StockBalance.minQty coerced to zero", () => {
+    const hits = guardHits("features/injected.ts", [
+      "function load(product: Product, stock: StockBalance) {",
+      "  const cost = product.avgCost ?? 0;",
+      "  const threshold = stock.minQty ?? 0;",
+      "  return cost + threshold;",
+      "}",
+    ]);
+
+    expect(hits).toEqual([
+      "features/injected.ts:2 in load: const cost = product.avgCost ?? 0; [nullable zero]",
+      "features/injected.ts:3 in load: const threshold = stock.minQty ?? 0; [nullable zero]",
     ]);
   });
 });

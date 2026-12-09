@@ -181,10 +181,10 @@ export function mapProduct(
     hasStoreStock: store !== undefined && quantityCompare(store.qty, 0) > 0,
     minStock: warehouseThreshold
       ? quantityToNumber(warehouseThreshold.minQty)
-      : (warehouse?.minQty ?? 0),
+      : (warehouse?.minQty ?? null),
     minStoreStock: storeThreshold
       ? quantityToNumber(storeThreshold.minQty)
-      : (store?.minQty ?? 0),
+      : (store?.minQty ?? null),
     color: "",
     units,
     active: node.isActive,

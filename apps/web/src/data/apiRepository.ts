@@ -262,6 +262,10 @@ function productUnitsInput(product: Product) {
 }
 
 function productThresholds(product: Product): StockThresholdInput[] {
+  if (product.minStock === null || product.minStoreStock === null) {
+    throw new Error("Stok minimum gudang dan toko wajib diisi.");
+  }
+
   return [
     {
       location: StockLocation.Warehouse,
