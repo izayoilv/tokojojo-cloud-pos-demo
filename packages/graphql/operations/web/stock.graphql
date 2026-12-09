@@ -1,0 +1,222 @@
+query WebStockMovements(
+  $filter: StockMovementFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockMovements(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      createdAt
+      productId
+      location
+      movementType
+      qtyChange
+      referenceId
+      referenceType
+      notes
+      product {
+        id
+        name
+        sku
+      }
+      createdBy {
+        id
+        name
+      }
+    }
+  }
+}
+
+query WebTransfers(
+  $filter: TransferFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  transfers(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      transferNo
+      fromLocation
+      toLocation
+      status
+      createdAt
+      completedAt
+      createdBy {
+        id
+        name
+      }
+      reviewedBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productUnitId
+        qty
+        qtyBase
+        product {
+          id
+          name
+        }
+        unit {
+          id
+          unitName
+        }
+      }
+    }
+  }
+}
+
+query WebOpnames($filter: OpnameFilter, $page: PageInput, $sort: SortInput) {
+  opnames(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      opnameNo
+      location
+      status
+      createdAt
+      submittedAt
+      createdBy {
+        id
+        name
+      }
+      reviewedBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        physicalQty
+        systemQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+
+fragment WebTransferFields on StockTransfer {
+  id
+  transferNo
+  fromLocation
+  toLocation
+  status
+  createdAt
+  completedAt
+  createdBy {
+    id
+    name
+  }
+  reviewedBy {
+    id
+    name
+  }
+  items {
+    id
+    productId
+    productUnitId
+    qty
+    qtyBase
+    product {
+      id
+      name
+    }
+    unit {
+      id
+      unitName
+    }
+  }
+}
+
+mutation WebCreateTransfer($input: CreateTransferInput!) {
+  createTransfer(input: $input) {
+    ...WebTransferFields
+  }
+}
+
+mutation WebCompleteTransfer($id: ID!) {
+  completeTransfer(id: $id) {
+    ...WebTransferFields
+  }
+}
+
+mutation WebCancelTransfer($id: ID!) {
+  cancelTransfer(id: $id) {
+    ...WebTransferFields
+  }
+}
+
+fragment WebOpnameFields on StockOpname {
+  id
+  opnameNo
+  location
+  status
+  createdAt
+  submittedAt
+  createdBy {
+    id
+    name
+  }
+  reviewedBy {
+    id
+    name
+  }
+  items {
+    id
+    productId
+    physicalQty
+    systemQty
+    diffQty
+    product {
+      id
+      name
+    }
+  }
+}
+
+mutation WebCreateOpname($input: CreateOpnameInput!) {
+  createOpname(input: $input) {
+    ...WebOpnameFields
+  }
+}
+
+mutation WebSubmitOpname($id: ID!) {
+  submitOpname(id: $id) {
+    ...WebOpnameFields
+  }
+}
+
+mutation WebApproveOpname($id: ID!) {
+  approveOpname(id: $id) {
+    ...WebOpnameFields
+  }
+}
+
+mutation WebRejectOpname($id: ID!) {
+  rejectOpname(id: $id) {
+    ...WebOpnameFields
+  }
+}

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatDate,
   formatDateTime,
+  formatOptionalText,
   formatPercent,
   formatRupiah,
 } from "./format";
@@ -32,6 +33,15 @@ describe("formatDateTime", () => {
     expect(formatDateTime("2025-05-14T08:30:00+07:00")).toBe(
       "14/05/2025 08:30",
     );
+  });
+});
+
+describe("formatOptionalText", () => {
+  it("renders absent values as an em dash, not invented data", () => {
+    expect(formatOptionalText(null)).toBe("—");
+    expect(formatOptionalText(undefined)).toBe("—");
+    expect(formatOptionalText("")).toBe("—");
+    expect(formatOptionalText("Supplier")).toBe("Supplier");
   });
 });
 

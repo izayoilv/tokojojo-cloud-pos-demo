@@ -1,0 +1,65 @@
+query WebSalesReport($groupBy: SalesReportGroupBy!, $range: DateRangeInput) {
+  salesReport(groupBy: $groupBy, range: $range) {
+    generatedAt
+    salesTotal
+    cogsTotal
+    grossProfitTotal
+    discountTotal
+    returnsTotal
+    saleCount
+    rows {
+      groupKey
+      groupLabel
+      qtyBase
+      saleCount
+      sales
+      cogs
+      grossProfit
+      discount
+      returns
+    }
+  }
+}
+
+query WebInventoryReport($range: DateRangeInput) {
+  inventoryReport(range: $range) {
+    generatedAt
+    totalValue
+    lowCount
+    outCount
+    rows {
+      location
+      openingQty
+      receivedQty
+      soldQty
+      adjustedQty
+      closingQty
+      minQty
+      status
+      avgCost
+      value
+      product {
+        id
+        sku
+        name
+        baseUnit
+        category {
+          id
+          name
+        }
+        thresholds {
+          location
+          minQty
+        }
+        units {
+          id
+          productId
+          unitName
+          conversionQty
+          sellingPrice
+          barcode
+        }
+      }
+    }
+  }
+}

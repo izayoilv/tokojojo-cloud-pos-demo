@@ -2,6 +2,17 @@
 
 SolidJS single-page admin dashboard.
 
+## Scope
+
+`apps/web` is the browser admin client for TokoJojo. It covers authentication,
+the role-gated dashboard shell, catalog/customer/supplier reads and writes,
+purchasing/payables, sales/returns/voids, stock documents, cash flow, reports,
+users/audit, and store/receipt/device/session settings. GraphQL operations live
+in `packages/graphql/operations/web/` and are generated from the exported SDL.
+
+Out of scope here: the API, Android/POS clients, the GraphQL schema, deployment
+infrastructure, and CI. They belong to their own apps and PRs.
+
 ## Stack
 
 | Layer        | Choice                                     |
@@ -21,6 +32,7 @@ No SSR. The dashboard is a static build served by Caddy.
 
 ```bash
 pnpm --filter @tokojojo/web dev
+pnpm --filter @tokojojo/web codegen
 pnpm --filter @tokojojo/web typecheck
 pnpm --filter @tokojojo/web lint
 pnpm --filter @tokojojo/web test
@@ -28,51 +40,329 @@ pnpm --filter @tokojojo/web build
 pnpm --filter @tokojojo/web check:demo-bundle
 ```
 
-The Vite dev server proxies `/graphql` to `http://localhost:3000`. The API is
-implemented; this dashboard still uses its local mock repository until API wiring
-lands in #12.
+## Local development
 
-## Current mock boundary
+1. Prepare the API database once from the repository root:
 
-- The dashboard uses the in-memory mock repository; it does not call GraphQL or
-  real auth until #12.
-- Login accepts demo accounts only in dev builds. Production builds fail mock
-  login closed and show the #12 integration notice.
-- The demo account panel is DEV-only; demo credentials and copy are compile-time
-  stripped from production assets. `check:demo-bundle` verifies the built files.
-- Release builds are therefore not production-authenticated yet; do not treat
-  mock login as a security boundary.
-- Finance receivables remain seeded mock data. Sales returns/voids adjust sale
-  and stock state, but receivable balances are refreshed by #12 integration.
+   ```bash
+   cp .env.example .env
+   podman-compose -f compose.dev.yaml up -d
+   pnpm db:migrate
+   pnpm db:seed
+   ```
 
-## Auth flow (target behavior after #12)
+   The seed creates the development accounts `owner`, `admin`, `kasir`, and
+   `gudang`. See [`apps/api/README.md`](../../apps/api/README.md) for the
+   development-only password and account rules; never copy a password into web
+   source or fixtures.
 
-- Login uses the API's HttpOnly session cookie.
-- The browser never stores access tokens in JavaScript or `localStorage`.
-- Mutations send the CSRF token required by the API.
-- GraphQL auth failures stay HTTP 200 and carry `extensions.code`, not an HTTP 401. On `UNAUTHENTICATED` or `USER_DISABLED`, clear local query state and route
-  to login; show `FORBIDDEN` as an access error instead.
-- The dashboard and API share an origin through Caddy; do not call the native API
-  hostname from the browser.
+2. Start the API on `http://localhost:3000` with development behavior enabled:
+
+   ```bash
+   APP_ENV=development pnpm --filter @tokojojo/api exec tsx src/server.ts
+   ```
+
+3. Start the web app:
+
+   ```bash
+   pnpm --filter @tokojojo/web dev
+   ```
+
+   Vite proxies `/graphql` to `http://localhost:3000`. Keep the dashboard and
+   API on the same origin in development (Vite proxy) and production (Caddy).
+   The `__Host-tokojojo_session` cookie is HttpOnly; JavaScript never reads it.
+   The `__Host-tokojojo_csrf` cookie is readable, but only on the same host that
+   set it. A separate API hostname would break the CSRF header even though login
+   succeeded.
+
+   `__Host-` cookies are host-only, `Path=/`, and `Secure`; browsers require a
+   secure context (HTTPS, or localhost in modern browsers). Do not set a
+   `Domain` attribute or try to read the session cookie from JavaScript.
+
+In development the API also exposes GraphiQL at `/graphql` and Altair at
+`/altair/`. Altair is preconfigured with `X-Client-Platform: WEB`; GraphiQL
+needs the header added manually. Mutations still need the CSRF cookie copied
+into `X-CSRF-Token`. The API provides these tools only outside production.
+
+## Same-origin proxy and CORS
+
+The CSRF cookie is host-only, so the dashboard and `/graphql` must share a host.
+The production same-origin proxy is proposed in PR #62 (`infra/Caddyfile`,
+`infra/README.md`, `infra/compose.prod.example.yaml`). **PR #62 is an open draft
+and is not merged here**; do not assume the proxy exists until it lands.
+
+`CORS_ORIGINS` is the optional comma-separated list of exact browser origins
+(`scheme://host[:port]`) allowed to call the API with credentials. When unset,
+development/test allow the built-in local web/TAURI origins and production
+allows no cross-origin browser origin. Same-origin requests always work because
+the server compares the `Origin` host with the request `Host`. The `CORS_ORIGINS`
+documentation is in PR #58, which is also still open.
+
+## Data source and mock isolation
+
+`VITE_DATA_SOURCE` defaults to `api`. The mock value is honored only when
+`import.meta.env.DEV` is true:
+
+```bash
+VITE_DATA_SOURCE=mock pnpm --filter @tokojojo/web dev
+```
+
+- `api` mode uses the real GraphQL repository for every read and write. Login,
+  logout, and `me` are handled by the session client. API-mode login never falls
+  back to the mock repository.
+- `mock` mode keeps the in-memory repository and demo account panel for local UI
+  work, including issue #42. The mock source lives under `src/data/mock/` and is
+  reached only through a guarded dynamic import, so production builds contain
+  none of its records, credentials, or demo copy. `check:demo-bundle` enforces
+  that boundary after a build.
+
+The mock remains until #42 is resolved. Removing it is a separate decision and
+is not part of this slice.
+
+## GraphQL code generation
+
+Operations live in `packages/graphql/operations/web/` and are generated from the
+exported SDL:
+
+```bash
+pnpm --filter @tokojojo/web codegen
+pnpm --filter @tokojojo/web codegen && git diff --exit-code
+```
+
+The second command is the staleness check; it is intentionally not part of CI,
+so generated files are committed with every operation change. The generated
+files live in `src/data/gql/` and code only imports generated operation names
+and types, never hand-written API strings. `src/data/gql/documents.test.ts`
+parses every web document and validates it against `schema.graphql` with
+GraphQL.js, so an unknown field fails the test.
+
+## Auth behavior
+
+- Login is the `login(input: { username, password })` mutation with
+  `X-Client-Platform: WEB` on every request. The response sets the HttpOnly
+  session cookie and the readable CSRF cookie; no token is stored in
+  JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs.
+- `readCsrfToken()` reads `__Host-tokojojo_csrf` fresh for every mutation. No
+  other code path reads `document.cookie`. A mutation with no CSRF cookie is not
+  sent and follows the lost-session path. Logout with no cookie only clears
+  local state.
+- GraphQL failures stay HTTP 200 and carry `extensions.code`; they are mapped to
+  typed UI errors. A pre-GraphQL HTTP 403 JSON body is an origin/CORS rejection,
+  not an auth failure. HTTP 401 is never treated as a session signal.
+- A mutation `FORBIDDEN` response is re-checked with `me` before showing "no
+  access"; if that check is unauthenticated or the user is disabled, the global
+  session handler runs instead.
+- `UNAUTHENTICATED` or `USER_DISABLED` clears the TanStack Query cache, resets
+  the in-memory user, and returns to `/login` with a notice. Login and logout
+  also clear the cache so one user never sees another user's data.
+- The session lasts 60 minutes absolute with no refresh. An active user therefore
+  sees the session-expired notice every hour; forms are never re-submitted
+  automatically.
+- Queries do not retry auth, forbidden, validation, not-found, conflict, or
+  origin-rejection errors. Network and 5xx failures retry at most twice with
+  backoff. Mutations never retry automatically.
+
+## Route guards and roles
+
+The static route table mirrors `apps/api/src/auth/permissions.ts`. It is a
+convenience layer; the server remains authoritative and can still return
+`FORBIDDEN`.
+
+| Route / module                 | OWNER | ADMIN |   CASHIER    |  WAREHOUSE   |
+| ------------------------------ | :---: | :---: | :----------: | :----------: |
+| Ringkasan (`/`)                |  yes  |  yes  |     yes      |     yes      |
+| Produk (`/produk`)             |  yes  |  yes  |     yes      |     yes      |
+| Pelanggan (`/pelanggan`)       |  yes  |  yes  |     yes      |      no      |
+| Persediaan (`/persediaan`)     |  yes  |  yes  |     yes      |     yes      |
+| Pembelian (`/pembelian`)       |  yes  |  yes  |      no      |     yes      |
+| Penjualan (`/penjualan`)       |  yes  |  yes  |     yes      |      no      |
+| Gudang (`/gudang`)             |  yes  |  yes  |      no      |     yes      |
+| Keuangan (`/keuangan`)         |  yes  |  yes  |      no      |      no      |
+| Laporan (`/laporan`)           |  yes  |  yes  |      no      |      no      |
+| Pengguna & Audit (`/pengguna`) |  yes  |  yes  |      no      |      no      |
+| Pengaturan (`/pengaturan`)     |  yes  |  yes  | read/profile | read/profile |
+
+OWNER/ADMIN can write settings, devices/sessions, users/audit, reports, finance,
+discounts, returns, voids, and opname decisions. CASHIER has catalog/customer
+reads and writes, stock reads, sales read/create, own shifts, dashboard read,
+and settings read. WAREHOUSE has catalog/cost, supplier, stock, receiving,
+adjusting, transfer, opname, purchase, and dashboard reads/writes, but no sales
+or finance.
+
+Cost visibility is nullable, not zero: CASHIER never sees `Product.avgCost`,
+stock value, COGS, profit, margin, or cost CSV columns; WAREHOUSE sees cost but
+never dashboard finance fields. The adapters map `null` cost to `null` and the
+UI renders `—`.
+
+CASHIER sales visibility is own-shift scoped by the server for `sales`,
+`sale(id)`, receivables, and `recentSales`. PR #58 (open) contains the author
+decision to extend that scope to dashboard `salesTotal` and `salesSeries` too;
+until #58 merges, only the sales/recent-sales paths are scoped. Regardless of
+PR state, CASHIER finance fields stay `null` and WAREHOUSE sales sections stay
+zero/empty.
+
+## Error handling
+
+GraphQL errors are HTTP 200 with `extensions.code`. The web client maps these
+codes:
+
+| Code                | UI behavior                                                              |
+| ------------------- | ------------------------------------------------------------------------ |
+| `UNAUTHENTICATED`   | clear the cache, reset the user, show the expired notice, go to `/login` |
+| `USER_DISABLED`     | same as above with the disabled-account notice                           |
+| `FORBIDDEN`         | show "no access"; a mutation is re-checked with `me` first               |
+| `RATE_LIMITED`      | show the retry-later message; never auto-retry                           |
+| `VALIDATION_FAILED` | show the form/validation message                                         |
+| `NOT_FOUND`         | show "data not found"; mutations ask the user to reload                  |
+| `CONFLICT`          | show "data changed"; reload before another attempt                       |
+| `PENDING_APPROVAL`  | show the pending-approval message                                        |
+| unknown code        | treat a mutation as an unknown outcome; reload affected lists            |
+
+A rejected origin/CORS request is a non-GraphQL HTTP 403 with this JSON shape,
+not an auth error:
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Origin is not allowed to access this API."
+  },
+  "requestId": "..."
+}
+```
+
+HTTP 401 is never used as an auth signal. A 403 without a GraphQL error is a
+`RequestRejected`; a 5xx or network failure is retryable only for queries, never
+for mutations.
+
+## Query keys and invalidation
+
+Every key starts with `["web", userId]`, so two users never share entries.
+`src/data/queryKeys.ts` is the single key factory. Mutations use the central map
+in `src/data/mutations.ts`:
+
+| Mutation group                             | Invalidates                                                                                                                        |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| product create/update/active               | products, product detail, low-stock, stock summary, stock balances                                                                 |
+| customer create/update/active              | customers, customer detail, receivables                                                                                            |
+| supplier create/update/active              | suppliers, supplier detail                                                                                                         |
+| purchase create/cancel/payment             | purchases, purchase detail, payables, stock balances/movements/summary/low-stock, cash flows, dashboard, finance/inventory reports |
+| sale void/return                           | sales, sale detail, receivables, stock balances/movements/summary/low-stock, cash flows, dashboard, sales/finance reports          |
+| transfer create/complete/cancel            | transfers, stock balances/movements/summary                                                                                        |
+| opname create/submit/approve/reject/update | opnames, stock balances/movements/summary, dashboard, inventory report                                                             |
+| cash-flow create                           | cash flows, finance report, dashboard                                                                                              |
+| user create/update/active/reset            | users, user detail, audit events                                                                                                   |
+| store/receipt settings                     | store settings, receipt settings                                                                                                   |
+| device approve/revoke, session revoke      | devices, sessions, audit events                                                                                                    |
+
+## Mutations, replay, and unknown outcomes
+
+- Keyed stock writes (`createTransfer`, `createOpname`) send one
+  `clientRequestId` per canonical payload. An identical retry reuses the id; an
+  edited payload gets a new id. `completeTransfer` and `cancelTransfer` are
+  status-idempotent and carry no key. A `CONFLICT` means the key was reused with
+  a different payload; the client does not retry by itself.
+- `createPurchase`, `addPurchasePayment`, `createSaleReturn`, and
+  `createCashFlow` have no replay key yet. Their optional key is pending PR #61,
+  which is open. Until it merges, a lost response is an unknown outcome: the
+  client refreshes the affected lists and asks the user to inspect them before
+  submitting again. Purchases move stock and average cost, so a duplicate is
+  never submitted automatically.
+- Other writes (product/customer/supplier/user/settings/device/session and sale
+  void) have no key. They never auto-retry; an unknown outcome refreshes the
+  owning lists before the user decides what to do.
+- Network and 5xx mutation failures are reported as unknown outcomes. A
+  `CONFLICT`/`NOT_FOUND` is a definite failure and asks for a reload.
+
+### Returns flow
+
+Returns are created from the sale detail. The UI sends `saleItemId` lines and a
+normalized quantity (at most three decimals), never a client-computed refund
+amount. The reason is required. If the original sale has payments, the refund
+method defaults to the single payment method, or the largest payment with the
+most recent payment breaking ties; a pure-debt sale sends no refund method. The
+server computes and returns the refund. Full vs partial status comes from the
+returned quantities; the toast's "net total" is a display preview only.
+
+### Session revoke
+
+Revoking a session always opens a confirmation modal that says the session
+cannot be used again. The SDL currently has no current-session marker, so
+`current` is `null` for API sessions: the UI warns that the server cannot tell
+which session is active and that revoking the active one will sign the user out
+immediately. Refreshing sessions after revoke lets the global handler expire the
+current session if it was the one revoked.
+
+## Fields that cannot be saved
+
+The SDL has no field for these values, so the UI leaves them blank/null or
+derives a display value. They are never invented as zero or sent as fake input:
+
+- supplier code, contact person, and term days
+- user email and phone
+- product brand and color
+- receivable due date
+- session current flag and device name
+- store receipt size and low-stock percent
+- human movement document numbers (movements show a neutral reference)
+- `SaleItem` unit cost
+
+## Money and quantities
+
+Money and quantities are decimal strings from the server. The single conversion
+boundary is `src/lib/decimal.ts`; adapters convert server strings to the existing
+UI number types, and every further comparison, subtraction, sum, or percentage
+goes back through the decimal helpers. Charts may convert to numbers for
+geometry and axis labels only. `moneyRuleGuard.test.ts` scans source text for
+`parseFloat`, `Number(`, `toFixed`, `Math.round/floor/ceil`, and money/quantity
+arithmetic, with a small documented allowlist for display boundaries. It does
+not prove value flow, so review converted values manually: the remaining
+round-trips are display aggregations (dashboard HPP percentage, reports stock
+totals, return toast net total) and role-gated formatting.
+
+Never recompute server-owned totals. Return refunds, sale totals, margins, report
+totals, stock status, and movement quantities come from the server; the client
+only groups or formats them for display.
+
+## Manual GraphQL testing
+
+Use Altair at `http://localhost:3000/altair/` or GraphiQL at `/graphql` in
+development. Add `X-Client-Platform: WEB` manually in GraphiQL; Altair already
+sets it. Read `__Host-tokojojo_csrf` from the browser and send it as
+`X-CSRF-Token` on mutations. Keep the dashboard and API on the same origin.
+
+## Tests and the mock boundary
+
+Mock-backed tests keep running in mock mode: `vitest.config.ts` sets
+`VITE_DATA_SOURCE=mock` for the suite. API/auth tests never use the network; they
+install the fetch stub under `src/test/`. The API-mode completeness test asserts
+that every repository method is served by the GraphQL adapter or fails clearly,
+never by a silent mock fallback. Live API tests are skipped unless
+`TOKOJOJO_API_URL` is set (and require `TOKOJOJO_API_USERNAME` /
+`TOKOJOJO_API_PASSWORD`); Node keeps no cookies, so the test maintains its own
+in-memory cookie jar and sends the `Origin` header.
 
 ## Feature flow
 
-1. Add or update the operation in `packages/graphql/operations`.
-2. Run GraphQL Code Generator (wired during client integration in #12).
-3. Use the generated document with `graphql-request`.
+1. Add or update the operation in `packages/graphql/operations/web`.
+2. Run `pnpm --filter @tokojojo/web codegen` and commit the generated output.
+3. Use the generated document with the shared GraphQL client.
 4. Wrap reads/mutations with TanStack Query and invalidate affected keys.
 5. Keep ACL checks server-side; UI hiding is convenience only.
-6. Add a Vitest test for non-trivial state or formatting logic.
-7. Run typecheck, lint, format check, and build before opening a PR.
+6. Add a Vitest test for non-trivial state, formatting, or error mapping.
+7. Run typecheck, lint, format check, tests, and build before opening a PR.
 
 ## UI rules
 
 - Keep the admin shell responsive; tables must handle empty/loading/error states.
 - Use Kobalte primitives and Tailwind; avoid a second component system.
-- Money is displayed with `Intl.NumberFormat` from decimal strings.
-- Do not calculate prices or stock on the client as the source of truth.
-- Role-aware navigation and actions are implemented in the UI; the backend remains authoritative for authorization.
-- Cost visibility is role-gated: CASHIER never sees HPP, stock value, COGS, profit, margin, or cost CSV columns; WAREHOUSE sees stock/purchase cost but not dashboard profit; null cost renders `—`, never `0`.
+- Money and quantities are decimal strings; format them for display, never parse
+  them into floats for authoritative calculations.
+- Role-aware navigation and actions are implemented in the UI; the backend
+  remains authoritative for authorization.
+- Cost visibility is role-gated: CASHIER never sees HPP, stock value, COGS,
+  profit, margin, or cost CSV columns; WAREHOUSE sees stock/purchase cost but not
+  dashboard profit; null cost renders `—`, never `0`.
 
 ## Before PR
 
@@ -80,5 +370,7 @@ lands in #12.
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm --filter @tokojojo/web test
 pnpm --filter @tokojojo/web build
+pnpm --filter @tokojojo/web check:demo-bundle
 ```

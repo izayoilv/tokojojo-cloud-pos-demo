@@ -1,0 +1,206 @@
+import { type DocumentNode, Kind } from "graphql";
+import { ClientError, GraphQLClient } from "graphql-request";
+
+import {
+  LoginDocument,
+  type LoginMutation,
+  type LoginMutationVariables,
+  LogoutDocument,
+  type LogoutMutation,
+  MeDocument,
+  type MeQuery,
+} from "../gql/graphql";
+import {
+  AppError,
+  type AppErrorCode,
+  isSessionError,
+  NetworkError,
+  RequestRejected,
+  ServerError,
+} from "./errors";
+
+export const CSRF_COOKIE = "__Host-tokojojo_csrf";
+
+const GRAPHQL_PATH = "/graphql";
+const CLIENT_PLATFORM_HEADER = "X-Client-Platform";
+const CSRF_HEADER = "X-CSRF-Token";
+
+function graphqlEndpoint(): string {
+  if (typeof window !== "undefined" && window.location.origin) {
+    return new URL(GRAPHQL_PATH, window.location.origin).toString();
+  }
+
+  return new URL(GRAPHQL_PATH, "http://localhost").toString();
+}
+
+const client = new GraphQLClient(graphqlEndpoint(), {
+  credentials: "include",
+  headers: {
+    [CLIENT_PLATFORM_HEADER]: "WEB",
+  },
+});
+
+type OperationKind = "query" | "mutation" | "subscription" | "unknown";
+
+function operationKind(document: DocumentNode): OperationKind {
+  const definition = document.definitions.find(
+    (entry) => entry.kind === Kind.OPERATION_DEFINITION,
+  );
+
+  return definition?.kind === Kind.OPERATION_DEFINITION
+    ? definition.operation
+    : "unknown";
+}
+
+/**
+ * Read the CSRF cookie on every call. It is never cached, stored in a signal,
+ * persisted, or logged.
+ */
+export function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+
+  for (const part of document.cookie.split(";")) {
+    const entry = part.trim();
+    const separator = entry.indexOf("=");
+    if (separator === -1) continue;
+
+    const name = entry.slice(0, separator);
+    if (name !== CSRF_COOKIE) continue;
+
+    const value = entry.slice(separator + 1);
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+
+  return null;
+}
+
+function mapErrorCode(code: unknown): AppError {
+  if (typeof code !== "string") return new AppError("UNKNOWN");
+
+  const known: AppErrorCode[] = [
+    "UNAUTHENTICATED",
+    "USER_DISABLED",
+    "FORBIDDEN",
+    "RATE_LIMITED",
+    "VALIDATION_FAILED",
+    "NOT_FOUND",
+    "CONFLICT",
+    "PENDING_APPROVAL",
+  ];
+
+  if (known.includes(code as AppErrorCode)) {
+    return new AppError(code as AppErrorCode);
+  }
+
+  return new AppError("UNKNOWN");
+}
+
+type SendOptions = {
+  csrf?: "required" | "skip";
+  checkForbiddenSession?: boolean;
+};
+
+async function recheckSession(): Promise<void> {
+  try {
+    await send<MeQuery>(MeDocument, undefined, {
+      checkForbiddenSession: false,
+    });
+  } catch (error) {
+    if (isSessionError(error)) throw error;
+  }
+}
+
+async function mapRequestError(
+  error: unknown,
+  kind: OperationKind,
+  options: SendOptions,
+): Promise<Error> {
+  if (error instanceof ClientError) {
+    const { response } = error;
+    const first = response.errors?.[0];
+
+    if (response.status === 403 && !first) {
+      return new RequestRejected();
+    }
+
+    if (first) {
+      const mapped = mapErrorCode(first.extensions?.code);
+
+      if (
+        kind === "mutation" &&
+        mapped.code === "FORBIDDEN" &&
+        options.checkForbiddenSession !== false
+      ) {
+        await recheckSession();
+      }
+
+      return mapped;
+    }
+
+    return new ServerError(response.status);
+  }
+
+  if (error instanceof AppError) return error;
+
+  return new NetworkError();
+}
+
+async function send<T>(
+  document: DocumentNode,
+  variables?: Record<string, unknown>,
+  options: SendOptions = {},
+): Promise<T> {
+  const kind = operationKind(document);
+  const requestHeaders: Record<string, string> = {};
+
+  if (kind === "mutation" && options.csrf !== "skip") {
+    const csrf = readCsrfToken();
+    if (!csrf) {
+      throw new AppError("UNAUTHENTICATED");
+    }
+    requestHeaders[CSRF_HEADER] = csrf;
+  }
+
+  try {
+    return await client.request<T>({
+      document,
+      variables,
+      requestHeaders,
+    });
+  } catch (error) {
+    throw await mapRequestError(error, kind, options);
+  }
+}
+
+export async function requestLogin(
+  input: LoginMutationVariables["input"],
+): Promise<LoginMutation["login"]["user"]> {
+  const result = await send<LoginMutation>(
+    LoginDocument,
+    { input },
+    { csrf: "skip", checkForbiddenSession: false },
+  );
+
+  return result.login.user;
+}
+
+export async function requestMe(): Promise<MeQuery["me"]> {
+  const result = await send<MeQuery>(MeDocument);
+  return result.me;
+}
+
+export async function requestLogout(): Promise<boolean> {
+  const result = await send<LogoutMutation>(LogoutDocument);
+  return result.logout;
+}
+
+export async function requestGraphQL<T>(
+  document: DocumentNode,
+  variables?: Record<string, unknown>,
+): Promise<T> {
+  return send<T>(document, variables);
+}

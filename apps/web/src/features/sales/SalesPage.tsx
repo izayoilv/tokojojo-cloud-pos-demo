@@ -24,10 +24,23 @@ import { Printer, RefreshCcw, ShieldAlert } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canReverseSales } from "../../app/rbac";
+import {
+  invalidateMutation,
+  isUnknownOutcome,
+  parseReturnQuantity,
+  preselectRefundMethod,
+} from "../../data/mutations";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import type { Sale } from "../../data/types";
+import type { PaymentMethod, Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
+import {
+  moneyCompare,
+  quantityCompare,
+  quantitySubtract,
+} from "../../lib/decimal";
 import { formatDateTime, formatRupiah } from "../../lib/format";
 import { buildReceiptHtml, printReceipt } from "./receiptPrint";
 
@@ -66,8 +79,13 @@ export function SalesPage() {
   const [selected, setSelected] = createSignal<Sale | null>(null);
   const [returnOpen, setReturnOpen] = createSignal(false);
   const [returnQuantities, setReturnQuantities] = createSignal<
-    Record<string, number>
+    Record<string, string>
   >({});
+  const [returnErrors, setReturnErrors] = createSignal<Record<string, string>>(
+    {},
+  );
+  const [returnRefundMethod, setReturnRefundMethod] =
+    createSignal<PaymentMethod | null>(null);
   const [returnReason, setReturnReason] = createSignal("");
   const [returnError, setReturnError] = createSignal("");
   const [voidOpen, setVoidOpen] = createSignal(false);
@@ -76,12 +94,14 @@ export function SalesPage() {
   const [saving, setSaving] = createSignal(false);
 
   const salesQuery = createQuery(() => ({
-    queryKey: ["sales"],
+    queryKey: queryKeys.sales(auth.user()?.id),
     queryFn: () => repository.listSales(),
+    enabled: can(auth.user()?.role, "sales:read"),
   }));
   const settingsQuery = createQuery(() => ({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(auth.user()?.id),
     queryFn: () => repository.getSettings(),
+    enabled: can(auth.user()?.role, "settings:read"),
   }));
 
   const sales = createMemo(() => {
@@ -101,12 +121,7 @@ export function SalesPage() {
     auth.user() ? canReverseSales(auth.user()!.role) : false;
 
   const invalidateSales = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["sales"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-      queryClient.invalidateQueries({ queryKey: ["movements"] }),
-      queryClient.invalidateQueries({ queryKey: ["cashFlows"] }),
-    ]);
+    await invalidateMutation(queryClient, auth.user()?.id, "voidSale");
   };
 
   const reprint = (sale: Sale) => {
@@ -119,59 +134,108 @@ export function SalesPage() {
     setReturnQuantities(
       Object.fromEntries(
         sale.items
-          .filter((item) => item.quantity - item.returned > 0)
-          .map((item) => [item.productId, 0]),
+          .filter((item) => quantityCompare(item.remainingQuantity ?? 0, 0) > 0)
+          .map((item) => [item.id, ""]),
       ),
     );
+    setReturnErrors({});
+    setReturnRefundMethod(preselectRefundMethod(sale.payments));
     setReturnReason("");
     setReturnError("");
     setReturnOpen(true);
   };
 
-  const setReturnQuantity = (productId: string, quantity: number) => {
+  const remainingFor = (item: Sale["items"][number]) =>
+    item.remainingQuantity ?? quantitySubtract(item.quantity, item.returned);
+
+  const setReturnQuantity = (item: Sale["items"][number], quantity: string) => {
     setReturnQuantities((current) => ({
       ...current,
-      [productId]: quantity,
+      [item.id]: quantity,
     }));
-  };
-
-  const returnPreview = () => {
-    const sale = selected();
-    if (!sale) return 0;
-
-    return sale.items.reduce((sum, item) => {
-      const quantity = returnQuantities()[item.productId] ?? 0;
-      return sum + quantity * (item.price - item.discount);
-    }, 0);
+    if (!quantity.trim()) {
+      setReturnErrors((current) => ({ ...current, [item.id]: "" }));
+      return;
+    }
+    const parsed = parseReturnQuantity(quantity, remainingFor(item));
+    setReturnErrors((current) => ({
+      ...current,
+      [item.id]: parsed.ok ? "" : parsed.error,
+    }));
   };
 
   const submitReturn = async () => {
     const sale = selected();
     if (!sale || saving()) return;
 
-    const returns = sale.items
-      .map((item) => ({
-        productId: item.productId,
-        quantity: returnQuantities()[item.productId] ?? 0,
-      }))
-      .filter((item) => item.quantity > 0);
+    const nextErrors: Record<string, string> = {};
+    const items: Array<{ saleItemId: string; qty: string }> = [];
 
-    if (returns.length === 0) {
+    for (const item of sale.items) {
+      const raw = returnQuantities()[item.id] ?? "";
+      if (!raw.trim() || /^0+(\.0{1,3})?$/.test(raw.trim())) continue;
+
+      const parsed = parseReturnQuantity(raw, remainingFor(item));
+      if (!parsed.ok) {
+        nextErrors[item.id] = parsed.error;
+        continue;
+      }
+      items.push({ saleItemId: item.id, qty: parsed.qty });
+    }
+
+    setReturnErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+    if (items.length === 0) {
       setReturnError("Pilih minimal satu barang untuk diretur.");
       return;
     }
 
+    const refundMethod =
+      (sale.payments?.length ?? 0) > 0 ? returnRefundMethod() : null;
+
     setSaving(true);
+    setReturnError("");
     try {
-      await repository.returnSale(sale.id, returns, returnReason());
+      const result = await repository.createSaleReturn({
+        saleId: sale.id,
+        items,
+        reason: returnReason(),
+        refundMethod,
+      });
       await invalidateSales();
+      let netTotal: number | undefined;
+      try {
+        const refreshed = await salesQuery.refetch();
+        netTotal = refreshed.data?.find(
+          (entry) => entry.id === sale.id,
+        )?.netTotal;
+      } catch {
+        netTotal = undefined;
+      }
       setReturnOpen(false);
       setSelected(null);
-      toast.notify("Retur tersimpan dan stok toko diperbarui.", "warning");
-    } catch (caught) {
-      setReturnError(
-        caught instanceof Error ? caught.message : "Retur gagal disimpan.",
+      toast.notify(
+        netTotal === undefined
+          ? `Retur ${result.returnNo}: refund ${formatRupiah(result.totalRefund)}.`
+          : `Retur ${result.returnNo}: refund ${formatRupiah(
+              result.totalRefund,
+            )} · total bersih ${formatRupiah(netTotal)}.`,
+        "warning",
       );
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateSales();
+        setReturnError(
+          `${caught.message} Data penjualan dimuat ulang; periksa retur sebelum mengirim ulang.`,
+        );
+      } else {
+        if (caught instanceof Error && "code" in caught) {
+          await invalidateSales();
+        }
+        setReturnError(
+          caught instanceof Error ? caught.message : "Retur gagal disimpan.",
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -195,6 +259,7 @@ export function SalesPage() {
       setSelected(null);
       toast.notify("Transaksi di-void dan stok dikembalikan.", "danger");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidateSales();
       setVoidError(
         caught instanceof Error ? caught.message : "Void gagal disimpan.",
       );
@@ -353,7 +418,9 @@ export function SalesPage() {
               when={
                 canVoid() &&
                 selected()?.status === "COMPLETED" &&
-                selected()?.paid === 0
+                selected() !== null &&
+                selected()!.paid !== null &&
+                moneyCompare(selected()!.paid!, 0) === 0
               }
             >
               <Button size="sm" variant="soft-danger" onClick={openVoid}>
@@ -409,9 +476,11 @@ export function SalesPage() {
                             <Td align="right">{item.quantity}</Td>
                             <Td align="right">{formatRupiah(item.price)}</Td>
                             <Td align="right">
-                              {formatRupiah(
-                                (item.quantity - item.returned) * item.price,
-                              )}
+                              {item.remainingSubtotal === undefined
+                                ? item.subtotal === undefined
+                                  ? "—"
+                                  : formatRupiah(item.subtotal)
+                                : formatRupiah(item.remainingSubtotal)}
                             </Td>
                           </tr>
                         )}
@@ -467,36 +536,67 @@ export function SalesPage() {
               <div class="space-y-2">
                 <For each={sale().items}>
                   {(item) => {
-                    const remaining = () => item.quantity - item.returned;
+                    const remaining = () =>
+                      item.remainingQuantity ??
+                      quantitySubtract(item.quantity, item.returned);
                     return (
-                      <Show when={remaining() > 0}>
-                        <div class="grid grid-cols-1 items-center gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1fr_90px]">
-                          <div>
-                            <b class="text-sm text-ink">{item.name}</b>
-                            <div class="text-xs text-ink-muted">
-                              Sisa {remaining()} {item.unit} ·{" "}
-                              {formatRupiah(item.price - item.discount)}/unit
+                      <Show when={quantityCompare(remaining(), 0) > 0}>
+                        <div class="rounded-[6px] border border-line p-2">
+                          <div class="grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_90px]">
+                            <div>
+                              <b class="text-sm text-ink">{item.name}</b>
+                              <div class="text-xs text-ink-muted">
+                                Sisa {remaining()} {item.unit} · harga{" "}
+                                {formatRupiah(item.price)} · diskon{" "}
+                                {formatRupiah(item.discount)}/unit
+                              </div>
                             </div>
+                            <Input
+                              aria-label={`Jumlah retur ${item.name}`}
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={returnQuantities()[item.id] ?? ""}
+                              onInput={(event) =>
+                                setReturnQuantity(
+                                  item,
+                                  event.currentTarget.value,
+                                )
+                              }
+                            />
                           </div>
-                          <Input
-                            aria-label={`Jumlah retur ${item.name}`}
-                            type="number"
-                            min="0"
-                            max={remaining()}
-                            value={returnQuantities()[item.productId] ?? 0}
-                            onInput={(event) =>
-                              setReturnQuantity(
-                                item.productId,
-                                Number(event.currentTarget.value),
-                              )
-                            }
-                          />
+                          <Show when={returnErrors()[item.id]}>
+                            <p
+                              role="alert"
+                              class="mt-1 text-xs font-semibold text-danger"
+                            >
+                              {returnErrors()[item.id]}
+                            </p>
+                          </Show>
                         </div>
                       </Show>
                     );
                   }}
                 </For>
               </div>
+              <Show when={(sale().payments?.length ?? 0) > 0}>
+                <Field label="Metode refund">
+                  <Select
+                    aria-label="Metode refund"
+                    value={returnRefundMethod() ?? "TUNAI"}
+                    onChange={(event) =>
+                      setReturnRefundMethod(
+                        event.currentTarget.value as PaymentMethod,
+                      )
+                    }
+                  >
+                    <option value="TUNAI">Tunai</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="TRANSFER">Transfer</option>
+                    <option value="DEBIT">Debit</option>
+                  </Select>
+                </Field>
+              </Show>
               <Field label="Alasan retur" required>
                 <Textarea
                   value={returnReason()}
@@ -506,10 +606,9 @@ export function SalesPage() {
                   placeholder="Contoh: barang rusak atau salah kirim."
                 />
               </Field>
-              <div class="flex justify-between border-t border-line pt-2 text-sm">
-                <span class="text-ink-muted">Nilai retur</span>
-                <b>{formatRupiah(returnPreview())}</b>
-              </div>
+              <p class="border-t border-line pt-2 text-xs text-ink-muted">
+                Nilai retur dihitung server saat retur disimpan.
+              </p>
               <Show when={returnError()}>
                 <p role="alert" class="text-xs font-semibold text-danger">
                   {returnError()}

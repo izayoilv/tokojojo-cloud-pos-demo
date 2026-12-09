@@ -34,8 +34,11 @@ import {
 
 import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import { formatDateTime } from "../../lib/format";
+import type { WebSession } from "../../data/types";
+import { formatDateTime, formatOptionalText } from "../../lib/format";
 import { ForbiddenPage } from "../errors/ErrorPages";
 
 type SettingsTab = "PROFIL" | "STRUK" | "STOK" | "PERANGKAT" | "TAMPILAN";
@@ -100,7 +103,9 @@ export function SettingsPage() {
     footer: "",
     autoPrint: false,
   });
-  const [lowStockPercent, setLowStockPercent] = createSignal(20);
+  const [lowStockPercent, setLowStockPercent] = createSignal<number | null>(
+    null,
+  );
   const [defaultLocation, setDefaultLocation] = createSignal<
     "WH-BACK" | "STORE-FRONT"
   >("WH-BACK");
@@ -112,6 +117,7 @@ export function SettingsPage() {
   });
   const [pendingTab, setPendingTab] = createSignal<SettingsTab | null>(null);
   const [discardOpen, setDiscardOpen] = createSignal(false);
+  const [revokeTarget, setRevokeTarget] = createSignal<WebSession | null>(null);
   const [saving, setSaving] = createSignal(false);
   const [hydrated, setHydrated] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
@@ -129,10 +135,7 @@ export function SettingsPage() {
     }
 
     if (activeTab() === "STOK") {
-      return (
-        lowStockPercent() !== stockBaseline().lowStockPercent ||
-        defaultLocation() !== stockBaseline().defaultLocation
-      );
+      return defaultLocation() !== stockBaseline().defaultLocation;
     }
 
     return false;
@@ -159,24 +162,24 @@ export function SettingsPage() {
   });
 
   const settingsQuery = createQuery(() => ({
-    queryKey: ["settings"],
+    queryKey: queryKeys.settings(auth.user()?.id),
     queryFn: () => repository.getSettings(),
     enabled: manage(),
     refetchOnReconnect: false,
   }));
   const receiptQuery = createQuery(() => ({
-    queryKey: ["receiptSettings"],
+    queryKey: queryKeys.receiptSettings(auth.user()?.id),
     queryFn: () => repository.getReceiptSettings(),
     enabled: manage(),
     refetchOnReconnect: false,
   }));
   const devicesQuery = createQuery(() => ({
-    queryKey: ["devices"],
+    queryKey: queryKeys.devices(auth.user()?.id),
     queryFn: () => repository.listDevices(),
     enabled: manage(),
   }));
   const sessionsQuery = createQuery(() => ({
-    queryKey: ["sessions"],
+    queryKey: queryKeys.sessions(auth.user()?.id),
     queryFn: () => repository.listSessions(),
     enabled: manage(),
   }));
@@ -217,7 +220,11 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateStoreSettings",
+    );
     setStoreBaseline(storeForm());
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
@@ -228,7 +235,11 @@ export function SettingsPage() {
 
   const saveReceipt = async () => {
     await repository.saveReceiptSettings(receiptForm());
-    await queryClient.invalidateQueries({ queryKey: ["receiptSettings"] });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateReceiptSettings",
+    );
     setReceiptBaseline(receiptForm());
     toast.notify("Pengaturan struk tersimpan.");
   };
@@ -241,7 +252,11 @@ export function SettingsPage() {
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
     });
-    await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    await invalidateMutation(
+      queryClient,
+      auth.user()?.id,
+      "updateStoreSettings",
+    );
     setStockBaseline({
       lowStockPercent: lowStockPercent(),
       defaultLocation: defaultLocation(),
@@ -313,6 +328,15 @@ export function SettingsPage() {
         await saveStock();
       }
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          activeTab() === "STRUK"
+            ? "updateReceiptSettings"
+            : "updateStoreSettings",
+        );
+      }
       setSaveError(
         caught instanceof Error ? caught.message : "Perubahan gagal disimpan.",
       );
@@ -340,12 +364,23 @@ export function SettingsPage() {
   const changeDevice = async (id: string, status: "APPROVED" | "REVOKED") => {
     try {
       await repository.setDeviceStatus(id, status);
-      await queryClient.invalidateQueries({ queryKey: ["devices"] });
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        status === "APPROVED" ? "approveDevice" : "revokeDevice",
+      );
       toast.notify(
         status === "APPROVED" ? "Perangkat disetujui." : "Perangkat dicabut.",
         status === "APPROVED" ? "success" : "warning",
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          status === "APPROVED" ? "approveDevice" : "revokeDevice",
+        );
+      }
       toast.notify(
         caught instanceof Error
           ? caught.message
@@ -358,14 +393,26 @@ export function SettingsPage() {
   const revokeSession = async (id: string) => {
     try {
       await repository.revokeSession(id);
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      // Refreshing sessions also lets the global handler expire this session
+      // if the admin revoked the one they are currently using.
+      await invalidateMutation(queryClient, auth.user()?.id, "revokeSession");
       toast.notify("Sesi dicabut.", "warning");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(queryClient, auth.user()?.id, "revokeSession");
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Sesi gagal dicabut.",
         "danger",
       );
     }
+  };
+
+  const confirmRevokeSession = async () => {
+    const target = revokeTarget();
+    if (!target) return;
+    await revokeSession(target.id);
+    setRevokeTarget(null);
   };
 
   return (
@@ -567,23 +614,15 @@ export function SettingsPage() {
                     </SettingsRow>
                     <SettingsRow
                       label="Ambang stok menipis"
-                      description="Persentase di atas minimum."
+                      description="Persentase di atas minimum. Tidak disimpan oleh server API."
                     >
                       <Input
                         aria-label="Ambang stok menipis"
                         type="number"
-                        min="0"
-                        max="100"
                         class="w-24"
-                        value={lowStockPercent()}
-                        onInput={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          setLowStockPercent(
-                            Number.isFinite(value)
-                              ? Math.min(100, Math.max(0, Math.round(value)))
-                              : 0,
-                          );
-                        }}
+                        placeholder="Tidak tersedia"
+                        value={lowStockPercent() ?? ""}
+                        disabled
                       />
                     </SettingsRow>
                   </Panel>
@@ -725,10 +764,15 @@ export function SettingsPage() {
                                   {(session) => (
                                     <tr class="hover:bg-hover">
                                       <Td>
-                                        {session.device}
-                                        <Show when={session.current}>
+                                        {formatOptionalText(session.device)}
+                                        <Show when={session.current === true}>
                                           <Badge tone="success" class="ml-2">
                                             Sesi ini
+                                          </Badge>
+                                        </Show>
+                                        <Show when={session.current === null}>
+                                          <Badge tone="neutral" class="ml-2">
+                                            Sesi tidak ditandai server
                                           </Badge>
                                         </Show>
                                       </Td>
@@ -739,10 +783,9 @@ export function SettingsPage() {
                                       <Td align="center">
                                         <Button
                                           size="sm"
-                                          disabled={session.current}
                                           variant="soft-danger"
                                           onClick={() =>
-                                            void revokeSession(session.id)
+                                            setRevokeTarget(session)
                                           }
                                         >
                                           Cabut
@@ -883,6 +926,34 @@ export function SettingsPage() {
             void receiptQuery.refetch();
           }}
         />
+      </Show>
+
+      <Show when={revokeTarget()}>
+        {(target) => (
+          <Modal
+            open
+            onOpenChange={(open) => !open && setRevokeTarget(null)}
+            title="Cabut sesi?"
+            description="Sesi yang dicabut tidak dapat dipakai lagi."
+            footer={
+              <>
+                <Button onClick={() => setRevokeTarget(null)}>Batal</Button>
+                <Button
+                  variant="soft-danger"
+                  onClick={() => void confirmRevokeSession()}
+                >
+                  Cabut sesi
+                </Button>
+              </>
+            }
+          >
+            <p class="text-sm text-ink-secondary">
+              {target().current === false
+                ? "Sesi ini bukan sesi yang sedang Anda pakai."
+                : "Server belum dapat memastikan sesi mana yang sedang Anda pakai. Jika ini sesi aktif Anda, mencabutnya akan langsung mengeluarkan Anda."}
+            </p>
+          </Modal>
+        )}
       </Show>
 
       <Modal

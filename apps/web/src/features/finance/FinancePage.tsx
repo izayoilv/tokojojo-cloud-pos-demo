@@ -21,8 +21,18 @@ import {
 import { Plus } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
+import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { PaymentMethod } from "../../data/types";
+import {
+  decimalToNumber,
+  moneyCompare,
+  moneySubtract,
+  moneyToScaled,
+} from "../../lib/decimal";
 import {
   formatCompactRupiah,
   formatDate,
@@ -32,6 +42,7 @@ import {
 type FinanceTab = "ARUS" | "PIUTANG" | "HUTANG";
 
 export function FinancePage() {
+  const auth = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [tab, setTab] = createSignal<FinanceTab>("ARUS");
@@ -41,59 +52,92 @@ export function FinancePage() {
   const [method, setMethod] = createSignal<PaymentMethod>("TUNAI");
   const [amount, setAmount] = createSignal("");
   const [reference, setReference] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
 
   const flowsQuery = createQuery(() => ({
-    queryKey: ["cashFlows"],
+    queryKey: queryKeys.cashFlows(auth.user()?.id),
     queryFn: () => repository.listCashFlows(),
+    enabled: can(auth.user()?.role, "finance:read"),
   }));
   const receivablesQuery = createQuery(() => ({
-    queryKey: ["receivables"],
+    queryKey: queryKeys.receivables(auth.user()?.id),
     queryFn: () => repository.listReceivables(),
+    enabled: can(auth.user()?.role, "sales:read"),
   }));
   const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
+    queryKey: queryKeys.payables(auth.user()?.id),
     queryFn: () => repository.listPayables(),
+    enabled: can(auth.user()?.role, "purchases:read"),
+  }));
+  const reportQuery = createQuery(() => ({
+    queryKey: queryKeys.financeReport(auth.user()?.id, "ALL"),
+    queryFn: () => repository.getFinanceReport("ALL"),
+    enabled: can(auth.user()?.role, "reports:read"),
   }));
 
   const flows = () => flowsQuery.data ?? [];
   const loading = () =>
     flowsQuery.isPending ||
     receivablesQuery.isPending ||
-    payablesQuery.isPending;
+    payablesQuery.isPending ||
+    reportQuery.isPending;
   const failed = () =>
-    flowsQuery.isError || receivablesQuery.isError || payablesQuery.isError;
+    flowsQuery.isError ||
+    receivablesQuery.isError ||
+    payablesQuery.isError ||
+    reportQuery.isError;
   const outstandingPayables = createMemo(() =>
-    (payablesQuery.data ?? []).filter((item) => item.total - item.paid > 0),
+    (payablesQuery.data ?? []).filter(
+      (item) =>
+        moneyCompare(
+          item.outstanding ?? moneySubtract(item.total, item.paid),
+          0,
+        ) > 0,
+    ),
   );
 
-  const totals = createMemo(() => {
-    const income = flows()
-      .filter((flow) => flow.type === "IN")
-      .reduce((sum, flow) => sum + flow.amount, 0);
-    const expense = flows()
-      .filter((flow) => flow.type === "OUT")
-      .reduce((sum, flow) => sum + flow.amount, 0);
-    return { income, expense, net: income - expense };
-  });
+  const totals = createMemo(() => ({
+    income: reportQuery.data?.cashIn ?? 0,
+    expense: reportQuery.data?.cashOut ?? 0,
+    net: reportQuery.data?.netCash ?? 0,
+  }));
 
   const saveCash = async () => {
-    if (!(Number(amount()) > 0)) {
+    if (saving()) return;
+    if (moneyToScaled(amount()) <= 0n) {
       toast.notify("Nominal harus lebih dari nol.", "danger");
       return;
     }
-    await repository.createCashFlow({
-      time: new Date().toISOString(),
-      type: type(),
-      category: category(),
-      method: method(),
-      amount: Number(amount()),
-      reference: reference() || "MANUAL",
-    });
-    await queryClient.invalidateQueries({ queryKey: ["cashFlows"] });
-    setModalOpen(false);
-    setAmount("");
-    setReference("");
-    toast.notify("Arus kas tersimpan.");
+    setSaving(true);
+    try {
+      await repository.createCashFlow({
+        time: new Date().toISOString(),
+        type: type(),
+        category: category(),
+        method: method(),
+        amount: decimalToNumber(amount(), 2),
+        reference: reference() || "MANUAL",
+      });
+      await invalidateMutation(queryClient, auth.user()?.id, "createCashFlow");
+      setModalOpen(false);
+      setAmount("");
+      setReference("");
+      toast.notify("Arus kas tersimpan.");
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "createCashFlow",
+        );
+      }
+      toast.notify(
+        caught instanceof Error ? caught.message : "Arus kas gagal disimpan.",
+        "danger",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -177,6 +221,7 @@ export function FinancePage() {
                   void flowsQuery.refetch();
                   void receivablesQuery.refetch();
                   void payablesQuery.refetch();
+                  void reportQuery.refetch();
                 }}
               />
             </Panel>
@@ -281,7 +326,10 @@ export function FinancePage() {
                             <Td align="right">{formatRupiah(item.total)}</Td>
                             <Td align="right">{formatRupiah(item.paid)}</Td>
                             <Td align="right" class="font-bold text-danger">
-                              {formatRupiah(item.total - item.paid)}
+                              {formatRupiah(
+                                item.outstanding ??
+                                  moneySubtract(item.total, item.paid),
+                              )}
                             </Td>
                           </tr>
                         )}
@@ -316,7 +364,10 @@ export function FinancePage() {
                             <Td>{formatDate(item.due)}</Td>
                             <Td align="right">{formatRupiah(item.total)}</Td>
                             <Td align="right" class="font-bold text-danger">
-                              {formatRupiah(item.total - item.paid)}
+                              {formatRupiah(
+                                item.outstanding ??
+                                  moneySubtract(item.total, item.paid),
+                              )}
                             </Td>
                           </tr>
                         )}
@@ -337,7 +388,11 @@ export function FinancePage() {
           footer={
             <>
               <Button onClick={() => setModalOpen(false)}>Batal</Button>
-              <Button variant="primary" onClick={() => void saveCash()}>
+              <Button
+                variant="primary"
+                loading={saving()}
+                onClick={() => void saveCash()}
+              >
                 Simpan
               </Button>
             </>

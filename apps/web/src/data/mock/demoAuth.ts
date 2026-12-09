@@ -1,4 +1,4 @@
-const demo = import.meta.env.DEV;
+const demo = import.meta.env.DEV && import.meta.env.VITE_DATA_SOURCE === "mock";
 
 export const demoMode = demo;
 export const demoPassword = demo ? "tokojojo123" : "";

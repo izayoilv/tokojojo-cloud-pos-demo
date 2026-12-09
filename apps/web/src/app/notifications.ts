@@ -1,6 +1,7 @@
 import type { Opname, Payable, Product, Role, Transfer } from "../data/types";
 import { stockStatus } from "../lib/calc";
 import { isDueSoon } from "../lib/date";
+import { moneyCompare, moneySubtract } from "../lib/decimal";
 import { formatRupiah } from "../lib/format";
 import { canAccess, canReviewOpname } from "./rbac";
 
@@ -73,9 +74,9 @@ export function buildNotifications(input: {
 
   if (input.role && canAccess(input.role, "PEMBELIAN")) {
     for (const payable of input.payables) {
-      const remaining = payable.total - payable.paid;
+      const remaining = moneySubtract(payable.total, payable.paid);
 
-      if (remaining > 0 && isDueSoon(payable.due, now)) {
+      if (moneyCompare(remaining, 0) > 0 && isDueSoon(payable.due, now)) {
         items.push({
           tone: "danger",
           title: `Hutang jatuh tempo: ${payable.supplierName}`,

@@ -1,0 +1,114 @@
+query WebProducts($filter: ProductFilter, $page: PageInput, $sort: SortInput) {
+  products(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      sku
+      name
+      isActive
+      categoryId
+      baseUnit
+      avgCost
+      category {
+        id
+        name
+      }
+      thresholds {
+        location
+        minQty
+      }
+      units {
+        id
+        productId
+        unitName
+        conversionQty
+        sellingPrice
+        barcode
+      }
+    }
+  }
+}
+
+query WebCategories {
+  categories {
+    id
+    name
+  }
+}
+
+query WebStockBalances(
+  $filter: StockBalanceFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockBalances(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      productId
+      location
+      qty
+      minQty
+      status
+      isNegative
+      product {
+        id
+        name
+        sku
+      }
+    }
+  }
+}
+
+fragment WebProductFields on Product {
+  id
+  sku
+  name
+  isActive
+  categoryId
+  baseUnit
+  avgCost
+  category {
+    id
+    name
+  }
+  thresholds {
+    location
+    minQty
+  }
+  units {
+    id
+    productId
+    unitName
+    conversionQty
+    sellingPrice
+    barcode
+  }
+}
+
+mutation WebCreateProduct($input: CreateProductInput!) {
+  createProduct(input: $input) {
+    ...WebProductFields
+  }
+}
+
+mutation WebUpdateProduct($id: ID!, $input: UpdateProductInput!) {
+  updateProduct(id: $id, input: $input) {
+    ...WebProductFields
+  }
+}
+
+mutation WebSetProductActive($id: ID!, $active: Boolean!) {
+  setProductActive(id: $id, active: $active) {
+    ...WebProductFields
+  }
+}

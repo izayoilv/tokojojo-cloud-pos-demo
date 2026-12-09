@@ -23,10 +23,27 @@ import {
 import { Plus, Trash2 } from "lucide-solid";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
+import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import type { PaymentMethod, Purchase, PurchaseItem } from "../../data/types";
+import type {
+  PaymentMethod,
+  Product,
+  Purchase,
+  PurchaseItem,
+} from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
-import { formatDate, formatRupiah } from "../../lib/format";
+import {
+  decimalToNumber,
+  moneyCompare,
+  moneyMultiplyByQuantity,
+  moneySubtract,
+  moneySum,
+  quantityToNumber,
+} from "../../lib/decimal";
+import { formatDate, formatOptionalText, formatRupiah } from "../../lib/format";
 import {
   type PurchaseDraft,
   validatePurchaseDraft,
@@ -39,7 +56,21 @@ const emptyLine = (): PurchaseItem => ({
   unitName: "",
   quantity: 1,
   unitCost: 0,
+  unitCostText: "",
 });
+
+const costPrefill = (
+  product: Product | undefined,
+  conversionQty: number,
+): Pick<PurchaseItem, "unitCost" | "unitCostText"> => {
+  const cost = product ? baseUnitCost(product) : null;
+  if (cost === null) {
+    return { unitCost: 0, unitCostText: "" };
+  }
+
+  const value = moneyMultiplyByQuantity(cost, conversionQty);
+  return { unitCost: value, unitCostText: String(value) };
+};
 
 const emptyDraft = (): PurchaseDraft => ({
   supplierName: "",
@@ -48,9 +79,13 @@ const emptyDraft = (): PurchaseDraft => ({
   items: [emptyLine()],
 });
 
+const purchaseOutstanding = (purchase: Purchase) =>
+  purchase.outstanding ?? moneySubtract(purchase.total, purchase.paid);
+
 type PurchasingTab = "PEMBELIAN" | "SUPPLIER" | "HUTANG";
 
 export function PurchasingPage() {
+  const auth = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -86,20 +121,24 @@ export function PurchasingPage() {
   const [saving, setSaving] = createSignal(false);
 
   const purchasesQuery = createQuery(() => ({
-    queryKey: ["purchases"],
+    queryKey: queryKeys.purchases(auth.user()?.id),
     queryFn: () => repository.listPurchases(),
+    enabled: can(auth.user()?.role, "purchases:read"),
   }));
   const suppliersQuery = createQuery(() => ({
-    queryKey: ["suppliers"],
+    queryKey: queryKeys.suppliers(auth.user()?.id),
     queryFn: () => repository.listSuppliers(),
+    enabled: can(auth.user()?.role, "suppliers:read"),
   }));
   const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
+    queryKey: queryKeys.payables(auth.user()?.id),
     queryFn: () => repository.listPayables(),
+    enabled: can(auth.user()?.role, "purchases:read"),
   }));
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "catalog:read"),
   }));
 
   const loading = () =>
@@ -149,39 +188,50 @@ export function PurchasingPage() {
       toast.notify("Nama supplier wajib diisi.", "danger");
       return;
     }
-    await repository.saveSupplier({
-      id: "",
-      code: `SUP-${Date.now().toString().slice(-4)}`,
-      name: form().name.trim(),
-      contact: "",
-      phone: form().phone.trim(),
-      address: "",
-      termDays: 14,
-      payable: 0,
-      active: true,
-    });
-    await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
-    setModal(null);
-    setForm({
-      supplier: "",
-      invoice: "",
-      total: "",
-      due: "",
-      name: "",
-      phone: "",
-    });
-    toast.notify("Supplier tersimpan.");
+    if (saving()) return;
+    setSaving(true);
+    try {
+      await repository.saveSupplier({
+        id: "",
+        code: `SUP-${Date.now().toString().slice(-4)}`,
+        name: form().name.trim(),
+        contact: "",
+        phone: form().phone.trim(),
+        address: "",
+        termDays: 14,
+        payable: 0,
+        active: true,
+      });
+      await invalidateMutation(queryClient, auth.user()?.id, "createSupplier");
+      setModal(null);
+      setForm({
+        supplier: "",
+        invoice: "",
+        total: "",
+        due: "",
+        name: "",
+        phone: "",
+      });
+      toast.notify("Supplier tersimpan.");
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "createSupplier",
+        );
+      }
+      toast.notify(
+        caught instanceof Error ? caught.message : "Supplier gagal disimpan.",
+        "danger",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const invalidatePurchasing = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["purchases"] }),
-      queryClient.invalidateQueries({ queryKey: ["payables"] }),
-      queryClient.invalidateQueries({ queryKey: ["movements"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-      queryClient.invalidateQueries({ queryKey: ["cashFlows"] }),
-      queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
-    ]);
+    await invalidateMutation(queryClient, auth.user()?.id, "createPurchase");
   };
 
   const openPurchase = () => {
@@ -214,9 +264,10 @@ export function PurchasingPage() {
   };
 
   const purchaseTotal = () =>
-    purchaseDraft().items.reduce(
-      (sum, item) => sum + item.quantity * item.unitCost,
-      0,
+    moneySum(
+      purchaseDraft().items.map((item) =>
+        moneyMultiplyByQuantity(item.unitCost, item.quantity),
+      ),
     );
 
   const savePurchase = async () => {
@@ -235,6 +286,7 @@ export function PurchasingPage() {
       setModal(null);
       toast.notify("Pembelian dibuat dan stok gudang bertambah.");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       setPurchaseError(
         caught instanceof Error ? caught.message : "Pembelian gagal disimpan.",
       );
@@ -245,7 +297,7 @@ export function PurchasingPage() {
 
   const openPayment = (purchase: Purchase) => {
     setPaymentTarget(purchase);
-    setPaymentAmount(String(purchase.total - purchase.paid));
+    setPaymentAmount(String(purchaseOutstanding(purchase)));
     setPaymentMethod("TUNAI");
     setPaymentError("");
     setModal("payment");
@@ -260,13 +312,14 @@ export function PurchasingPage() {
     try {
       await repository.payPurchase(
         target.id,
-        Number(paymentAmount()),
+        decimalToNumber(paymentAmount(), 2),
         paymentMethod(),
       );
       await invalidatePurchasing();
       setModal(null);
       toast.notify("Pembayaran tersimpan di arus kas.");
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       setPaymentError(
         caught instanceof Error ? caught.message : "Pembayaran gagal disimpan.",
       );
@@ -292,6 +345,7 @@ export function PurchasingPage() {
         "warning",
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) await invalidatePurchasing();
       toast.notify(
         caught instanceof Error
           ? caught.message
@@ -423,16 +477,14 @@ export function PurchasingPage() {
                                 class={
                                   purchase.status === "CANCELLED"
                                     ? "text-ink-muted"
-                                    : purchase.total - purchase.paid > 0
+                                    : purchaseOutstanding(purchase) > 0
                                       ? "font-bold text-danger"
                                       : "text-success"
                                 }
                               >
                                 {purchase.status === "CANCELLED"
                                   ? "—"
-                                  : formatRupiah(
-                                      purchase.total - purchase.paid,
-                                    )}
+                                  : formatRupiah(purchaseOutstanding(purchase))}
                               </Td>
                               <Td>
                                 <Badge
@@ -452,7 +504,7 @@ export function PurchasingPage() {
                                   <Show
                                     when={
                                       purchase.status !== "CANCELLED" &&
-                                      purchase.total - purchase.paid > 0
+                                      purchaseOutstanding(purchase) > 0
                                     }
                                     fallback={
                                       <span
@@ -479,7 +531,7 @@ export function PurchasingPage() {
                                   <Show
                                     when={
                                       purchase.status !== "CANCELLED" &&
-                                      purchase.paid === 0
+                                      moneyCompare(purchase.paid, 0) === 0
                                     }
                                   >
                                     <Button
@@ -528,20 +580,26 @@ export function PurchasingPage() {
                       <For each={suppliers()}>
                         {(supplier) => (
                           <tr class="hover:bg-hover">
-                            <Td class="font-mono text-xs">{supplier.code}</Td>
+                            <Td class="font-mono text-xs">
+                              {formatOptionalText(supplier.code)}
+                            </Td>
                             <Td>
                               <b class="text-ink">{supplier.name}</b>
                               <div class="text-xs text-ink-muted">
-                                {supplier.address}
+                                {formatOptionalText(supplier.address)}
                               </div>
                             </Td>
                             <Td>
-                              {supplier.contact}
+                              {formatOptionalText(supplier.contact)}
                               <div class="text-xs text-ink-muted">
-                                {supplier.phone}
+                                {formatOptionalText(supplier.phone)}
                               </div>
                             </Td>
-                            <Td align="center">{supplier.termDays} hari</Td>
+                            <Td align="center">
+                              {supplier.termDays === null
+                                ? "—"
+                                : `${supplier.termDays} hari`}
+                            </Td>
                             <Td align="right">
                               {formatRupiah(supplier.payable)}
                             </Td>
@@ -586,7 +644,10 @@ export function PurchasingPage() {
                             <Td align="right">{formatRupiah(payable.total)}</Td>
                             <Td align="right">{formatRupiah(payable.paid)}</Td>
                             <Td align="right" class="font-bold text-danger">
-                              {formatRupiah(payable.total - payable.paid)}
+                              {formatRupiah(
+                                payable.outstanding ??
+                                  moneySubtract(payable.total, payable.paid),
+                              )}
                             </Td>
                             <Td>
                               <Badge
@@ -705,10 +766,7 @@ export function PurchasingPage() {
                             productName: product?.name ?? "",
                             productUnitId: unit?.id ?? "",
                             unitName: unit?.name ?? "",
-                            unitCost: unit
-                              ? (baseUnitCost(product!) ?? 0) *
-                                unit.conversionQty
-                              : item.unitCost,
+                            ...costPrefill(product, unit?.conversionQty ?? 1),
                           });
                         }}
                       >
@@ -735,8 +793,7 @@ export function PurchasingPage() {
                           updateLine(index(), {
                             productUnitId: unit.id,
                             unitName: unit.name,
-                            unitCost:
-                              (baseUnitCost(product) ?? 0) * unit.conversionQty,
+                            ...costPrefill(product, unit.conversionQty),
                           });
                         }}
                       >
@@ -766,7 +823,9 @@ export function PurchasingPage() {
                         value={item.quantity}
                         onInput={(event) =>
                           updateLine(index(), {
-                            quantity: Number(event.currentTarget.value),
+                            quantity: quantityToNumber(
+                              event.currentTarget.value,
+                            ),
                           })
                         }
                       />
@@ -774,12 +833,19 @@ export function PurchasingPage() {
                         aria-label="Harga satuan"
                         type="number"
                         min="0"
-                        value={item.unitCost}
-                        onInput={(event) =>
-                          updateLine(index(), {
-                            unitCost: Number(event.currentTarget.value),
-                          })
+                        value={
+                          item.unitCostText ??
+                          (item.unitCost === 0 ? "" : String(item.unitCost))
                         }
+                        placeholder="Harga satuan"
+                        onInput={(event) => {
+                          const raw = event.currentTarget.value;
+                          updateLine(index(), {
+                            unitCostText: raw,
+                            unitCost:
+                              raw.trim() === "" ? 0 : decimalToNumber(raw, 2),
+                          });
+                        }}
                       />
                       <Button
                         size="sm"

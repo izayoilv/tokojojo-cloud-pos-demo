@@ -1,0 +1,107 @@
+query WebStoreSettings {
+  storeSettings {
+    storeName
+    tagline
+    address
+    city
+    phone
+    npwp
+    defaultLocation
+    lowStockGuidance
+    updatedAt
+  }
+}
+
+query WebReceiptSettings {
+  receiptSettings {
+    paperSize
+    showPrice
+    footerText
+    autoPrint
+    updatedAt
+  }
+}
+
+query WebDevices($filter: DeviceFilter, $page: PageInput) {
+  devices(filter: $filter, page: $page) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      platform
+      status
+      lastSeenAt
+      createdAt
+    }
+  }
+}
+
+query WebSessions {
+  sessions {
+    id
+    createdAt
+    lastSeenAt
+    expiresAt
+    revokedAt
+    userAgent
+    ip
+    user {
+      id
+      name
+    }
+  }
+}
+
+fragment WebDeviceFields on Device {
+  id
+  name
+  platform
+  status
+  lastSeenAt
+  createdAt
+}
+
+mutation WebUpdateStoreSettings($input: UpdateStoreSettingsInput!) {
+  updateStoreSettings(input: $input) {
+    storeName
+    tagline
+    address
+    city
+    phone
+    npwp
+    defaultLocation
+    lowStockGuidance
+    updatedAt
+  }
+}
+
+mutation WebUpdateReceiptSettings($input: UpdateReceiptSettingsInput!) {
+  updateReceiptSettings(input: $input) {
+    paperSize
+    showPrice
+    footerText
+    autoPrint
+    updatedAt
+  }
+}
+
+mutation WebApproveDevice($deviceId: ID!) {
+  approveDevice(deviceId: $deviceId) {
+    ...WebDeviceFields
+  }
+}
+
+mutation WebRevokeDevice($deviceId: ID!) {
+  revokeDevice(deviceId: $deviceId) {
+    ...WebDeviceFields
+  }
+}
+
+mutation WebRevokeSession($sessionId: ID!) {
+  revokeSession(sessionId: $sessionId)
+}

@@ -1,4 +1,3 @@
-import { productUnits } from "./mockExtra";
 import type {
   Payable,
   Product,
@@ -7,7 +6,8 @@ import type {
   StoreSettings,
   Transfer,
   User,
-} from "./types";
+} from "../types";
+import { productUnits } from "./mockExtra";
 
 export const users: User[] = [
   {
@@ -454,7 +454,7 @@ function toSaleItem([
   quantity,
   discount,
   returned = 0,
-]: RawSale["items"][number]): SaleItem {
+]: RawSale["items"][number]): Omit<SaleItem, "id"> {
   const product = products.find((item) => item.id === productId);
 
   if (!product) {
@@ -474,7 +474,10 @@ function toSaleItem([
 }
 
 export const sales: Sale[] = rawSales.map((sale, index) => {
-  const items = sale.items.map(toSaleItem);
+  const items = sale.items.map((item, itemIndex) => ({
+    ...toSaleItem(item),
+    id: `SALE-${String(index + 1).padStart(3, "0")}-${String(itemIndex + 1).padStart(2, "0")}`,
+  }));
   const subtotal = items.reduce(
     (total, item) => total + item.quantity * item.price,
     0,
@@ -567,6 +570,7 @@ export const payables: Payable[] = [
     total: 3850000,
     paid: 1000000,
     status: "PARTIAL",
+    outstanding: 2850000,
   },
   {
     id: "PAY-002",
@@ -576,6 +580,7 @@ export const payables: Payable[] = [
     total: 2150000,
     paid: 0,
     status: "UNPAID",
+    outstanding: 2150000,
   },
   {
     id: "PAY-003",
@@ -585,6 +590,7 @@ export const payables: Payable[] = [
     total: 1250000,
     paid: 410000,
     status: "PARTIAL",
+    outstanding: 840000,
   },
 ];
 

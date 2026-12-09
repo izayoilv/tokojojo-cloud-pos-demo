@@ -1,0 +1,51 @@
+query WebCustomers(
+  $filter: CustomerFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  customers(filter: $filter, page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      id
+      name
+      phone
+      address
+      notes
+      isActive
+      outstandingReceivable
+    }
+  }
+}
+
+fragment WebCustomerFields on Customer {
+  id
+  name
+  phone
+  address
+  notes
+  isActive
+  outstandingReceivable
+}
+
+mutation WebCreateCustomer($input: CustomerInput!) {
+  createCustomer(input: $input) {
+    ...WebCustomerFields
+  }
+}
+
+mutation WebUpdateCustomer($id: ID!, $input: CustomerInput!) {
+  updateCustomer(id: $id, input: $input) {
+    ...WebCustomerFields
+  }
+}
+
+mutation WebSetCustomerActive($id: ID!, $active: Boolean!) {
+  setCustomerActive(id: $id, active: $active) {
+    ...WebCustomerFields
+  }
+}

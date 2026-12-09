@@ -30,7 +30,10 @@ import {
 } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
 import { canViewCost } from "../../app/rbac";
+import { invalidateMutation } from "../../data/mutations";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Product } from "../../data/types";
 import {
@@ -42,6 +45,10 @@ import {
 } from "../../lib/calc";
 import { formatRupiah } from "../../lib/format";
 import { downloadCsv, productsToCsv } from "./productCsv";
+import {
+  matchesLocationFilter,
+  type ProductLocationFilter,
+} from "./productFilters";
 import { ProductFormModal } from "./ProductFormModal";
 
 const statusLabel = {
@@ -61,7 +68,8 @@ export function ProductsPage() {
   const [search, setSearch] = createSignal(queryParam());
   const [category, setCategory] = createSignal("Semua");
   const [status, setStatus] = createSignal("SEMUA");
-  const [locationFilter, setLocationFilter] = createSignal("SEMUA");
+  const [locationFilter, setLocationFilter] =
+    createSignal<ProductLocationFilter>("SEMUA");
   const [page, setPage] = createSignal(1);
   const [showArchived, setShowArchived] = createSignal(false);
   const [archiveConfirm, setArchiveConfirm] = createSignal(false);
@@ -78,8 +86,14 @@ export function ProductsPage() {
   );
 
   const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
+    queryKey: queryKeys.products(auth.user()?.id),
     queryFn: () => repository.listProducts(),
+    enabled: can(auth.user()?.role, "catalog:read"),
+  }));
+  const categoriesQuery = createQuery(() => ({
+    queryKey: queryKeys.categories(auth.user()?.id),
+    queryFn: () => repository.listCategories(),
+    enabled: can(auth.user()?.role, "catalog:read"),
   }));
 
   const products = () => productsQuery.data ?? [];
@@ -89,7 +103,10 @@ export function ProductsPage() {
     products().filter((product) => !product.active).length;
   const categories = createMemo(() => [
     "Semua",
-    ...new Set(products().map((product) => product.category)),
+    ...new Set([
+      ...(categoriesQuery.data ?? []),
+      ...products().map((product) => product.category),
+    ]),
   ]);
   const canEdit = () =>
     auth.user()?.role === "OWNER" || auth.user()?.role === "ADMIN";
@@ -111,10 +128,7 @@ export function ProductsPage() {
         category() === "Semua" || product.category === category();
       const matchesStatus =
         status() === "SEMUA" || stockStatus(product) === status();
-      const matchesLocation =
-        locationFilter() === "SEMUA" ||
-        (locationFilter() === "GUDANG" && product.warehouseStock > 0) ||
-        (locationFilter() === "TOKO" && product.storeStock > 0);
+      const matchesLocation = matchesLocationFilter(product, locationFilter());
       const matchesArchive = product.active || showArchived();
       return (
         matchesSearch &&
@@ -174,13 +188,13 @@ export function ProductsPage() {
     );
     setSelected([]);
     setArchiveConfirm(false);
-    await queryClient.invalidateQueries({ queryKey: ["products"] });
+    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
     toast.notify("Produk terpilih diarsipkan.", "warning");
   };
 
   const restoreProduct = async (id: string) => {
     await repository.setProductActive(id, true);
-    await queryClient.invalidateQueries({ queryKey: ["products"] });
+    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
     toast.notify("Produk dipulihkan.");
   };
 
@@ -268,7 +282,9 @@ export function ProductsPage() {
                 aria-label="Lokasi"
                 value={locationFilter()}
                 onChange={(event) => {
-                  setLocationFilter(event.currentTarget.value);
+                  setLocationFilter(
+                    event.currentTarget.value as ProductLocationFilter,
+                  );
                   setPage(1);
                 }}
               >
@@ -496,11 +512,16 @@ export function ProductsPage() {
         {(entry) => (
           <ProductFormModal
             product={entry().product}
+            categories={categories().filter((name) => name !== "Semua")}
             canEdit={canEdit()}
             canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
             onSaved={() => {
-              void queryClient.invalidateQueries({ queryKey: ["products"] });
+              void invalidateMutation(
+                queryClient,
+                auth.user()?.id,
+                "updateProduct",
+              );
             }}
           />
         )}

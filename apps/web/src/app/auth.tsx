@@ -1,32 +1,147 @@
+import { useQueryClient } from "@tanstack/solid-query";
 import type { JSX } from "solid-js";
-import { createContext, createSignal, useContext } from "solid-js";
+import {
+  createContext,
+  createSignal,
+  onCleanup,
+  onMount,
+  useContext,
+} from "solid-js";
 
+import type { MeQuery } from "../data/gql/graphql";
+import {
+  readCsrfToken,
+  requestLogin,
+  requestLogout,
+  requestMe,
+} from "../data/graphql/client";
+import {
+  APP_ERROR_MESSAGES,
+  AppError,
+  isSessionError,
+} from "../data/graphql/errors";
 import { repository } from "../data/repository";
 import type { User } from "../data/types";
+import { isMockDataSource } from "./dataSource";
+
+type SessionNoticeCode = "UNAUTHENTICATED" | "USER_DISABLED";
 
 type AuthContextValue = {
   user: () => User | null;
   ready: () => boolean;
+  notice: () => string | null;
+  clearNotice: () => void;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 };
+
+const [user, setUser] = createSignal<User | null>(null);
+const [ready, setReady] = createSignal(false);
+const [notice, setNotice] = createSignal<string | null>(null);
 
 const AuthContext = createContext<AuthContextValue>();
 
-export function AuthProvider(props: { children: JSX.Element }) {
-  const [user, setUser] = createSignal<User | null>(null);
+function toUser(apiUser: MeQuery["me"]): User {
+  return {
+    id: apiUser.id,
+    name: apiUser.name,
+    username: apiUser.username,
+    role: apiUser.role as User["role"],
+    email: "",
+    phone: "",
+    active: apiUser.isActive,
+    lastLogin: apiUser.lastLoginAt ?? "",
+  };
+}
 
-  // The first pass keeps the session in memory only. When the API lands this
-  // becomes an async "who am I" check backed by an HttpOnly session cookie.
+export function redirectToLogin(): void {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname === "/login") return;
+
+  window.history.replaceState(null, "", "/login");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+export function expireAuthSession(code: SessionNoticeCode): void {
+  setUser(null);
+  setReady(true);
+  setNotice(APP_ERROR_MESSAGES[code]);
+  redirectToLogin();
+}
+
+export function resetAuthSession(): void {
+  setUser(null);
+  setNotice(null);
+  setReady(false);
+}
+
+export function AuthProvider(props: { children: JSX.Element }) {
+  const queryClient = useQueryClient();
+  let active = true;
+
+  resetAuthSession();
+  onCleanup(() => {
+    active = false;
+  });
+
+  onMount(() => {
+    if (isMockDataSource()) {
+      setReady(true);
+      return;
+    }
+
+    void (async () => {
+      try {
+        const current = await requestMe();
+        if (active) setUser(toUser(current));
+      } catch (error) {
+        if (active && isSessionError(error) && error.code === "USER_DISABLED") {
+          setNotice(APP_ERROR_MESSAGES.USER_DISABLED);
+        }
+      } finally {
+        if (active) setReady(true);
+      }
+    })();
+  });
+
   const value: AuthContextValue = {
     user,
-    ready: () => true,
+    ready,
+    notice,
+    clearNotice: () => setNotice(null),
     async login(username, password) {
-      const nextUser = await repository.login(username, password);
-      setUser(nextUser);
+      if (isMockDataSource()) {
+        const nextUser = await repository.login(username, password);
+        setUser(nextUser);
+        setNotice(null);
+        queryClient.clear();
+        return;
+      }
+
+      try {
+        const apiUser = await requestLogin({ username, password });
+        setUser(toUser(apiUser));
+        setNotice(null);
+        queryClient.clear();
+      } catch (error) {
+        if (error instanceof AppError && error.code === "UNAUTHENTICATED") {
+          throw new AppError("INVALID_CREDENTIALS");
+        }
+        throw error;
+      }
     },
-    logout() {
-      setUser(null);
+    async logout() {
+      try {
+        if (!isMockDataSource() && readCsrfToken()) {
+          await requestLogout();
+        }
+      } catch {
+        // Local state is cleared even when the server logout cannot complete.
+      } finally {
+        setUser(null);
+        setNotice(null);
+        queryClient.clear();
+      }
     },
   };
 

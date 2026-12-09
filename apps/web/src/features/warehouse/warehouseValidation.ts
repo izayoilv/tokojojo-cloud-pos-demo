@@ -1,5 +1,10 @@
 import type { LocationCode, Product } from "../../data/types";
 import { productUnits } from "../../lib/calc";
+import {
+  quantityCompare,
+  quantityMultiply,
+  quantitySubtract,
+} from "../../lib/decimal";
 
 export function validateTransferDraft(draft: {
   from: LocationCode;
@@ -21,7 +26,10 @@ export function validateTransferDraft(draft: {
     return "Pilih satuan terlebih dahulu.";
   }
 
-  if (!Number.isInteger(draft.quantity) || draft.quantity <= 0) {
+  if (
+    !Number.isInteger(draft.quantity) ||
+    quantityCompare(draft.quantity, 0) <= 0
+  ) {
     return "Jumlah harus berupa angka bulat lebih dari nol.";
   }
 
@@ -39,7 +47,12 @@ export function validateTransferDraft(draft: {
   const available =
     draft.from === "WH-BACK" ? product.warehouseStock : product.storeStock;
 
-  if (draft.quantity * unit.conversionQty > available) {
+  if (
+    quantityCompare(
+      quantityMultiply(draft.quantity, unit.conversionQty),
+      available,
+    ) > 0
+  ) {
     return draft.from === "WH-BACK"
       ? "Stok gudang tidak cukup."
       : "Stok toko tidak cukup.";
@@ -69,11 +82,27 @@ export function validateOpnameDraft(draft: {
 
   if (
     draft.items.some(
-      (item) => !Number.isInteger(item.physicalQty) || item.physicalQty < 0,
+      (item) =>
+        !Number.isInteger(item.physicalQty) ||
+        quantityCompare(item.physicalQty, 0) < 0,
     )
   ) {
     return "Jumlah fisik harus angka bulat nol atau lebih.";
   }
 
   return null;
+}
+
+export function opnameDifference(
+  physicalQty: number,
+  systemQty: number,
+): number {
+  return quantitySubtract(physicalQty, systemQty);
+}
+
+export function opnameDifferenceSign(
+  physicalQty: number,
+  systemQty: number,
+): -1 | 0 | 1 {
+  return quantityCompare(physicalQty, systemQty);
 }

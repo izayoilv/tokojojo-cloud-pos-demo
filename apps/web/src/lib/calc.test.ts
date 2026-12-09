@@ -46,6 +46,7 @@ const sale = (overrides: Partial<Sale> = {}): Sale => ({
   paid: 221000,
   items: [
     {
+      id: "sale-item-calc-1",
       productId: "PRD-001",
       name: "Beras",
       unit: "Karung",
@@ -56,6 +57,7 @@ const sale = (overrides: Partial<Sale> = {}): Sale => ({
       returned: 0,
     },
     {
+      id: "sale-item-calc-2",
       productId: "PRD-002",
       name: "Minyak",
       unit: "Pouch",
@@ -77,6 +79,41 @@ describe("saleTotals", () => {
       grandTotal: 221000,
       cogs: 194400,
     });
+  });
+
+  it("keeps cent-level fallback totals exact", () => {
+    const result = saleTotals(
+      sale({
+        items: [
+          {
+            id: "sale-item-cent-1",
+            productId: "PRD-001",
+            name: "Beras",
+            unit: "Pcs",
+            quantity: 1,
+            price: 0.1,
+            cost: 0.1,
+            discount: 0,
+            returned: 0,
+          },
+          {
+            id: "sale-item-cent-2",
+            productId: "PRD-002",
+            name: "Minyak",
+            unit: "Pcs",
+            quantity: 1,
+            price: 0.2,
+            cost: 0.2,
+            discount: 0,
+            returned: 0,
+          },
+        ],
+      }),
+    );
+
+    expect(result.subtotal).toBe(0.3);
+    expect(result.grandTotal).toBe(0.3);
+    expect(result.cogs).toBe(0.3);
   });
 
   it("reports zero totals for a voided sale", () => {
@@ -151,6 +188,32 @@ describe("inventoryValue", () => {
 
   it("returns zero for an empty catalogue", () => {
     expect(inventoryValue([])).toBe(0);
+  });
+
+  it("returns null when any contributing cost is null", () => {
+    expect(inventoryValue([product({ cost: null })])).toBeNull();
+  });
+});
+
+describe("stockStatus", () => {
+  it("does not turn a null threshold into MENIPIS", () => {
+    expect(
+      stockStatus(
+        product({ minStock: null, minStoreStock: null, status: undefined }),
+      ),
+    ).toBe("AMAN");
+  });
+
+  it("keeps a server-provided status for a null threshold", () => {
+    expect(
+      stockStatus(
+        product({
+          minStock: null,
+          minStoreStock: null,
+          status: "MENIPIS",
+        }),
+      ),
+    ).toBe("MENIPIS");
   });
 });
 
@@ -291,5 +354,13 @@ describe("stockValuationByLocation", () => {
     expect(stockValuationByLocation([]).map((slice) => slice.value)).toEqual([
       0, 0,
     ]);
+  });
+
+  it("returns null slices when any contributing cost is null", () => {
+    expect(
+      stockValuationByLocation([product({ cost: null })]).map(
+        (slice) => slice.value,
+      ),
+    ).toEqual([null, null]);
   });
 });

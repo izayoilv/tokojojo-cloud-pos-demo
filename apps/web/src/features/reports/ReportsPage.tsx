@@ -20,17 +20,21 @@ import { Download, FileText, Printer } from "lucide-solid";
 import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { can } from "../../app/permissions";
+import { AppError } from "../../data/graphql/errors";
+import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
+import type { SalesReportGroup } from "../../data/types";
+import type { DateRange } from "../../lib/calc";
+import { moneyAdd, moneySubtract, quantityAdd } from "../../lib/decimal";
 import {
-  baseUnitCost,
-  type DateRange,
-  recordsInRange,
-  salesInRange,
-  salesKpis,
-  saleTotals,
-  totalStock,
-} from "../../lib/calc";
-import { formatDate, formatPercent, formatRupiah } from "../../lib/format";
+  formatDate,
+  formatOptionalText,
+  formatPercent,
+  formatRupiah,
+} from "../../lib/format";
+import { reportRangeBounds } from "../../lib/reportRange";
+import { ForbiddenPage } from "../errors/ErrorPages";
 import { downloadCsv } from "../products/productCsv";
 import {
   buildPrintHtml,
@@ -50,6 +54,19 @@ type PreviewTable = {
   rows: Array<Array<string | number>>;
 };
 
+const reportGroup = (definition: ReportDefinition): SalesReportGroup =>
+  definition.kind === "PRODUCTS"
+    ? "PRODUCT"
+    : definition.kind === "CASHIER"
+      ? "CASHIER"
+      : "DAY";
+
+const usesSalesReport = (definition: ReportDefinition) =>
+  ["SALES", "PRODUCTS", "CASHIER", "PROFIT"].includes(definition.kind);
+
+const isForbidden = (error: unknown) =>
+  error instanceof AppError && error.code === "FORBIDDEN";
+
 export function ReportsPage() {
   const auth = useAuth();
   const toast = useToast();
@@ -59,46 +76,6 @@ export function ReportsPage() {
     reportDefinitions[0]!.title,
   );
 
-  const productsQuery = createQuery(() => ({
-    queryKey: ["products"],
-    queryFn: () => repository.listProducts(),
-  }));
-  const salesQuery = createQuery(() => ({
-    queryKey: ["sales"],
-    queryFn: () => repository.listSales(),
-  }));
-  const payablesQuery = createQuery(() => ({
-    queryKey: ["payables"],
-    queryFn: () => repository.listPayables(),
-  }));
-  const movementsQuery = createQuery(() => ({
-    queryKey: ["movements"],
-    queryFn: () => repository.listMovements(),
-  }));
-  const cashFlowsQuery = createQuery(() => ({
-    queryKey: ["cashFlows"],
-    queryFn: () => repository.listCashFlows(),
-  }));
-  const settingsQuery = createQuery(() => ({
-    queryKey: ["settings"],
-    queryFn: () => repository.getSettings(),
-  }));
-
-  const loading = () =>
-    productsQuery.isPending ||
-    salesQuery.isPending ||
-    payablesQuery.isPending ||
-    movementsQuery.isPending ||
-    cashFlowsQuery.isPending ||
-    settingsQuery.isPending;
-  const failed = () =>
-    productsQuery.isError ||
-    salesQuery.isError ||
-    payablesQuery.isError ||
-    movementsQuery.isError ||
-    cashFlowsQuery.isError ||
-    settingsQuery.isError;
-
   const reports = createMemo(() =>
     reportDefinitions.filter((report) => report.category === category()),
   );
@@ -107,96 +84,199 @@ export function ReportsPage() {
       reports().find((report) => report.title === selectedTitle()) ??
       reports()[0]!,
   );
-  const filteredSales = createMemo(() =>
-    salesInRange(salesQuery.data ?? [], range()).filter(
-      (sale) => sale.status !== "VOIDED",
-    ),
-  );
-  const filteredMovements = createMemo(() =>
-    recordsInRange(
-      movementsQuery.data ?? [],
-      (movement) => movement.time,
-      range(),
-    ),
-  );
-  const filteredCashFlows = createMemo(() =>
-    recordsInRange(cashFlowsQuery.data ?? [], (flow) => flow.time, range()),
-  );
+  const reportRange = () => (selected().usesRange ? range() : "ALL");
+  const groupBy = () => reportGroup(selected());
+  const canReports = () => can(auth.user()?.role, "reports:read");
+
+  const settingsQuery = createQuery(() => ({
+    queryKey: queryKeys.settings(auth.user()?.id),
+    queryFn: () => repository.getSettings(),
+    enabled: canReports() && can(auth.user()?.role, "settings:read"),
+  }));
+  const salesReportQuery = createQuery(() => ({
+    queryKey: queryKeys.salesReport(auth.user()?.id, groupBy(), reportRange()),
+    queryFn: () => repository.getSalesReport(groupBy(), reportRange()),
+    enabled: canReports() && usesSalesReport(selected()),
+  }));
+  const inventoryReportQuery = createQuery(() => ({
+    queryKey: queryKeys.inventoryReport(auth.user()?.id, reportRange()),
+    queryFn: () => repository.getInventoryReport(reportRange()),
+    enabled: canReports() && selected().kind === "STOCK",
+  }));
+  const financeReportQuery = createQuery(() => ({
+    queryKey: queryKeys.financeReport(auth.user()?.id, reportRange()),
+    queryFn: () => repository.getFinanceReport(reportRange()),
+    enabled: canReports() && selected().kind === "CASHFLOW",
+  }));
+  const payablesQuery = createQuery(() => ({
+    queryKey: queryKeys.payables(auth.user()?.id),
+    queryFn: () => repository.listPayables(),
+    enabled: canReports() && selected().kind === "PAYABLES",
+  }));
+  const movementsQuery = createQuery(() => ({
+    queryKey: queryKeys.movements(auth.user()?.id),
+    queryFn: () => repository.listMovements(),
+    enabled: canReports() && selected().kind === "MOVEMENT",
+  }));
+
+  const activeError = () => {
+    switch (selected().kind) {
+      case "SALES":
+      case "PRODUCTS":
+      case "CASHIER":
+      case "PROFIT":
+        return salesReportQuery.error;
+      case "STOCK":
+        return inventoryReportQuery.error;
+      case "CASHFLOW":
+        return financeReportQuery.error;
+      case "PAYABLES":
+        return payablesQuery.error;
+      case "MOVEMENT":
+        return movementsQuery.error;
+    }
+  };
+
+  const loading = () => {
+    if (settingsQuery.isPending) return true;
+    switch (selected().kind) {
+      case "SALES":
+      case "PRODUCTS":
+      case "CASHIER":
+      case "PROFIT":
+        return salesReportQuery.isPending;
+      case "STOCK":
+        return inventoryReportQuery.isPending;
+      case "CASHFLOW":
+        return financeReportQuery.isPending;
+      case "PAYABLES":
+        return payablesQuery.isPending;
+      case "MOVEMENT":
+        return movementsQuery.isPending;
+    }
+  };
+
+  const failed = () => {
+    if (settingsQuery.isError) return true;
+    switch (selected().kind) {
+      case "SALES":
+      case "PRODUCTS":
+      case "CASHIER":
+      case "PROFIT":
+        return salesReportQuery.isError;
+      case "STOCK":
+        return inventoryReportQuery.isError;
+      case "CASHFLOW":
+        return financeReportQuery.isError;
+      case "PAYABLES":
+        return payablesQuery.isError;
+      case "MOVEMENT":
+        return movementsQuery.isError;
+    }
+  };
+
+  const movementInRange = createMemo(() => {
+    const movements = movementsQuery.data ?? [];
+    const bounds = reportRangeBounds(reportRange());
+
+    if (!bounds) return movements;
+
+    const from = Date.parse(bounds.from);
+    const to = Date.parse(bounds.to);
+    return movements.filter((movement) => {
+      const time = Date.parse(movement.time);
+      return Number.isFinite(time) && time >= from && time <= to;
+    });
+  });
+
+  const stockRows = createMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        name: string;
+        sku: string;
+        warehouse: number;
+        store: number;
+        value: number;
+      }
+    >();
+
+    for (const row of inventoryReportQuery.data?.rows ?? []) {
+      const group = groups.get(row.productId) ?? {
+        name: row.productName,
+        sku: row.sku,
+        warehouse: 0,
+        store: 0,
+        value: 0,
+      };
+      if (row.location === "WH-BACK") {
+        group.warehouse = quantityAdd(group.warehouse, row.closingQty);
+      } else {
+        group.store = quantityAdd(group.store, row.closingQty);
+      }
+      group.value = moneyAdd(group.value, row.value);
+      groups.set(row.productId, group);
+    }
+
+    return [...groups.values()];
+  });
 
   const preview = createMemo<PreviewTable>(() => {
     const report = selected();
 
     if (report.kind === "SALES") {
       return {
-        header: ["Invoice", "Tanggal", "Kasir", "Metode", "Total", "Laba"],
-        rows: filteredSales().map((sale) => {
-          const totals = saleTotals(sale);
-          return [
-            sale.number,
-            formatDate(sale.time),
-            sale.cashier,
-            sale.method,
-            formatRupiah(totals.grandTotal),
-            formatRupiah(totals.grandTotal - totals.cogs),
-          ];
-        }),
+        header: ["Tanggal", "Transaksi", "Omzet", "HPP", "Laba"],
+        rows: (salesReportQuery.data?.rows ?? []).map((row) => [
+          row.groupLabel,
+          row.saleCount,
+          formatRupiah(row.sales),
+          formatRupiah(row.cogs),
+          formatRupiah(row.grossProfit),
+        ]),
       };
     }
 
     if (report.kind === "PRODUCTS") {
-      const buckets = new Map<string, { qty: number; revenue: number }>();
-      for (const sale of filteredSales()) {
-        for (const item of sale.items) {
-          const sold = Math.max(0, item.quantity - item.returned);
-          const current = buckets.get(item.name) ?? { qty: 0, revenue: 0 };
-          current.qty += sold;
-          current.revenue += sold * (item.price - item.discount);
-          buckets.set(item.name, current);
-        }
-      }
       return {
-        header: ["Produk", "Terjual", "Omzet"],
-        rows: [...buckets.entries()]
-          .sort((a, b) => b[1].revenue - a[1].revenue)
-          .map(([name, value]) => [
-            name,
-            value.qty,
-            formatRupiah(value.revenue),
-          ]),
+        header: ["Produk", "Terjual", "Omzet", "Laba"],
+        rows: (salesReportQuery.data?.rows ?? []).map((row) => [
+          row.groupLabel,
+          row.qtyBase,
+          formatRupiah(row.sales),
+          formatRupiah(row.grossProfit),
+        ]),
       };
     }
 
     if (report.kind === "CASHIER") {
-      const buckets = new Map<string, { count: number; revenue: number }>();
-      for (const sale of filteredSales()) {
-        const current = buckets.get(sale.cashier) ?? { count: 0, revenue: 0 };
-        current.count += 1;
-        current.revenue += saleTotals(sale).grandTotal;
-        buckets.set(sale.cashier, current);
-      }
       return {
-        header: ["Kasir", "Transaksi", "Omzet"],
-        rows: [...buckets.entries()].map(([name, value]) => [
-          name,
-          value.count,
-          formatRupiah(value.revenue),
+        header: ["Kasir", "Transaksi", "Omzet", "Laba"],
+        rows: (salesReportQuery.data?.rows ?? []).map((row) => [
+          row.groupLabel,
+          row.saleCount,
+          formatRupiah(row.sales),
+          formatRupiah(row.grossProfit),
         ]),
       };
     }
 
     if (report.kind === "STOCK") {
+      const rows: Array<Array<string | number>> = stockRows().map((row) => [
+        row.name,
+        row.sku,
+        row.warehouse,
+        row.store,
+        quantityAdd(row.warehouse, row.store),
+        formatRupiah(row.value),
+      ]);
+      const totalValue = inventoryReportQuery.data?.totalValue;
+      if (totalValue !== undefined) {
+        rows.push(["Total", "", "", "", "", formatRupiah(totalValue)]);
+      }
       return {
         header: ["Produk", "SKU", "Gudang", "Toko", "Total", "Nilai HPP"],
-        rows: (productsQuery.data ?? []).map((product) => [
-          product.name,
-          product.sku,
-          product.warehouseStock,
-          product.storeStock,
-          totalStock(product),
-          baseUnitCost(product) === null
-            ? "—"
-            : formatRupiah(totalStock(product) * baseUnitCost(product)!),
-        ]),
+        rows,
       };
     }
 
@@ -208,7 +288,9 @@ export function ReportsPage() {
           payable.invoice,
           formatDate(payable.due),
           formatRupiah(payable.total),
-          formatRupiah(payable.total - payable.paid),
+          formatRupiah(
+            payable.outstanding ?? moneySubtract(payable.total, payable.paid),
+          ),
         ]),
       };
     }
@@ -216,54 +298,49 @@ export function ReportsPage() {
     if (report.kind === "MOVEMENT") {
       return {
         header: ["Tanggal", "Produk", "Lokasi", "Tipe", "Qty", "Referensi"],
-        rows: filteredMovements().map((movement) => [
+        rows: movementInRange().map((movement) => [
           formatDate(movement.time),
           movement.productName,
           movement.location,
           movement.type,
           movement.quantity,
-          movement.reference,
+          formatOptionalText(movement.reference),
         ]),
       };
     }
 
     if (report.kind === "CASHFLOW") {
       return {
-        header: ["Tanggal", "Tipe", "Kategori", "Nominal", "Sumber"],
-        rows: filteredCashFlows().map((flow) => [
-          formatDate(flow.time),
-          flow.type,
-          flow.category,
-          formatRupiah(flow.amount),
-          flow.source,
+        header: ["Kategori", "Tipe", "Jumlah", "Nominal"],
+        rows: (financeReportQuery.data?.byCategory ?? []).map((row) => [
+          row.category,
+          row.type,
+          row.count,
+          formatRupiah(row.amount),
         ]),
       };
     }
 
     if (report.kind === "PROFIT") {
-      const kpis = salesKpis(filteredSales());
+      const reportData = salesReportQuery.data;
+      if (!reportData) return { header: ["Komponen", "Nilai"], rows: [] };
       return {
         header: ["Komponen", "Nilai"],
         rows: [
-          ["Penjualan Bersih", formatRupiah(kpis.revenue)],
-          ["HPP", kpis.cogs === null ? "—" : formatRupiah(kpis.cogs)],
+          ["Penjualan Bersih", formatRupiah(reportData.salesTotal)],
+          ["HPP", formatRupiah(reportData.cogsTotal)],
+          ["Laba Kotor", formatRupiah(reportData.grossProfitTotal)],
           [
-            "Laba Kotor",
-            kpis.grossProfit === null ? "—" : formatRupiah(kpis.grossProfit),
+            "Margin",
+            reportData.marginPercent === null
+              ? "—"
+              : formatPercent(reportData.marginPercent),
           ],
-          ["Margin", kpis.margin === null ? "—" : formatPercent(kpis.margin)],
         ],
       };
     }
 
-    return {
-      header: ["Keterangan"],
-      rows: [
-        [
-          "Laporan ini tersedia sebagai mock. Data lengkap akan mengikuti API laporan.",
-        ],
-      ],
-    };
+    return { header: ["Keterangan"], rows: [] };
   });
 
   const meta = (): ReportMeta => ({
@@ -317,6 +394,15 @@ export function ReportsPage() {
     );
   };
 
+  const retry = () => {
+    void settingsQuery.refetch();
+    void salesReportQuery.refetch();
+    void inventoryReportQuery.refetch();
+    void financeReportQuery.refetch();
+    void payablesQuery.refetch();
+    void movementsQuery.refetch();
+  };
+
   return (
     <>
       <PageHeader
@@ -335,131 +421,137 @@ export function ReportsPage() {
         }
       />
 
-      <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <SegmentedControl
-          value={category()}
-          onChange={setCategory}
-          items={[
-            { value: "PENJUALAN", label: "Penjualan" },
-            { value: "PERSEDIAAN", label: "Persediaan" },
-            { value: "KEUANGAN", label: "Keuangan" },
-          ]}
-          label="Kategori laporan"
-        />
+      <Show when={canReports()} fallback={<ForbiddenPage />}>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <SegmentedControl
+            value={category()}
+            onChange={setCategory}
+            items={[
+              { value: "PENJUALAN", label: "Penjualan" },
+              { value: "PERSEDIAAN", label: "Persediaan" },
+              { value: "KEUANGAN", label: "Keuangan" },
+            ]}
+            label="Kategori laporan"
+          />
+          <Show
+            when={selected().usesRange}
+            fallback={
+              <span class="text-xs text-ink-muted">
+                Rentang tidak berlaku untuk laporan ini.
+              </span>
+            }
+          >
+            <SegmentedControl
+              value={range()}
+              onChange={setRange}
+              items={[
+                { value: "TODAY", label: "Hari Ini" },
+                { value: "7DAYS", label: "7 Hari" },
+                { value: "MONTH", label: "Bulan Ini" },
+                { value: "ALL", label: "Semua" },
+              ]}
+              label="Rentang laporan"
+            />
+          </Show>
+        </div>
+
         <Show
-          when={selected().usesRange}
+          when={!failed()}
           fallback={
-            <span class="text-xs text-ink-muted">
-              Rentang tidak berlaku untuk laporan ini.
-            </span>
+            <Show
+              when={isForbidden(activeError())}
+              fallback={
+                <Panel>
+                  <ErrorState
+                    message="Laporan tidak dapat dimuat."
+                    onRetry={retry}
+                  />
+                </Panel>
+              }
+            >
+              <ForbiddenPage />
+            </Show>
           }
         >
-          <SegmentedControl
-            value={range()}
-            onChange={setRange}
-            items={[
-              { value: "TODAY", label: "Hari Ini" },
-              { value: "7DAYS", label: "7 Hari" },
-              { value: "MONTH", label: "Bulan Ini" },
-              { value: "ALL", label: "Semua" },
-            ]}
-            label="Rentang laporan"
-          />
-        </Show>
-      </div>
-
-      <Show
-        when={!failed()}
-        fallback={
-          <Panel>
-            <ErrorState
-              message="Laporan tidak dapat dimuat."
-              onRetry={() => {
-                void productsQuery.refetch();
-                void salesQuery.refetch();
-                void payablesQuery.refetch();
-                void movementsQuery.refetch();
-                void cashFlowsQuery.refetch();
-                void settingsQuery.refetch();
-              }}
-            />
-          </Panel>
-        }
-      >
-        <div class="grid grid-cols-1 gap-3 xl:grid-cols-[320px_1fr]">
-          <div class="space-y-2">
-            <For each={reports()}>
-              {(report) => (
-                <button
-                  type="button"
-                  onClick={() => setSelectedTitle(report.title)}
-                  class={`w-full cursor-pointer rounded-[8px] border p-3 text-left transition-colors ${
-                    selected().title === report.title
-                      ? "border-primary bg-primary-soft"
-                      : "border-line bg-surface hover:bg-hover"
-                  }`}
-                >
-                  <div class="flex items-start gap-2">
-                    <FileText size={16} class="mt-0.5 text-primary" />
-                    <div>
-                      <div class="text-sm font-bold text-ink">
-                        {report.title}
-                      </div>
-                      <div class="mt-0.5 text-xs text-ink-muted">
-                        {report.description}
+          <div class="grid grid-cols-1 gap-3 xl:grid-cols-[320px_1fr]">
+            <div class="space-y-2">
+              <For each={reports()}>
+                {(report) => (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTitle(report.title)}
+                    class={`w-full cursor-pointer rounded-[8px] border p-3 text-left transition-colors ${
+                      selected().title === report.title
+                        ? "border-primary bg-primary-soft"
+                        : "border-line bg-surface hover:bg-hover"
+                    }`}
+                  >
+                    <div class="flex items-start gap-2">
+                      <FileText size={16} class="mt-0.5 text-primary" />
+                      <div>
+                        <div class="text-sm font-bold text-ink">
+                          {report.title}
+                        </div>
+                        <div class="mt-0.5 text-xs text-ink-muted">
+                          {report.description}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
-              )}
-            </For>
-          </div>
+                  </button>
+                )}
+              </For>
+            </div>
 
-          <Panel>
-            <PanelHeader
-              title={selected().title}
-              description={selected().description}
-              actions={<Badge tone="info">{preview().rows.length} baris</Badge>}
-            />
-            <PanelBody>
-              <Show
-                when={!loading()}
-                fallback={<TableSkeleton rows={8} cols={5} />}
-              >
+            <Panel>
+              <PanelHeader
+                title={selected().title}
+                description={selected().description}
+                actions={
+                  <Badge tone="info">{preview().rows.length} baris</Badge>
+                }
+              />
+              <PanelBody>
                 <Show
-                  when={preview().rows.length > 0}
-                  fallback={
-                    <EmptyState
-                      title="Tidak ada data pada periode ini"
-                      description="Ubah rentang atau pilih laporan lain."
-                    />
-                  }
+                  when={!loading()}
+                  fallback={<TableSkeleton rows={8} cols={5} />}
                 >
-                  <TableWrap>
-                    <Table>
-                      <thead>
-                        <tr>
-                          <For each={preview().header}>
-                            {(heading) => <Th>{heading}</Th>}
+                  <Show
+                    when={preview().rows.length > 0}
+                    fallback={
+                      <EmptyState
+                        title="Tidak ada data pada periode ini"
+                        description="Ubah rentang atau pilih laporan lain."
+                      />
+                    }
+                  >
+                    <TableWrap>
+                      <Table>
+                        <thead>
+                          <tr>
+                            <For each={preview().header}>
+                              {(heading) => <Th>{heading}</Th>}
+                            </For>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={preview().rows}>
+                            {(row) => (
+                              <tr class="hover:bg-hover">
+                                <For each={row}>
+                                  {(cell) => <Td>{cell}</Td>}
+                                </For>
+                              </tr>
+                            )}
                           </For>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <For each={preview().rows}>
-                          {(row) => (
-                            <tr class="hover:bg-hover">
-                              <For each={row}>{(cell) => <Td>{cell}</Td>}</For>
-                            </tr>
-                          )}
-                        </For>
-                      </tbody>
-                    </Table>
-                  </TableWrap>
+                        </tbody>
+                      </Table>
+                    </TableWrap>
+                  </Show>
                 </Show>
-              </Show>
-            </PanelBody>
-          </Panel>
-        </div>
+              </PanelBody>
+            </Panel>
+          </div>
+        </Show>
       </Show>
 
       <div id="print-area" />

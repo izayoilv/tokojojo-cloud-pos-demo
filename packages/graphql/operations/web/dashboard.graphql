@@ -1,0 +1,84 @@
+query WebDashboardSummary($range: DateRangeInput) {
+  dashboardSummary(range: $range) {
+    asOf
+    salesTotal
+    cogsTotal
+    grossProfit
+    marginPercent
+    salesSeries {
+      date
+      total
+      saleCount
+    }
+    stockStatus {
+      ok
+      low
+      out
+    }
+    lowStock {
+      productId
+      location
+      qty
+      minQty
+      status
+      product {
+        id
+        sku
+        name
+        isActive
+        categoryId
+        baseUnit
+        avgCost
+        category {
+          id
+          name
+        }
+        thresholds {
+          location
+          minQty
+        }
+        units {
+          id
+          productId
+          unitName
+          conversionQty
+          sellingPrice
+          barcode
+        }
+      }
+    }
+    recentSales {
+      id
+      invoiceNo
+      createdAt
+      status
+      settlementMethod
+      paymentStatus
+      subtotal
+      discount
+      totalAmount
+      paid
+      outstanding
+      user {
+        id
+        name
+      }
+      device {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productName
+        productUnitId
+        qty
+        qtyBase
+        unitName
+        unitPrice
+        discount
+        subtotal
+      }
+    }
+  }
+}
