@@ -207,7 +207,7 @@ jobs:
         run: ./gradlew :app:lintDebug --no-daemon
       - name: Assemble release and verify demo strings
         working-directory: apps/android
-        run: ./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings --no-daemon
+        run: ./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings -PTOKOJOJO_API_BASE_URL=https://api.example.test --no-daemon
 
   api:
     name: api
