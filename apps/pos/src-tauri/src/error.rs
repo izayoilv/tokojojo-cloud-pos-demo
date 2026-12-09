@@ -22,6 +22,7 @@ pub const DB_QUERY_FAILED: &str = "DB_QUERY_FAILED";
 pub const DB_CLOSED: &str = "DB_CLOSED";
 pub const SINGLE_INSTANCE_LOCKED: &str = "SINGLE_INSTANCE_LOCKED";
 pub const HEARTBEAT_FAILED: &str = "HEARTBEAT_FAILED";
+pub const ENROLLMENT_RECONCILE: &str = "ENROLLMENT_RECONCILE";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {

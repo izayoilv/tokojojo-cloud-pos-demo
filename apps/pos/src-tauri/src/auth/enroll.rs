@@ -16,7 +16,10 @@ use crate::crypto::{derive_db_key, derive_pin_key};
 use crate::db::PosDatabase;
 use crate::db::repos::Repositories;
 use crate::db::repos::meta::DeviceStatus;
-use crate::error::{CONFIG_MISSING, DB_META_INVALID, DB_META_MISSING, PosError, STORAGE_FAILED};
+use crate::error::{
+    CONFIG_MISSING, DB_META_INVALID, DB_META_MISSING, ENROLLMENT_RECONCILE, PosError,
+    STORAGE_FAILED,
+};
 use crate::metadata::{DbMeta, db_meta_path, read_db_meta, verify_db_meta, write_db_meta_atomic};
 
 pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
@@ -135,15 +138,20 @@ async fn enroll_against_database(
         Ok(payload) => apply_enrollment(database, &key, payload.enroll_device).await,
         Err(error) => {
             // Enrollment is not idempotent on the server. A lost response can
-            // leave an unknown PENDING device; rotating the unbound local key
-            // lets the next explicit attempt proceed without claiming success.
-            if error.code == CONFLICT
-                && let Err(cleanup) = discard_unbound_key(database, key.key_id()).await
-            {
-                tracing::warn!(
-                    code = cleanup.code,
-                    "failed to discard a conflicting unbound device key"
-                );
+            // leave an unknown PENDING device, so a duplicate key must be
+            // reconciled by an administrator instead of silently rotating the
+            // local key and creating another device.
+            if error.code == CONFLICT {
+                return Err(PosError::new(
+                    ENROLLMENT_RECONCILE,
+                    format!(
+                        "device key {} may already be registered server-side; an administrator \
+                         must revoke the pending device and reset local enrollment before retrying \
+                         (server: {})",
+                        key.key_id(),
+                        error.message
+                    ),
+                ));
             }
             Err(error)
         }
@@ -327,18 +335,6 @@ async fn apply_enrollment(
         public_key_b64,
         server_time,
     })
-}
-
-async fn discard_unbound_key(database: &PosDatabase, key_id: &str) -> Result<(), PosError> {
-    let key_id = key_id.to_owned();
-    crate::db::repos::call(database.connection(), move |connection| {
-        connection.execute(
-            "DELETE FROM device_keys WHERE key_id = ?1 AND device_id IS NULL",
-            params![key_id],
-        )?;
-        Ok(())
-    })
-    .await
 }
 
 fn map_device_status(
@@ -597,7 +593,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn duplicate_key_conflict_leaves_the_database_retryable() {
+    async fn duplicate_key_conflict_retains_the_key_and_requires_reconciliation() {
         let conflict_server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/graphql"))
@@ -618,10 +614,17 @@ mod tests {
         let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
             .await
             .expect_err("duplicate key must fail");
-        assert_eq!(error.code, CONFLICT);
+        assert_eq!(error.code, ENROLLMENT_RECONCILE);
+        assert_ne!(error.code, CONFLICT);
         assert!(!error.retryable);
+        assert!(
+            error.message.contains("revoke"),
+            "operator message must describe reconciliation: {}",
+            error.message
+        );
 
         let conflict_requests = conflict_server.received_requests().await.expect("requests");
+        assert_eq!(conflict_requests.len(), 1);
         let conflict_request_input = request_input(&conflict_requests[0]);
         let conflict_key = conflict_request_input["keyId"]
             .as_str()
@@ -641,31 +644,21 @@ mod tests {
                 .expect("auth state")
                 .is_none()
         );
-        let key_count: i64 = database
+        let (key_id, device_id): (String, Option<String>) = database
             .connection()
             .call(|connection| {
-                connection.query_row("SELECT count(*) FROM device_keys", [], |row| row.get(0))
+                connection.query_row("SELECT key_id, device_id FROM device_keys", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
             })
             .await
-            .expect("key count");
-        assert_eq!(key_count, 0, "a conflicting key must be discarded");
-        database.close().await.expect("close database");
-
-        let success_server = MockServer::start().await;
-        mount_enrollment(&success_server).await;
-        let client = ApiClient::new(runtime_config(&success_server)).expect("client");
-        let outcome = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
-            .await
-            .expect("retry with a fresh key succeeds");
-
-        assert_eq!(outcome.device_status, DeviceStatus::Pending);
-        let success_requests = success_server.received_requests().await.expect("requests");
-        let retry_input = request_input(&success_requests[0]);
-        let retry_key = retry_input["keyId"].as_str().expect("key id");
-        assert_ne!(
-            retry_key, conflict_key,
-            "a retry after CONFLICT must use a fresh key"
+            .expect("retained key row");
+        assert_eq!(
+            key_id, conflict_key,
+            "a conflicting key must be retained for reconciliation"
         );
+        assert!(device_id.is_none());
+        database.close().await.expect("close database");
     }
 
     #[tokio::test]
@@ -741,6 +734,130 @@ mod tests {
         );
         assert!(!db_meta_path(directory.path()).exists());
         assert!(!directory.path().join(DATABASE_FILE_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn existing_database_without_metadata_fails_closed_before_network() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        std::fs::write(directory.path().join(DATABASE_FILE_NAME), b"existing")
+            .expect("existing database file");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("database without metadata must fail closed");
+        assert_eq!(error.code, DB_META_MISSING);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+        assert!(!db_meta_path(directory.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn wrong_pepper_fails_before_network_and_before_opening_the_database() {
+        let server = MockServer::start().await;
+        let directory = TempDir::new().expect("temp dir");
+        let meta = DbMeta::generate(&TEST_PEPPER).expect("db-meta");
+        write_db_meta_atomic(&db_meta_path(directory.path()), &meta, &TEST_PEPPER)
+            .expect("write db-meta");
+        let store = EnrollmentStore::new(directory.path(), Some(Zeroizing::new([0x5b; 32])));
+        let client = ApiClient::new(runtime_config(&server)).expect("client");
+
+        let error = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("wrong pepper must fail closed");
+        assert_eq!(error.code, DB_META_INVALID);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+        assert!(!directory.path().join(DATABASE_FILE_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn successful_enrollment_clears_a_stale_auth_state() {
+        use crate::db::repos::auth::AuthState;
+
+        let failed_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&failed_server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let client = ApiClient::new(runtime_config(&failed_server)).expect("client");
+        enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("seed a failed enrollment");
+
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .auth
+            .save_auth_state(&AuthState {
+                user_id: Some("stale-user".to_owned()),
+                access_token: Some(Zeroizing::new("stale-access".to_owned())),
+                access_expires_at: Some(SERVER_TIME.to_owned()),
+                refresh_token: Some(Zeroizing::new("stale-refresh".to_owned())),
+                refresh_expires_at: Some(SERVER_TIME.to_owned()),
+                offline_token: Some(Zeroizing::new("stale-offline".to_owned())),
+                offline_expires_at: Some(SERVER_TIME.to_owned()),
+                grace_until: Some(SERVER_TIME.to_owned()),
+                key_set: vec![],
+                server_time: Some(SERVER_TIME.to_owned()),
+                updated_at: SERVER_TIME.to_owned(),
+            })
+            .await
+            .expect("seed stale auth state");
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_some()
+        );
+        database.close().await.expect("close database");
+
+        let success_server = MockServer::start().await;
+        mount_enrollment(&success_server).await;
+        let client = ApiClient::new(runtime_config(&success_server)).expect("client");
+        let outcome = enroll_device(&client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect("enrollment succeeds");
+
+        assert_eq!(outcome.device_status, DeviceStatus::Pending);
+        let database = open_database(&store).await;
+        let repositories = Repositories::new(&database);
+        assert!(
+            repositories
+                .auth
+                .load_auth_state()
+                .await
+                .expect("auth state")
+                .is_none(),
+            "successful enrollment must clear stale tokens"
+        );
+        let count: i64 = database
+            .connection()
+            .call(|connection| {
+                connection.query_row("SELECT count(*) FROM auth_state", [], |row| row.get(0))
+            })
+            .await
+            .expect("auth_state count");
+        assert_eq!(count, 0);
+        database.close().await.expect("close database");
     }
 
     #[tokio::test]

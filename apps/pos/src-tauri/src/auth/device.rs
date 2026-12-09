@@ -39,6 +39,12 @@ impl DeviceKey {
                 "device key id must not be empty",
             ));
         }
+        if key_id.contains(':') || key_id.chars().any(char::is_control) {
+            return Err(PosError::new(
+                CRYPTO_FAILED,
+                "device key id must not contain a colon or control characters",
+            ));
+        }
 
         let seed = Zeroizing::new(seed);
         Ok(Self {
@@ -170,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_seeds_and_empty_key_ids() {
+    fn rejects_malformed_seeds_and_unsafe_key_ids() {
         for seed in ["", "AA", "not-base64!"] {
             assert_eq!(
                 DeviceKey::from_seed_b64(seed, "kid-1")
@@ -180,12 +186,15 @@ mod tests {
             );
         }
 
-        assert_eq!(
-            DeviceKey::from_seed([0u8; 32], "  ")
-                .expect_err("empty key id")
-                .code,
-            CRYPTO_FAILED
-        );
+        for key_id in ["", "  ", "kid:1", "kid\n1", "kid\t1", "kid\u{7f}"] {
+            assert_eq!(
+                DeviceKey::from_seed([0u8; 32], key_id)
+                    .expect_err("unsafe key id")
+                    .code,
+                CRYPTO_FAILED,
+                "key id {key_id:?} must be rejected"
+            );
+        }
     }
 
     #[test]

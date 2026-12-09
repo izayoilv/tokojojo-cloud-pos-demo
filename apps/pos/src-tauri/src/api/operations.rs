@@ -13,10 +13,31 @@ pub type DateTime = String;
 )]
 pub struct Me;
 
+// No `Debug`: the enrollment response carries access/refresh/offline tokens.
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "../../../packages/graphql/schema.graphql",
     query_path = "src/api/operations/enroll_device.graphql",
-    response_derives = "Debug, Clone, PartialEq, Eq"
+    response_derives = "Clone, PartialEq, Eq"
 )]
 pub struct EnrollDevice;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn enrollment_response_does_not_derive_debug() {
+        let source = include_str!("operations.rs");
+        let operation = source
+            .find("pub struct EnrollDevice;")
+            .expect("EnrollDevice operation must exist");
+        let attribute_start = source[..operation]
+            .rfind("#[graphql(")
+            .expect("EnrollDevice graphql attribute must exist");
+        let attribute = &source[attribute_start..operation];
+
+        assert!(
+            !attribute.contains("Debug"),
+            "EnrollDevice must not derive Debug because its response carries tokens: {attribute}"
+        );
+    }
+}
