@@ -149,13 +149,16 @@ impl CatalogRepository {
     }
 
     /// Active products filtered by a case-insensitive name/SKU/barcode query.
+    ///
+    /// SQLite `LIKE` folds case for ASCII only; non-ASCII product names are
+    /// compared case-sensitively.
     pub async fn list_products(
         &self,
         query: Option<&str>,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<CatalogProductEntry>, PosError> {
-        let query = normalized_query(query);
+        let query = escaped_query(query);
         let limit = to_i64(limit);
         let offset = to_i64(offset);
         call(&self.connection, move |connection| {
@@ -165,12 +168,12 @@ impl CatalogRepository {
                  FROM catalog_products
                  WHERE is_active = 1
                    AND (?1 IS NULL
-                        OR name LIKE '%' || ?1 || '%'
-                        OR sku LIKE '%' || ?1 || '%'
+                        OR name LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR sku LIKE '%' || ?1 || '%' ESCAPE '\\'
                         OR EXISTS (
                             SELECT 1 FROM catalog_product_units unit
                             WHERE unit.product_id = catalog_products.id
-                              AND unit.barcode LIKE '%' || ?1 || '%'
+                              AND unit.barcode LIKE '%' || ?1 || '%' ESCAPE '\\'
                         ))
                  ORDER BY name, id
                  LIMIT ?2 OFFSET ?3",
@@ -265,6 +268,16 @@ fn apply_catalog_snapshot_in(
         )?;
     }
 
+    // Units are cleared for every snapshot product before any insert. Barcodes
+    // are globally unique, so a barcode moving from product A to B would
+    // otherwise depend on processing order.
+    for entry in &snapshot.products {
+        connection.execute(
+            "DELETE FROM catalog_product_units WHERE product_id = ?1",
+            params![entry.product.id],
+        )?;
+    }
+
     for entry in &snapshot.products {
         let product = &entry.product;
         connection.execute(
@@ -293,10 +306,6 @@ fn apply_catalog_snapshot_in(
             ],
         )?;
 
-        connection.execute(
-            "DELETE FROM catalog_product_units WHERE product_id = ?1",
-            params![product.id],
-        )?;
         for unit in &entry.units {
             connection.execute(
                 "INSERT INTO catalog_product_units (
@@ -346,11 +355,23 @@ fn load_units(
     rows.collect()
 }
 
-fn normalized_query(query: Option<&str>) -> Option<String> {
+/// Escapes SQL `LIKE` metacharacters so a search matches them literally.
+///
+/// SQLite `LIKE` is ASCII-only for case folding; non-ASCII case may not match.
+fn escaped_query(query: Option<&str>) -> Option<String> {
     query
         .map(str::trim)
         .filter(|query| !query.is_empty())
-        .map(str::to_owned)
+        .map(|query| {
+            let mut escaped = String::with_capacity(query.len());
+            for character in query.chars() {
+                if matches!(character, '\\' | '%' | '_') {
+                    escaped.push('\\');
+                }
+                escaped.push(character);
+            }
+            escaped
+        })
 }
 
 fn to_i64(value: usize) -> i64 {
@@ -694,6 +715,112 @@ mod tests {
             .expect("entry exists");
         assert_eq!(single.product.sku, "SKU-TEH");
         assert_eq!(single.units[0].barcode.as_deref(), Some("8990001"));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn applies_a_snapshot_that_moves_a_barcode_between_products() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .catalog
+            .upsert_catalog(&CatalogSnapshot {
+                categories: vec![category("category-1", "Minuman")],
+                products: vec![
+                    entry("product-a", "SKU-A", "Produk A", true, Some("BC-1")),
+                    entry("product-b", "SKU-B", "Produk B", true, Some("BC-2")),
+                ],
+                tombstones: vec![],
+            })
+            .await
+            .expect("seed initial barcodes");
+
+        repositories
+            .catalog
+            .upsert_catalog(&CatalogSnapshot {
+                categories: vec![],
+                products: vec![
+                    entry("product-a", "SKU-A", "Produk A", true, Some("BC-2")),
+                    entry("product-b", "SKU-B", "Produk B", true, Some("BC-1")),
+                ],
+                tombstones: vec![],
+            })
+            .await
+            .expect("moving a barcode between products must apply");
+
+        let product_a = repositories
+            .catalog
+            .get_product("product-a")
+            .await
+            .expect("get product a")
+            .expect("product a exists");
+        assert_eq!(product_a.units[0].barcode.as_deref(), Some("BC-2"));
+        let product_b = repositories
+            .catalog
+            .get_product("product-b")
+            .await
+            .expect("get product b")
+            .expect("product b exists");
+        assert_eq!(product_b.units[0].barcode.as_deref(), Some("BC-1"));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn search_treats_like_wildcards_literally() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .catalog
+            .upsert_catalog(&CatalogSnapshot {
+                categories: vec![category("category-1", "Minuman")],
+                products: vec![
+                    entry("product-pct", "SKU-PCT", "Diskon 50%", true, None),
+                    entry("product-plain", "SKU-PLAIN", "Diskon 5000", true, None),
+                    entry("product-us", "SKU-US", "A_B", true, Some("BC_1")),
+                    entry("product-axb", "SKU-AXB", "AXB", true, Some("BCX1")),
+                ],
+                tombstones: vec![],
+            })
+            .await
+            .expect("seed searchable products");
+
+        let percent = repositories
+            .catalog
+            .list_products(Some("%"), 10, 0)
+            .await
+            .expect("search literal percent");
+        assert_eq!(percent.len(), 1);
+        assert_eq!(percent[0].product.id, "product-pct");
+
+        let underscore = repositories
+            .catalog
+            .list_products(Some("_"), 10, 0)
+            .await
+            .expect("search literal underscore");
+        assert_eq!(underscore.len(), 1);
+        assert_eq!(underscore[0].product.id, "product-us");
+
+        let name = repositories
+            .catalog
+            .list_products(Some("A_B"), 10, 0)
+            .await
+            .expect("search name with underscore");
+        assert_eq!(name.len(), 1);
+        assert_eq!(name[0].product.id, "product-us");
+
+        let barcode = repositories
+            .catalog
+            .list_products(Some("BC_1"), 10, 0)
+            .await
+            .expect("search barcode with underscore");
+        assert_eq!(barcode.len(), 1);
+        assert_eq!(barcode[0].product.id, "product-us");
 
         database.close().await.expect("close database");
     }

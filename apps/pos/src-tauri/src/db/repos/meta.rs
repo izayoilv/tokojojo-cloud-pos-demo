@@ -115,6 +115,36 @@ impl MetaRepository {
         })
         .await
     }
+
+    /// Clears both completeness flags in one statement.
+    ///
+    /// Watermarks are deliberately untouched: an incomplete attempt must not
+    /// regress the last successful sync time, and a single UPDATE cannot
+    /// resurrect stale flag values from a racing read-modify-write.
+    pub async fn mark_cache_incomplete(&self, updated_at: &str) -> Result<(), PosError> {
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            mark_cache_incomplete_in(connection, &updated_at)
+        })
+        .await
+    }
+}
+
+/// Clears both cache completeness flags without touching watermarks.
+pub(crate) fn mark_cache_incomplete_in(
+    connection: &rusqlite::Connection,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    let changed = connection.execute(
+        "UPDATE meta
+         SET customers_complete = 0, stock_complete = 0, updated_at = ?1
+         WHERE id = 1",
+        params![updated_at],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
 }
 
 /// Writes cache metadata inside an existing transaction.
@@ -289,6 +319,48 @@ mod tests {
         let meta = repositories.meta.load_meta().await.expect("reload meta");
         assert!(!meta.customers_complete);
         assert!(!meta.stock_complete);
+        assert_eq!(meta.updated_at, "2026-12-09T11:00:00.000Z");
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn incomplete_marking_clears_flags_without_touching_watermarks() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .meta
+            .set_cache_state(&CacheState {
+                customers_complete: true,
+                stock_complete: true,
+                last_catalog_sync_at: Some("2026-12-09T10:05:00.000Z".to_owned()),
+                last_stock_sync_at: Some(TIMESTAMP.to_owned()),
+                last_server_time: Some("2026-12-09T10:05:00.000Z".to_owned()),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed complete cache state");
+
+        repositories
+            .meta
+            .mark_cache_incomplete("2026-12-09T11:00:00.000Z")
+            .await
+            .expect("mark incomplete");
+
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+        assert_eq!(
+            meta.last_catalog_sync_at.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
+        assert_eq!(meta.last_stock_sync_at.as_deref(), Some(TIMESTAMP));
+        assert_eq!(
+            meta.last_server_time.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
         assert_eq!(meta.updated_at, "2026-12-09T11:00:00.000Z");
 
         database.close().await.expect("close database");

@@ -6,6 +6,9 @@
 //! failed fetch leaves the previous mirror untouched and clears the cache
 //! completeness flags.
 
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiClient;
@@ -48,7 +51,8 @@ impl Default for CatalogSyncOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogSyncOutcome {
     pub applied: bool,
     pub products: usize,
@@ -87,6 +91,25 @@ pub struct ReceiptSettings {
 
 pub struct CatalogService;
 
+/// Serializes every catalog sync in this process.
+///
+/// The IPC `catalog_sync` command, reconnect refreshes, and scheduled syncs all
+/// call [`CatalogService::sync`] and therefore share this guard. Without it an
+/// older, slower fetch could commit after a newer one and regress the mirror,
+/// and an earlier failure could clear a newer success's completeness flags.
+static SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn sync_lock() -> &'static tokio::sync::Mutex<()> {
+    SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PageStatus {
+    Complete,
+    Capped,
+    Inconsistent(String),
+}
+
 struct FetchedSnapshot {
     catalog: CatalogSnapshot,
     stock_balances: Vec<StockBalance>,
@@ -104,6 +127,8 @@ impl CatalogService {
         session: &SessionManager,
         options: CatalogSyncOptions,
     ) -> Result<CatalogSyncOutcome, PosError> {
+        let _sync_guard = sync_lock().lock().await;
+
         let Some(device_id) = session.view().await.user_id else {
             return Err(PosError::new(
                 AUTH_REQUIRED,
@@ -219,25 +244,43 @@ async fn fetch_snapshot(
         ("STORE", stock_balances::StockLocation::STORE),
         ("WAREHOUSE", stock_balances::StockLocation::WAREHOUSE),
     ] {
-        let (mut balances, location_complete) =
+        let (mut balances, status) =
             fetch_stock_location(client, context, options, wire_location, &updated_at).await?;
         stock_balances.append(&mut balances);
-        if !location_complete {
-            complete = false;
-            warnings.push(format!(
-                "{label} stock pagination hit the {} page cap; keeping the previous stock snapshot",
-                options.max_pages
-            ));
+        match status {
+            PageStatus::Complete => {}
+            PageStatus::Capped => {
+                complete = false;
+                warnings.push(format!(
+                    "{label} stock pagination hit the {} page cap; keeping the previous stock snapshot",
+                    options.max_pages
+                ));
+            }
+            PageStatus::Inconsistent(reason) => {
+                complete = false;
+                warnings.push(format!(
+                    "{label} stock snapshot is inconsistent ({reason}); keeping the previous stock snapshot"
+                ));
+            }
         }
     }
 
-    let (customers, customers_complete) = fetch_customers(client, context, options).await?;
-    if !customers_complete {
-        complete = false;
-        warnings.push(format!(
-            "customer pagination hit the {} page cap; keeping the previous customer snapshot",
-            options.max_pages
-        ));
+    let (customers, status) = fetch_customers(client, context, options).await?;
+    match status {
+        PageStatus::Complete => {}
+        PageStatus::Capped => {
+            complete = false;
+            warnings.push(format!(
+                "customer pagination hit the {} page cap; keeping the previous customer snapshot",
+                options.max_pages
+            ));
+        }
+        PageStatus::Inconsistent(reason) => {
+            complete = false;
+            warnings.push(format!(
+                "customer snapshot is inconsistent ({reason}); keeping the previous customer snapshot"
+            ));
+        }
     }
 
     let store_settings = client
@@ -283,12 +326,14 @@ async fn fetch_stock_location(
     options: CatalogSyncOptions,
     location: stock_balances::StockLocation,
     updated_at: &str,
-) -> Result<(Vec<StockBalance>, bool), PosError> {
+) -> Result<(Vec<StockBalance>, PageStatus), PosError> {
     let mut balances = Vec::new();
+    let mut seen = HashSet::new();
+    let mut expected_total = None;
     let mut page = 1u32;
     loop {
         if page > options.max_pages {
-            return Ok((balances, false));
+            return Ok((balances, PageStatus::Capped));
         }
         let response = client
             .graphql::<StockBalances>(
@@ -307,40 +352,67 @@ async fn fetch_stock_location(
             )
             .await?
             .stock_balances;
+        let total = response.page_info.total;
+        if let Some(expected) = expected_total {
+            if expected != total {
+                return Ok((
+                    balances,
+                    PageStatus::Inconsistent(format!(
+                        "total changed from {expected} to {total} between pages"
+                    )),
+                ));
+            }
+        } else {
+            expected_total = Some(total);
+        }
         let total_pages = total_pages(response.page_info.total_pages);
-        let mapped = response
-            .items
-            .into_iter()
-            .map(|item| {
-                Ok(StockBalance {
-                    product_id: item.product_id,
-                    location: stock_location(item.location)?,
-                    qty: item.qty,
-                    min_qty: item.min_qty,
-                    status: stock_status(item.status)?,
-                    is_negative: item.is_negative,
-                    updated_at: updated_at.to_owned(),
-                })
-            })
-            .collect::<Result<Vec<_>, PosError>>()?;
-        balances.extend(mapped);
+        for item in response.items {
+            let balance = StockBalance {
+                product_id: item.product_id,
+                location: stock_location(item.location)?,
+                qty: item.qty,
+                min_qty: item.min_qty,
+                status: stock_status(item.status)?,
+                is_negative: item.is_negative,
+                updated_at: updated_at.to_owned(),
+            };
+            seen.insert((
+                balance.product_id.clone(),
+                balance.location.as_str().to_owned(),
+            ));
+            balances.push(balance);
+        }
         if page >= total_pages {
-            return Ok((balances, true));
+            break;
         }
         page += 1;
     }
+
+    let expected = expected_total.unwrap_or(0);
+    let unique = i64::try_from(seen.len()).unwrap_or(i64::MAX);
+    if unique != expected {
+        return Ok((
+            balances,
+            PageStatus::Inconsistent(format!(
+                "expected {expected} unique rows but received {unique}"
+            )),
+        ));
+    }
+    Ok((balances, PageStatus::Complete))
 }
 
 async fn fetch_customers(
     client: &ApiClient,
     context: &crate::api::RequestContext,
     options: CatalogSyncOptions,
-) -> Result<(Vec<Customer>, bool), PosError> {
+) -> Result<(Vec<Customer>, PageStatus), PosError> {
     let mut customers = Vec::new();
+    let mut seen = HashSet::new();
+    let mut expected_total = None;
     let mut page = 1u32;
     loop {
         if page > options.max_pages {
-            return Ok((customers, false));
+            return Ok((customers, PageStatus::Capped));
         }
         let response = client
             .graphql::<Customers>(
@@ -356,23 +428,51 @@ async fn fetch_customers(
             )
             .await?
             .customers;
+        let total = response.page_info.total;
+        if let Some(expected) = expected_total {
+            if expected != total {
+                return Ok((
+                    customers,
+                    PageStatus::Inconsistent(format!(
+                        "total changed from {expected} to {total} between pages"
+                    )),
+                ));
+            }
+        } else {
+            expected_total = Some(total);
+        }
         let total_pages = total_pages(response.page_info.total_pages);
-        customers.extend(response.items.into_iter().map(|item| Customer {
-            id: item.id,
-            name: item.name,
-            phone: item.phone,
-            address: item.address,
-            notes: item.notes,
-            is_active: item.is_active,
-            outstanding_receivable: item.outstanding_receivable,
-            created_at: item.created_at,
-            updated_at: item.updated_at,
-        }));
+        for item in response.items {
+            seen.insert(item.id.clone());
+            customers.push(Customer {
+                id: item.id,
+                name: item.name,
+                phone: item.phone,
+                address: item.address,
+                notes: item.notes,
+                is_active: item.is_active,
+                outstanding_receivable: item.outstanding_receivable,
+                created_at: item.created_at,
+                updated_at: item.updated_at,
+            });
+        }
         if page >= total_pages {
-            return Ok((customers, true));
+            break;
         }
         page += 1;
     }
+
+    let expected = expected_total.unwrap_or(0);
+    let unique = i64::try_from(seen.len()).unwrap_or(i64::MAX);
+    if unique != expected {
+        return Ok((
+            customers,
+            PageStatus::Inconsistent(format!(
+                "expected {expected} unique rows but received {unique}"
+            )),
+        ));
+    }
+    Ok((customers, PageStatus::Complete))
 }
 
 fn catalog_snapshot_from(
@@ -519,20 +619,9 @@ async fn mark_cache_incomplete(session: &SessionManager) {
     let Ok(database) = session.database().await else {
         return;
     };
-    let repositories = Repositories::new(&database);
-    let Ok(meta) = repositories.meta.load_meta().await else {
-        return;
-    };
-    if let Err(error) = repositories
+    if let Err(error) = Repositories::new(&database)
         .meta
-        .set_cache_state(&CacheState {
-            customers_complete: false,
-            stock_complete: false,
-            last_catalog_sync_at: meta.last_catalog_sync_at,
-            last_stock_sync_at: meta.last_stock_sync_at,
-            last_server_time: meta.last_server_time,
-            updated_at: now,
-        })
+        .mark_cache_incomplete(&now)
         .await
     {
         tracing::warn!(
@@ -581,6 +670,7 @@ pub async fn load_receipt_settings(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use chrono::{DateTime, TimeZone, Utc};
     use serde_json::{Value, json};
@@ -600,7 +690,7 @@ mod tests {
     use crate::db::repos::meta::{CacheState, DeviceStatus};
     use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, temp_db};
-    use crate::error::{AUTH_REQUIRED, DB_QUERY_FAILED};
+    use crate::error::{AUTH_REQUIRED, DB_QUERY_FAILED, STORAGE_FAILED};
 
     const DEVICE_USER: &str = "device-user";
     const ACCESS_TOKEN: &str = "access-token";
@@ -809,6 +899,26 @@ mod tests {
             }],
             "products": products,
             "tombstones": tombstones
+        })
+    }
+
+    fn named_catalog_json(server_time: &str, name: &str, barcode: &str) -> Value {
+        json!({
+            "serverTime": server_time,
+            "categories": [{
+                "id": "category-1",
+                "name": "Minuman",
+                "createdAt": TIMESTAMP,
+                "updatedAt": TIMESTAMP
+            }],
+            "products": [product_json(
+                "product-1",
+                "SKU-1",
+                name,
+                true,
+                json!([unit_json("unit-1", "product-1", "pcs", "5000", Some(barcode))])
+            )],
+            "tombstones": []
         })
     }
 
@@ -1048,6 +1158,16 @@ mod tests {
         assert_eq!(outcome.customers, 2);
         assert!(outcome.warnings.is_empty());
         assert_eq!(outcome.server_time, SERVER_TIME);
+
+        let serialized = serde_json::to_value(&outcome).expect("serialize outcome");
+        assert_eq!(serialized["applied"], true);
+        assert_eq!(serialized["serverTime"], SERVER_TIME);
+        assert_eq!(serialized["stockBalances"], 2);
+        assert_eq!(serialized["customers"], 2);
+        assert!(
+            serialized.get("server_time").is_none(),
+            "IPC outcome fields must be camelCase: {serialized}"
+        );
 
         let repositories = Repositories::new(&fixture.database);
 
@@ -1715,6 +1835,484 @@ mod tests {
         assert!(meta.stock_complete);
         assert_eq!(meta.last_catalog_sync_at.as_deref(), Some(SERVER_TIME));
         assert_eq!(meta.updated_at, TIMESTAMP);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_syncs_are_serialized_and_the_later_snapshot_wins() {
+        const FIRST_TIME: &str = "2026-12-09T10:05:00.000Z";
+        const SECOND_TIME: &str = "2026-12-09T10:06:00.000Z";
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query CatalogSync"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(1_000))
+                    .set_body_json(json!({
+                        "data": {
+                            "catalogSync": named_catalog_json(FIRST_TIME, "Teh A", "BC-A")
+                        }
+                    })),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query CatalogSync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "catalogSync": named_catalog_json(SECOND_TIME, "Kopi B", "BC-B")
+                }
+            })))
+            .mount(&server)
+            .await;
+        mount_stock_page(&server, "STORE", 1, paged(json!([]), 1, 0, 0)).await;
+        mount_stock_page(&server, "WAREHOUSE", 1, paged(json!([]), 1, 0, 0)).await;
+        mount_customer_page(&server, 1, paged(json!([]), 1, 0, 0)).await;
+        mount_query(
+            &server,
+            "query StoreSettings",
+            json!({"storeSettings": store_settings_json()}),
+        )
+        .await;
+        mount_query(
+            &server,
+            "query ReceiptSettings",
+            json!({"receiptSettings": receipt_settings_json()}),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        let client = client_for(&server);
+        let options = CatalogSyncOptions::default();
+        let first = CatalogService::sync(&client, &fixture.manager, options);
+        let second = CatalogService::sync(&client, &fixture.manager, options);
+        let (first, second) = tokio::join!(first, second);
+        let first = first.expect("first sync");
+        let second = second.expect("second sync");
+
+        assert!(first.applied);
+        assert!(second.applied);
+        assert_eq!(first.server_time, FIRST_TIME);
+        assert_eq!(second.server_time, SECOND_TIME);
+
+        let stored = Repositories::new(&fixture.database)
+            .catalog
+            .get_product("product-1")
+            .await
+            .expect("get product")
+            .expect("product applied");
+        assert_eq!(
+            stored.product.name, "Kopi B",
+            "the later sync must win over the slower earlier one"
+        );
+        assert_eq!(stored.units[0].barcode.as_deref(), Some("BC-B"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn page_cap_clears_flags_without_regressing_watermarks() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json("product-1", "SKU-1", "Teh", true, json!([]))]),
+                json!([]),
+            ),
+            paged(
+                json!([stock_json("product-1", "STORE", "7", "OK")]),
+                1,
+                1,
+                1,
+            ),
+            paged(
+                json!([stock_json("product-1", "WAREHOUSE", "2", "OK")]),
+                1,
+                1,
+                1,
+            ),
+            paged(
+                json!([customer_json("customer-1", "Budi", "0811")]),
+                1,
+                101,
+                2,
+            ),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+        seed_complete_flags(&fixture.database).await;
+
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions {
+                page_size: 100,
+                max_pages: 1,
+            },
+        )
+        .await
+        .expect("capped sync returns a warning outcome");
+        assert!(!outcome.applied);
+
+        let repositories = Repositories::new(&fixture.database);
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+        assert_eq!(
+            meta.last_catalog_sync_at.as_deref(),
+            Some(SERVER_TIME),
+            "an incomplete attempt must not regress the catalog watermark"
+        );
+        assert_eq!(
+            meta.last_stock_sync_at.as_deref(),
+            Some(TIMESTAMP),
+            "an incomplete attempt must not regress the stock watermark"
+        );
+        assert_eq!(
+            meta.last_server_time.as_deref(),
+            Some(SERVER_TIME),
+            "an incomplete attempt must not regress the server-time watermark"
+        );
+        assert_eq!(meta.updated_at, CLOCK_TIMESTAMP);
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-old")
+                .await
+                .expect("get old product")
+                .is_some()
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn customer_total_mismatch_keeps_the_old_snapshot() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json("product-1", "SKU-1", "Teh", true, json!([]))]),
+                json!([]),
+            ),
+            paged(json!([]), 1, 0, 0),
+            paged(json!([]), 1, 0, 0),
+            paged(
+                json!([customer_json("customer-1", "Budi", "0811")]),
+                1,
+                2,
+                1,
+            ),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions::default(),
+        )
+        .await
+        .expect("an inconsistent snapshot returns a warning outcome");
+        assert!(!outcome.applied);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("inconsistent")),
+            "warnings: {:?}",
+            outcome.warnings
+        );
+
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-old")
+                .await
+                .expect("get old product")
+                .is_some(),
+            "an inconsistent snapshot must not apply the catalog"
+        );
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-1")
+                .await
+                .expect("get new product")
+                .is_none()
+        );
+        assert!(
+            repositories
+                .customers
+                .get_customer("customer-1")
+                .await
+                .expect("get new customer")
+                .is_none()
+        );
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn changing_stock_total_is_rejected() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json("product-1", "SKU-1", "Teh", true, json!([]))]),
+                json!([]),
+            ),
+            paged(
+                json!([stock_json("product-1", "STORE", "5", "OK")]),
+                1,
+                1,
+                2,
+            ),
+            paged(json!([]), 1, 0, 0),
+            paged(json!([]), 1, 0, 0),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+        mount_stock_page(
+            &server,
+            "STORE",
+            2,
+            paged(
+                json!([stock_json("product-1", "STORE", "5", "OK")]),
+                2,
+                2,
+                2,
+            ),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions::default(),
+        )
+        .await
+        .expect("a changing total returns a warning outcome");
+        assert!(!outcome.applied);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("inconsistent")),
+            "warnings: {:?}",
+            outcome.warnings
+        );
+
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-old")
+                .await
+                .expect("get old product")
+                .is_some()
+        );
+        let balances = repositories
+            .stock
+            .list_stock_balances()
+            .await
+            .expect("list stock");
+        assert_eq!(balances.len(), 1);
+        assert_eq!(balances[0].product_id, "product-old");
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stock_location_cap_keeps_the_old_snapshot_and_warns() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json("product-1", "SKU-1", "Teh", true, json!([]))]),
+                json!([]),
+            ),
+            paged(
+                json!([stock_json("product-1", "STORE", "7", "OK")]),
+                1,
+                101,
+                2,
+            ),
+            paged(
+                json!([stock_json("product-1", "WAREHOUSE", "2", "OK")]),
+                1,
+                1,
+                1,
+            ),
+            paged(
+                json!([customer_json("customer-1", "Budi", "0811")]),
+                1,
+                1,
+                1,
+            ),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions {
+                page_size: 100,
+                max_pages: 1,
+            },
+        )
+        .await
+        .expect("stock cap returns a warning outcome");
+        assert!(!outcome.applied);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("STORE") && warning.contains("page cap")),
+            "warnings: {:?}",
+            outcome.warnings
+        );
+
+        let requests = server.received_requests().await.expect("recorded requests");
+        assert_eq!(
+            record_pages(
+                &request_bodies(&requests, "query StockBalances"),
+                Some("STORE")
+            ),
+            vec![(1, 100)],
+            "a capped location must not fetch the page past the cap"
+        );
+
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-old")
+                .await
+                .expect("get old product")
+                .is_some()
+        );
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn max_pages_boundary_completes_with_a_non_default_page_size() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json("product-1", "SKU-1", "Teh", true, json!([]))]),
+                json!([]),
+            ),
+            paged(json!([]), 1, 0, 0),
+            paged(json!([]), 1, 0, 0),
+            paged(
+                json!([customer_json("customer-1", "Budi", "0811")]),
+                1,
+                2,
+                2,
+            ),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+        mount_customer_page(
+            &server,
+            2,
+            paged(
+                json!([customer_json("customer-2", "Siti", "0822")]),
+                2,
+                2,
+                2,
+            ),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions {
+                page_size: 1,
+                max_pages: 2,
+            },
+        )
+        .await
+        .expect("the boundary is not a cap");
+
+        assert!(outcome.applied);
+        assert_eq!(outcome.customers, 2);
+        assert!(outcome.warnings.is_empty());
+
+        let requests = server.received_requests().await.expect("recorded requests");
+        assert_eq!(
+            record_pages(&request_bodies(&requests, "query Customers"), None),
+            vec![(1, 1), (2, 1)],
+            "the configured page size must reach the request"
+        );
+
+        let stored = Repositories::new(&fixture.database)
+            .customers
+            .list_customers(None, 10, 0)
+            .await
+            .expect("list customers");
+        assert_eq!(stored.len(), 2);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn invalid_cached_settings_fail_with_storage_failed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        Repositories::new(&fixture.database)
+            .settings
+            .set(STORE_SETTINGS_KEY, "{not json", TIMESTAMP)
+            .await
+            .expect("seed invalid cached settings");
+
+        let error = load_store_settings(&fixture.database)
+            .await
+            .expect_err("invalid cached settings must fail");
+        assert_eq!(error.code, STORAGE_FAILED);
+        assert!(
+            error.message.contains("invalid"),
+            "message: {}",
+            error.message
+        );
 
         fixture.shutdown().await;
     }

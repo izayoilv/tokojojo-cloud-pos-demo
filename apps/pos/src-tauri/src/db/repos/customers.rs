@@ -85,13 +85,16 @@ impl CustomersRepository {
     }
 
     /// Active customers filtered by a case-insensitive name/phone query.
+    ///
+    /// SQLite `LIKE` folds case for ASCII only; non-ASCII customer names are
+    /// compared case-sensitively.
     pub async fn list_customers(
         &self,
         query: Option<&str>,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<Customer>, PosError> {
-        let query = normalized_query(query);
+        let query = escaped_query(query);
         let limit = to_i64(limit);
         let offset = to_i64(offset);
         call(&self.connection, move |connection| {
@@ -100,8 +103,9 @@ impl CustomersRepository {
                         outstanding_receivable, created_at, updated_at
                  FROM customers
                  WHERE is_active = 1
-                   AND (?1 IS NULL OR name LIKE '%' || ?1 || '%'
-                        OR phone LIKE '%' || ?1 || '%')
+                   AND (?1 IS NULL
+                        OR name LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR phone LIKE '%' || ?1 || '%' ESCAPE '\\')
                  ORDER BY name, id
                  LIMIT ?2 OFFSET ?3",
             )?;
@@ -163,11 +167,23 @@ pub(crate) fn replace_active_customers_in(
     Ok(())
 }
 
-fn normalized_query(query: Option<&str>) -> Option<String> {
+/// Escapes SQL `LIKE` metacharacters so a search matches them literally.
+///
+/// SQLite `LIKE` is ASCII-only for case folding; non-ASCII case may not match.
+fn escaped_query(query: Option<&str>) -> Option<String> {
     query
         .map(str::trim)
         .filter(|query| !query.is_empty())
-        .map(str::to_owned)
+        .map(|query| {
+            let mut escaped = String::with_capacity(query.len());
+            for character in query.chars() {
+                if matches!(character, '\\' | '%' | '_') {
+                    escaped.push('\\');
+                }
+                escaped.push(character);
+            }
+            escaped
+        })
 }
 
 fn to_i64(value: usize) -> i64 {
@@ -355,6 +371,64 @@ mod tests {
                 .expect("inactive search")
                 .is_empty()
         );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn search_treats_like_wildcards_literally() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        for customer in [
+            Customer {
+                phone: Some("0811_00".to_owned()),
+                ..customer("customer-pct", "Budi 100%", true)
+            },
+            Customer {
+                phone: Some("0811200".to_owned()),
+                ..customer("customer-plain", "Budi 1000", true)
+            },
+            Customer {
+                phone: Some("0822".to_owned()),
+                ..customer("customer-us", "Siti_A", true)
+            },
+            Customer {
+                phone: Some("0823".to_owned()),
+                ..customer("customer-axa", "SitiXA", true)
+            },
+        ] {
+            repositories
+                .customers
+                .upsert_customer(&customer)
+                .await
+                .expect("seed searchable customer");
+        }
+
+        let percent = repositories
+            .customers
+            .list_customers(Some("%"), 10, 0)
+            .await
+            .expect("search literal percent");
+        assert_eq!(percent.len(), 1);
+        assert_eq!(percent[0].id, "customer-pct");
+
+        let phone = repositories
+            .customers
+            .list_customers(Some("0811_00"), 10, 0)
+            .await
+            .expect("search phone with underscore");
+        assert_eq!(phone.len(), 1);
+        assert_eq!(phone[0].id, "customer-pct");
+
+        let name = repositories
+            .customers
+            .list_customers(Some("Siti_A"), 10, 0)
+            .await
+            .expect("search name with underscore");
+        assert_eq!(name.len(), 1);
+        assert_eq!(name[0].id, "customer-us");
 
         database.close().await.expect("close database");
     }
