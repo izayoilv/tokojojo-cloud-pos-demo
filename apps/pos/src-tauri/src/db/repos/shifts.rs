@@ -137,6 +137,27 @@ impl ShiftsRepository {
         })
         .await
     }
+
+    /// Finds a shift by the server id.
+    ///
+    /// Synced offline shifts keep their offline `client_shift_id`, so the
+    /// server id is the only stable identity for a refresh.
+    pub async fn get_shift_by_server_id(
+        &self,
+        server_id: &str,
+    ) -> Result<Option<LocalShift>, PosError> {
+        let server_id = server_id.to_owned();
+        call(&self.connection, move |connection| {
+            connection
+                .query_row(
+                    &format!("SELECT {} FROM shifts WHERE server_id = ?1", SHIFT_COLUMNS),
+                    params![server_id],
+                    row_to_shift,
+                )
+                .optional()
+        })
+        .await
+    }
 }
 
 const SHIFT_COLUMNS: &str = "client_shift_id, server_id, user_id, username, user_name, status,
@@ -470,6 +491,42 @@ mod tests {
         assert_eq!(stored.server_id.as_deref(), Some("server-shift-1"));
         assert_eq!(stored.source, ShiftSource::Online);
         assert_eq!(stored.sync_state, SyncState::Synced);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn gets_a_shift_by_server_id() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        let mut online = shift("shift-online", "user-1");
+        online.server_id = Some("server-shift-1".to_owned());
+        online.source = ShiftSource::Online;
+        online.sync_state = SyncState::Synced;
+        repositories
+            .shifts
+            .save_shift(&online)
+            .await
+            .expect("save online shift");
+
+        let found = repositories
+            .shifts
+            .get_shift_by_server_id("server-shift-1")
+            .await
+            .expect("get by server id")
+            .expect("shift exists");
+        assert_eq!(found.client_shift_id, "shift-online");
+        assert_eq!(found.server_id.as_deref(), Some("server-shift-1"));
+        assert!(
+            repositories
+                .shifts
+                .get_shift_by_server_id("missing-server-id")
+                .await
+                .expect("missing server id")
+                .is_none()
+        );
 
         database.close().await.expect("close database");
     }

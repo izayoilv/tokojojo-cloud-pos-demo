@@ -3,6 +3,12 @@
 //! The server owns shift identity, expected cash, and close authorization. This
 //! module only writes the `shifts` mirror; online shifts never enter the
 //! outbox. Offline shifts stay out of this flow.
+//!
+//! `ShiftSource` is derived by the API from `OpenShiftInput.openedAtClient`
+//! (`OFFLINE` when present, `ONLINE` when absent). The online open therefore
+//! omits the client timestamp; only the Task 18 offline flow sends it. The
+//! returned source is mirrored as-is, and `currentShift` reconciles by
+//! `server_id` so a synced offline row keeps its `client_shift_id`.
 
 use std::str::FromStr;
 
@@ -30,8 +36,10 @@ pub struct ShiftService;
 impl ShiftService {
     /// Opens an online shift for `selected` as the device-account actor.
     ///
-    /// A local open shift for the cashier is rejected before the API call.
-    /// The returned shift is persisted as a synced online mirror only.
+    /// A local open shift for the cashier is rejected before the API call. The
+    /// request intentionally omits `openedAtClient`: the API treats a client
+    /// timestamp as an offline open, so only the offline flow sends it. The
+    /// mirror trusts the server's `source` and `status`.
     pub async fn open_shift(
         client: &ApiClient,
         session: &SessionManager,
@@ -57,17 +65,19 @@ impl ShiftService {
                 id: None,
                 user_id: Some(pair.cashier_user_id().to_owned()),
                 opening_cash: opening_cash.to_owned(),
-                opened_at_client: Some(now.clone()),
+                opened_at_client: None,
             },
         };
         let remote = client
             .graphql::<OpenShift>(&context, request)
             .await?
             .open_shift;
-        let mut mirror = mirror_shift(remote_shift_from_open(remote)?, &now, None);
-        mirror.source = ShiftSource::Online;
-        mirror.status = ShiftStatus::Open;
-        mirror.opened_at_client = Some(now.clone());
+        let remote = remote_shift_from_open(remote)?;
+        // An idempotent response may return a shift already mirrored under a
+        // different client id; bind to that row instead of inserting a second
+        // identity for the same server shift.
+        let existing = shifts.get_shift_by_server_id(&remote.id).await?;
+        let mirror = mirror_shift(remote, &now, existing.as_ref());
         shifts.save_shift(&mirror).await?;
         shift_view(&mirror)
     }
@@ -100,7 +110,9 @@ impl ShiftService {
         let now = session.now_rfc3339();
         let database = session.database().await?;
         let shifts = Repositories::new(&database).shifts;
-        let existing = shifts.get_shift(&remote.id).await?;
+        // A synced offline shift keeps its offline client id and gains a
+        // server id, so the response id only matches through `server_id`.
+        let existing = shifts.get_shift_by_server_id(&remote.id).await?;
         let mirror = mirror_shift(remote, &now, existing.as_ref());
         shifts.save_shift(&mirror).await?;
         shift_view(&mirror).map(Some)
@@ -665,9 +677,10 @@ mod tests {
             body_variable(&body, "/variables/input/openingCash"),
             "100000"
         );
-        assert_eq!(
-            body_variable(&body, "/variables/input/openedAtClient"),
-            CLOCK_TIMESTAMP
+        assert!(
+            body.pointer("/variables/input/openedAtClient")
+                .is_some_and(Value::is_null),
+            "online opens must omit openedAtClient so the server stores source ONLINE"
         );
         assert!(
             body.pointer("/variables/input/id")
@@ -689,7 +702,10 @@ mod tests {
         assert_eq!(stored.opening_cash, "100000");
         assert_eq!(stored.expected_cash.as_deref(), Some("100000"));
         assert_eq!(stored.opened_at, SERVER_TIME);
-        assert_eq!(stored.opened_at_client.as_deref(), Some(CLOCK_TIMESTAMP));
+        assert_eq!(
+            stored.opened_at_client, None,
+            "an online open has no client open timestamp"
+        );
         assert_eq!(stored.server_received_at.as_deref(), Some(SERVER_TIME));
         assert_eq!(stored.created_at, CLOCK_TIMESTAMP);
         assert_eq!(stored.updated_at, CLOCK_TIMESTAMP);
@@ -698,6 +714,52 @@ mod tests {
             0,
             "online shifts must never enter the outbox"
         );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn open_shift_mirrors_the_server_source_and_status() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "mutation OpenShift",
+            "openShift",
+            shift_json(
+                "shift-returned",
+                "OPEN",
+                "OFFLINE",
+                Some("100000"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, Some(DEVICE_USER), Some(ACCESS_TOKEN)).await;
+
+        let view = ShiftService::open_shift(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            "100000",
+        )
+        .await
+        .expect("open shift");
+
+        assert_eq!(view.source, ShiftSourceView::Offline);
+        assert_eq!(view.status, ShiftStatusView::Open);
+
+        let repositories = Repositories::new(&fixture.database);
+        let stored = repositories
+            .shifts
+            .get_shift("shift-returned")
+            .await
+            .expect("get shift")
+            .expect("open shift mirror");
+        assert_eq!(stored.source, ShiftSource::Offline);
+        assert_eq!(stored.status, ShiftStatus::Open);
+        assert_eq!(stored.opened_at_client, None);
 
         fixture.shutdown().await;
     }
@@ -889,6 +951,86 @@ mod tests {
             "a server response without openedAtClient keeps the local open time"
         );
         assert_eq!(stored.updated_at, CLOCK_TIMESTAMP);
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            0
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_reconciles_an_offline_shift_by_server_id() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "query CurrentShift",
+            "currentShift",
+            shift_json(
+                "server-1",
+                "OPEN",
+                "OFFLINE",
+                Some("100000"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, Some(DEVICE_USER), Some(ACCESS_TOKEN)).await;
+        Repositories::new(&fixture.database)
+            .shifts
+            .save_shift(&local_shift(
+                "offline-1",
+                Some("server-1"),
+                ShiftSource::Offline,
+            ))
+            .await
+            .expect("seed synced offline shift");
+
+        let view = ShiftService::current_shift(&client_for(&server), &fixture.manager, "cashier-1")
+            .await
+            .expect("current shift")
+            .expect("server shift");
+
+        assert_eq!(view.id, "offline-1");
+        assert_eq!(view.server_id.as_deref(), Some("server-1"));
+        assert_eq!(view.status, ShiftStatusView::Open);
+        assert_eq!(view.source, ShiftSourceView::Offline);
+        assert_eq!(view.expected_cash.as_deref(), Some("100000"));
+
+        let repositories = Repositories::new(&fixture.database);
+        let stored = repositories
+            .shifts
+            .get_shift("offline-1")
+            .await
+            .expect("get shift")
+            .expect("offline row");
+        assert_eq!(stored.client_shift_id, "offline-1");
+        assert_eq!(stored.server_id.as_deref(), Some("server-1"));
+        assert_eq!(stored.status, ShiftStatus::Open);
+        assert_eq!(stored.source, ShiftSource::Offline);
+        assert_eq!(stored.expected_cash.as_deref(), Some("100000"));
+        assert_eq!(
+            stored.opened_at_client.as_deref(),
+            Some(TIMESTAMP),
+            "the synced offline row keeps its local open time"
+        );
+        assert!(
+            repositories
+                .shifts
+                .get_shift("server-1")
+                .await
+                .expect("get by client id")
+                .is_none(),
+            "the server id must not create a second mirror row"
+        );
+        let rows: i64 = crate::db::repos::call(fixture.database.connection(), |connection| {
+            connection.query_row("SELECT COUNT(*) FROM shifts", [], |row| row.get(0))
+        })
+        .await
+        .expect("count shifts");
+        assert_eq!(rows, 1);
         assert_eq!(
             repositories.outbox.pending_count().await.expect("pending"),
             0
