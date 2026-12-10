@@ -1,0 +1,23 @@
+mutation CloseShift($input: CloseShiftInput!) {
+  closeShift(input: $input) {
+    id
+    userId
+    openingCash
+    expectedCash
+    actualCash
+    openedAt
+    openedAtClient
+    closedAt
+    closedAtClient
+    source
+    status
+    receivedAt
+    createdAt
+    updatedAt
+    user {
+      id
+      username
+      name
+    }
+  }
+}

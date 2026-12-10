@@ -97,6 +97,17 @@ impl OpenShiftActing {
     pub fn cashier_user_id(&self) -> &str {
         &self.cashier_user_id
     }
+
+    /// The validated device account used for the `X-Acting-User-Id` header.
+    ///
+    /// `OpenShiftInput.userId` carries the cashier from
+    /// [`OpenShiftActing::cashier_user_id`]; the header always identifies the
+    /// device account that is opening the shift for them.
+    pub fn device_actor(&self) -> ActingUser {
+        ActingUser {
+            user_id: self.header_user_id.clone(),
+        }
+    }
 }
 
 /// Builds the validated open-shift actor pair.

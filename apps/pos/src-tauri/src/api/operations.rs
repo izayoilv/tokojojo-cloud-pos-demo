@@ -111,6 +111,30 @@ pub struct StoreSettings;
 )]
 pub struct ReceiptSettings;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/open_shift.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct OpenShift;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/current_shift.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CurrentShift;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/close_shift.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CloseShift;
+
 #[cfg(test)]
 mod tests {
     fn operation_attribute(source: &str, marker: &str) -> String {
