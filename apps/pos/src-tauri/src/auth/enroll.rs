@@ -28,6 +28,7 @@ pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
 /// Settings key persisted at enrollment for `bootstrap` display.
 pub const DEVICE_NAME_KEY: &str = "device_name";
 pub const ENROLLMENT_MARKER_FILE_NAME: &str = "enrollment.json";
+pub const ENROLLMENT_STARTED_FILE_NAME: &str = "enrollment.started";
 
 const MAX_ENROLLMENT_MARKER_BYTES: u64 = 4096;
 
@@ -60,6 +61,18 @@ impl EnrollmentMarker {
 
 pub fn enrollment_marker_path(data_dir: &Path) -> PathBuf {
     data_dir.join(ENROLLMENT_MARKER_FILE_NAME)
+}
+
+pub fn enrollment_started_marker_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(ENROLLMENT_STARTED_FILE_NAME)
+}
+
+pub(crate) fn enrollment_started(data_dir: &Path) -> bool {
+    enrollment_started_marker_path(data_dir).is_file()
+}
+
+pub(crate) fn write_enrollment_started_marker(data_dir: &Path) -> Result<(), PosError> {
+    crate::metadata::write_atomic(&enrollment_started_marker_path(data_dir), b"started\n")
 }
 
 pub fn read_enrollment_marker(data_dir: &Path) -> Result<Option<EnrollmentMarker>, PosError> {
@@ -173,6 +186,7 @@ pub async fn enroll_device(
 ) -> Result<EnrollmentOutcome, PosError> {
     validate_pin(pin)?;
     let pepper = store.pepper()?;
+    write_enrollment_started_marker(store.data_dir())?;
     let database = open_or_create_database(store.data_dir(), pepper, pin).await?;
 
     let result = enroll_against_database(
@@ -636,6 +650,10 @@ mod tests {
             Some("Kasir Depan".to_owned()),
             "enrollment must persist the device name for bootstrap"
         );
+        assert!(
+            enrollment_started(store.data_dir()),
+            "the started marker must exist before the database is opened"
+        );
         let marker = read_enrollment_marker(store.data_dir())
             .expect("read enrollment marker")
             .expect("marker written after enrollment");
@@ -799,10 +817,19 @@ mod tests {
         assert_eq!(error.code, API_UNAVAILABLE);
         assert!(error.retryable);
         assert!(
+            enrollment_started(store.data_dir()),
+            "a failed new enrollment must keep the started marker"
+        );
+        assert!(
             read_enrollment_marker(store.data_dir())
                 .expect("read marker after failure")
                 .is_none(),
             "a failed enrollment must not write the completion marker"
+        );
+        assert_eq!(
+            crate::ipc::boot_pos_state(store.data_dir()),
+            crate::sync::state::PosState::Enrollment,
+            "an interrupted new enrollment must boot to enrollment"
         );
 
         let offline_requests = offline_server.received_requests().await.expect("requests");
@@ -858,6 +885,10 @@ mod tests {
         );
         assert!(!db_meta_path(directory.path()).exists());
         assert!(!directory.path().join(DATABASE_FILE_NAME).exists());
+        assert!(
+            !enrollment_started(directory.path()),
+            "an invalid PIN must fail before writing the started marker"
+        );
     }
 
     #[tokio::test]

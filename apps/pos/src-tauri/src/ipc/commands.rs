@@ -10,9 +10,13 @@ use chrono::{DateTime, Utc};
 use tauri::{AppHandle, State};
 
 use crate::api::HealthStatus;
-use crate::api::error::USER_DISABLED;
-use crate::auth::enroll::enroll_device;
-use crate::auth::local_users::{LAST_LOCAL_USER_KEY, refresh_local_users, view_from_local};
+use crate::api::error::{DEVICE_REVOKED, USER_DISABLED};
+use crate::auth::enroll::{
+    EnrollmentMarker, enroll_device, enrollment_complete, write_enrollment_marker,
+};
+use crate::auth::local_users::{
+    LAST_LOCAL_USER_KEY, refresh_local_users, verify_device_account_active, view_from_local,
+};
 use crate::auth::session::{AuthOutcome, RotatedKey, UnlockOutcome};
 use crate::catalog::{
     CatalogService, CatalogSyncOptions, CatalogSyncOutcome, NewCustomer,
@@ -138,6 +142,9 @@ pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, P
     let outcome = state.session().unlock(pin).await?;
     if outcome.unlocked {
         let auth = state.auth_view().await;
+        if auth.device_id.is_some() {
+            migrate_legacy_enrollment_marker(state, &auth).await;
+        }
         if auth.device_id.is_none() {
             set_state_unless_blocked(state, PosState::Enrollment, "no device enrollment");
         } else {
@@ -569,11 +576,62 @@ async fn map_cashier_api_error(
     selected: &LocalUser,
     error: PosError,
 ) -> PosError {
-    if error.code == USER_DISABLED {
-        deactivate_local_cashier(state, &selected.id).await;
-        error
-    } else {
-        map_device_api_error(state, error).await
+    if error.code != USER_DISABLED {
+        return map_device_api_error(state, error).await;
+    }
+
+    match verify_device_account_active(state.client(), state.session()).await {
+        Ok(()) => {
+            deactivate_local_cashier(state, &selected.id).await;
+            error
+        }
+        Err(me_error) if matches!(me_error.code, USER_DISABLED | DEVICE_REVOKED) => {
+            map_device_api_error(state, me_error).await
+        }
+        Err(me_error) => block_unverified_device(state, me_error).await,
+    }
+}
+
+async fn block_unverified_device(state: &AppState, cause: PosError) -> PosError {
+    let error = state.session().block_unverified_device(cause).await;
+    state.set_state(
+        PosState::Blocked,
+        Some("device account could not be verified"),
+    );
+    error
+}
+
+async fn migrate_legacy_enrollment_marker(
+    state: &AppState,
+    auth: &crate::ipc::dto::AuthSessionView,
+) {
+    if enrollment_complete(state.data_dir()) {
+        return;
+    }
+    let (Some(device_id), Some(device_status)) = (&auth.device_id, auth.device_status) else {
+        return;
+    };
+    let marker = EnrollmentMarker {
+        device_id: device_id.clone(),
+        device_status: device_status_name(device_status).to_owned(),
+        completed_at: auth
+            .server_time
+            .clone()
+            .unwrap_or_else(|| state.session().now_rfc3339()),
+    };
+    if let Err(error) = write_enrollment_marker(state.data_dir(), &marker) {
+        tracing::warn!(
+            code = error.code,
+            "failed to migrate the legacy enrollment marker"
+        );
+    }
+}
+
+fn device_status_name(status: crate::ipc::dto::DeviceStatus) -> &'static str {
+    match status {
+        crate::ipc::dto::DeviceStatus::Pending => "PENDING",
+        crate::ipc::dto::DeviceStatus::Active => "ACTIVE",
+        crate::ipc::dto::DeviceStatus::Revoked => "REVOKED",
     }
 }
 
@@ -1041,7 +1099,8 @@ mod tests {
     use crate::api::ApiClient;
     use crate::auth::device::DeviceKey;
     use crate::auth::enroll::{
-        DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore, write_enrollment_marker,
+        DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore, enrollment_complete,
+        write_enrollment_marker,
     };
     use crate::auth::local_users::LAST_LOCAL_USER_KEY;
     use crate::auth::session::SessionManager;
@@ -1178,21 +1237,36 @@ mod tests {
         status: DeviceStatus,
         auth: Option<AuthState>,
     ) -> Fixture {
+        pin_fixture_with_markers(server, status, auth, true).await
+    }
+
+    async fn pin_fixture_legacy(server: &MockServer, status: DeviceStatus) -> Fixture {
+        pin_fixture_with_markers(server, status, None, false).await
+    }
+
+    async fn pin_fixture_with_markers(
+        server: &MockServer,
+        status: DeviceStatus,
+        auth: Option<AuthState>,
+        write_completion: bool,
+    ) -> Fixture {
         let directory = tempfile::tempdir().expect("temp data dir");
         let path = directory.path().join("pos.sqlite3");
         let pepper = Zeroizing::new([0x42; 32]);
         let meta = DbMeta::generate(&pepper).expect("db-meta");
         write_db_meta_atomic(&db_meta_path(directory.path()), &meta, &pepper)
             .expect("write db-meta");
-        write_enrollment_marker(
-            directory.path(),
-            &EnrollmentMarker {
-                device_id: DEVICE_ID.to_owned(),
-                device_status: status.as_str().to_owned(),
-                completed_at: TIMESTAMP.to_owned(),
-            },
-        )
-        .expect("write enrollment marker");
+        if write_completion {
+            write_enrollment_marker(
+                directory.path(),
+                &EnrollmentMarker {
+                    device_id: DEVICE_ID.to_owned(),
+                    device_status: status.as_str().to_owned(),
+                    completed_at: TIMESTAMP.to_owned(),
+                },
+            )
+            .expect("write enrollment marker");
+        }
         let pin_key = derive_pin_key(PIN, &meta).expect("pin key");
         let db_key = derive_db_key(pin_key.as_slice(), &pepper);
         let database = PosDatabase::open(&path, db_key.as_slice())
@@ -1685,6 +1759,25 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains(marker))
             .respond_with(ResponseTemplate::new(status))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_me_active(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "me": {
+                        "id": DEVICE_USER,
+                        "username": "perangkat",
+                        "name": "Akun Perangkat",
+                        "role": "OWNER",
+                        "isActive": true
+                    }
+                }
+            })))
             .mount(server)
             .await;
     }
@@ -2951,6 +3044,7 @@ mod tests {
     async fn disabled_cashier_during_a_sale_deactivates_only_the_local_user() {
         let server = MockServer::start().await;
         mount_graphql_error(&server, "mutation CreateSale", "USER_DISABLED").await;
+        mount_me_active(&server).await;
         let fixture = fixture(&server, true).await;
         seed_sale_cart(&fixture).await;
 
@@ -2998,6 +3092,7 @@ mod tests {
     async fn disabled_cashier_during_customer_create_keeps_the_device_session() {
         let server = MockServer::start().await;
         mount_graphql_error(&server, "mutation CreateCustomer", "USER_DISABLED").await;
+        mount_me_active(&server).await;
         let fixture = fixture(&server, true).await;
         seed_user(
             &fixture,
@@ -3039,6 +3134,7 @@ mod tests {
     async fn disabled_cashier_during_open_shift_keeps_the_device_session() {
         let server = MockServer::start().await;
         mount_graphql_error(&server, "mutation OpenShift", "USER_DISABLED").await;
+        mount_me_active(&server).await;
         let fixture = fixture(&server, true).await;
         seed_user(
             &fixture,
@@ -3072,6 +3168,7 @@ mod tests {
     async fn disabled_cashier_during_close_shift_keeps_the_device_session() {
         let server = MockServer::start().await;
         mount_graphql_error(&server, "mutation CloseShift", "USER_DISABLED").await;
+        mount_me_active(&server).await;
         let fixture = fixture(&server, true).await;
         seed_user(
             &fixture,
@@ -3095,6 +3192,203 @@ mod tests {
         let repositories = Repositories::new(&fixture.database);
         assert!(
             !repositories
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_device_during_cashier_sale_fails_closed() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateSale", "USER_DISABLED").await;
+        mount_graphql_error(&server, "query Me", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+
+        let error = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect_err("disabled device sale");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active,
+            "an unverified device account must not deactivate the cashier"
+        );
+        assert_eq!(
+            repositories
+                .sales
+                .list_sales(&SaleHistoryFilter::default())
+                .await
+                .expect("sales")
+                .total,
+            1,
+            "the local-first sale is preserved for support"
+        );
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            1
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_device_during_customer_create_fails_closed() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateCustomer", "USER_DISABLED").await;
+        mount_graphql_error(&server, "query Me", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let error = create_customer_impl(
+            &fixture.state,
+            &CustomerInputView {
+                name: "Sari".to_owned(),
+                phone: None,
+                address: None,
+                notes: None,
+            },
+        )
+        .await
+        .expect_err("disabled device customer");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        assert!(
+            Repositories::new(&fixture.database)
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_device_during_open_shift_fails_closed() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation OpenShift", "USER_DISABLED").await;
+        mount_graphql_error(&server, "query Me", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let error = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("disabled device open shift");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        assert!(
+            Repositories::new(&fixture.database)
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_device_during_close_shift_fails_closed() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CloseShift", "USER_DISABLED").await;
+        mount_graphql_error(&server, "query Me", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let error = close_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("disabled device close shift");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        assert!(
+            Repositories::new(&fixture.database)
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unverifiable_me_preflight_fails_closed() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateCustomer", "USER_DISABLED").await;
+        mount_graphql_error(&server, "query Me", "UNAUTHENTICATED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let error = create_customer_impl(
+            &fixture.state,
+            &CustomerInputView {
+                name: "Sari".to_owned(),
+                phone: None,
+                address: None,
+                notes: None,
+            },
+        )
+        .await
+        .expect_err("unverifiable device account");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        assert!(
+            Repositories::new(&fixture.database)
                 .users
                 .find_user("cashier-1")
                 .await
@@ -3169,6 +3463,31 @@ mod tests {
 
         assert!(outcome.unlocked);
         assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn legacy_unlock_migrates_the_enrollment_marker() {
+        let server = MockServer::start().await;
+        let fixture = pin_fixture_legacy(&server, DeviceStatus::Active).await;
+        let directory = fixture._directory.path().to_owned();
+
+        assert_eq!(crate::ipc::boot_pos_state(&directory), PosState::Lock);
+        assert!(
+            !enrollment_complete(&directory),
+            "a legacy terminal has no completion marker yet"
+        );
+
+        unlock_impl(&fixture.state, PIN)
+            .await
+            .expect("legacy unlock");
+
+        assert!(
+            enrollment_complete(&directory),
+            "unlock must migrate the completion marker"
+        );
+        assert_eq!(crate::ipc::boot_pos_state(&directory), PosState::Lock);
 
         fixture.shutdown().await;
     }

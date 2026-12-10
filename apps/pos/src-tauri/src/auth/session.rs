@@ -1246,6 +1246,29 @@ impl SessionManager {
         })
     }
 
+    /// Fails closed when the device account cannot be proven active.
+    ///
+    /// Clears and persists the local token state without marking the device
+    /// revoked, because the failure may be transport or identity related.
+    pub(crate) async fn block_unverified_device(&self, cause: PosError) -> PosError {
+        let mut session = self.inner.lock().await;
+        if let Some(inner) = session.as_mut()
+            && let Err(error) = self.clear_local_tokens(inner).await
+        {
+            tracing::error!(
+                code = error.code,
+                "failed to clear tokens after an unverified device account"
+            );
+        }
+        PosError::new(
+            BLOCKED,
+            format!(
+                "the device account could not be verified: {}",
+                cause.message
+            ),
+        )
+    }
+
     /// Applies device-auth error policy to one API failure.
     ///
     /// `DEVICE_REVOKED` clears in-memory tokens, persists the revoked device

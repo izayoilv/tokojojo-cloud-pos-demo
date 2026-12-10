@@ -18,6 +18,29 @@ use crate::ipc::dto::{PosUserView, Role};
 /// Settings key holding the last cashier selected on this terminal.
 pub const LAST_LOCAL_USER_KEY: &str = "last_local_user_id";
 
+/// Proves that the device account behind the current access token is active.
+///
+/// Runs `Me` as the token subject with no acting header. Only an identity that
+/// matches the session account is proof; every other result fails closed.
+pub(crate) async fn verify_device_account_active(
+    client: &ApiClient,
+    session: &SessionManager,
+) -> Result<(), PosError> {
+    let context = session.request_context(None).await?;
+    let device = client.graphql::<Me>(&context, me::Variables {}).await?.me;
+    match session.view().await.user_id {
+        Some(user_id) if user_id == device.id => Ok(()),
+        Some(_) => Err(PosError::new(
+            FORBIDDEN,
+            "the device account identity does not match the terminal session",
+        )),
+        None => Err(PosError::new(
+            AUTH_REQUIRED,
+            "the terminal session has no stored account identity",
+        )),
+    }
+}
+
 /// Refreshes the local mirror with the sales users this device account may use.
 ///
 /// `Me` identifies the device account and runs header-free by contract; the

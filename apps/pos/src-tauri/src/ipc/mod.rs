@@ -12,13 +12,14 @@ use std::sync::Mutex;
 use crate::api::ApiClient;
 use crate::auth::acting::is_sales_role;
 use crate::auth::enroll::{
-    DATABASE_FILE_NAME, DEVICE_NAME_KEY, EnrollmentStore, enrollment_complete,
+    DATABASE_FILE_NAME, DEVICE_NAME_KEY, EnrollmentStore, enrollment_complete, enrollment_started,
 };
 use crate::auth::local_users::view_from_local;
 use crate::auth::session::SessionManager;
 use crate::config::RuntimeConfig;
 use crate::db::repos::Repositories;
 use crate::error::PosError;
+use crate::metadata::db_meta_path;
 use crate::shifts::service::shift_view;
 use crate::sync::state::{PosEvent, PosState};
 
@@ -232,11 +233,22 @@ fn to_u32(value: i64) -> u32 {
     u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 
-/// Startup mapping for a locked terminal: only a database plus enrollment
-/// metadata sends the terminal to the PIN lock; anything else starts enrollment.
+/// Startup mapping for a locked terminal.
+///
+/// A completion marker wins, a started marker without completion is a failed
+/// new enrollment, and a database with db-meta but neither marker is a legacy
+/// enrolled terminal. The PIN-change journal does not affect this decision.
 pub(crate) fn boot_pos_state(data_dir: &Path) -> PosState {
     let database_present = data_dir.join(DATABASE_FILE_NAME).is_file();
-    let device_enrolled = database_present && enrollment_complete(data_dir);
+    let completed = enrollment_complete(data_dir);
+    let started = enrollment_started(data_dir);
+    let device_enrolled = if completed {
+        database_present
+    } else if started {
+        false
+    } else {
+        database_present && db_meta_path(data_dir).is_file()
+    };
     PosState::Boot.transition(PosEvent::Boot {
         database_present,
         device_enrolled,
@@ -283,8 +295,16 @@ mod tests {
             .expect("write meta marker");
         assert_eq!(
             boot_pos_state(directory.path()),
+            PosState::Lock,
+            "a legacy database with db-meta and no markers must boot to lock"
+        );
+
+        crate::auth::enroll::write_enrollment_started_marker(directory.path())
+            .expect("write started marker");
+        assert_eq!(
+            boot_pos_state(directory.path()),
             PosState::Enrollment,
-            "db-meta.json is written before the enrollment API call and is not proof of enrollment"
+            "a started marker without a completion marker is a failed new enrollment"
         );
 
         crate::auth::enroll::write_enrollment_marker(
