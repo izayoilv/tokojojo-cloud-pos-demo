@@ -33,6 +33,9 @@ pub const MAX_DRAIN_BATCHES: usize = 256;
 /// Delay before the next pass after application-level backpressure.
 pub const PASS_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Refresh an online access token this long before it expires.
+const ACCESS_REFRESH_WINDOW_SECONDS: i64 = 300;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncTrigger {
     /// Health hysteresis reconnected the terminal.
@@ -363,6 +366,10 @@ async fn should_run_online_pass(state: &AppState) -> Result<bool, PosError> {
     if state.pos_state() == PosState::OnlineSyncing {
         return Ok(true);
     }
+    let view = state.session().view().await;
+    if !view.has_access_token || access_expiring(&view, state.session().now()) {
+        return Ok(true);
+    }
     let database = state.session().database().await?;
     let repositories = Repositories::new(&database);
     if repositories.outbox.pending_count().await? > 0 {
@@ -393,7 +400,7 @@ fn access_expiring(
     let Some(expires_at) = view.access_expires_at.as_deref().and_then(parse_timestamp) else {
         return false;
     };
-    expires_at <= now + chrono::Duration::seconds(60)
+    expires_at <= now + chrono::Duration::seconds(ACCESS_REFRESH_WINDOW_SECONDS)
 }
 
 async fn handle_refresh_error(state: &AppState, error: PosError) -> PosError {
@@ -711,6 +718,16 @@ mod tests {
             })))
             .mount(server)
             .await;
+    }
+
+    async fn refresh_requests(server: &MockServer) -> usize {
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .iter()
+            .filter(|request| String::from_utf8_lossy(&request.body).contains("mutation Refresh"))
+            .count()
     }
 
     fn page_info(total: i64) -> Value {
@@ -1817,6 +1834,144 @@ mod tests {
                 .count(),
             3
         );
+
+        fixture.shutdown().await;
+    }
+
+    // Manual ticks use the fixed session clock; no wall-clock sleep is needed.
+    // Tokio paused time is avoided here because reqwest's timers auto-advance
+    // while the mock request is in flight.
+    #[tokio::test]
+    async fn idle_online_refreshes_an_expiring_access_token_once() {
+        let server = MockServer::start().await;
+        mount_health(&server, 200).await;
+        mount_nonce(&server).await;
+        mount_refresh_ok(&server).await;
+        mount_catalog(&server, json!([]), json!([])).await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(EXPIRING_ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        let mut monitor = HealthMonitor::default();
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("idle refresh tick");
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .iter()
+                .filter(|request| request.url.path() == "/healthz")
+                .count(),
+            1,
+            "the health probe must reach the mock before the refresh assertion"
+        );
+        assert_eq!(refresh_requests(&server).await, 1);
+        assert!(
+            fixture
+                .state
+                .sync_status()
+                .await
+                .expect("sync status")
+                .last_sync_at
+                .is_some()
+        );
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("fresh-token tick");
+        assert_eq!(
+            refresh_requests(&server).await,
+            1,
+            "a fresh token must not trigger another refresh"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn access_refresh_window_is_five_minutes() {
+        let now = parse_timestamp(SERVER_TIME).expect("now");
+        let mut view = crate::auth::session::SessionView {
+            has_access_token: true,
+            access_expires_at: Some(EXPIRING_ACCESS_EXPIRES.to_owned()),
+            ..crate::auth::session::SessionView::default()
+        };
+        assert!(
+            access_expiring(&view, now),
+            "a token expiring in four minutes must be refreshed"
+        );
+        view.access_expires_at = Some("2026-12-09T10:06:00.000Z".to_owned());
+        assert!(
+            !access_expiring(&view, now),
+            "a token outside the five-minute window must not refresh"
+        );
+    }
+
+    #[tokio::test]
+    async fn idle_online_with_a_fresh_token_does_not_refresh() {
+        let server = MockServer::start().await;
+        mount_health(&server, 200).await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        let mut monitor = HealthMonitor::default();
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("fresh idle tick");
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(refresh_requests(&server).await, 0);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queued_work_refreshes_an_expiring_access_token() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_refresh_ok(&server).await;
+        mount_batch_ok(&server).await;
+        mount_invoice(&server, "INV-1").await;
+        mount_catalog(&server, json!([]), json!([])).await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(EXPIRING_ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        seed_queued_sale(&fixture).await;
+
+        let outcome = ReconnectService::run_sync_pass(&fixture.state, SyncTrigger::Pending)
+            .await
+            .expect("queued refresh pass");
+        assert!(outcome.completed);
+        assert_eq!(outcome.batches, 1);
+        assert_eq!(refresh_requests(&server).await, 1);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
 
         fixture.shutdown().await;
     }

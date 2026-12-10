@@ -4081,6 +4081,46 @@ mod tests {
     async fn unlock_wakes_the_loop_only_after_the_state_transition() {
         let server = MockServer::start().await;
         mount_health_ok(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/auth/nonce"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "nonce": "nonce-1",
+                "serverTime": LOGIN_SERVER_TIME,
+                "expiresAt": "2026-12-09T10:02:00.000Z"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation Refresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"refresh": {
+                    "accessToken": "access-1",
+                    "refreshToken": "refresh-2",
+                    "offlineToken": "offline-1",
+                    "accessExpiresAt": "2026-12-09T10:20:00.000Z",
+                    "refreshExpiresAt": "2026-12-16T10:00:00.000Z",
+                    "offlineExpiresAt": "2026-12-16T10:00:00.000Z",
+                    "graceUntil": "2026-12-23T10:00:00.000Z",
+                    "serverTime": LOGIN_SERVER_TIME,
+                    "keySet": [],
+                    "user": {
+                        "id": DEVICE_USER,
+                        "username": "owner",
+                        "name": "Owner",
+                        "role": "OWNER",
+                        "isActive": true
+                    },
+                    "device": {
+                        "id": DEVICE_ID,
+                        "name": "Kasir Depan",
+                        "platform": "TAURI",
+                        "status": "ACTIVE"
+                    }
+                }}
+            })))
+            .mount(&server)
+            .await;
         let fixture = pin_fixture_with_auth(
             &server,
             DeviceStatus::Active,
@@ -4093,6 +4133,16 @@ mod tests {
             }),
         )
         .await;
+        Repositories::new(&fixture.database)
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "missing-sale".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue an unbatchable row to skip the catalog pull");
         let Fixture {
             _directory,
             state,
