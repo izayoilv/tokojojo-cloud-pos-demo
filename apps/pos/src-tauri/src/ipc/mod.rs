@@ -188,6 +188,8 @@ impl AppState {
             rejected: 0,
             quarantine: Vec::new(),
             rejected_items: Vec::new(),
+            queue_warning: false,
+            queue_blocked: false,
             device_status: auth.device_status,
             server_time: auth.server_time,
             offline_expires_at: auth.offline_expires_at,
@@ -225,6 +227,9 @@ impl AppState {
                 message: issue.message,
             })
             .collect();
+        let limits = crate::outbox::limits::check(&repositories, self.data_dir()).await?;
+        status.queue_warning = limits.warn;
+        status.queue_blocked = limits.blocked;
         Ok(status)
     }
 }

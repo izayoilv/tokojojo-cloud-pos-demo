@@ -627,6 +627,26 @@ impl SessionManager {
         });
     }
 
+    /// Test-only offline-token window install for command routing tests.
+    #[cfg(test)]
+    pub(crate) async fn install_test_offline_window(
+        &self,
+        offline_expires_at: &str,
+        grace_until: &str,
+    ) {
+        let mut session = self.inner.lock().await;
+        if let Some(inner) = session.as_mut() {
+            inner.auth = Some(AuthState {
+                user_id: inner.auth.as_ref().and_then(|auth| auth.user_id.clone()),
+                offline_token: Some(Zeroizing::new("offline-test-token".to_owned())),
+                offline_expires_at: Some(offline_expires_at.to_owned()),
+                grace_until: Some(grace_until.to_owned()),
+                updated_at: now_rfc3339(self.now()),
+                ..AuthState::default()
+            });
+        }
+    }
+
     #[cfg(test)]
     async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
         let session = self.inner.lock().await;

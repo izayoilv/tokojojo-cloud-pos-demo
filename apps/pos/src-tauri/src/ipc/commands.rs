@@ -25,9 +25,13 @@ use crate::catalog::{
 use crate::db::repos::Repositories;
 use crate::db::repos::customers::Customer;
 use crate::db::repos::meta::DeviceStatus as DbDeviceStatus;
-use crate::db::repos::sales::{PaymentMethod as DbPaymentMethod, SaleHistoryFilter};
+use crate::db::repos::sales::{
+    PaymentMethod as DbPaymentMethod, SaleHistoryFilter, SaleSource as DbSaleSource,
+};
 use crate::db::repos::users::LocalUser;
-use crate::error::{AUTH_REQUIRED, BLOCKED, PosError, SESSION_LOCKED, SYNC_UNAVAILABLE};
+use crate::error::{
+    AUTH_REQUIRED, BLOCKED, PosError, SALE_BLOCKED, SESSION_LOCKED, SHIFT_BLOCKED, SYNC_UNAVAILABLE,
+};
 use crate::ipc::AppState;
 use crate::ipc::dto::{
     AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
@@ -37,6 +41,7 @@ use crate::ipc::dto::{
 };
 use crate::ipc::events;
 use crate::printing::{PaperSize, ReceiptPrinter, SystemDialogPrinter};
+use crate::sales::offline::OfflineSaleService;
 use crate::sales::receipt::{ReceiptPrintView, ReceiptService};
 use crate::sales::service::{
     SaleItemRequest, SaleOutcome, SalePaymentRequest, SaleRequest, SaleService, sale_view,
@@ -402,9 +407,25 @@ pub async fn update_settings_impl(
 
 pub async fn open_shift_impl(state: &AppState, opening_cash: &str) -> Result<ShiftView, PosError> {
     let selected = selected_user(state).await?;
-    match ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash).await {
-        Ok(shift) => Ok(shift),
-        Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
+    match state.pos_state() {
+        PosState::Offline | PosState::Grace => {
+            match ShiftService::open_offline_shift(state.session(), &selected, opening_cash).await {
+                Ok(shift) => Ok(shift),
+                Err(error) => Err(map_local_cashier_error(state, &selected, error).await),
+            }
+        }
+        PosState::Online | PosState::OnlineSyncing => {
+            match ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash)
+                .await
+            {
+                Ok(shift) => Ok(shift),
+                Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
+            }
+        }
+        _ => Err(PosError::new(
+            SHIFT_BLOCKED,
+            "the terminal cannot open a shift in its current state",
+        )),
     }
 }
 
@@ -432,6 +453,31 @@ pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, P
 
 pub async fn close_shift_impl(state: &AppState, actual_cash: &str) -> Result<ShiftView, PosError> {
     let selected = selected_user(state).await?;
+    let database = state.session().database().await?;
+    let local = Repositories::new(&database)
+        .shifts
+        .current_shift(&selected.id)
+        .await?;
+    let offline = match state.pos_state() {
+        PosState::Offline | PosState::Grace => true,
+        PosState::Online | PosState::OnlineSyncing => local
+            .as_ref()
+            .is_some_and(|shift| shift.server_id.is_none()),
+        _ => {
+            return Err(PosError::new(
+                SHIFT_BLOCKED,
+                "the terminal cannot close a shift in its current state",
+            ));
+        }
+    };
+    if offline {
+        return match ShiftService::close_offline_shift(state.session(), &selected, actual_cash)
+            .await
+        {
+            Ok(shift) => Ok(shift),
+            Err(error) => Err(map_local_cashier_error(state, &selected, error).await),
+        };
+    }
     match ShiftService::close_shift(state.client(), state.session(), &selected, actual_cash).await {
         Ok(shift) => Ok(shift),
         Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
@@ -450,8 +496,52 @@ pub async fn create_sale_impl(
         online: allows_online_sale(state.pos_state(), auth.has_access),
     };
     let request = sale_request_from_view(request);
-    match SaleService::create_sale(state.client(), state.session(), &selected, &request, gates)
-        .await
+
+    match state.pos_state() {
+        PosState::Offline | PosState::Grace => {
+            if !gates.local {
+                return Err(PosError::new(
+                    SALE_BLOCKED,
+                    "this terminal cannot settle sales in its current state",
+                ));
+            }
+            let source = if state.pos_state() == PosState::Grace {
+                DbSaleSource::Grace
+            } else {
+                DbSaleSource::Offline
+            };
+            match OfflineSaleService::create_sale(state.session(), &selected, &request, source)
+                .await
+            {
+                Ok(outcome) => Ok(outcome),
+                Err(error) => Err(map_local_cashier_error(state, &selected, error).await),
+            }
+        }
+        PosState::Online | PosState::OnlineSyncing => {
+            create_online_sale(state, &selected, &request, gates).await
+        }
+        _ => {
+            // Task 17 gate policy: Lock/Blocked/AuthRequired/Pending/Enrollment
+            // have no sale session. HardLock still may sell online with a valid
+            // access token; the online engine then applies `gates.local`.
+            if !gates.local && !gates.online {
+                return Err(PosError::new(
+                    SALE_BLOCKED,
+                    "this terminal cannot settle sales in its current state",
+                ));
+            }
+            create_online_sale(state, &selected, &request, gates).await
+        }
+    }
+}
+
+async fn create_online_sale(
+    state: &AppState,
+    selected: &LocalUser,
+    request: &SaleRequest,
+    gates: crate::sales::service::SaleGates,
+) -> Result<SaleOutcome, PosError> {
+    match SaleService::create_sale(state.client(), state.session(), selected, request, gates).await
     {
         Ok(outcome) => {
             if !outcome.synced {
@@ -470,7 +560,7 @@ pub async fn create_sale_impl(
                 );
                 return Err(error);
             }
-            Err(map_cashier_api_error(state, &selected, error).await)
+            Err(map_cashier_api_error(state, selected, error).await)
         }
     }
 }
@@ -562,6 +652,22 @@ async fn map_device_api_error(state: &AppState, error: PosError) -> PosError {
     let error = state.session().apply_api_error(error).await;
     if error.code == BLOCKED {
         state.set_state(PosState::Blocked, Some("device blocked"));
+    }
+    error
+}
+
+/// Maps an error from an offline service that never called the API.
+///
+/// A local `USER_DISABLED` is a disabled cashier row, not a device-account
+/// answer: deactivate that cashier and clear the selection without the `Me`
+/// preflight, and never block the terminal for it.
+async fn map_local_cashier_error(
+    state: &AppState,
+    selected: &LocalUser,
+    error: PosError,
+) -> PosError {
+    if error.code == USER_DISABLED {
+        deactivate_local_cashier(state, &selected.id).await;
     }
     error
 }
@@ -1697,6 +1803,58 @@ mod tests {
         .await;
     }
 
+    async fn seed_offline_cart(fixture: &Fixture) {
+        seed_device_key(&fixture.database).await;
+        seed_catalog(&fixture.database).await;
+        seed_stock(fixture, "10").await;
+        seed_user(fixture, &local_user("cashier-1", "Budi", UserRole::Cashier)).await;
+        select_user(fixture, "cashier-1").await;
+        let shift = local_shift("offline-shift-1", None, "cashier-1");
+        Repositories::new(&fixture.database)
+            .shifts
+            .open_local_shift(&shift)
+            .await
+            .expect("seed offline shift");
+    }
+
+    async fn install_offline_window(fixture: &Fixture) {
+        let now = Utc::now();
+        fixture
+            .state
+            .session()
+            .install_test_offline_window(
+                &(now + Duration::hours(1)).to_rfc3339(),
+                &(now + Duration::days(1)).to_rfc3339(),
+            )
+            .await;
+    }
+
+    async fn fill_queue(fixture: &Fixture, target: i64) {
+        let pending = Repositories::new(&fixture.database)
+            .outbox
+            .pending_count()
+            .await
+            .expect("pending");
+        let needed = target - pending;
+        fixture
+            .database
+            .connection()
+            .call(move |connection| {
+                let transaction = connection.transaction()?;
+                for index in 0..needed {
+                    transaction.execute(
+                        "INSERT INTO sync_queue (
+                            item_type, item_id, status, created_at, updated_at
+                         ) VALUES ('SALE', ?1, 'PENDING', ?2, ?2)",
+                        rusqlite::params![format!("filler-{target}-{index}"), TIMESTAMP],
+                    )?;
+                }
+                transaction.commit()
+            })
+            .await
+            .expect("fill queue");
+    }
+
     fn electronic_request() -> SaleRequestView {
         let mut request = sale_request();
         request.payments = vec![SalePaymentRequestView {
@@ -2276,6 +2434,278 @@ mod tests {
                 .expect("acting header"),
             "cashier-1"
         );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn offline_open_shift_routes_to_the_local_shift_without_an_api_attempt() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        fixture.state.set_state(PosState::Offline, None);
+
+        let view = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect("offline open shift");
+
+        let parsed = uuid::Uuid::parse_str(&view.id).expect("client shift uuid");
+        assert_eq!(parsed.get_version_num(), 7);
+        assert_eq!(view.server_id, None);
+        assert_eq!(view.source, crate::ipc::dto::ShiftSource::Offline);
+        assert_eq!(view.sync_state, crate::ipc::dto::SyncState::Pending);
+        let repositories = Repositories::new(&fixture.database);
+        let queue = repositories.outbox.list_pending(10).await.expect("queue");
+        assert_eq!(queue.len(), 1);
+        assert_eq!(
+            queue[0].item_type,
+            crate::db::repos::outbox::SyncItemType::Shift
+        );
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "OFFLINE open must not attempt the API"
+        );
+
+        let repeat = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("duplicate offline open");
+        assert_eq!(repeat.code, crate::api::error::CONFLICT);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn offline_close_shift_routes_to_the_local_close_without_an_api_attempt() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_offline_cart(&fixture).await;
+        fixture.state.set_state(PosState::Offline, None);
+
+        let view = close_shift_impl(&fixture.state, "100000")
+            .await
+            .expect("offline close shift");
+
+        assert_eq!(view.id, "offline-shift-1");
+        assert_eq!(view.status, crate::ipc::dto::ShiftStatus::Closed);
+        assert_eq!(view.expected_cash.as_deref(), Some("100000"));
+        assert_eq!(view.actual_cash.as_deref(), Some("100000"));
+        assert_eq!(view.sync_state, crate::ipc::dto::SyncState::Pending);
+        let repositories = Repositories::new(&fixture.database);
+        let queue = repositories.outbox.list_pending(10).await.expect("queue");
+        assert!(queue.iter().any(|item| {
+            item.item_type == crate::db::repos::outbox::SyncItemType::Shift
+                && item.item_id == "offline-shift-1"
+        }));
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "OFFLINE close must not attempt the API"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn offline_sale_routes_to_the_local_engine_without_an_api_attempt() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_offline_cart(&fixture).await;
+        install_offline_window(&fixture).await;
+        fixture.state.set_state(PosState::Offline, None);
+
+        let outcome = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect("offline cash sale");
+
+        assert!(!outcome.synced);
+        assert!(!outcome.duplicate);
+        assert_eq!(outcome.sale.source, crate::ipc::dto::SaleSource::Offline);
+        assert_eq!(outcome.sale.sync_state, crate::ipc::dto::SyncState::Pending);
+        assert_eq!(outcome.sale.shift_id, "offline-shift-1");
+        let repositories = Repositories::new(&fixture.database);
+        assert_eq!(
+            repositories
+                .stock
+                .get_stock_balance("product-1", StockLocation::Store)
+                .await
+                .expect("stock")
+                .expect("balance")
+                .qty,
+            "9"
+        );
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            2,
+            "shift + sale are queued"
+        );
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "OFFLINE sale must not attempt the API"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn grace_sale_routes_to_the_local_engine_and_keeps_the_grace_source() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_offline_cart(&fixture).await;
+        install_offline_window(&fixture).await;
+        fixture.state.set_state(PosState::Grace, None);
+
+        let outcome = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect("grace cash sale");
+
+        assert_eq!(outcome.sale.source, crate::ipc::dto::SaleSource::Grace);
+        assert!(!outcome.synced);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn blocked_states_reject_shift_commands_before_any_write() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        fixture.state.set_state(PosState::HardLock, None);
+
+        let open = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("hard-locked open");
+        assert_eq!(open.code, crate::error::SHIFT_BLOCKED);
+        let close = close_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("hard-locked close");
+        assert_eq!(close.code, crate::error::SHIFT_BLOCKED);
+
+        let repositories = Repositories::new(&fixture.database);
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            0
+        );
+        assert!(
+            repositories
+                .shifts
+                .current_shift("cashier-1")
+                .await
+                .expect("current shift")
+                .is_none()
+        );
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn local_cashier_disabled_error_deactivates_without_the_me_preflight() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let user = local_user("cashier-1", "Budi", UserRole::Cashier);
+        seed_user(&fixture, &user).await;
+        select_user(&fixture, "cashier-1").await;
+        fixture.state.set_state(PosState::Offline, None);
+
+        let error = map_local_cashier_error(
+            &fixture.state,
+            &user,
+            PosError::new(USER_DISABLED, "the selected local user is disabled"),
+        )
+        .await;
+
+        assert_eq!(error.code, USER_DISABLED);
+        let repositories = Repositories::new(&fixture.database);
+        let stored = repositories
+            .users
+            .find_user("cashier-1")
+            .await
+            .expect("find user")
+            .expect("user row");
+        assert!(!stored.is_active, "the disabled cashier is deactivated");
+        assert_eq!(
+            repositories
+                .settings
+                .get(crate::auth::local_users::LAST_LOCAL_USER_KEY)
+                .await
+                .expect("selection"),
+            None,
+            "the disabled cashier selection is cleared"
+        );
+        assert_eq!(
+            fixture.state.pos_state(),
+            PosState::Offline,
+            "a local cashier error must not block the device"
+        );
+        assert!(fixture.state.auth_view().await.has_access);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "no Me preflight for a local cashier error"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sync_status_exposes_queue_warning_and_blocked_flags() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        fill_queue(&fixture, 500).await;
+
+        let status = sync_status_impl(&fixture.state).await.expect("sync status");
+        assert_eq!(status.pending, 500);
+        assert!(status.queue_warning);
+        assert!(!status.queue_blocked);
+
+        fill_queue(&fixture, 10_000).await;
+        let blocked = sync_status_impl(&fixture.state)
+            .await
+            .expect("blocked status");
+        assert_eq!(blocked.pending, 10_000);
+        assert!(blocked.queue_warning);
+        assert!(blocked.queue_blocked);
+
+        let bootstrap = bootstrap_impl(&fixture.state).await.expect("bootstrap");
+        assert!(bootstrap.sync.queue_warning);
+        assert!(bootstrap.sync.queue_blocked);
 
         fixture.shutdown().await;
     }

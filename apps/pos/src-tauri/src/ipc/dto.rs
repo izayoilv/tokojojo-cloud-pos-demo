@@ -411,6 +411,10 @@ pub struct SyncStatusView {
     pub quarantine: Vec<QuarantineItemView>,
     /// `sync_batch_items` rows with status `REJECTED`.
     pub rejected_items: Vec<RejectedItemView>,
+    /// The queue reached the 500-row warning threshold; non-blocking.
+    pub queue_warning: bool,
+    /// New local writes are blocked by the 10,000-row or 500 MB limit.
+    pub queue_blocked: bool,
     pub device_status: Option<DeviceStatus>,
     pub server_time: Option<String>,
     pub offline_expires_at: Option<String>,
@@ -862,6 +866,8 @@ mod tests {
                 code: Some("SYNC_REJECTED".to_owned()),
                 message: Some("ditolak".to_owned()),
             }],
+            queue_warning: true,
+            queue_blocked: true,
             device_status: Some(DeviceStatus::Active),
             server_time: Some("2026-12-09T10:00:00.000Z".to_owned()),
             offline_expires_at: Some("2026-12-12T10:00:00.000Z".to_owned()),
@@ -875,6 +881,8 @@ mod tests {
         assert_eq!(json["graceUntil"], "2026-12-19T10:00:00.000Z");
         assert_eq!(json["quarantine"][0]["itemId"], "sale-1");
         assert_eq!(json["rejectedItems"][0]["code"], "SYNC_REJECTED");
+        assert_eq!(json["queueWarning"], true);
+        assert_eq!(json["queueBlocked"], true);
         assert!(json.get("offline_expires_at").is_none());
         for forbidden in ["accessToken", "refreshToken", "offlineToken", "signature"] {
             assert!(
