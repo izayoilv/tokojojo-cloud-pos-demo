@@ -42,6 +42,7 @@ interface NativeSession {
   keyId: string;
   privateKey: KeyObject;
   accessToken: string;
+  refreshToken: string;
   offlineToken: string;
   offlineExpiresAt: string;
   graceUntil: string;
@@ -293,6 +294,7 @@ async function loginDevice(
   assert.equal(login.body.errors, undefined, JSON.stringify(login.body));
   const payload = login.body.data?.login as {
     accessToken: string;
+    refreshToken: string;
     offlineToken: string | null;
     offlineExpiresAt: string | null;
     graceUntil: string | null;
@@ -303,7 +305,60 @@ async function loginDevice(
     keyId,
     privateKey,
     accessToken: payload.accessToken,
+    refreshToken: payload.refreshToken,
     offlineToken: payload.offlineToken ?? "",
+    offlineExpiresAt: payload.offlineExpiresAt ?? "",
+    graceUntil: payload.graceUntil ?? "",
+  };
+}
+
+async function refreshSession(
+  server: TestServer,
+  session: NativeSession,
+): Promise<NativeSession> {
+  const headers = await signedDeviceHeaders(
+    server,
+    session,
+    "refresh",
+    session.refreshToken,
+  );
+  const result = await graphql(
+    server,
+    `
+      mutation ($input: RefreshInput!) {
+        refresh(input: $input) {
+          accessToken
+          refreshToken
+          offlineToken
+          offlineExpiresAt
+          graceUntil
+        }
+      }
+    `,
+    {
+      variables: { input: { refreshToken: session.refreshToken } },
+      headers: {
+        "x-client-platform": "TAURI",
+        "x-device-id": session.deviceId,
+        "x-device-key-id": session.keyId,
+        ...headers,
+      },
+    },
+  );
+  assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+  const payload = result.body.data?.refresh as {
+    accessToken: string;
+    refreshToken: string;
+    offlineToken: string | null;
+    offlineExpiresAt: string | null;
+    graceUntil: string | null;
+  };
+  assert.ok(payload.offlineToken);
+  return {
+    ...session,
+    accessToken: payload.accessToken,
+    refreshToken: payload.refreshToken,
+    offlineToken: payload.offlineToken,
     offlineExpiresAt: payload.offlineExpiresAt ?? "",
     graceUntil: payload.graceUntil ?? "",
   };
@@ -404,9 +459,7 @@ function makeOrder(input: {
   const base: Record<string, unknown> = {
     clientOrderId: input.clientOrderId ?? crypto.randomUUID(),
     clientSeq: input.clientSeq ?? "1",
-    clientCreatedAt: (input.clientCreatedAt ?? new Date())
-      .toISOString()
-      .replace(/\.\d{3}Z$/, "Z"),
+    clientCreatedAt: (input.clientCreatedAt ?? new Date()).toISOString(),
     shiftId: input.shiftId,
     ...(input.customerId ? { customerId: input.customerId } : {}),
     items: [
@@ -787,6 +840,249 @@ test("cashier password reset does not invalidate queued offline orders", async (
     const [sale] = await testSql`
       select user_id from sales where id = ${payload.orders[0]?.serverId}`;
     assert.equal(sale.user_id, cashier.id);
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync accepts an order queued before a TAURI refresh revokes its offline token", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    const [queuedToken] = await testSql`
+      select jti from offline_tokens
+      where device_id = ${session.deviceId} and revoked_at is null
+      limit 1`;
+    assert.ok(queuedToken);
+
+    const shiftId = crypto.randomUUID();
+    const clientCreatedAt = new Date();
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(clientCreatedAt.getTime() - 5 * 60 * 1000),
+    });
+    const clientOrderId = crypto.randomUUID();
+    const order = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId,
+      clientCreatedAt,
+    });
+
+    const refreshed = await refreshSession(server, session);
+    const [revoked] = await testSql`
+      select revoked_at from offline_tokens where jti = ${queuedToken.jti}`;
+    assert.ok(revoked.revoked_at instanceof Date);
+    const [activeTokens] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${session.deviceId} and revoked_at is null`;
+    assert.equal(activeTokens.total, 1);
+
+    const result = await syncBatch(
+      server,
+      refreshed,
+      makeBatch({ shifts: [shift], orders: [order] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        code: string | null;
+        serverId: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.code, null);
+    assert.ok(payload.orders[0]?.serverId);
+
+    const [sale] = await testSql`
+      select user_id, source, client_order_id
+      from sales where id = ${payload.orders[0]?.serverId}`;
+    assert.equal(sale.user_id, cashier.id);
+    assert.equal(sale.source, "OFFLINE");
+    assert.equal(sale.client_order_id, clientOrderId);
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync accepts an order queued after a TAURI refresh", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    const refreshed = await refreshSession(server, session);
+
+    const shiftId = crypto.randomUUID();
+    const clientCreatedAt = new Date();
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(clientCreatedAt.getTime() - 5 * 60 * 1000),
+    });
+    const order = makeOrder({
+      session: refreshed,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientCreatedAt,
+    });
+
+    const result = await syncBatch(
+      server,
+      refreshed,
+      makeBatch({ shifts: [shift], orders: [order] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        code: string | null;
+        serverId: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.code, null);
+    assert.ok(payload.orders[0]?.serverId);
+
+    const [sale] = await testSql`
+      select user_id, source from sales
+      where id = ${payload.orders[0]?.serverId}`;
+    assert.equal(sale.user_id, cashier.id);
+    assert.equal(sale.source, "OFFLINE");
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync rejects an order created before the offline token was issued", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+
+    const shiftId = crypto.randomUUID();
+    const clientCreatedAt = new Date(Date.now() - 5 * 60 * 1000);
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(clientCreatedAt.getTime() - 5 * 60 * 1000),
+    });
+    const clientOrderId = crypto.randomUUID();
+    const order = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId,
+      clientCreatedAt,
+    });
+
+    const result = await syncBatch(
+      server,
+      session,
+      makeBatch({ shifts: [shift], orders: [order] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        code: string | null;
+        serverId: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "REJECTED");
+    assert.equal(payload.orders[0]?.code, "OFFLINE_TOKEN_EXPIRED");
+    assert.equal(payload.orders[0]?.serverId, null);
+
+    const [sales] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${session.deviceId}
+        and client_order_id = ${clientOrderId}`;
+    assert.equal(sales.total, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("sync rejects an order whose offline token was revoked before it was created", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const session = await enrollAndLogin(server, owner, "TAURI");
+    const product = await productFixture();
+    await testSql`
+      update offline_tokens
+      set issued_at = now() - interval '2 hours',
+          revoked_at = now() - interval '30 minutes'
+      where device_id = ${session.deviceId} and revoked_at is null`;
+
+    const shiftId = crypto.randomUUID();
+    const clientCreatedAt = new Date(Date.now() - 15 * 60 * 1000);
+    const shift = shiftInput({
+      id: shiftId,
+      userId: cashier.id,
+      openedAtClient: new Date(clientCreatedAt.getTime() - 5 * 60 * 1000),
+    });
+    const clientOrderId = crypto.randomUUID();
+    const order = makeOrder({
+      session,
+      shiftId,
+      cashierId: cashier.id,
+      productId: product.productId,
+      productUnitId: product.productUnitId,
+      clientOrderId,
+      clientCreatedAt,
+    });
+
+    const result = await syncBatch(
+      server,
+      session,
+      makeBatch({ shifts: [shift], orders: [order] }),
+    );
+    assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+    const payload = result.body.data?.syncOfflineBatch as {
+      shifts: Array<{ status: string }>;
+      orders: Array<{
+        status: string;
+        code: string | null;
+        serverId: string | null;
+      }>;
+    };
+    assert.equal(payload.shifts[0]?.status, "ACCEPTED");
+    assert.equal(payload.orders[0]?.status, "REJECTED");
+    assert.equal(payload.orders[0]?.code, "OFFLINE_TOKEN_EXPIRED");
+    assert.equal(payload.orders[0]?.serverId, null);
+
+    const [sales] = await testSql`
+      select count(*)::int as total from sales
+      where device_id = ${session.deviceId}
+        and client_order_id = ${clientOrderId}`;
+    assert.equal(sales.total, 0);
   } finally {
     await server.close();
   }
@@ -1235,7 +1531,8 @@ test("grace orders are accepted as FLAGGED and audited", async () => {
     const product = await productFixture();
     await testSql`
       update offline_tokens
-      set expires_at = now() - interval '1 hour',
+      set issued_at = now() - interval '1 hour',
+          expires_at = now() - interval '1 hour',
           grace_until = now() + interval '1 day'
       where device_id = ${session.deviceId} and rotated_at is null`;
 

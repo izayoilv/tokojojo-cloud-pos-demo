@@ -13,6 +13,7 @@ import {
   insertSyncBatch,
   latestOfflineTokenForDevice,
   offlineTokenForDeviceAt,
+  type OfflineTokenRow,
   type SyncBatchRow,
   touchDevice,
   updateSyncBatchCounts,
@@ -48,6 +49,26 @@ function isUuid(value: string): boolean {
 
 function sameUuid(left: string, right: string): boolean {
   return left.toLowerCase() === right.toLowerCase();
+}
+
+// A queued order is authorized by the token that was valid when the order was
+// created. Later rotation or revocation (for example the offline token
+// rotation performed by a TAURI refresh) must not invalidate a sale that was
+// already recorded offline.
+function isTokenValidAt(
+  token: OfflineTokenRow | null,
+  at: Date,
+): token is OfflineTokenRow {
+  if (!token) return false;
+  const atMs = at.getTime();
+  if (new Date(token.issuedAt).getTime() > atMs) return false;
+  if (token.revokedAt && new Date(token.revokedAt).getTime() <= atMs) {
+    return false;
+  }
+  if (token.rotatedAt && new Date(token.rotatedAt).getTime() <= atMs) {
+    return false;
+  }
+  return true;
 }
 
 export interface SyncShiftInputView {
@@ -810,7 +831,7 @@ async function processOrder(
   }
 
   const token = await offlineTokenForDeviceAt(proof.device.id, clientCreatedAt);
-  if (!token || token.revokedAt) {
+  if (!isTokenValidAt(token, clientCreatedAt)) {
     await rejectOrder(context, proof, order, batchId, "OFFLINE_TOKEN_EXPIRED");
     return {
       clientId: order.clientOrderId,

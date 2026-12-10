@@ -4244,7 +4244,7 @@ test("password reset invalidates native access, refresh, offline, and web tokens
     const orderBase: Record<string, unknown> = {
       clientOrderId: randomUUID(),
       clientSeq: "1",
-      clientCreatedAt: openedAtClient.toISOString().replace(/\.\d{3}Z$/, "Z"),
+      clientCreatedAt: openedAtClient.toISOString(),
       shiftId: syncShiftId,
       items: [
         {
@@ -4316,7 +4316,7 @@ test("password reset invalidates native access, refresh, offline, and web tokens
       }
     ).orders[0];
     assert.equal(syncOrder?.status, "REJECTED");
-    assert.equal(syncOrder?.code, "OFFLINE_TOKEN_EXPIRED");
+    assert.equal(syncOrder?.code, "UNAUTHENTICATED");
 
     const oldWeb = await graphql(
       server,
