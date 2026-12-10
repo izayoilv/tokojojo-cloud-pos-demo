@@ -46,6 +46,7 @@ use crate::sales::service::{
 };
 use crate::shifts::service::{ShiftService, shift_view};
 use crate::sync::health::Connectivity;
+use crate::sync::reconcile::ReconcileService;
 use crate::sync::reconnect::ReconnectService;
 use crate::sync::state::{
     OfflineAuthorization, PosEvent, PosState, allows_local_settlement, allows_online_sale,
@@ -615,11 +616,7 @@ pub async fn sync_now_impl(state: &AppState) -> Result<SyncStatusView, PosError>
 }
 
 pub async fn retry_quarantine_impl(state: &AppState) -> Result<SyncStatusView, PosError> {
-    let database = state.session().database().await?;
-    Repositories::new(&database)
-        .outbox
-        .retry_quarantined(&state.session().now_rfc3339())
-        .await?;
+    ReconcileService::retry_quarantine(state.session()).await?;
     state.notify_sync();
     state.sync_status().await
 }

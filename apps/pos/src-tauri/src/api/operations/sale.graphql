@@ -1,0 +1,8 @@
+query Sale($id: ID!) {
+  sale(id: $id) {
+    id
+    invoiceNo
+    clientOrderId
+    receivedAt
+  }
+}

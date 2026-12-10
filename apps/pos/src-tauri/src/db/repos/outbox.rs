@@ -136,6 +136,51 @@ pub struct SyncQueueStatus {
 /// Bound on operator-facing quarantine/rejected rows in status payloads.
 pub const MAX_SYNC_STATUS_ROWS: i64 = 100;
 
+/// `DUPLICATE` without a server id may be retried in a new batch this many
+/// times before it is quarantined for support.
+pub const DUPLICATE_NULL_LIMIT: i64 = 5;
+
+/// Stable quarantine code for a duplicate result without a server id.
+pub const DUPLICATE_NULL_CODE: &str = "DUPLICATE_NULL";
+
+/// One reconciled batch-item outcome to apply in the batch transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchItemApply {
+    /// Accepted, duplicate with a server id, or flagged: the item is synced.
+    Synced {
+        status: SyncBatchItemStatus,
+        server_id: String,
+        code: Option<String>,
+        message: Option<String>,
+    },
+    /// The original batch was only partially processed. Requeue or quarantine
+    /// after [`DUPLICATE_NULL_LIMIT`] attempts; never mark synced.
+    DuplicateNull { message: String },
+    /// The server rejected the item. Quarantine with the server code/message.
+    Rejected {
+        code: String,
+        message: String,
+        server_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchItemApplyRequest {
+    pub item_type: SyncItemType,
+    pub item_id: String,
+    pub apply: BatchItemApply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BatchApplySummary {
+    pub accepted: u32,
+    pub duplicate: u32,
+    pub flagged: u32,
+    pub rejected: u32,
+    pub requeued: u32,
+    pub quarantined: u32,
+}
+
 pub struct OutboxRepository {
     connection: tokio_rusqlite::Connection,
 }
@@ -411,28 +456,28 @@ impl OutboxRepository {
     ) -> Result<Vec<SyncBatchItem>, PosError> {
         let client_batch_id = client_batch_id.to_owned();
         call(&self.connection, move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT batch_id, item_type, item_id, status, code, message,
-                        server_id, quarantined, created_at, updated_at
-                 FROM sync_batch_items
-                 WHERE batch_id = ?1
-                 ORDER BY CASE item_type WHEN 'SHIFT' THEN 0 ELSE 1 END, item_id",
-            )?;
-            let rows = statement.query_map(params![client_batch_id], |row| {
-                Ok(SyncBatchItem {
-                    batch_id: row.get(0)?,
-                    item_type: row.get(1)?,
-                    item_id: row.get(2)?,
-                    status: row.get(3)?,
-                    code: row.get(4)?,
-                    message: row.get(5)?,
-                    server_id: row.get(6)?,
-                    quarantined: row.get(7)?,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
-                })
-            })?;
-            rows.collect()
+            load_batch_items_in(connection, &client_batch_id)
+        })
+        .await
+    }
+
+    /// Applies every reconciled item result and completes the batch in one
+    /// transaction.
+    ///
+    /// Duplicate-null items are requeued into a new batch or quarantined after
+    /// [`DUPLICATE_NULL_LIMIT`] queue attempts. Rejected items are quarantined.
+    /// The batch must still be `IN_FLIGHT`; a second call cannot reapply it.
+    pub async fn apply_batch_results(
+        &self,
+        client_batch_id: &str,
+        items: &[BatchItemApplyRequest],
+        updated_at: &str,
+    ) -> Result<BatchApplySummary, PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        let items = items.to_vec();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            apply_batch_results_in(connection, &client_batch_id, &items, &updated_at)
         })
         .await
     }
@@ -575,6 +620,404 @@ pub(crate) fn requeue_in(
             updated_at = excluded.updated_at",
         params![item_type.as_str(), item_id, created_at, updated_at],
     )?;
+    Ok(())
+}
+
+fn load_batch_items_in(
+    connection: &rusqlite::Connection,
+    client_batch_id: &str,
+) -> rusqlite::Result<Vec<SyncBatchItem>> {
+    let mut statement = connection.prepare(
+        "SELECT batch_id, item_type, item_id, status, code, message,
+                server_id, quarantined, created_at, updated_at
+         FROM sync_batch_items
+         WHERE batch_id = ?1
+         ORDER BY CASE item_type WHEN 'SHIFT' THEN 0 ELSE 1 END, item_id",
+    )?;
+    let rows = statement.query_map(params![client_batch_id], |row| {
+        Ok(SyncBatchItem {
+            batch_id: row.get(0)?,
+            item_type: row.get(1)?,
+            item_id: row.get(2)?,
+            status: row.get(3)?,
+            code: row.get(4)?,
+            message: row.get(5)?,
+            server_id: row.get(6)?,
+            quarantined: row.get(7)?,
+            created_at: row.get(8)?,
+            updated_at: row.get(9)?,
+        })
+    })?;
+    rows.collect()
+}
+
+fn apply_batch_results_in(
+    connection: &mut rusqlite::Connection,
+    client_batch_id: &str,
+    items: &[BatchItemApplyRequest],
+    updated_at: &str,
+) -> rusqlite::Result<BatchApplySummary> {
+    let transaction = connection.transaction()?;
+    let status: SyncBatchStatus = transaction.query_row(
+        "SELECT status FROM sync_batches WHERE client_batch_id = ?1",
+        params![client_batch_id],
+        |row| row.get(0),
+    )?;
+    if status != SyncBatchStatus::InFlight {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    let mut summary = BatchApplySummary::default();
+    for item in items {
+        match &item.apply {
+            BatchItemApply::Synced {
+                status,
+                server_id,
+                code,
+                message,
+            } => {
+                apply_synced_item_in(
+                    &transaction,
+                    client_batch_id,
+                    &item.item_type,
+                    &item.item_id,
+                    *status,
+                    server_id,
+                    code.as_deref(),
+                    message.as_deref(),
+                    updated_at,
+                )?;
+                match status {
+                    SyncBatchItemStatus::Accepted => summary.accepted += 1,
+                    SyncBatchItemStatus::Duplicate => summary.duplicate += 1,
+                    SyncBatchItemStatus::Flagged => summary.flagged += 1,
+                    SyncBatchItemStatus::Pending | SyncBatchItemStatus::Rejected => {
+                        unreachable!("only synced batch item statuses are applied")
+                    }
+                }
+            }
+            BatchItemApply::DuplicateNull { message } => {
+                apply_duplicate_null_in(
+                    &transaction,
+                    client_batch_id,
+                    &item.item_type,
+                    &item.item_id,
+                    message,
+                    updated_at,
+                    &mut summary,
+                )?;
+            }
+            BatchItemApply::Rejected {
+                code,
+                message,
+                server_id,
+            } => {
+                apply_rejected_item_in(
+                    &transaction,
+                    client_batch_id,
+                    &item.item_type,
+                    &item.item_id,
+                    code,
+                    message,
+                    server_id.as_deref(),
+                    updated_at,
+                )?;
+                summary.rejected += 1;
+            }
+        }
+    }
+
+    let has_failures = summary.rejected > 0 || summary.quarantined > 0;
+    let (error_code, error_message) = if has_failures {
+        (
+            Some("SYNC_REJECTED"),
+            Some(format!(
+                "{} item(s) rejected; {} quarantined",
+                summary.rejected, summary.quarantined
+            )),
+        )
+    } else {
+        (None, None)
+    };
+    let changed = transaction.execute(
+        "UPDATE sync_batches SET
+            status = 'COMPLETED',
+            last_error_code = ?2,
+            last_error_message = ?3,
+            updated_at = ?4
+         WHERE client_batch_id = ?1 AND status = 'IN_FLIGHT'",
+        params![client_batch_id, error_code, error_message, updated_at],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    transaction.commit()?;
+    Ok(summary)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_synced_item_in(
+    transaction: &rusqlite::Transaction<'_>,
+    client_batch_id: &str,
+    item_type: &SyncItemType,
+    item_id: &str,
+    status: SyncBatchItemStatus,
+    server_id: &str,
+    code: Option<&str>,
+    message: Option<&str>,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    let changed = match item_type {
+        SyncItemType::Sale => transaction.execute(
+            "UPDATE sales SET
+                server_id = ?2,
+                sync_state = 'SYNCED',
+                sync_error_code = NULL,
+                sync_error_message = NULL,
+                server_received_at = COALESCE(server_received_at, ?3),
+                updated_at = ?3
+             WHERE client_order_id = ?1",
+            params![item_id, server_id, updated_at],
+        )?,
+        SyncItemType::Shift => transaction.execute(
+            "UPDATE shifts SET
+                server_id = ?2,
+                sync_state = 'SYNCED',
+                sync_error_code = NULL,
+                sync_error_message = NULL,
+                server_received_at = COALESCE(server_received_at, ?3),
+                updated_at = ?3
+             WHERE client_shift_id = ?1",
+            params![item_id, server_id, updated_at],
+        )?,
+    };
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    let queue_changed = transaction.execute(
+        "UPDATE sync_queue SET
+            status = 'SYNCED',
+            next_attempt_at = NULL,
+            last_attempt_at = ?3,
+            last_error_code = NULL,
+            last_error_message = NULL,
+            updated_at = ?3
+         WHERE item_type = ?1 AND item_id = ?2",
+        params![item_type.as_str(), item_id, updated_at],
+    )?;
+    if queue_changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    let item_changed = transaction.execute(
+        "UPDATE sync_batch_items SET
+            status = ?4,
+            code = ?5,
+            message = ?6,
+            server_id = ?7,
+            quarantined = 0,
+            updated_at = ?8
+         WHERE batch_id = ?1 AND item_type = ?2 AND item_id = ?3",
+        params![
+            client_batch_id,
+            item_type.as_str(),
+            item_id,
+            status.as_str(),
+            code,
+            message,
+            server_id,
+            updated_at,
+        ],
+    )?;
+    if item_changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
+fn apply_duplicate_null_in(
+    transaction: &rusqlite::Transaction<'_>,
+    client_batch_id: &str,
+    item_type: &SyncItemType,
+    item_id: &str,
+    message: &str,
+    updated_at: &str,
+    summary: &mut BatchApplySummary,
+) -> rusqlite::Result<()> {
+    let attempts: i64 = transaction.query_row(
+        "SELECT attempts FROM sync_queue WHERE item_type = ?1 AND item_id = ?2",
+        params![item_type.as_str(), item_id],
+        |row| row.get(0),
+    )?;
+    let quarantine = attempts >= DUPLICATE_NULL_LIMIT;
+
+    if quarantine {
+        let changed = transaction.execute(
+            "UPDATE sync_queue SET
+                status = 'QUARANTINED',
+                batch_id = NULL,
+                next_attempt_at = NULL,
+                last_attempt_at = ?3,
+                last_error_code = ?4,
+                last_error_message = ?5,
+                updated_at = ?3
+             WHERE item_type = ?1 AND item_id = ?2",
+            params![
+                item_type.as_str(),
+                item_id,
+                updated_at,
+                DUPLICATE_NULL_CODE,
+                message,
+            ],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        mark_unsynced_item_in(
+            transaction,
+            item_type,
+            item_id,
+            DUPLICATE_NULL_CODE,
+            message,
+            updated_at,
+        )?;
+        summary.quarantined += 1;
+    } else {
+        let changed = transaction.execute(
+            "UPDATE sync_queue SET
+                status = 'PENDING',
+                batch_id = NULL,
+                next_attempt_at = NULL,
+                last_attempt_at = ?3,
+                last_error_code = ?4,
+                last_error_message = ?5,
+                updated_at = ?3
+             WHERE item_type = ?1 AND item_id = ?2",
+            params![
+                item_type.as_str(),
+                item_id,
+                updated_at,
+                DUPLICATE_NULL_CODE,
+                message,
+            ],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        summary.requeued += 1;
+    }
+
+    let item_changed = transaction.execute(
+        "UPDATE sync_batch_items SET
+            status = 'DUPLICATE',
+            code = ?4,
+            message = ?5,
+            quarantined = ?6,
+            updated_at = ?7
+         WHERE batch_id = ?1 AND item_type = ?2 AND item_id = ?3",
+        params![
+            client_batch_id,
+            item_type.as_str(),
+            item_id,
+            DUPLICATE_NULL_CODE,
+            message,
+            quarantine,
+            updated_at,
+        ],
+    )?;
+    if item_changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_rejected_item_in(
+    transaction: &rusqlite::Transaction<'_>,
+    client_batch_id: &str,
+    item_type: &SyncItemType,
+    item_id: &str,
+    code: &str,
+    message: &str,
+    server_id: Option<&str>,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    mark_unsynced_item_in(transaction, item_type, item_id, code, message, updated_at)?;
+
+    let queue_changed = transaction.execute(
+        "UPDATE sync_queue SET
+            status = 'QUARANTINED',
+            batch_id = NULL,
+            next_attempt_at = NULL,
+            last_attempt_at = ?3,
+            last_error_code = ?4,
+            last_error_message = ?5,
+            updated_at = ?3
+         WHERE item_type = ?1 AND item_id = ?2",
+        params![item_type.as_str(), item_id, updated_at, code, message],
+    )?;
+    if queue_changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    let item_changed = transaction.execute(
+        "UPDATE sync_batch_items SET
+            status = 'REJECTED',
+            code = ?4,
+            message = ?5,
+            server_id = ?6,
+            quarantined = 1,
+            updated_at = ?7
+         WHERE batch_id = ?1 AND item_type = ?2 AND item_id = ?3",
+        params![
+            client_batch_id,
+            item_type.as_str(),
+            item_id,
+            code,
+            message,
+            server_id,
+            updated_at,
+        ],
+    )?;
+    if item_changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
+fn mark_unsynced_item_in(
+    transaction: &rusqlite::Transaction<'_>,
+    item_type: &SyncItemType,
+    item_id: &str,
+    code: &str,
+    message: &str,
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    let changed = match item_type {
+        SyncItemType::Sale => transaction.execute(
+            "UPDATE sales SET
+                sync_state = 'QUARANTINED',
+                sync_error_code = ?2,
+                sync_error_message = ?3,
+                updated_at = ?4
+             WHERE client_order_id = ?1",
+            params![item_id, code, message, updated_at],
+        )?,
+        SyncItemType::Shift => transaction.execute(
+            "UPDATE shifts SET
+                sync_state = 'QUARANTINED',
+                sync_error_code = ?2,
+                sync_error_message = ?3,
+                updated_at = ?4
+             WHERE client_shift_id = ?1",
+            params![item_id, code, message, updated_at],
+        )?,
+    };
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
     Ok(())
 }
 

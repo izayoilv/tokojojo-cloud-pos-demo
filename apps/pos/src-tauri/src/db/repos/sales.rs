@@ -227,7 +227,8 @@ impl SalesRepository {
     /// CASH payment amounts for completed sales in one shift, used by the
     /// offline close expected-cash rule. Partial DEBT contributes only its CASH
     /// part; DEBT is never stored as a payment method.
-    /// Returns whether the shift still has SALE rows waiting in the outbox.
+    /// Returns whether the shift still has SALE rows waiting in the outbox or
+    /// quarantined for support.
     ///
     /// A server close would exclude those local sales from expected cash, so
     /// the command routes such shifts through the local close instead.
@@ -239,7 +240,7 @@ impl SalesRepository {
                     SELECT 1 FROM sync_queue q
                     JOIN sales s ON s.client_order_id = q.item_id
                     WHERE q.item_type = 'SALE'
-                      AND q.status IN ('PENDING', 'BATCHED')
+                      AND q.status IN ('PENDING', 'BATCHED', 'QUARANTINED')
                       AND s.shift_id = ?1
                  )",
                 params![shift_id],
@@ -307,6 +308,57 @@ impl SalesRepository {
                     row_to_sale,
                 )
                 .optional()
+        })
+        .await
+    }
+
+    /// Synced sales whose server invoice has not been fetched yet, oldest first.
+    pub async fn list_synced_sales_missing_invoice(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<LocalSale>, PosError> {
+        let limit = limit.max(0);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT {SALE_COLUMNS}
+                 FROM sales
+                 WHERE sync_state = 'SYNCED'
+                   AND server_id IS NOT NULL
+                   AND (invoice_no IS NULL OR invoice_no = '')
+                 ORDER BY created_at, client_order_id
+                 LIMIT ?1"
+            ))?;
+            let rows = statement.query_map(params![limit], row_to_sale)?;
+            rows.collect()
+        })
+        .await
+    }
+
+    /// Stores the server invoice and the server receive time for one sale.
+    pub async fn set_sale_invoice(
+        &self,
+        client_order_id: &str,
+        invoice_no: &str,
+        server_received_at: &str,
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let client_order_id = client_order_id.to_owned();
+        let invoice_no = invoice_no.to_owned();
+        let server_received_at = server_received_at.to_owned();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sales SET
+                    invoice_no = ?2,
+                    server_received_at = ?3,
+                    updated_at = ?4
+                 WHERE client_order_id = ?1",
+                params![client_order_id, invoice_no, server_received_at, updated_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
         })
         .await
     }
@@ -685,6 +737,11 @@ fn row_to_payment(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSalePayment>
         created_at: row.get(11)?,
     })
 }
+
+const SALE_COLUMNS: &str = "client_order_id, server_id, invoice_no, client_seq, shift_id,
+    user_id, username, user_name, customer_id, customer_name, settlement, source,
+    status, subtotal, discount, total_amount, signature, sync_state, sync_error_code,
+    sync_error_message, client_created_at, created_at, server_received_at, updated_at";
 
 fn row_to_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSale> {
     Ok(LocalSale {

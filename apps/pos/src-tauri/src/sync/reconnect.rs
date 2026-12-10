@@ -22,6 +22,7 @@ use crate::ipc::events;
 use crate::outbox::service::OutboxService;
 use crate::sync::batch::MAX_BATCH_ORDERS;
 use crate::sync::health::{Connectivity, HealthMonitor, HealthTransition, ONLINE_INTERVAL};
+use crate::sync::reconcile::{INVOICE_RETRY_LIMIT, ReconcileService};
 use crate::sync::state::{
     OfflineAuthorization, PosEvent, PosState, apply_offline_token_expiry, sync_allowed,
 };
@@ -184,17 +185,32 @@ impl ReconnectService {
         }
 
         let mut outcome = SyncPassOutcome::default();
-        if !sync_allowed(session.is_unlocked().await, state.pos_state()) {
-            return Ok(outcome);
-        }
-        if let Some(batch) = OutboxService::build_or_resume(session, MAX_BATCH_ORDERS).await? {
-            let _upload = match OutboxService::upload_batch(session, &batch).await {
+        loop {
+            if !sync_allowed(session.is_unlocked().await, state.pos_state()) {
+                return Ok(outcome);
+            }
+            let Some(batch) = OutboxService::build_or_resume(session, MAX_BATCH_ORDERS).await?
+            else {
+                break;
+            };
+            let upload = match OutboxService::upload_batch(session, &batch).await {
                 Ok(upload) => upload,
                 Err(error) => return Err(handle_pass_error(state, error).await),
             };
+            let applied = match ReconcileService::apply(session, &upload.client_batch_id).await {
+                Ok(applied) => applied,
+                Err(error) => return Err(handle_pass_error(state, error).await),
+            };
             outcome.batches += 1;
-            // Result application lands with reconciliation. Do not re-upload
-            // the same in-flight batch in this pass.
+            outcome.invoices = outcome.invoices.saturating_add(applied.invoices_fetched);
+            if outcome.batches >= MAX_DRAIN_BATCHES {
+                break;
+            }
+        }
+
+        match ReconcileService::retry_missing_invoices(session, INVOICE_RETRY_LIMIT).await {
+            Ok(fetched) => outcome.invoices = outcome.invoices.saturating_add(fetched),
+            Err(error) => return Err(handle_pass_error(state, error).await),
         }
 
         let database = session.database().await?;
@@ -319,7 +335,14 @@ async fn should_run_online_pass(state: &AppState) -> Result<bool, PosError> {
     }
     let database = state.session().database().await?;
     let repositories = Repositories::new(&database);
-    Ok(repositories.outbox.pending_count().await? > 0)
+    if repositories.outbox.pending_count().await? > 0 {
+        return Ok(true);
+    }
+    Ok(!repositories
+        .sales
+        .list_synced_sales_missing_invoice(1)
+        .await?
+        .is_empty())
 }
 
 async fn needs_refresh(state: &AppState, session: &SessionManager, trigger: SyncTrigger) -> bool {
@@ -410,7 +433,12 @@ mod tests {
     use crate::db::repos::Repositories;
     use crate::db::repos::auth::AuthState;
     use crate::db::repos::meta::DeviceStatus;
-    use crate::db::repos::outbox::SyncItemType;
+    use crate::db::repos::outbox::{SyncItemType, requeue_in};
+    use crate::db::repos::sales::{
+        LocalSale, LocalSaleItem, LocalSalePayment, PaymentMethod, SaleSettlement, SaleSource,
+        SaleStatus, SaleWrite,
+    };
+    use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, temp_db};
     use crate::ipc::AppState;
     use crate::ipc::dto::ConnectionState;
@@ -423,7 +451,11 @@ mod tests {
     const DEVICE_ID: &str = "11111111-1111-4111-8111-111111111111";
     const KEY_ID: &str = "key-1";
     const SERVER_TIME: &str = "2026-12-09T10:00:00.000Z";
+    const SHIFT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e70";
+    const CASHIER_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e71";
+    const SALE_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e72";
     const PRODUCT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e73";
+    const UNIT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e74";
 
     #[derive(Clone)]
     struct TestClock {
@@ -750,6 +782,168 @@ mod tests {
             .await;
     }
 
+    fn local_shift() -> LocalShift {
+        LocalShift {
+            client_shift_id: SHIFT_ID.to_owned(),
+            server_id: None,
+            user_id: CASHIER_ID.to_owned(),
+            username: "kasir".to_owned(),
+            user_name: "Budi".to_owned(),
+            status: ShiftStatus::Closed,
+            source: ShiftSource::Offline,
+            opening_cash: "100000".to_owned(),
+            expected_cash: Some("105000".to_owned()),
+            actual_cash: Some("105000".to_owned()),
+            opened_at: TIMESTAMP.to_owned(),
+            opened_at_client: Some(SERVER_TIME.to_owned()),
+            closed_at: Some(TIMESTAMP.to_owned()),
+            closed_at_client: Some(SERVER_TIME.to_owned()),
+            sync_state: crate::db::repos::SyncState::Pending,
+            sync_error_code: None,
+            sync_error_message: None,
+            server_received_at: None,
+            created_at: TIMESTAMP.to_owned(),
+            updated_at: TIMESTAMP.to_owned(),
+        }
+    }
+
+    fn sale_write() -> SaleWrite {
+        let items = vec![LocalSaleItem {
+            id: "item-1".to_owned(),
+            sale_id: SALE_ID.to_owned(),
+            line_no: 1,
+            product_id: PRODUCT_ID.to_owned(),
+            product_unit_id: UNIT_ID.to_owned(),
+            sku: "SKU-1".to_owned(),
+            product_name: "Teh".to_owned(),
+            unit_name: "pcs".to_owned(),
+            qty: "1".to_owned(),
+            qty_base: "1".to_owned(),
+            unit_price: "5000".to_owned(),
+            discount: "0".to_owned(),
+            subtotal: "5000".to_owned(),
+            created_at: TIMESTAMP.to_owned(),
+        }];
+        let payments = vec![LocalSalePayment {
+            id: "payment-1".to_owned(),
+            sale_id: SALE_ID.to_owned(),
+            line_no: 1,
+            method: PaymentMethod::Cash,
+            amount: "5000".to_owned(),
+            cash_received: Some("5000".to_owned()),
+            change: Some("0".to_owned()),
+            payment_ref: None,
+            paid_at: TIMESTAMP.to_owned(),
+            shift_id: Some(SHIFT_ID.to_owned()),
+            received_by_user_id: Some(CASHIER_ID.to_owned()),
+            created_at: TIMESTAMP.to_owned(),
+        }];
+        SaleWrite {
+            sale: LocalSale {
+                client_order_id: SALE_ID.to_owned(),
+                server_id: None,
+                invoice_no: None,
+                client_seq: 1,
+                shift_id: SHIFT_ID.to_owned(),
+                user_id: CASHIER_ID.to_owned(),
+                username: "kasir".to_owned(),
+                user_name: "Budi".to_owned(),
+                customer_id: None,
+                customer_name: None,
+                settlement: SaleSettlement::Cash,
+                source: SaleSource::Offline,
+                status: SaleStatus::Completed,
+                subtotal: "5000".to_owned(),
+                discount: "0".to_owned(),
+                total_amount: "5000".to_owned(),
+                signature: Some("test-signature".to_owned()),
+                sync_state: crate::db::repos::SyncState::Pending,
+                sync_error_code: None,
+                sync_error_message: None,
+                client_created_at: SERVER_TIME.to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                server_received_at: None,
+                updated_at: TIMESTAMP.to_owned(),
+            },
+            items,
+            payments,
+            movements: vec![],
+            balances: vec![],
+        }
+    }
+
+    async fn seed_queued_sale(fixture: &Fixture) {
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .shifts
+            .save_shift(&local_shift())
+            .await
+            .expect("save shift");
+        let shift_id = SHIFT_ID.to_owned();
+        fixture
+            .database
+            .connection()
+            .call(move |connection| {
+                requeue_in(
+                    connection,
+                    SyncItemType::Shift,
+                    &shift_id,
+                    TIMESTAMP,
+                    TIMESTAMP,
+                )
+            })
+            .await
+            .expect("queue shift");
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&sale_write())
+            .await
+            .expect("insert queued sale");
+    }
+
+    async fn mount_batch_ok(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation SyncOfflineBatch"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"syncOfflineBatch": {
+                    "batchId": "server-batch-1",
+                    "shifts": [{
+                        "clientId": SHIFT_ID,
+                        "code": null,
+                        "message": null,
+                        "serverId": SHIFT_ID,
+                        "status": "ACCEPTED"
+                    }],
+                    "orders": [{
+                        "clientId": SALE_ID,
+                        "code": null,
+                        "message": null,
+                        "serverId": "server-sale-1",
+                        "status": "ACCEPTED"
+                    }]
+                }}
+            })))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_invoice(server: &MockServer, invoice_no: &str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Sale"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"sale": {
+                    "id": "server-sale-1",
+                    "invoiceNo": invoice_no,
+                    "clientOrderId": SALE_ID,
+                    "receivedAt": SERVER_TIME
+                }}
+            })))
+            .mount(server)
+            .await;
+    }
+
     #[tokio::test]
     async fn three_health_failures_take_the_terminal_offline() {
         let server = MockServer::start().await;
@@ -767,6 +961,27 @@ mod tests {
         }
         assert_eq!(monitor.connectivity(), Connectivity::Offline);
         assert_eq!(monitor.next_interval(), std::time::Duration::from_secs(5));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn auth_401_health_outcomes_are_not_connectivity_failures() {
+        let server = MockServer::start().await;
+        mount_health(&server, 401).await;
+        let fixture = fixture(&server, None, Some(ACCESS_TOKEN)).await;
+        fixture.state.set_state(PosState::Online, None);
+        let mut monitor = HealthMonitor::default();
+
+        for _ in 0..3 {
+            ReconnectService::tick(&fixture.state, &mut monitor)
+                .await
+                .expect("auth outcome tick");
+        }
+
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(monitor.connectivity(), Connectivity::Online);
+        assert_eq!(monitor.next_interval(), std::time::Duration::from_secs(30));
 
         fixture.shutdown().await;
     }
@@ -967,6 +1182,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disabled_device_account_blocks_and_clears_tokens() {
+        let server = MockServer::start().await;
+        mount_health(&server, 200).await;
+        mount_nonce(&server).await;
+        mount_refresh_error(&server, "USER_DISABLED").await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            None,
+        )
+        .await;
+        fixture.state.set_state(PosState::Offline, None);
+        let mut monitor = HealthMonitor::default();
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("first success");
+        let error = ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect_err("device account disabled");
+        assert_eq!(error.code, BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(
+            fixture
+                .state
+                .session()
+                .auth_state()
+                .await
+                .expect("auth state")
+                .is_none(),
+            "a disabled device account must clear stored tokens"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn offline_expiry_progresses_without_health_changes() {
         let server = MockServer::start().await;
         let fixture = fixture(
@@ -1001,17 +1257,27 @@ mod tests {
             .set_state(PosState::Lock, Some("terminal locked"));
         let mut monitor = HealthMonitor::default();
 
-        let outcome = ReconnectService::tick(&fixture.state, &mut monitor)
-            .await
-            .expect("paused tick");
-        assert!(outcome.paused);
+        for paused in [
+            PosState::Boot,
+            PosState::Enrollment,
+            PosState::Pending,
+            PosState::Lock,
+            PosState::AuthRequired,
+            PosState::Blocked,
+        ] {
+            fixture.state.set_state(paused, Some("paused"));
+            let outcome = ReconnectService::tick(&fixture.state, &mut monitor)
+                .await
+                .expect("paused tick");
+            assert!(outcome.paused, "{paused:?} must pause sync");
+        }
         assert!(
             server
                 .received_requests()
                 .await
                 .expect("requests")
                 .is_empty(),
-            "a locked terminal must not probe the network"
+            "a paused terminal must not probe the network"
         );
 
         fixture.state.set_state(PosState::Online, None);
@@ -1068,6 +1334,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_now_runs_a_pass_and_returns_the_live_status() {
+        let server = MockServer::start().await;
+        mount_nonce(&server).await;
+        mount_refresh_ok(&server).await;
+        mount_catalog(&server, json!([]), json!([])).await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            None,
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+
+        let status = ReconnectService::sync_now(&fixture.state)
+            .await
+            .expect("manual sync");
+        assert_eq!(status.connection, ConnectionState::Online);
+        assert!(status.last_sync_at.is_some());
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn catalog_is_not_pulled_while_rows_remain() {
         let server = MockServer::start().await;
         let fixture = fixture(
@@ -1107,6 +1401,95 @@ mod tests {
                     |request| !String::from_utf8_lossy(&request.body).contains("query CatalogSync")
                 ),
             "catalog must wait for an empty outbox"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_batch_drains_before_catalog_and_refreshes_inventory_once() {
+        let server = MockServer::start().await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        seed_queued_sale(&fixture).await;
+        mount_nonce(&server).await;
+        mount_batch_ok(&server).await;
+        mount_invoice(&server, "INV-1").await;
+        mount_catalog(
+            &server,
+            json!([{
+                "productId": PRODUCT_ID,
+                "location": "STORE",
+                "qty": "9",
+                "minQty": "1",
+                "status": "OK",
+                "isNegative": false
+            }]),
+            json!([]),
+        )
+        .await;
+
+        let outcome = ReconnectService::run_sync_pass(&fixture.state, SyncTrigger::Pending)
+            .await
+            .expect("drain pass");
+        assert_eq!(outcome.batches, 1);
+        assert!(outcome.catalog_pulled);
+        assert!(outcome.completed);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        let repositories = Repositories::new(&fixture.database);
+        let sale = repositories
+            .sales
+            .get_sale(SALE_ID)
+            .await
+            .expect("sale")
+            .expect("sale row");
+        assert_eq!(sale.sync_state, crate::db::repos::SyncState::Synced);
+        assert_eq!(sale.server_id.as_deref(), Some("server-sale-1"));
+        assert_eq!(sale.invoice_no.as_deref(), Some("INV-1"));
+        let balances = repositories
+            .stock
+            .list_stock_balances()
+            .await
+            .expect("stock");
+        assert_eq!(
+            balances
+                .iter()
+                .find(|balance| balance.product_id == PRODUCT_ID)
+                .expect("refreshed balance")
+                .qty,
+            "9",
+            "the server snapshot must replace, not double, the local stock"
+        );
+        assert!(
+            repositories
+                .outbox
+                .sync_status()
+                .await
+                .expect("sync status")
+                .pending
+                == 0
+        );
+
+        let requests = server.received_requests().await.expect("requests");
+        let position = |marker: &str| {
+            requests
+                .iter()
+                .position(|request| String::from_utf8_lossy(&request.body).contains(marker))
+                .unwrap_or_else(|| panic!("missing {marker} request"))
+        };
+        assert!(
+            position("mutation SyncOfflineBatch") < position("query CatalogSync"),
+            "batch upload must finish before catalog sync"
         );
 
         fixture.shutdown().await;
