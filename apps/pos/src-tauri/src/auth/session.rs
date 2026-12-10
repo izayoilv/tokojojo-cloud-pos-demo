@@ -573,6 +573,18 @@ impl SessionManager {
         })
     }
 
+    /// Signs the canonical bytes of one sale order with the active device key.
+    ///
+    /// The returned value is the API's three-part per-order form
+    /// `v1:<keyId>:<base64url signature>`. Key material never leaves this
+    /// method and is never logged.
+    pub(crate) async fn sign_order(&self, canonical: &[u8]) -> Result<String, PosError> {
+        let session = self.inner.lock().await;
+        let inner = session.as_ref().ok_or_else(session_locked)?;
+        let identity = load_identity(&inner.database).await?;
+        Ok(identity.key.sign(canonical))
+    }
+
     /// Selects and persists the active cashier for this terminal.
     pub async fn select_local_user(&self, id: &str) -> Result<LocalUser, PosError> {
         let updated_at = self.now_rfc3339();

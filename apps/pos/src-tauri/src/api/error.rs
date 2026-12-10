@@ -35,6 +35,7 @@ pub const SHIFT_CLOSED: &str = "SHIFT_CLOSED";
 pub const SHIFT_SYNC_REQUIRED: &str = "SHIFT_SYNC_REQUIRED";
 pub const INVALID_SHIFT: &str = "INVALID_SHIFT";
 pub const NOT_FOUND: &str = "NOT_FOUND";
+pub const CUSTOMER_INACTIVE: &str = "CUSTOMER_INACTIVE";
 pub const CONFLICT: &str = "CONFLICT";
 pub const PENDING_APPROVAL: &str = "PENDING_APPROVAL";
 pub const DEVICE_PENDING: &str = "DEVICE_PENDING";
@@ -173,6 +174,7 @@ fn documented_code(code: &str) -> Option<&'static str> {
         "INVALID_SHIFT" => Some(INVALID_SHIFT),
         "VALIDATION_FAILED" => Some(VALIDATION_FAILED),
         "NOT_FOUND" => Some(NOT_FOUND),
+        "CUSTOMER_INACTIVE" => Some(CUSTOMER_INACTIVE),
         "CONFLICT" => Some(CONFLICT),
         "PENDING_APPROVAL" => Some(PENDING_APPROVAL),
         "DEVICE_PENDING" => Some(DEVICE_PENDING),

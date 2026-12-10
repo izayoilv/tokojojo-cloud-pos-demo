@@ -135,6 +135,14 @@ pub struct CurrentShift;
 )]
 pub struct CloseShift;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/create_sale.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CreateSale;
+
 #[cfg(test)]
 mod tests {
     fn operation_attribute(source: &str, marker: &str) -> String {

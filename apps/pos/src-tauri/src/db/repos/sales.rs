@@ -1,7 +1,10 @@
+use std::str::FromStr;
+
 use rusqlite::{OptionalExtension, params};
+use rust_decimal::Decimal;
 
 use super::outbox::{SyncItemType, insert_pending_in};
-use super::stock::{StockBalance, StockMovement, upsert_balance_in};
+use super::stock::{StockBalance, StockMovement, StockStatus, upsert_balance_in};
 use super::{SyncState, call};
 use crate::db::PosDatabase;
 use crate::error::PosError;
@@ -138,7 +141,7 @@ impl SalesRepository {
     ) -> Result<(), PosError> {
         let write = write.clone();
         call(&self.connection, move |connection| {
-            insert_write(connection, &write, true)
+            insert_write(connection, &write, true, false)
         })
         .await
     }
@@ -146,7 +149,68 @@ impl SalesRepository {
     pub async fn insert_sale_with_items(&self, write: &SaleWrite) -> Result<(), PosError> {
         let write = write.clone();
         call(&self.connection, move |connection| {
-            insert_write(connection, &write, false)
+            insert_write(connection, &write, false, false)
+        })
+        .await
+    }
+
+    /// Inserts a local-first sale and applies each movement's quantity to the
+    /// current STORE balance inside the same transaction.
+    ///
+    /// The balance is read after every movement, so two movements for the same
+    /// product chain correctly and a concurrent sale can never lose an update.
+    pub async fn insert_sale_with_items_and_outbox_applying_stock(
+        &self,
+        write: &SaleWrite,
+    ) -> Result<(), PosError> {
+        let write = write.clone();
+        call(&self.connection, move |connection| {
+            insert_write(connection, &write, true, true)
+        })
+        .await
+    }
+
+    /// Inserts an already-synced online sale and applies stock without an
+    /// outbox row.
+    pub async fn insert_sale_with_items_applying_stock(
+        &self,
+        write: &SaleWrite,
+    ) -> Result<(), PosError> {
+        let write = write.clone();
+        call(&self.connection, move |connection| {
+            insert_write(connection, &write, false, true)
+        })
+        .await
+    }
+
+    pub async fn list_sale_items(&self, sale_id: &str) -> Result<Vec<LocalSaleItem>, PosError> {
+        let sale_id = sale_id.to_owned();
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, sale_id, line_no, product_id, product_unit_id, sku,
+                        product_name, unit_name, qty, qty_base, unit_price, discount,
+                        subtotal, created_at
+                 FROM sale_items WHERE sale_id = ?1 ORDER BY line_no",
+            )?;
+            let rows = statement.query_map(params![sale_id], row_to_sale_item)?;
+            rows.collect()
+        })
+        .await
+    }
+
+    pub async fn list_sale_payments(
+        &self,
+        sale_id: &str,
+    ) -> Result<Vec<LocalSalePayment>, PosError> {
+        let sale_id = sale_id.to_owned();
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, sale_id, line_no, method, amount, cash_received, \"change\",
+                        payment_ref, paid_at, shift_id, received_by_user_id, created_at
+                 FROM sale_payments WHERE sale_id = ?1 ORDER BY line_no",
+            )?;
+            let rows = statement.query_map(params![sale_id], row_to_payment)?;
+            rows.collect()
         })
         .await
     }
@@ -217,6 +281,7 @@ fn insert_write(
     connection: &mut rusqlite::Connection,
     write: &SaleWrite,
     enqueue: bool,
+    apply_stock: bool,
 ) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let sale = &write.sale;
@@ -309,6 +374,11 @@ fn insert_write(
     }
 
     for movement in &write.movements {
+        let (flagged, flag_reason) = if apply_stock {
+            apply_stock_movement(&transaction, movement)?
+        } else {
+            (movement.flagged, movement.flag_reason.clone())
+        };
         transaction.execute(
             "INSERT INTO stock_movements (
                 id, sale_id, product_id, location, movement_type, qty_change,
@@ -324,8 +394,8 @@ fn insert_write(
                 movement.qty_change,
                 movement.reference_type.as_str(),
                 movement.reference_id,
-                movement.flagged,
-                movement.flag_reason,
+                flagged,
+                flag_reason,
                 movement.notes,
                 movement.created_by_user_id,
                 movement.created_at,
@@ -333,8 +403,10 @@ fn insert_write(
         )?;
     }
 
-    for balance in &write.balances {
-        upsert_balance_in(&transaction, balance)?;
+    if !apply_stock {
+        for balance in &write.balances {
+            upsert_balance_in(&transaction, balance)?;
+        }
     }
 
     if enqueue {
@@ -349,6 +421,98 @@ fn insert_write(
 
     transaction.commit()?;
     Ok(())
+}
+
+fn apply_stock_movement(
+    transaction: &rusqlite::Transaction<'_>,
+    movement: &StockMovement,
+) -> rusqlite::Result<(bool, Option<String>)> {
+    let current = transaction
+        .query_row(
+            "SELECT product_id, location, qty, min_qty, status, is_negative, updated_at
+             FROM stock_balances WHERE product_id = ?1 AND location = ?2",
+            params![movement.product_id, movement.location.as_str()],
+            |row| Ok((row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
+        )
+        .optional()?;
+    let (current_qty, min_qty) = match current {
+        Some((qty, min_qty)) => (decimal_from_text(&qty)?, min_qty),
+        None => (Decimal::ZERO, None),
+    };
+    let next = current_qty + decimal_from_text(&movement.qty_change)?;
+    let status = if next <= Decimal::ZERO {
+        StockStatus::Out
+    } else if min_qty
+        .as_deref()
+        .map(|min| decimal_from_text(min).map(|min| next <= min))
+        .transpose()?
+        .unwrap_or(false)
+    {
+        StockStatus::Low
+    } else {
+        StockStatus::Ok
+    };
+
+    upsert_balance_in(
+        transaction,
+        &StockBalance {
+            product_id: movement.product_id.clone(),
+            location: movement.location,
+            qty: next.normalize().to_string(),
+            min_qty,
+            status,
+            is_negative: next < Decimal::ZERO,
+            updated_at: movement.created_at.clone(),
+        },
+    )?;
+
+    if next < Decimal::ZERO {
+        Ok((true, Some("NEGATIVE_STOCK".to_owned())))
+    } else {
+        Ok((false, None))
+    }
+}
+
+fn decimal_from_text(value: &str) -> rusqlite::Result<Decimal> {
+    Decimal::from_str(value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+fn row_to_sale_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSaleItem> {
+    Ok(LocalSaleItem {
+        id: row.get(0)?,
+        sale_id: row.get(1)?,
+        line_no: row.get(2)?,
+        product_id: row.get(3)?,
+        product_unit_id: row.get(4)?,
+        sku: row.get(5)?,
+        product_name: row.get(6)?,
+        unit_name: row.get(7)?,
+        qty: row.get(8)?,
+        qty_base: row.get(9)?,
+        unit_price: row.get(10)?,
+        discount: row.get(11)?,
+        subtotal: row.get(12)?,
+        created_at: row.get(13)?,
+    })
+}
+
+fn row_to_payment(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSalePayment> {
+    Ok(LocalSalePayment {
+        id: row.get(0)?,
+        sale_id: row.get(1)?,
+        line_no: row.get(2)?,
+        method: row.get(3)?,
+        amount: row.get(4)?,
+        cash_received: row.get(5)?,
+        change: row.get(6)?,
+        payment_ref: row.get(7)?,
+        paid_at: row.get(8)?,
+        shift_id: row.get(9)?,
+        received_by_user_id: row.get(10)?,
+        created_at: row.get(11)?,
+    })
 }
 
 fn row_to_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSale> {
@@ -726,6 +890,222 @@ mod tests {
             0,
             "online sales must not enter the outbox"
         );
+
+        database.close().await.expect("close database");
+    }
+
+    fn applying_write(client_order_id: &str, client_seq: i64, qty_change: &str) -> SaleWrite {
+        let mut write = write(client_seq);
+        write.sale.client_order_id = client_order_id.to_owned();
+        write.sale.client_seq = client_seq;
+        for (index, item) in write.items.iter_mut().enumerate() {
+            item.id = format!("{client_order_id}-item-{}", index + 1);
+            item.sale_id = client_order_id.to_owned();
+        }
+        for (index, payment) in write.payments.iter_mut().enumerate() {
+            payment.id = format!("{client_order_id}-payment-{}", index + 1);
+            payment.sale_id = client_order_id.to_owned();
+        }
+        write.movements = vec![StockMovement {
+            id: format!("{client_order_id}-movement-1"),
+            sale_id: Some(client_order_id.to_owned()),
+            reference_id: Some(client_order_id.to_owned()),
+            qty_change: qty_change.to_owned(),
+            ..movement("movement-1", qty_change)
+        }];
+        write.balances.clear();
+        write
+    }
+
+    #[tokio::test]
+    async fn applying_stock_reads_the_current_balance_inside_the_transaction() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&applying_write(
+                "sale-stock",
+                1,
+                "-2",
+            ))
+            .await
+            .expect("insert sale with stock");
+
+        let balance = repositories
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("get balance")
+            .expect("balance");
+        assert_eq!(balance.qty, "8");
+        assert_eq!(balance.status, StockStatus::Ok);
+        assert!(!balance.is_negative);
+
+        let movement: (i64, Option<String>) =
+            crate::db::repos::call(database.connection(), |connection| {
+                connection.query_row(
+                    "SELECT flagged, flag_reason FROM stock_movements WHERE sale_id = 'sale-stock'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .await
+            .expect("read movement");
+        assert_eq!(movement, (0, None));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn applying_stock_marks_negative_balances_and_movements() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&applying_write(
+                "sale-negative",
+                1,
+                "-12",
+            ))
+            .await
+            .expect("insert negative sale");
+
+        let balance = repositories
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("get balance")
+            .expect("balance");
+        assert_eq!(balance.qty, "-2");
+        assert_eq!(balance.status, StockStatus::Out);
+        assert!(balance.is_negative);
+
+        let movement: (i64, Option<String>) =
+            crate::db::repos::call(database.connection(), |connection| {
+                connection.query_row(
+                    "SELECT flagged, flag_reason FROM stock_movements WHERE sale_id = 'sale-negative'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .await
+            .expect("read movement");
+        assert_eq!(movement, (1, Some("NEGATIVE_STOCK".to_owned())));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn concurrent_sales_apply_both_decrements() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        let left_write = applying_write("sale-left", 1, "-1");
+        let right_write = applying_write("sale-right", 2, "-1");
+        let left = repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&left_write);
+        let right = repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&right_write);
+        let (left, right) = tokio::join!(left, right);
+        left.expect("left sale");
+        right.expect("right sale");
+
+        let balance = repositories
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("get balance")
+            .expect("balance");
+        assert_eq!(balance.qty, "8");
+        assert_eq!(
+            count_rows(&database, "sales").await,
+            2,
+            "both concurrent sales persist"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn applying_stock_rolls_back_when_the_outbox_insert_fails() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .outbox
+            .insert_outbox_item(&NewOutboxItem {
+                item_type: SyncItemType::Sale,
+                item_id: "sale-rollback".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed conflicting outbox item");
+
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&applying_write(
+                "sale-rollback",
+                1,
+                "-2",
+            ))
+            .await
+            .expect_err("duplicate outbox item");
+
+        let balance = repositories
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("get balance")
+            .expect("balance");
+        assert_eq!(
+            balance.qty, "10",
+            "the stock update rolls back with the sale"
+        );
+        assert_eq!(count_rows(&database, "sales").await, 0);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn reads_sale_items_and_payments_in_line_order() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&write(1))
+            .await
+            .expect("insert sale");
+
+        let items = repositories
+            .sales
+            .list_sale_items("sale-1")
+            .await
+            .expect("list items");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].line_no, 1);
+        assert_eq!(items[1].line_no, 2);
+
+        let payments = repositories
+            .sales
+            .list_sale_payments("sale-1")
+            .await
+            .expect("list payments");
+        assert_eq!(payments.len(), 1);
+        assert_eq!(payments[0].method, PaymentMethod::Cash);
+        assert_eq!(payments[0].amount, "10000");
 
         database.close().await.expect("close database");
     }
