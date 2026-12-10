@@ -814,6 +814,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn close_computing_cash_rolls_back_the_update_when_requeue_fails() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .shifts
+            .open_local_shift(&shift("shift-1", "user-1"))
+            .await
+            .expect("open shift");
+        database
+            .connection()
+            .call(|connection| {
+                connection.execute_batch(
+                    "CREATE TRIGGER fail_shift_requeue
+                     BEFORE UPDATE ON sync_queue
+                     WHEN OLD.item_type = 'SHIFT'
+                     BEGIN
+                         SELECT RAISE(ABORT, 'requeue blocked');
+                     END;",
+                )
+            })
+            .await
+            .expect("seed failing trigger");
+
+        let mut closed = shift("shift-1", "user-1");
+        closed.status = ShiftStatus::Closed;
+        closed.expected_cash = Some("100000".to_owned());
+        closed.actual_cash = Some("100000".to_owned());
+        closed.closed_at = Some(TIMESTAMP.to_owned());
+        closed.closed_at_client = Some(TIMESTAMP.to_owned());
+        let error = repositories
+            .shifts
+            .close_local_shift_computing_cash(&closed)
+            .await
+            .expect_err("requeue failure must fail the close");
+        assert_eq!(error.code, crate::error::DB_QUERY_FAILED);
+
+        let stored = repositories
+            .shifts
+            .get_shift("shift-1")
+            .await
+            .expect("get shift")
+            .expect("open shift remains");
+        assert_eq!(
+            stored.status,
+            ShiftStatus::Open,
+            "the close update rolls back with the failed requeue"
+        );
+        assert_eq!(stored.expected_cash, None);
+        assert_eq!(stored.actual_cash, None);
+        assert_eq!(stored.closed_at, None);
+        assert_eq!(stored.sync_state, SyncState::Pending);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
     async fn close_computing_cash_rejects_a_row_that_is_no_longer_open() {
         let (_directory, path) = temp_db();
         let database = open_migrated(&path).await;
