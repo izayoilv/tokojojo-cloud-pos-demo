@@ -1940,6 +1940,25 @@ mod tests {
             .await;
     }
 
+    async fn mount_me_inactive(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "me": {
+                        "id": DEVICE_USER,
+                        "username": "perangkat",
+                        "name": "Akun Perangkat",
+                        "role": "OWNER",
+                        "isActive": false
+                    }
+                }
+            })))
+            .mount(server)
+            .await;
+    }
+
     fn customer_json() -> Value {
         json!({
             "data": {
@@ -3825,6 +3844,35 @@ mod tests {
                 .expect("find cashier")
                 .expect("cashier")
                 .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn inactive_me_reply_blocks_the_terminal_instead_of_disabling_the_cashier() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateSale", "USER_DISABLED").await;
+        mount_me_inactive(&server).await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+
+        let error = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect_err("inactive device account");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+        let cashier = Repositories::new(&fixture.database)
+            .users
+            .find_user("cashier-1")
+            .await
+            .expect("find cashier")
+            .expect("cashier row");
+        assert!(
+            cashier.is_active,
+            "an inactive device account must not be mistaken for a disabled cashier"
         );
 
         fixture.shutdown().await;

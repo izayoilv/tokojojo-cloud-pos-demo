@@ -29,7 +29,11 @@ pub(crate) async fn verify_device_account_active(
     let context = session.request_context(None).await?;
     let device = client.graphql::<Me>(&context, me::Variables {}).await?.me;
     match session.view().await.user_id {
-        Some(user_id) if user_id == device.id => Ok(()),
+        Some(user_id) if user_id == device.id && device.is_active => Ok(()),
+        Some(user_id) if user_id == device.id => Err(PosError::new(
+            USER_DISABLED,
+            "the device account is disabled",
+        )),
         Some(_) => Err(PosError::new(
             FORBIDDEN,
             "the device account identity does not match the terminal session",
@@ -62,7 +66,13 @@ pub async fn refresh_local_users(
         .me;
 
     match session.view().await.user_id {
-        Some(user_id) if user_id == device.id => {}
+        Some(user_id) if user_id == device.id && device.is_active => {}
+        Some(user_id) if user_id == device.id => {
+            return Err(PosError::new(
+                USER_DISABLED,
+                "the device account is disabled",
+            ));
+        }
         Some(_) => {
             return Err(PosError::new(
                 FORBIDDEN,
@@ -320,6 +330,25 @@ mod tests {
                         "name": "Akun Perangkat",
                         "role": role,
                         "isActive": true
+                    }
+                }
+            })))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_me_inactive(server: &MockServer, id: &str, role: &str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "me": {
+                        "id": id,
+                        "username": "perangkat",
+                        "name": "Akun Perangkat",
+                        "role": role,
+                        "isActive": false
                     }
                 }
             })))
@@ -597,6 +626,42 @@ mod tests {
         assert!(stored.is_active);
         assert_eq!(stored.created_at, OLD_CREATED_AT);
         assert_eq!(stored.updated_at, OLD_CREATED_AT);
+    }
+
+    #[tokio::test]
+    async fn inactive_device_account_fails_closed_in_the_preflight_and_refresh() {
+        let server = MockServer::start().await;
+        mount_me_inactive(&server, DEVICE_USER, "OWNER").await;
+        let fixture = fixture(&server).await;
+
+        let preflight = verify_device_account_active(&client_for(&server), &fixture.manager)
+            .await
+            .expect_err("inactive device account must fail the preflight");
+        assert_eq!(preflight.code, USER_DISABLED);
+
+        let refresh = refresh_local_users(&client_for(&server), &fixture.manager)
+            .await
+            .expect_err("inactive device account must fail the refresh");
+        assert_eq!(refresh.code, USER_DISABLED);
+
+        let requests = server.received_requests().await.expect("requests");
+        assert!(
+            !requests
+                .iter()
+                .any(|request| String::from_utf8_lossy(&request.body).contains("query PosUsers")),
+            "posUsers must not run for an inactive device account"
+        );
+    }
+
+    #[tokio::test]
+    async fn active_device_account_passes_the_preflight() {
+        let server = MockServer::start().await;
+        mount_me(&server, DEVICE_USER, "OWNER").await;
+        let fixture = fixture(&server).await;
+
+        verify_device_account_active(&client_for(&server), &fixture.manager)
+            .await
+            .expect("active device account passes");
     }
 
     #[tokio::test]
