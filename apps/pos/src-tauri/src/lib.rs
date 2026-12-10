@@ -11,6 +11,7 @@ pub mod ipc;
 pub mod kiosk;
 pub mod metadata;
 pub mod outbox;
+pub mod printing;
 pub mod sales;
 pub mod shifts;
 pub mod sync;
