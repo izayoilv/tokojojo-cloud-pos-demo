@@ -519,7 +519,7 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 29] = [
+    const REQUIRED_BINDINGS: [&str; 38] = [
         "AppBootstrap",
         "AuthSessionView",
         "SessionView",
@@ -531,14 +531,21 @@ mod tests {
         "SyncStatusView",
         "PosErrorView",
         "CustomerView",
+        "CustomerInputView",
         "SaleRequestView",
+        "SaleItemRequestView",
+        "SalePaymentRequestView",
+        "SalesFilterView",
         "SalesPageView",
         "StateEvent",
         "PosStateView",
+        "AuthEvent",
         "SaleEvent",
         "CatalogEvent",
         "SyncEvent",
         "EnrollmentView",
+        "LocalSettingsView",
+        "LocalSettingsUpdateView",
         "Receipt",
         "ReceiptItem",
         "ReceiptPayment",
@@ -546,10 +553,55 @@ mod tests {
         "PrintDocument",
         "PaperSize",
         "ReceiptPrintView",
-        "LocalSettingsView",
         "SaleOutcome",
         "CatalogSyncOutcome",
+        "UnlockOutcome",
+        "AuthOutcome",
+        "RotatedKey",
     ];
+
+    const COMMAND_BINDINGS: [&str; 22] = [
+        "AppBootstrap",
+        "EnrollmentView",
+        "AuthOutcome",
+        "UnlockOutcome",
+        "RotatedKey",
+        "PosUserView",
+        "CatalogSyncOutcome",
+        "ProductView",
+        "CustomerView",
+        "CustomerInputView",
+        "LocalSettingsView",
+        "LocalSettingsUpdateView",
+        "ShiftView",
+        "SaleRequestView",
+        "SaleOutcome",
+        "ReceiptPrintView",
+        "SalesFilterView",
+        "SalesPageView",
+        "SyncStatusView",
+        "SessionView",
+        "AuthSessionView",
+        "PosErrorView",
+    ];
+
+    const EVENT_BINDINGS: [&str; 5] = [
+        "StateEvent",
+        "AuthEvent",
+        "CatalogEvent",
+        "SaleEvent",
+        "SyncEvent",
+    ];
+
+    #[test]
+    fn required_bindings_cover_every_command_and_event_contract() {
+        for name in COMMAND_BINDINGS.into_iter().chain(EVENT_BINDINGS) {
+            assert!(
+                REQUIRED_BINDINGS.contains(&name),
+                "{name} is an IPC command or event contract and must be in REQUIRED_BINDINGS"
+            );
+        }
+    }
 
     #[test]
     fn exports_typed_bindings_to_a_temp_directory() {
@@ -567,9 +619,14 @@ mod tests {
         SyncStatusView::export_all(&config).expect("export SyncStatusView");
         PosErrorView::export_all(&config).expect("export PosErrorView");
         CustomerView::export_all(&config).expect("export CustomerView");
+        CustomerInputView::export_all(&config).expect("export CustomerInputView");
         SaleRequestView::export_all(&config).expect("export SaleRequestView");
+        SaleItemRequestView::export_all(&config).expect("export SaleItemRequestView");
+        SalePaymentRequestView::export_all(&config).expect("export SalePaymentRequestView");
+        SalesFilterView::export_all(&config).expect("export SalesFilterView");
         SalesPageView::export_all(&config).expect("export SalesPageView");
         crate::ipc::events::StateEvent::export_all(&config).expect("export StateEvent");
+        crate::ipc::events::AuthEvent::export_all(&config).expect("export AuthEvent");
         crate::ipc::events::SaleEvent::export_all(&config).expect("export SaleEvent");
         crate::ipc::events::CatalogEvent::export_all(&config).expect("export CatalogEvent");
         crate::ipc::events::SyncEvent::export_all(&config).expect("export SyncEvent");
@@ -579,8 +636,12 @@ mod tests {
         crate::sales::receipt::ReceiptPrintView::export_all(&config)
             .expect("export ReceiptPrintView");
         LocalSettingsView::export_all(&config).expect("export LocalSettingsView");
+        LocalSettingsUpdateView::export_all(&config).expect("export LocalSettingsUpdateView");
         crate::sales::service::SaleOutcome::export_all(&config).expect("export SaleOutcome");
         crate::catalog::CatalogSyncOutcome::export_all(&config).expect("export CatalogSyncOutcome");
+        crate::auth::session::UnlockOutcome::export_all(&config).expect("export UnlockOutcome");
+        crate::auth::session::AuthOutcome::export_all(&config).expect("export AuthOutcome");
+        crate::auth::session::RotatedKey::export_all(&config).expect("export RotatedKey");
 
         for name in REQUIRED_BINDINGS {
             let path = directory
@@ -671,6 +732,20 @@ mod tests {
         assert!(
             paper.contains("\"MM58\"") && paper.contains("\"MM80\""),
             "paper sizes must keep their wire values: {paper}"
+        );
+
+        let auth_outcome_path = directory.path().join(BINDINGS_DIR).join("AuthOutcome.ts");
+        let auth_outcome = fs::read_to_string(&auth_outcome_path).expect("auth outcome binding");
+        assert!(
+            auth_outcome.contains("deviceStatus: DeviceStatus"),
+            "auth outcomes must expose the wire device status enum: {auth_outcome}"
+        );
+
+        let auth_event_path = directory.path().join(BINDINGS_DIR).join("AuthEvent.ts");
+        let auth_event = fs::read_to_string(&auth_event_path).expect("auth event binding");
+        assert!(
+            auth_event.contains("session") && auth_event.contains("auth"),
+            "auth events must carry the app session and sanitized auth view: {auth_event}"
         );
     }
 

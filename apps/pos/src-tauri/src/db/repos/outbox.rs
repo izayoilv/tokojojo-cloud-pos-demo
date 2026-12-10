@@ -64,6 +64,9 @@ pub struct SyncQueueStatus {
     pub rejected_items: Vec<SyncQueueIssue>,
 }
 
+/// Bound on operator-facing quarantine/rejected rows in status payloads.
+pub const MAX_SYNC_STATUS_ROWS: i64 = 100;
+
 pub struct OutboxRepository {
     connection: tokio_rusqlite::Connection,
 }
@@ -148,9 +151,9 @@ impl OutboxRepository {
             let mut statement = connection.prepare(
                 "SELECT item_type, item_id, last_error_message, last_error_code
                  FROM sync_queue WHERE status = 'QUARANTINED'
-                 ORDER BY updated_at, id",
+                 ORDER BY updated_at, id LIMIT ?1",
             )?;
-            let quarantine = statement.query_map([], |row| {
+            let quarantine = statement.query_map(params![MAX_SYNC_STATUS_ROWS], |row| {
                 let message: Option<String> = row.get(2)?;
                 let code: Option<String> = row.get(3)?;
                 Ok(SyncQueueIssue {
@@ -169,9 +172,9 @@ impl OutboxRepository {
             let mut statement = connection.prepare(
                 "SELECT item_type, item_id, code, message
                  FROM sync_batch_items WHERE status = 'REJECTED'
-                 ORDER BY updated_at, batch_id, item_id",
+                 ORDER BY updated_at, batch_id, item_id LIMIT ?1",
             )?;
-            let rejected = statement.query_map([], |row| {
+            let rejected = statement.query_map(params![MAX_SYNC_STATUS_ROWS], |row| {
                 let code: Option<String> = row.get(2)?;
                 let message: Option<String> = row.get(3)?;
                 Ok(SyncQueueIssue {
@@ -510,6 +513,55 @@ mod tests {
             Some("SYNC_REJECTED")
         );
         assert_eq!(status.rejected_items[0].message.as_deref(), Some("ditolak"));
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn sync_status_bounds_quarantine_and_rejected_rows() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        database
+            .connection()
+            .call(|connection| {
+                for index in 0..105 {
+                    connection.execute(
+                        "INSERT INTO sync_queue (
+                            item_type, item_id, status, last_error_message,
+                            created_at, updated_at
+                         ) VALUES ('SALE', ?1, 'QUARANTINED', 'reason', ?2, ?2)",
+                        params![format!("sale-{index}"), TIMESTAMP],
+                    )?;
+                }
+                connection.execute(
+                    "INSERT INTO sync_batches (
+                        client_batch_id, batch_hash, payload_json, order_count,
+                        shift_count, status, created_at, updated_at
+                     ) VALUES ('batch-1', 'hash', '{}', 105, 0, 'COMPLETED', ?1, ?1)",
+                    params![TIMESTAMP],
+                )?;
+                for index in 0..105 {
+                    connection.execute(
+                        "INSERT INTO sync_batch_items (
+                            batch_id, item_type, item_id, status, quarantined,
+                            created_at, updated_at
+                         ) VALUES ('batch-1', 'SALE', ?1, 'REJECTED', 0, ?2, ?2)",
+                        params![format!("rejected-{index}"), TIMESTAMP],
+                    )?;
+                }
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("seed bounded status rows");
+
+        let status = Repositories::new(&database)
+            .outbox
+            .sync_status()
+            .await
+            .expect("sync status");
+
+        assert_eq!(status.quarantine.len(), MAX_SYNC_STATUS_ROWS as usize);
+        assert_eq!(status.rejected_items.len(), MAX_SYNC_STATUS_ROWS as usize);
 
         database.close().await.expect("close database");
     }

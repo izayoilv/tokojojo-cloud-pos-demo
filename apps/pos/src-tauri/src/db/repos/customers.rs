@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, params};
 
 use super::call;
@@ -48,6 +50,16 @@ impl CustomersRepository {
                     row_to_customer,
                 )
                 .optional()
+        })
+        .await
+    }
+
+    pub async fn active_customer_ids(&self) -> Result<Vec<String>, PosError> {
+        call(&self.connection, |connection| {
+            let mut statement =
+                connection.prepare("SELECT id FROM customers WHERE is_active = 1 ORDER BY id")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect()
         })
         .await
     }
@@ -160,6 +172,39 @@ fn upsert_customer_in(
     Ok(())
 }
 
+fn upsert_customer_if_newer_in(
+    connection: &rusqlite::Connection,
+    customer: &Customer,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO customers (
+            id, name, phone, address, notes, is_active, outstanding_receivable,
+            created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (id) DO UPDATE SET
+            name = excluded.name,
+            phone = excluded.phone,
+            address = excluded.address,
+            notes = excluded.notes,
+            is_active = excluded.is_active,
+            outstanding_receivable = excluded.outstanding_receivable,
+            updated_at = excluded.updated_at
+         WHERE excluded.updated_at >= customers.updated_at",
+        params![
+            customer.id,
+            customer.name,
+            customer.phone,
+            customer.address,
+            customer.notes,
+            customer.is_active,
+            customer.outstanding_receivable,
+            customer.created_at,
+            customer.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
 /// Applies an active customer snapshot inside an existing transaction.
 ///
 /// Rows absent from the snapshot are deactivated, never deleted, because
@@ -175,6 +220,37 @@ pub(crate) fn replace_active_customers_in(
     )?;
     for customer in customers {
         upsert_customer_in(connection, customer)?;
+    }
+    Ok(())
+}
+
+/// Applies a snapshot without deactivating customers created after the fetch.
+///
+/// Only rows that were already active when the fetch started are candidates
+/// for deactivation. A customer created while the request was in flight is not
+/// in that set and keeps its local state.
+pub(crate) fn replace_customers_for_snapshot_in(
+    connection: &rusqlite::Connection,
+    customers: &[Customer],
+    candidates: &[String],
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    let snapshot_ids: HashSet<&str> = customers
+        .iter()
+        .map(|customer| customer.id.as_str())
+        .collect();
+    for id in candidates {
+        if snapshot_ids.contains(id.as_str()) {
+            continue;
+        }
+        connection.execute(
+            "UPDATE customers SET is_active = 0, updated_at = ?1
+             WHERE id = ?2 AND is_active = 1",
+            params![updated_at, id],
+        )?;
+    }
+    for customer in customers {
+        upsert_customer_if_newer_in(connection, customer)?;
     }
     Ok(())
 }
@@ -441,6 +517,52 @@ mod tests {
             .expect("search name with underscore");
         assert_eq!(name.len(), 1);
         assert_eq!(name[0].id, "customer-us");
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn snapshot_upsert_keeps_a_newer_local_customer_update() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .customers
+            .upsert_customer(&Customer {
+                name: "Local Update".to_owned(),
+                updated_at: "2026-12-09T05:00:00.000Z".to_owned(),
+                ..customer("customer-1", "Budi", true)
+            })
+            .await
+            .expect("seed local update");
+
+        database
+            .connection()
+            .call(|connection| {
+                let transaction = connection.transaction()?;
+                replace_customers_for_snapshot_in(
+                    &transaction,
+                    &[Customer {
+                        name: "Stale Snapshot".to_owned(),
+                        updated_at: "2026-12-09T04:00:00.000Z".to_owned(),
+                        ..customer("customer-1", "Budi", true)
+                    }],
+                    &["customer-1".to_owned()],
+                    "2026-12-09T05:30:00.000Z",
+                )?;
+                transaction.commit()
+            })
+            .await
+            .expect("apply snapshot");
+
+        let stored = repositories
+            .customers
+            .get_customer("customer-1")
+            .await
+            .expect("get customer")
+            .expect("customer");
+        assert_eq!(stored.name, "Local Update");
+        assert!(stored.is_active);
 
         database.close().await.expect("close database");
     }

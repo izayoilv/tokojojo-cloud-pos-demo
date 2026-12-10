@@ -80,6 +80,8 @@ pub struct CatalogEvent {
     pub products: u32,
     pub customers: u32,
     pub synced_at: Option<String>,
+    pub applied: bool,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -121,6 +123,8 @@ pub fn catalog_event_from_sync(outcome: &CatalogSyncOutcome) -> CatalogEvent {
         products: to_u32(outcome.products),
         customers: to_u32(outcome.customers),
         synced_at: Some(outcome.server_time.clone()),
+        applied: outcome.applied,
+        warnings: outcome.warnings.clone(),
     }
 }
 
@@ -130,6 +134,8 @@ pub async fn catalog_event_from_store(state: &AppState) -> Result<CatalogEvent, 
         products,
         customers,
         synced_at: None,
+        applied: true,
+        warnings: Vec::new(),
     })
 }
 

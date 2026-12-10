@@ -167,7 +167,7 @@ pub fn run() -> Result<(), PosError> {
 /// dev origin are navigable.
 fn security_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("pos-security")
-        .on_navigation(|_webview, url| navigation_allowed(url, cfg!(debug_assertions)))
+        .on_navigation(|_webview, url| navigation_allowed(url, tauri::is_dev()))
         .js_init_script(CONTEXT_MENU_SCRIPT)
         .build()
 }
@@ -399,6 +399,15 @@ mod tests {
         assert!(
             dev_csp.contains("http://localhost:1420") && dev_csp.contains("ws://localhost:1420"),
             "dev CSP must allow the Vite origin and HMR socket: {dev_csp}"
+        );
+        assert!(
+            dev_csp.contains("ws://localhost:1421"),
+            "dev CSP must allow the Vite HMR port used with TAURI_DEV_HOST: {dev_csp}"
+        );
+        assert_eq!(
+            security["freezePrototype"],
+            serde_json::json!(true),
+            "the webview prototypes must be frozen"
         );
 
         assert_eq!(

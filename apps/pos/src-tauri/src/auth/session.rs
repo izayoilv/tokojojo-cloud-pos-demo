@@ -45,6 +45,7 @@ use crate::error::{
     LOCK_STATE_INVALID, LOGOUT_PENDING, PIN_LOCKED, PosError, REKEY_FAILED, SESSION_LOCKED,
     STORAGE_FAILED,
 };
+use crate::ipc::dto::DeviceStatus as DeviceStatusView;
 use crate::metadata::{
     DbMeta, LockState, cleanup_db_meta_next, db_meta_next_path, db_meta_path, lock_state_path,
     promote_db_meta_next, read_db_meta, read_lock_state, verify_db_meta, verify_lock_state,
@@ -82,8 +83,9 @@ struct SessionInner {
     access_token: Option<Zeroizing<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct UnlockOutcome {
     pub unlocked: bool,
     pub failed_attempts: u32,
@@ -97,7 +99,7 @@ pub struct UnlockOutcome {
 #[ts(export_to = "bindings/")]
 pub struct AuthOutcome {
     pub user_id: Option<String>,
-    pub device_status: String,
+    pub device_status: DeviceStatusView,
     pub tokens_issued: bool,
     pub access_expires_at: Option<String>,
     pub refresh_expires_at: Option<String>,
@@ -1177,7 +1179,7 @@ impl SessionManager {
                 .await?;
             return Ok(AuthOutcome {
                 user_id: Some(issued.user_id),
-                device_status: status.as_str().to_owned(),
+                device_status: device_status_view(status),
                 tokens_issued: false,
                 access_expires_at: Some(issued.access_expires_at),
                 refresh_expires_at: None,
@@ -1235,7 +1237,7 @@ impl SessionManager {
 
         Ok(AuthOutcome {
             user_id: state.user_id,
-            device_status: DeviceStatus::Active.as_str().to_owned(),
+            device_status: DeviceStatusView::Active,
             tokens_issued: true,
             access_expires_at: state.access_expires_at,
             refresh_expires_at: state.refresh_expires_at,
@@ -1302,6 +1304,14 @@ impl SessionManager {
             }
             _ => error,
         }
+    }
+}
+
+fn device_status_view(status: DeviceStatus) -> DeviceStatusView {
+    match status {
+        DeviceStatus::Pending => DeviceStatusView::Pending,
+        DeviceStatus::Active => DeviceStatusView::Active,
+        DeviceStatus::Revoked => DeviceStatusView::Revoked,
     }
 }
 
@@ -3357,7 +3367,7 @@ mod tests {
             .expect("login");
         assert!(outcome.tokens_issued);
         assert_eq!(outcome.user_id.as_deref(), Some("user-1"));
-        assert_eq!(outcome.device_status, "ACTIVE");
+        assert_eq!(outcome.device_status, DeviceStatusView::Active);
         assert_eq!(outcome.access_expires_at.as_deref(), Some(ACCESS_EXPIRES));
 
         let requests = server.received_requests().await.expect("requests");
@@ -3422,7 +3432,7 @@ mod tests {
             .await
             .expect("pending login");
         assert!(!outcome.tokens_issued);
-        assert_eq!(outcome.device_status, "PENDING");
+        assert_eq!(outcome.device_status, DeviceStatusView::Pending);
         assert!(manager.access_token().await.expect("token").is_none());
         assert!(manager.auth_state().await.expect("auth state").is_none());
 
@@ -3457,7 +3467,7 @@ mod tests {
             .await
             .expect("pending login");
         assert!(!outcome.tokens_issued);
-        assert_eq!(outcome.device_status, "PENDING");
+        assert_eq!(outcome.device_status, DeviceStatusView::Pending);
         assert!(
             manager.auth_state().await.expect("auth state").is_none(),
             "PENDING must clear a prior inactive session"

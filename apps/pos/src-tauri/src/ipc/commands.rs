@@ -1161,6 +1161,36 @@ mod tests {
         }
     }
 
+    fn assert_no_secret_keys(value: &Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, nested) in map {
+                    assert!(
+                        !matches!(
+                            key.as_str(),
+                            "accessToken"
+                                | "refreshToken"
+                                | "offlineToken"
+                                | "privateSeed"
+                                | "authState"
+                                | "signature"
+                                | "password"
+                                | "pin"
+                        ),
+                        "event payload leaked secret key {key}: {value}"
+                    );
+                    assert_no_secret_keys(nested);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    assert_no_secret_keys(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn local_user(id: &str, name: &str, role: UserRole) -> LocalUser {
         LocalUser {
             id: id.to_owned(),
@@ -1290,6 +1320,14 @@ mod tests {
             })
             .await
             .expect("seed device key");
+    }
+
+    async fn seed_customer(fixture: &Fixture, customer: Customer) {
+        Repositories::new(&fixture.database)
+            .customers
+            .upsert_customer(&customer)
+            .await
+            .expect("seed customer");
     }
 
     async fn seed_stock(fixture: &Fixture, qty: &str) {
@@ -1734,6 +1772,37 @@ mod tests {
         assert_eq!(product.units.len(), 1);
         assert_eq!(product.units[0].id, "unit-1");
         assert_eq!(product.units[0].selling_price, "5000");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn customers_lists_the_local_mirror() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_customer(
+            &fixture,
+            Customer {
+                id: "customer-1".to_owned(),
+                name: "Sari".to_owned(),
+                phone: Some("0811000111".to_owned()),
+                address: None,
+                notes: None,
+                is_active: true,
+                outstanding_receivable: "0".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            },
+        )
+        .await;
+
+        let customers = customers_impl(&fixture.state, Some("sari"), None, None)
+            .await
+            .expect("customers");
+
+        assert_eq!(customers.len(), 1);
+        assert_eq!(customers[0].id, "customer-1");
+        assert_eq!(customers[0].name, "Sari");
 
         fixture.shutdown().await;
     }
@@ -2566,6 +2635,9 @@ mod tests {
             auth.device_status,
             Some(crate::ipc::dto::DeviceStatus::Revoked)
         );
+        assert_no_secret_keys(
+            &serde_json::to_value(events::auth_event(&fixture.state).await).expect("auth json"),
+        );
         let repositories = Repositories::new(&fixture.database);
         assert_eq!(
             repositories
@@ -2916,6 +2988,10 @@ mod tests {
             );
         }
         assert_eq!(auth_json["auth"]["hasAccess"], true);
+        assert_no_secret_keys(&auth_json);
+        assert_no_secret_keys(
+            &serde_json::to_value(events::state_event(&fixture.state)).expect("state json"),
+        );
 
         fixture.shutdown().await;
     }
@@ -2930,6 +3006,7 @@ mod tests {
             production(include_str!("events.rs")),
             production(include_str!("dto.rs")),
             production(include_str!("mod.rs")),
+            production(include_str!("../lib.rs")),
         ];
         let forbidden_patterns = [
             concat!("Auth", "State"),

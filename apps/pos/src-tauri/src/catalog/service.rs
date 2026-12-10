@@ -25,8 +25,8 @@ use crate::auth::session::SessionManager;
 use crate::db::PosDatabase;
 use crate::db::repos::Repositories;
 use crate::db::repos::catalog::{
-    CatalogCategory, CatalogEntityType, CatalogProduct, CatalogProductEntry, CatalogProductUnit,
-    CatalogSnapshot, CatalogSyncWrite, CatalogTombstone,
+    CatalogApplyOutcome, CatalogCategory, CatalogEntityType, CatalogProduct, CatalogProductEntry,
+    CatalogProductUnit, CatalogSnapshot, CatalogSyncWrite, CatalogTombstone,
 };
 use crate::db::repos::customers::Customer;
 use crate::db::repos::meta::CacheState;
@@ -157,6 +157,14 @@ impl CatalogService {
             max_pages: options.max_pages.max(1),
         };
 
+        let customer_candidates = {
+            let database = session.database().await?;
+            Repositories::new(&database)
+                .customers
+                .active_customer_ids()
+                .await?
+        };
+
         let fetched = match fetch_snapshot(client, session, &context, options).await {
             Ok(fetched) => fetched,
             Err(error) => {
@@ -185,7 +193,7 @@ impl CatalogService {
             store_settings,
             receipt_settings,
             server_time,
-            warnings,
+            mut warnings,
             ..
         } = fetched;
 
@@ -207,6 +215,7 @@ impl CatalogService {
             catalog,
             stock_balances,
             customers,
+            customer_candidates,
             store_settings_json,
             receipt_settings_json,
             cache_state: CacheState {
@@ -219,18 +228,39 @@ impl CatalogService {
             },
         };
 
+        let products = write.catalog.products.len();
+        let categories = write.catalog.categories.len();
+        let stock_balances = write.stock_balances.len();
+        let customers = write.customers.len();
+
         let database = session.database().await?;
-        Repositories::new(&database)
+        let applied = Repositories::new(&database)
             .catalog
             .apply_catalog_sync(&write)
             .await?;
 
+        if applied == CatalogApplyOutcome::DeferredPendingSales {
+            warnings.push(
+                "catalog sync deferred while sale outbox items are pending; keeping the previous mirror"
+                    .to_owned(),
+            );
+            return Ok(CatalogSyncOutcome {
+                applied: false,
+                products,
+                categories,
+                stock_balances,
+                customers,
+                warnings,
+                server_time,
+            });
+        }
+
         Ok(CatalogSyncOutcome {
             applied: true,
-            products: write.catalog.products.len(),
-            categories: write.catalog.categories.len(),
-            stock_balances: write.stock_balances.len(),
-            customers: write.customers.len(),
+            products,
+            categories,
+            stock_balances,
+            customers,
             warnings,
             server_time,
         })
@@ -754,6 +784,7 @@ mod tests {
     };
     use crate::db::repos::customers::Customer;
     use crate::db::repos::meta::{CacheState, DeviceStatus};
+    use crate::db::repos::outbox::{NewOutboxItem, SyncItemType};
     use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, temp_db};
     use crate::error::{AUTH_REQUIRED, DB_QUERY_FAILED, STORAGE_FAILED};
@@ -830,6 +861,19 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains(marker))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": data})))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_query_delayed(server: &MockServer, marker: &str, data: Value, delay: Duration) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(marker))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(delay)
+                    .set_body_json(json!({"data": data})),
+            )
             .mount(server)
             .await;
     }
@@ -2378,6 +2422,189 @@ mod tests {
             error.message.contains("invalid"),
             "message: {}",
             error.message
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pending_sale_defers_the_catalog_apply_and_keeps_local_mirror() {
+        let server = MockServer::start().await;
+        mount_snapshot(
+            &server,
+            catalog_json(
+                json!([product_json(
+                    "product-1",
+                    "SKU-1",
+                    "Teh Baru",
+                    true,
+                    json!([])
+                )]),
+                json!([]),
+            ),
+            paged(
+                json!([stock_json("product-1", "STORE", "7", "OK")]),
+                1,
+                1,
+                1,
+            ),
+            paged(json!([]), 1, 0, 0),
+            paged(
+                json!([customer_json("customer-new", "Pelanggan Baru", "0811")]),
+                1,
+                1,
+                1,
+            ),
+            store_settings_json(),
+            receipt_settings_json(),
+        )
+        .await;
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+        Repositories::new(&fixture.database)
+            .outbox
+            .insert_outbox_item(&NewOutboxItem {
+                item_type: SyncItemType::Sale,
+                item_id: "sale-pending".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed pending sale");
+
+        let outcome = CatalogService::sync(
+            &client_for(&server),
+            &fixture.manager,
+            CatalogSyncOptions::default(),
+        )
+        .await
+        .expect("deferred catalog sync");
+
+        assert!(!outcome.applied);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("sale outbox")),
+            "warnings: {:?}",
+            outcome.warnings
+        );
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .catalog
+                .get_product("product-old")
+                .await
+                .expect("get old product")
+                .is_some(),
+            "a pending sale must block replacing the catalog mirror"
+        );
+        assert_eq!(
+            repositories
+                .stock
+                .get_stock_balance("product-old", StockLocation::Store)
+                .await
+                .expect("get old stock")
+                .expect("old balance")
+                .qty,
+            "3"
+        );
+        let old_customer = repositories
+            .customers
+            .get_customer("customer-old")
+            .await
+            .expect("get old customer")
+            .expect("old customer");
+        assert!(old_customer.is_active);
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            1
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_customer_created_during_the_fetch_survives_the_snapshot() {
+        let server = MockServer::start().await;
+        mount_query(
+            &server,
+            "query CatalogSync",
+            json!({"catalogSync": catalog_json(json!([]), json!([]))}),
+        )
+        .await;
+        mount_stock_page(&server, "STORE", 1, paged(json!([]), 1, 0, 0)).await;
+        mount_stock_page(&server, "WAREHOUSE", 1, paged(json!([]), 1, 0, 0)).await;
+        mount_customer_page(&server, 1, paged(json!([]), 1, 0, 0)).await;
+        mount_query_delayed(
+            &server,
+            "query StoreSettings",
+            json!({"storeSettings": store_settings_json()}),
+            Duration::from_millis(300),
+        )
+        .await;
+        mount_query(
+            &server,
+            "query ReceiptSettings",
+            json!({"receiptSettings": receipt_settings_json()}),
+        )
+        .await;
+
+        let fixture = fixture(&server, Some(ACCESS_TOKEN)).await;
+        seed_old_snapshot(&fixture.database).await;
+        let repositories = Repositories::new(&fixture.database);
+        let client = client_for(&server);
+        let sync = CatalogService::sync(&client, &fixture.manager, CatalogSyncOptions::default());
+        let insert = async {
+            loop {
+                let requests = server.received_requests().await.expect("requests");
+                if requests.iter().any(|request| {
+                    String::from_utf8_lossy(&request.body).contains("query CatalogSync")
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            repositories
+                .customers
+                .upsert_customer(&Customer {
+                    id: "customer-created".to_owned(),
+                    name: "Pelanggan Baru".to_owned(),
+                    phone: Some("0811222".to_owned()),
+                    address: None,
+                    notes: None,
+                    is_active: true,
+                    outstanding_receivable: "0".to_owned(),
+                    created_at: TIMESTAMP.to_owned(),
+                    updated_at: TIMESTAMP.to_owned(),
+                })
+                .await
+                .expect("create customer during fetch");
+        };
+
+        let (outcome, ()) = tokio::join!(sync, insert);
+        let outcome = outcome.expect("catalog sync");
+        assert!(outcome.applied);
+
+        let old = repositories
+            .customers
+            .get_customer("customer-old")
+            .await
+            .expect("get old customer")
+            .expect("old customer");
+        assert!(
+            !old.is_active,
+            "customers active at fetch start and absent from the snapshot are deactivated"
+        );
+        let created = repositories
+            .customers
+            .get_customer("customer-created")
+            .await
+            .expect("get created customer")
+            .expect("created customer");
+        assert!(
+            created.is_active,
+            "a customer created after the fetch started must stay active"
         );
 
         fixture.shutdown().await;

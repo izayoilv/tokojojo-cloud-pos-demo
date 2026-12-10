@@ -74,9 +74,17 @@ pub struct CatalogSyncWrite {
     pub catalog: CatalogSnapshot,
     pub stock_balances: Vec<StockBalance>,
     pub customers: Vec<Customer>,
+    /// Active customer ids captured before the fetch started.
+    pub customer_candidates: Vec<String>,
     pub store_settings_json: String,
     pub receipt_settings_json: String,
     pub cache_state: CacheState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogApplyOutcome {
+    Applied,
+    DeferredPendingSales,
 }
 
 pub struct CatalogRepository {
@@ -124,20 +132,37 @@ impl CatalogRepository {
         .await
     }
 
-    /// Applies a complete server snapshot atomically.
+    /// Applies a complete server snapshot atomically, or defers it while any
+    /// sale outbox item is still pending.
     ///
     /// Catalog, stock, customers, settings, and cache metadata commit together
     /// or not at all, so a failed write can never expose a half-refreshed
-    /// mirror.
-    pub async fn apply_catalog_sync(&self, write: &CatalogSyncWrite) -> Result<(), PosError> {
+    /// mirror. Full delta/reconciliation of pending stock movements after a
+    /// crashed sync batch belongs to the sync orchestrator; this guard only
+    /// prevents the pull from clobbering the live mirror.
+    pub async fn apply_catalog_sync(
+        &self,
+        write: &CatalogSyncWrite,
+    ) -> Result<CatalogApplyOutcome, PosError> {
         let write = write.clone();
         call(&self.connection, move |connection| {
+            let pending_sales: i64 = connection.query_row(
+                "SELECT count(*) FROM sync_queue
+                 WHERE item_type = 'SALE' AND status IN ('PENDING', 'BATCHED')",
+                [],
+                |row| row.get(0),
+            )?;
+            if pending_sales > 0 {
+                return Ok(CatalogApplyOutcome::DeferredPendingSales);
+            }
+
             let transaction = connection.transaction()?;
             apply_catalog_snapshot_in(&transaction, &write.catalog)?;
             super::stock::replace_balances_in(&transaction, &write.stock_balances)?;
-            super::customers::replace_active_customers_in(
+            super::customers::replace_customers_for_snapshot_in(
                 &transaction,
                 &write.customers,
+                &write.customer_candidates,
                 &write.cache_state.updated_at,
             )?;
             super::settings::set_many_in(
@@ -155,7 +180,8 @@ impl CatalogRepository {
                 &write.cache_state.updated_at,
             )?;
             super::meta::set_cache_state_in(&transaction, &write.cache_state)?;
-            transaction.commit()
+            transaction.commit()?;
+            Ok(CatalogApplyOutcome::Applied)
         })
         .await
     }
