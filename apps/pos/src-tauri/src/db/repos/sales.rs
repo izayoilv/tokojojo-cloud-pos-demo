@@ -439,7 +439,16 @@ fn apply_stock_movement(
         Some((qty, min_qty)) => (decimal_from_text(&qty)?, min_qty),
         None => (Decimal::ZERO, None),
     };
-    let next = current_qty + decimal_from_text(&movement.qty_change)?;
+    let movement_qty = decimal_from_text(&movement.qty_change)?;
+    let next = if movement_qty.is_sign_negative() {
+        current_qty
+            .checked_sub(movement_qty.abs())
+            .ok_or_else(stock_quantity_overflow)?
+    } else {
+        current_qty
+            .checked_add(movement_qty)
+            .ok_or_else(stock_quantity_overflow)?
+    };
     let status = if next <= Decimal::ZERO {
         StockStatus::Out
     } else if min_qty
@@ -477,6 +486,13 @@ fn decimal_from_text(value: &str) -> rusqlite::Result<Decimal> {
     Decimal::from_str(value).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     })
+}
+
+fn stock_quantity_overflow() -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "stock quantity overflowed a decimal",
+    )))
 }
 
 fn row_to_sale_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSaleItem> {
@@ -1073,6 +1089,47 @@ mod tests {
             "the stock update rolls back with the sale"
         );
         assert_eq!(count_rows(&database, "sales").await, 0);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn applying_stock_overflow_returns_an_error_without_panicking() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        let huge = "70000000000000000000000000000";
+        repositories
+            .stock
+            .set_stock_balance(&StockBalance {
+                qty: huge.to_owned(),
+                status: StockStatus::Ok,
+                ..balance(huge)
+            })
+            .await
+            .expect("seed huge balance");
+
+        let error = repositories
+            .sales
+            .insert_sale_with_items_and_outbox_applying_stock(&applying_write(
+                "sale-overflow",
+                1,
+                huge,
+            ))
+            .await
+            .expect_err("stock overflow");
+
+        assert_eq!(error.code, crate::error::DB_QUERY_FAILED);
+        let stored = repositories
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("get balance")
+            .expect("balance");
+        assert_eq!(stored.qty, huge, "the overflowed transaction rolls back");
+        assert_eq!(count_rows(&database, "sales").await, 0);
+        assert_eq!(count_rows(&database, "stock_movements").await, 0);
 
         database.close().await.expect("close database");
     }

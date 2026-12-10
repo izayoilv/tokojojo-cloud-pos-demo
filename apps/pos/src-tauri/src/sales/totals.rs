@@ -87,6 +87,10 @@ pub fn line(
     conversion_qty: &str,
 ) -> Result<ValidatedLine, PosError> {
     let raw_qty = quantity("qty", qty)?;
+    let qty = round_quantity(raw_qty);
+    if qty <= Decimal::ZERO {
+        return Err(invalid("qty rounds to zero"));
+    }
     let unit_price = money("unitPrice", unit_price)?;
     let discount = match discount {
         Some(value) => money("discount", value)?,
@@ -97,12 +101,12 @@ pub fn line(
     }
     let conversion_qty = conversion("conversionQty", conversion_qty)?;
 
-    let qty_base = checked_mul(raw_qty, conversion_qty, "qtyBase")?;
-    let subtotal = checked_mul(raw_qty, unit_price, "line subtotal")?;
-    let line_discount = checked_mul(raw_qty, discount, "line discount")?;
+    let qty_base = checked_mul(qty, conversion_qty, "qtyBase")?;
+    let subtotal = checked_mul(qty, unit_price, "line subtotal")?;
+    let line_discount = checked_mul(qty, discount, "line discount")?;
 
     Ok(ValidatedLine {
-        qty: round_quantity(raw_qty),
+        qty,
         qty_base: round_quantity(qty_base),
         unit_price,
         discount,
@@ -373,12 +377,51 @@ mod tests {
     }
 
     #[test]
-    fn quantizes_quantities_to_three_decimals() {
+    fn quantizes_quantities_to_three_decimals_before_line_math() {
         let prepared = line("1.2345", "1000", None, "12");
 
         assert_eq!(quantity_string(prepared.qty), "1.235");
-        assert_eq!(quantity_string(prepared.qty_base), "14.814");
+        assert_eq!(quantity_string(prepared.qty_base), "14.820");
         assert_eq!(prepared.subtotal.to_string(), "1235");
+    }
+
+    #[test]
+    fn quantized_quantity_drives_line_and_sale_totals() {
+        let prepared = line("1.2345", "100", None, "1");
+        let cash = payment(PaymentMethod::Cash, "124", Some("124"));
+        let rounded = totals(std::slice::from_ref(&prepared), &[cash]).expect("totals");
+
+        assert_eq!(quantity_string(prepared.qty), "1.235");
+        assert_eq!(money_string(prepared.subtotal), "124");
+        assert_eq!(money_string(rounded.total_amount), "124");
+        assert_eq!(
+            settlement(
+                &[payment(PaymentMethod::Cash, "124", Some("124"))],
+                &rounded
+            ),
+            SaleSettlement::Cash
+        );
+    }
+
+    #[test]
+    fn exact_half_money_values_round_away_from_zero() {
+        let one_point_zero_zero_five = line("1.005", "100", None, "1");
+        assert_eq!(quantity_string(one_point_zero_zero_five.qty), "1.005");
+        assert_eq!(money_string(one_point_zero_zero_five.subtotal), "101");
+
+        let one_point_zero_one_five = line("1.015", "100", None, "1");
+        assert_eq!(quantity_string(one_point_zero_one_five.qty), "1.015");
+        assert_eq!(money_string(one_point_zero_one_five.subtotal), "102");
+    }
+
+    #[test]
+    fn rounded_zero_quantity_is_rejected() {
+        assert_eq!(
+            super::line("0.0004", "100", None, "1")
+                .expect_err("quantity rounds to zero")
+                .code,
+            VALIDATION_FAILED
+        );
     }
 
     #[test]
