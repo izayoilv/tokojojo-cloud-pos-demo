@@ -429,7 +429,7 @@ fn read_limited(
     Ok(raw)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PosError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PosError> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

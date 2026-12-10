@@ -95,8 +95,16 @@ pub async fn enroll_impl(
         pin,
     )
     .await?;
-    if state.pos_state() != PosState::Blocked {
-        state.set_state(PosState::Pending, Some("device pending activation"));
+    match outcome.device_status {
+        DbDeviceStatus::Pending => {
+            set_state_unless_blocked(state, PosState::Pending, "device pending activation");
+        }
+        DbDeviceStatus::Active => {
+            set_state_unless_blocked(state, PosState::Lock, "device active; sign in");
+        }
+        DbDeviceStatus::Revoked => {
+            state.set_state(PosState::Blocked, Some("device revoked; support required"));
+        }
     }
     Ok(EnrollmentView {
         device_id: outcome.device_id,
@@ -130,22 +138,45 @@ pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, P
     if outcome.unlocked {
         let auth = state.auth_view().await;
         if auth.device_id.is_none() {
-            state.set_state(PosState::Enrollment, Some("no device enrollment"));
+            set_state_unless_blocked(state, PosState::Enrollment, "no device enrollment");
         } else {
-            if matches!(state.pos_state(), PosState::Boot | PosState::Enrollment) {
-                state.set_state(PosState::Lock, Some("terminal locked"));
+            match auth.device_status {
+                Some(crate::ipc::dto::DeviceStatus::Revoked) => {
+                    state.set_state(PosState::Blocked, Some("device revoked; support required"));
+                }
+                Some(crate::ipc::dto::DeviceStatus::Pending) => {
+                    set_state_unless_blocked(state, PosState::Pending, "device pending activation");
+                }
+                Some(crate::ipc::dto::DeviceStatus::Active) => {
+                    if matches!(
+                        state.pos_state(),
+                        PosState::Boot
+                            | PosState::Enrollment
+                            | PosState::Pending
+                            | PosState::AuthRequired
+                    ) {
+                        state.set_state(PosState::Lock, Some("terminal locked"));
+                    }
+                    let connectivity = match state.client().health().await {
+                        Ok(health) if health.status == HealthStatus::Ok => Connectivity::Online,
+                        _ => Connectivity::Offline,
+                    };
+                    state.apply(
+                        PosEvent::Unlock {
+                            connectivity,
+                            authorization: offline_authorization(&auth),
+                        },
+                        None,
+                    );
+                }
+                None => {
+                    set_state_unless_blocked(
+                        state,
+                        PosState::Lock,
+                        "device status unavailable; unlock is not operational",
+                    );
+                }
             }
-            let connectivity = match state.client().health().await {
-                Ok(health) if health.status == HealthStatus::Ok => Connectivity::Online,
-                _ => Connectivity::Offline,
-            };
-            state.apply(
-                PosEvent::Unlock {
-                    connectivity,
-                    authorization: offline_authorization(&auth),
-                },
-                None,
-            );
         }
     } else if outcome.support_required {
         state.set_state(PosState::Blocked, Some("unlock attempts exhausted"));
@@ -489,6 +520,12 @@ async fn selected_user(state: &AppState) -> Result<LocalUser, PosError> {
 fn observe_auth_error(state: &AppState, error: &PosError) {
     if error.code == crate::error::BLOCKED {
         state.set_state(PosState::Blocked, Some("device blocked"));
+    }
+}
+
+fn set_state_unless_blocked(state: &AppState, next: PosState, reason: &str) {
+    if state.pos_state() != PosState::Blocked {
+        state.set_state(next, Some(reason));
     }
 }
 
@@ -906,10 +943,13 @@ mod tests {
     use super::*;
     use crate::api::ApiClient;
     use crate::auth::device::DeviceKey;
-    use crate::auth::enroll::{DEVICE_NAME_KEY, EnrollmentStore};
+    use crate::auth::enroll::{
+        DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore, write_enrollment_marker,
+    };
     use crate::auth::session::SessionManager;
     use crate::catalog::{RECEIPT_SETTINGS_KEY, STORE_SETTINGS_KEY};
     use crate::config::RuntimeConfig;
+    use crate::crypto::{derive_db_key, derive_pin_key};
     use crate::db::PosDatabase;
     use crate::db::repos::SyncState;
     use crate::db::repos::meta::DeviceStatus;
@@ -920,12 +960,15 @@ mod tests {
     use crate::db::repos::users::{LocalUser, UserRole};
     use crate::ipc::dto::{SaleItemRequestView, SalePaymentRequestView};
     use crate::ipc::events;
+    use crate::metadata::{DbMeta, db_meta_path, write_db_meta_atomic};
 
     const DEVICE_USER: &str = "device-user";
     const ACCESS_TOKEN: &str = "access-token";
     const DEVICE_ID: &str = "device-1";
     const KEY_ID: &str = "key-1";
+    const PIN: &str = "123456";
     const SERVER_TIME: &str = "2026-12-09T10:05:00.000Z";
+    const LOGIN_SERVER_TIME: &str = "2026-12-09T10:00:00.000Z";
 
     struct Fixture {
         _directory: tempfile::TempDir,
@@ -1020,6 +1063,54 @@ mod tests {
         )
         .await
         .expect("placeholder database");
+        Fixture {
+            _directory: directory,
+            state,
+            database,
+        }
+    }
+
+    async fn pin_fixture(server: &MockServer, status: DeviceStatus) -> Fixture {
+        let directory = tempfile::tempdir().expect("temp data dir");
+        let path = directory.path().join("pos.sqlite3");
+        let pepper = Zeroizing::new([0x42; 32]);
+        let meta = DbMeta::generate(&pepper).expect("db-meta");
+        write_db_meta_atomic(&db_meta_path(directory.path()), &meta, &pepper)
+            .expect("write db-meta");
+        write_enrollment_marker(
+            directory.path(),
+            &EnrollmentMarker {
+                device_id: DEVICE_ID.to_owned(),
+                device_status: status.as_str().to_owned(),
+                completed_at: TIMESTAMP.to_owned(),
+            },
+        )
+        .expect("write enrollment marker");
+        let pin_key = derive_pin_key(PIN, &meta).expect("pin key");
+        let db_key = derive_db_key(pin_key.as_slice(), &pepper);
+        let database = PosDatabase::open(&path, db_key.as_slice())
+            .await
+            .expect("open pin database");
+        database.migrate().await.expect("migrate pin database");
+        Repositories::new(&database)
+            .meta
+            .set_device_state(Some(DEVICE_ID), Some(status), TIMESTAMP)
+            .await
+            .expect("seed device meta");
+        database.close().await.expect("close pin database");
+
+        let config = runtime_config(server);
+        let client = ApiClient::new(config.clone()).expect("client");
+        let manager = SessionManager::new_with_clock(
+            client.clone(),
+            directory.path(),
+            Zeroizing::new([0x42; 32]),
+            Arc::new(fixed_now),
+        );
+        let state = app_state_for(&directory, client, manager, config);
+        let database = PosDatabase::open(&path, db_key.as_slice())
+            .await
+            .expect("reopen seed handle");
         Fixture {
             _directory: directory,
             state,
@@ -1276,6 +1367,82 @@ mod tests {
                 payment_ref: None,
             }],
         }
+    }
+
+    fn enrollment_body(status: &str) -> Value {
+        json!({
+            "data": {
+                "enrollDevice": {
+                    "accessToken": null,
+                    "refreshToken": null,
+                    "offlineToken": null,
+                    "serverTime": SERVER_TIME,
+                    "keySet": [{
+                        "alg": "Ed25519",
+                        "kid": "paseto-key-1",
+                        "publicKey": "paseto-public-key"
+                    }],
+                    "user": {
+                        "id": "user-1",
+                        "username": "owner",
+                        "name": "Owner",
+                        "role": "OWNER",
+                        "isActive": true
+                    },
+                    "device": {
+                        "id": "device-1",
+                        "name": "Kasir Depan",
+                        "platform": "TAURI",
+                        "status": status
+                    }
+                }
+            }
+        })
+    }
+
+    async fn mount_login(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/auth/nonce"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "nonce": "server-nonce",
+                "serverTime": LOGIN_SERVER_TIME,
+                "expiresAt": "2026-12-09T10:02:00.000Z"
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation Login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "login": {
+                        "accessToken": "access-after-login",
+                        "refreshToken": "refresh-after-login",
+                        "offlineToken": "offline-after-login",
+                        "accessExpiresAt": "2026-12-09T11:00:00.000Z",
+                        "refreshExpiresAt": "2026-12-10T11:00:00.000Z",
+                        "offlineExpiresAt": "2026-12-12T11:00:00.000Z",
+                        "graceUntil": "2026-12-19T11:00:00.000Z",
+                        "serverTime": LOGIN_SERVER_TIME,
+                        "keySet": [],
+                        "user": {
+                            "id": "user-1",
+                            "username": "owner",
+                            "name": "Owner",
+                            "role": "OWNER",
+                            "isActive": true
+                        },
+                        "device": {
+                            "id": DEVICE_ID,
+                            "name": "Kasir Depan",
+                            "platform": "TAURI",
+                            "status": "ACTIVE"
+                        }
+                    }
+                }
+            })))
+            .mount(server)
+            .await;
     }
 
     fn customer_json() -> Value {
@@ -2108,6 +2275,152 @@ mod tests {
             crate::ipc::dto::DeviceStatus::Pending
         );
         assert_eq!(fixture.state.pos_state(), PosState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn active_enrollment_moves_to_lock() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("ACTIVE")))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        let enrollment = enroll_impl(
+            &fixture.state,
+            "owner",
+            "admin-password",
+            "Kasir Depan",
+            PIN,
+        )
+        .await
+        .expect("enrollment");
+
+        assert_eq!(
+            enrollment.device_status,
+            crate::ipc::dto::DeviceStatus::Active
+        );
+        assert_eq!(fixture.state.pos_state(), PosState::Lock);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn revoked_enrollment_blocks_the_terminal() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("REVOKED")))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        let enrollment = enroll_impl(
+            &fixture.state,
+            "owner",
+            "admin-password",
+            "Kasir Depan",
+            PIN,
+        )
+        .await
+        .expect("enrollment");
+
+        assert_eq!(
+            enrollment.device_status,
+            crate::ipc::dto::DeviceStatus::Revoked
+        );
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn locked_bootstrap_stays_locked_with_a_completed_enrollment_marker() {
+        let server = MockServer::start().await;
+        let fixture = pin_fixture(&server, DeviceStatus::Active).await;
+
+        assert_eq!(fixture.state.pos_state(), PosState::Lock);
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("locked bootstrap");
+
+        assert_eq!(bootstrap.state.pos_state, events::PosStateView::Lock);
+        assert_eq!(bootstrap.connection, ConnectionState::Locked);
+        assert!(bootstrap.session.is_none());
+        assert!(!bootstrap.auth.unlocked);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unlock_with_a_pending_device_enters_pending() {
+        let server = MockServer::start().await;
+        let fixture = pin_fixture(&server, DeviceStatus::Pending).await;
+
+        let outcome = unlock_impl(&fixture.state, PIN)
+            .await
+            .expect("pending device unlock");
+
+        assert!(outcome.unlocked);
+        assert_eq!(fixture.state.pos_state(), PosState::Pending);
+        assert!(fixture.state.session().is_unlocked().await);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unlock_with_a_revoked_device_blocks_the_terminal() {
+        let server = MockServer::start().await;
+        let fixture = pin_fixture(&server, DeviceStatus::Revoked).await;
+
+        let outcome = unlock_impl(&fixture.state, PIN)
+            .await
+            .expect("revoked device unlock");
+
+        assert!(outcome.unlocked);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(fixture.state.session().is_unlocked().await);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn successful_login_from_lock_returns_online() {
+        let server = MockServer::start().await;
+        mount_login(&server).await;
+        let fixture = fixture(&server, true).await;
+        seed_device_key(&fixture.database).await;
+        fixture
+            .state
+            .set_state(PosState::Lock, Some("terminal locked"));
+
+        let outcome = login_impl(&fixture.state, "owner", "admin-password")
+            .await
+            .expect("login");
+
+        assert!(outcome.tokens_issued);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn apply_preserves_the_reason_when_the_state_does_not_change() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        fixture
+            .state
+            .set_state(PosState::Blocked, Some("device blocked"));
+
+        fixture.state.apply(PosEvent::Lock, Some("ignored"));
+
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert_eq!(fixture.state.reason().as_deref(), Some("device blocked"));
 
         fixture.shutdown().await;
     }

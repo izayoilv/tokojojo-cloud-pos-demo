@@ -78,6 +78,7 @@ impl PosState {
                         Self::Lock
                     }
                 }
+                Self::Lock | Self::Offline | Self::Grace | Self::HardLock => Self::Online,
                 _ => self,
             },
             PosEvent::Unlock {
@@ -362,12 +363,28 @@ mod tests {
         );
         assert_eq!(
             PosState::Lock.transition(PosEvent::LoginActive { online: true }),
-            PosState::Lock
+            PosState::Online
         );
         assert_eq!(
             PosState::Lock.transition(PosEvent::LoginActive { online: false }),
-            PosState::Lock
+            PosState::Online
         );
+    }
+
+    #[test]
+    fn a_successful_login_recovers_lock_and_offline_states() {
+        for state in [
+            PosState::Lock,
+            PosState::Offline,
+            PosState::Grace,
+            PosState::HardLock,
+        ] {
+            assert_eq!(
+                state.transition(PosEvent::LoginActive { online: true }),
+                PosState::Online,
+                "{state:?} must return online after a successful device login"
+            );
+        }
     }
 
     #[test]

@@ -11,13 +11,14 @@ use std::sync::Mutex;
 
 use crate::api::ApiClient;
 use crate::auth::acting::is_sales_role;
-use crate::auth::enroll::{DATABASE_FILE_NAME, DEVICE_NAME_KEY, EnrollmentStore};
+use crate::auth::enroll::{
+    DATABASE_FILE_NAME, DEVICE_NAME_KEY, EnrollmentStore, enrollment_complete,
+};
 use crate::auth::local_users::view_from_local;
 use crate::auth::session::SessionManager;
 use crate::config::RuntimeConfig;
 use crate::db::repos::Repositories;
 use crate::error::PosError;
-use crate::metadata::db_meta_path;
 use crate::shifts::service::shift_view;
 use crate::sync::state::{PosEvent, PosState};
 
@@ -110,8 +111,11 @@ impl AppState {
             .terminal
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        terminal.pos_state = terminal.pos_state.transition(event);
-        terminal.reason = reason.map(str::to_owned);
+        let next = terminal.pos_state.transition(event);
+        if next != terminal.pos_state {
+            terminal.pos_state = next;
+            terminal.reason = reason.map(str::to_owned);
+        }
         terminal.pos_state
     }
 
@@ -232,7 +236,7 @@ fn to_u32(value: i64) -> u32 {
 /// metadata sends the terminal to the PIN lock; anything else starts enrollment.
 pub(crate) fn boot_pos_state(data_dir: &Path) -> PosState {
     let database_present = data_dir.join(DATABASE_FILE_NAME).is_file();
-    let device_enrolled = database_present && db_meta_path(data_dir).is_file();
+    let device_enrolled = database_present && enrollment_complete(data_dir);
     PosState::Boot.transition(PosEvent::Boot {
         database_present,
         device_enrolled,
@@ -263,7 +267,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn boot_maps_to_enrollment_without_database_or_enrollment_metadata() {
+    fn boot_maps_to_enrollment_without_database_or_enrollment_marker() {
         let directory = tempfile::tempdir().expect("temp data dir");
         assert_eq!(boot_pos_state(directory.path()), PosState::Enrollment);
 
@@ -275,8 +279,35 @@ mod tests {
             "a database without enrollment metadata is a partial enrollment"
         );
 
-        std::fs::write(db_meta_path(directory.path()), b"{}").expect("write meta marker");
+        std::fs::write(crate::metadata::db_meta_path(directory.path()), b"{}")
+            .expect("write meta marker");
+        assert_eq!(
+            boot_pos_state(directory.path()),
+            PosState::Enrollment,
+            "db-meta.json is written before the enrollment API call and is not proof of enrollment"
+        );
+
+        crate::auth::enroll::write_enrollment_marker(
+            directory.path(),
+            &crate::auth::enroll::EnrollmentMarker {
+                device_id: "device-1".to_owned(),
+                device_status: "PENDING".to_owned(),
+                completed_at: "2026-12-09T10:00:00.000Z".to_owned(),
+            },
+        )
+        .expect("write enrollment marker");
         assert_eq!(boot_pos_state(directory.path()), PosState::Lock);
+
+        std::fs::write(
+            crate::metadata::db_meta_next_path(directory.path()),
+            b"{\"pending\":true}",
+        )
+        .expect("write db-meta journal");
+        assert_eq!(
+            boot_pos_state(directory.path()),
+            PosState::Lock,
+            "the PIN-change journal must not change the enrollment decision"
+        );
     }
 
     #[test]

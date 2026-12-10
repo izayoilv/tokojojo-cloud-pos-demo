@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::device::DeviceKey;
@@ -26,6 +27,96 @@ use crate::metadata::{DbMeta, db_meta_path, read_db_meta, verify_db_meta, write_
 pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
 /// Settings key persisted at enrollment for `bootstrap` display.
 pub const DEVICE_NAME_KEY: &str = "device_name";
+pub const ENROLLMENT_MARKER_FILE_NAME: &str = "enrollment.json";
+
+const MAX_ENROLLMENT_MARKER_BYTES: u64 = 4096;
+
+/// Non-secret proof that the device row, key, and API enrollment all completed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollmentMarker {
+    pub device_id: String,
+    pub device_status: String,
+    pub completed_at: String,
+}
+
+impl EnrollmentMarker {
+    fn from_outcome(outcome: &EnrollmentOutcome) -> Self {
+        Self {
+            device_id: outcome.device_id.clone(),
+            device_status: outcome.device_status.as_str().to_owned(),
+            completed_at: outcome.server_time.clone(),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.device_id.trim().is_empty()
+            && matches!(
+                self.device_status.as_str(),
+                "PENDING" | "ACTIVE" | "REVOKED"
+            )
+    }
+}
+
+pub fn enrollment_marker_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(ENROLLMENT_MARKER_FILE_NAME)
+}
+
+pub fn read_enrollment_marker(data_dir: &Path) -> Result<Option<EnrollmentMarker>, PosError> {
+    let path = enrollment_marker_path(data_dir);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(PosError::new(
+                STORAGE_FAILED,
+                format!(
+                    "cannot inspect enrollment marker {}: {error}",
+                    path.display()
+                ),
+            ));
+        }
+    };
+    if metadata.len() > MAX_ENROLLMENT_MARKER_BYTES {
+        return Err(PosError::new(
+            STORAGE_FAILED,
+            format!("enrollment marker {} is too large", path.display()),
+        ));
+    }
+    let bytes = fs::read(&path).map_err(|error| {
+        PosError::new(
+            STORAGE_FAILED,
+            format!("cannot read enrollment marker {}: {error}", path.display()),
+        )
+    })?;
+    serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+        PosError::new(
+            STORAGE_FAILED,
+            format!("enrollment marker {} is invalid: {error}", path.display()),
+        )
+    })
+}
+
+/// True only after the enrollment API, device row, and key binding succeeded.
+pub(crate) fn enrollment_complete(data_dir: &Path) -> bool {
+    matches!(
+        read_enrollment_marker(data_dir),
+        Ok(Some(marker)) if marker.is_valid()
+    )
+}
+
+pub(crate) fn write_enrollment_marker(
+    data_dir: &Path,
+    marker: &EnrollmentMarker,
+) -> Result<(), PosError> {
+    let bytes = serde_json::to_vec(marker).map_err(|error| {
+        PosError::new(
+            STORAGE_FAILED,
+            format!("cannot serialize the enrollment marker: {error}"),
+        )
+    })?;
+    crate::metadata::write_atomic(&enrollment_marker_path(data_dir), &bytes)
+}
 
 pub struct EnrollmentStore {
     data_dir: PathBuf,
@@ -105,6 +196,7 @@ pub async fn enroll_device(
     match result {
         Ok(outcome) => {
             close?;
+            write_enrollment_marker(store.data_dir(), &EnrollmentMarker::from_outcome(&outcome))?;
             Ok(outcome)
         }
         Err(error) => {
@@ -544,6 +636,12 @@ mod tests {
             Some("Kasir Depan".to_owned()),
             "enrollment must persist the device name for bootstrap"
         );
+        let marker = read_enrollment_marker(store.data_dir())
+            .expect("read enrollment marker")
+            .expect("marker written after enrollment");
+        assert_eq!(marker.device_id, "device-1");
+        assert_eq!(marker.device_status, "PENDING");
+        assert_eq!(marker.completed_at, SERVER_TIME);
         assert!(
             repositories
                 .auth
@@ -700,6 +798,12 @@ mod tests {
             .expect_err("network failure must fail");
         assert_eq!(error.code, API_UNAVAILABLE);
         assert!(error.retryable);
+        assert!(
+            read_enrollment_marker(store.data_dir())
+                .expect("read marker after failure")
+                .is_none(),
+            "a failed enrollment must not write the completion marker"
+        );
 
         let offline_requests = offline_server.received_requests().await.expect("requests");
         let offline_input = request_input(&offline_requests[0]);
