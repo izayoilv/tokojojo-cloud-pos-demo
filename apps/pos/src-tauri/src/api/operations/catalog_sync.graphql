@@ -1,0 +1,36 @@
+query CatalogSync($since: DateTime) {
+  catalogSync(since: $since) {
+    serverTime
+    categories {
+      id
+      name
+      createdAt
+      updatedAt
+    }
+    products {
+      id
+      sku
+      name
+      categoryId
+      baseUnit
+      isActive
+      units {
+        id
+        productId
+        unitName
+        conversionQty
+        sellingPrice
+        barcode
+        createdAt
+        updatedAt
+      }
+      createdAt
+      updatedAt
+    }
+    tombstones {
+      entityId
+      entityType
+      deletedAt
+    }
+  }
+}

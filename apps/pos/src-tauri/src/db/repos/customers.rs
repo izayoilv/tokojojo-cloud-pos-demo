@@ -31,32 +31,7 @@ impl CustomersRepository {
     pub async fn upsert_customer(&self, customer: &Customer) -> Result<(), PosError> {
         let customer = customer.clone();
         call(&self.connection, move |connection| {
-            connection.execute(
-                "INSERT INTO customers (
-                    id, name, phone, address, notes, is_active, outstanding_receivable,
-                    created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                 ON CONFLICT (id) DO UPDATE SET
-                    name = excluded.name,
-                    phone = excluded.phone,
-                    address = excluded.address,
-                    notes = excluded.notes,
-                    is_active = excluded.is_active,
-                    outstanding_receivable = excluded.outstanding_receivable,
-                    updated_at = excluded.updated_at",
-                params![
-                    customer.id,
-                    customer.name,
-                    customer.phone,
-                    customer.address,
-                    customer.notes,
-                    customer.is_active,
-                    customer.outstanding_receivable,
-                    customer.created_at,
-                    customer.updated_at,
-                ],
-            )?;
-            Ok(())
+            upsert_customer_in(connection, &customer)
         })
         .await
     }
@@ -89,6 +64,114 @@ impl CustomersRepository {
         })
         .await
     }
+
+    /// Replaces the active customer snapshot.
+    ///
+    /// Rows the snapshot no longer contains are deactivated, never deleted,
+    /// because queued and historic sales reference them.
+    pub async fn replace_active_customers(
+        &self,
+        customers: &[Customer],
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let customers = customers.to_vec();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            replace_active_customers_in(&transaction, &customers, &updated_at)?;
+            transaction.commit()
+        })
+        .await
+    }
+
+    /// Active customers filtered by a case-insensitive name/phone query.
+    pub async fn list_customers(
+        &self,
+        query: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Customer>, PosError> {
+        let query = normalized_query(query);
+        let limit = to_i64(limit);
+        let offset = to_i64(offset);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, name, phone, address, notes, is_active,
+                        outstanding_receivable, created_at, updated_at
+                 FROM customers
+                 WHERE is_active = 1
+                   AND (?1 IS NULL OR name LIKE '%' || ?1 || '%'
+                        OR phone LIKE '%' || ?1 || '%')
+                 ORDER BY name, id
+                 LIMIT ?2 OFFSET ?3",
+            )?;
+            let rows = statement.query_map(params![query, limit, offset], row_to_customer)?;
+            rows.collect()
+        })
+        .await
+    }
+}
+
+fn upsert_customer_in(
+    connection: &rusqlite::Connection,
+    customer: &Customer,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO customers (
+            id, name, phone, address, notes, is_active, outstanding_receivable,
+            created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (id) DO UPDATE SET
+            name = excluded.name,
+            phone = excluded.phone,
+            address = excluded.address,
+            notes = excluded.notes,
+            is_active = excluded.is_active,
+            outstanding_receivable = excluded.outstanding_receivable,
+            updated_at = excluded.updated_at",
+        params![
+            customer.id,
+            customer.name,
+            customer.phone,
+            customer.address,
+            customer.notes,
+            customer.is_active,
+            customer.outstanding_receivable,
+            customer.created_at,
+            customer.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Applies an active customer snapshot inside an existing transaction.
+///
+/// Rows absent from the snapshot are deactivated, never deleted, because
+/// queued and historic sales reference them.
+pub(crate) fn replace_active_customers_in(
+    connection: &rusqlite::Connection,
+    customers: &[Customer],
+    updated_at: &str,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE customers SET is_active = 0, updated_at = ?1 WHERE is_active = 1",
+        params![updated_at],
+    )?;
+    for customer in customers {
+        upsert_customer_in(connection, customer)?;
+    }
+    Ok(())
+}
+
+fn normalized_query(query: Option<&str>) -> Option<String> {
+    query
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+        .map(str::to_owned)
+}
+
+fn to_i64(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 fn row_to_customer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Customer> {
@@ -186,6 +269,90 @@ mod tests {
                 .list_active_customers()
                 .await
                 .expect("list active customers after deactivation")
+                .is_empty()
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn replacement_deactivates_missing_rows_and_search_filters_active_rows() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .customers
+            .upsert_customer(&customer("customer-1", "Budi", true))
+            .await
+            .expect("seed budi");
+        repositories
+            .customers
+            .upsert_customer(&customer("customer-3", "Agus", false))
+            .await
+            .expect("seed agus");
+
+        repositories
+            .customers
+            .replace_active_customers(
+                &[Customer {
+                    phone: Some("0822111222".to_owned()),
+                    ..customer("customer-2", "Siti", true)
+                }],
+                "2026-12-09T05:00:00.000Z",
+            )
+            .await
+            .expect("replace active snapshot");
+
+        let budi = repositories
+            .customers
+            .get_customer("customer-1")
+            .await
+            .expect("get budi")
+            .expect("budi retained");
+        assert!(!budi.is_active, "missing rows must be deactivated");
+        assert_eq!(budi.updated_at, "2026-12-09T05:00:00.000Z");
+
+        let agus = repositories
+            .customers
+            .get_customer("customer-3")
+            .await
+            .expect("get agus")
+            .expect("agus retained");
+        assert!(!agus.is_active);
+
+        let active = repositories
+            .customers
+            .list_customers(None, 10, 0)
+            .await
+            .expect("list active");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "customer-2");
+
+        assert_eq!(
+            repositories
+                .customers
+                .list_customers(Some("siti"), 10, 0)
+                .await
+                .expect("search by name")
+                .len(),
+            1
+        );
+        assert_eq!(
+            repositories
+                .customers
+                .list_customers(Some("0822111222"), 10, 0)
+                .await
+                .expect("search by phone")
+                .len(),
+            1
+        );
+        assert!(
+            repositories
+                .customers
+                .list_customers(Some("budi"), 10, 0)
+                .await
+                .expect("inactive search")
                 .is_empty()
         );
 

@@ -71,6 +71,46 @@ pub struct RotateDeviceKey;
 )]
 pub struct PosUsers;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/catalog_sync.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CatalogSync;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/stock_balances.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct StockBalances;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/customers.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct Customers;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/store_settings.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct StoreSettings;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/receipt_settings.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct ReceiptSettings;
+
 #[cfg(test)]
 mod tests {
     fn operation_attribute(source: &str, marker: &str) -> String {

@@ -12,6 +12,17 @@ db_enum! {
     }
 }
 
+/// Cache completeness flags and watermarks written by a catalog sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheState {
+    pub customers_complete: bool,
+    pub stock_complete: bool,
+    pub last_catalog_sync_at: Option<String>,
+    pub last_stock_sync_at: Option<String>,
+    pub last_server_time: Option<String>,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetaState {
     pub device_id: Option<String>,
@@ -95,6 +106,44 @@ impl MetaRepository {
         })
         .await
     }
+
+    /// Records the cache completeness flags and sync watermarks.
+    pub async fn set_cache_state(&self, state: &CacheState) -> Result<(), PosError> {
+        let state = state.clone();
+        call(&self.connection, move |connection| {
+            set_cache_state_in(connection, &state)
+        })
+        .await
+    }
+}
+
+/// Writes cache metadata inside an existing transaction.
+pub(crate) fn set_cache_state_in(
+    connection: &rusqlite::Connection,
+    state: &CacheState,
+) -> rusqlite::Result<()> {
+    let changed = connection.execute(
+        "UPDATE meta SET
+            customers_complete = ?1,
+            stock_complete = ?2,
+            last_catalog_sync_at = ?3,
+            last_stock_sync_at = ?4,
+            last_server_time = ?5,
+            updated_at = ?6
+         WHERE id = 1",
+        params![
+            state.customers_complete,
+            state.stock_complete,
+            state.last_catalog_sync_at,
+            state.last_stock_sync_at,
+            state.last_server_time,
+            state.updated_at,
+        ],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
 }
 
 fn row_to_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<MetaState> {
@@ -187,6 +236,60 @@ mod tests {
             .await
             .expect("load meta after allocation");
         assert_eq!(meta.client_seq, 5);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn records_cache_completeness_flags_and_watermarks() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .meta
+            .set_cache_state(&CacheState {
+                customers_complete: true,
+                stock_complete: true,
+                last_catalog_sync_at: Some("2026-12-09T10:05:00.000Z".to_owned()),
+                last_stock_sync_at: Some(TIMESTAMP.to_owned()),
+                last_server_time: Some("2026-12-09T10:05:00.000Z".to_owned()),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("set complete cache state");
+
+        let meta = repositories.meta.load_meta().await.expect("load meta");
+        assert!(meta.customers_complete);
+        assert!(meta.stock_complete);
+        assert_eq!(
+            meta.last_catalog_sync_at.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
+        assert_eq!(meta.last_stock_sync_at.as_deref(), Some(TIMESTAMP));
+        assert_eq!(
+            meta.last_server_time.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
+        assert_eq!(meta.updated_at, TIMESTAMP);
+
+        repositories
+            .meta
+            .set_cache_state(&CacheState {
+                customers_complete: false,
+                stock_complete: false,
+                last_catalog_sync_at: meta.last_catalog_sync_at.clone(),
+                last_stock_sync_at: meta.last_stock_sync_at.clone(),
+                last_server_time: meta.last_server_time.clone(),
+                updated_at: "2026-12-09T11:00:00.000Z".to_owned(),
+            })
+            .await
+            .expect("set incomplete cache state");
+
+        let meta = repositories.meta.load_meta().await.expect("reload meta");
+        assert!(!meta.customers_complete);
+        assert!(!meta.stock_complete);
+        assert_eq!(meta.updated_at, "2026-12-09T11:00:00.000Z");
 
         database.close().await.expect("close database");
     }

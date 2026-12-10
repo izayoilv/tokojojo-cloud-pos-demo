@@ -121,6 +121,29 @@ impl StockRepository {
         })
         .await
     }
+
+    /// Replaces every cached balance with a complete server snapshot.
+    pub async fn replace_balances(&self, balances: &[StockBalance]) -> Result<(), PosError> {
+        let balances = balances.to_vec();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            replace_balances_in(&transaction, &balances)?;
+            transaction.commit()
+        })
+        .await
+    }
+}
+
+/// Replaces the whole balance table inside an existing transaction.
+pub(crate) fn replace_balances_in(
+    connection: &rusqlite::Connection,
+    balances: &[StockBalance],
+) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM stock_balances", [])?;
+    for balance in balances {
+        upsert_balance_in(connection, balance)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn upsert_balance_in(
@@ -240,6 +263,42 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].location, StockLocation::Store);
         assert_eq!(all[1].location, StockLocation::Warehouse);
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn replacing_balances_drops_rows_absent_from_the_snapshot() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        seed_catalog(&database).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .stock
+            .set_stock_balance(&balance("10", StockStatus::Ok))
+            .await
+            .expect("insert store balance");
+
+        repositories
+            .stock
+            .replace_balances(&[StockBalance {
+                location: StockLocation::Warehouse,
+                qty: "4".to_owned(),
+                updated_at: "2026-12-09T06:00:00.000Z".to_owned(),
+                ..balance("4", StockStatus::Low)
+            }])
+            .await
+            .expect("replace balances");
+
+        let all = repositories
+            .stock
+            .list_stock_balances()
+            .await
+            .expect("list replaced balances");
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].location, StockLocation::Warehouse);
+        assert_eq!(all[0].qty, "4");
 
         database.close().await.expect("close database");
     }

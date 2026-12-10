@@ -1,0 +1,22 @@
+query StockBalances(
+  $filter: StockBalanceFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockBalances(filter: $filter, page: $page, sort: $sort) {
+    items {
+      productId
+      location
+      qty
+      minQty
+      status
+      isNegative
+    }
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+  }
+}
