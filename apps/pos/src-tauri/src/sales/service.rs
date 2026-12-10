@@ -170,12 +170,19 @@ impl SaleService {
         if matches!(
             prepared.settlement,
             SaleSettlement::Cash | SaleSettlement::Debt
-        ) {
+        ) && !sale_has_discount(&prepared)
+        {
             return create_local_first(client, session, &repositories, &request_context, prepared)
                 .await;
         }
         create_server_first(client, &repositories, &request_context, prepared).await
     }
+}
+
+fn sale_has_discount(prepared: &PreparedSale) -> bool {
+    Decimal::from_str(&prepared.discount)
+        .map(|discount| discount > Decimal::ZERO)
+        .unwrap_or(true)
 }
 
 struct CartContext {
@@ -416,20 +423,12 @@ async fn replay_existing(
         .await?;
     let existing_view = sale_view(&existing, &stored_items, &stored_payments)?;
 
-    let mut candidate = context.into_prepared(
-        existing.client_order_id.clone(),
-        existing.client_seq,
-        existing.client_created_at.clone(),
-        String::new(),
-    );
-    let signature = sign_prepared(session, &candidate).await?;
-    if existing.signature.as_deref() != Some(signature.as_str()) {
+    if !payload_matches(&existing, &stored_items, &stored_payments, &context) {
         return Err(PosError::new(
             CONFLICT,
             "clientOrderId already belongs to a different sale",
         ));
     }
-    candidate.signature = signature;
 
     if existing.sync_state == SyncState::Synced {
         return Ok(SaleOutcome {
@@ -438,6 +437,16 @@ async fn replay_existing(
             synced: true,
         });
     }
+
+    // A pending local-first sale keeps the signature it was created with. A
+    // device-key rotation must not turn the same order into a conflict; the
+    // online createSale call accepts the stored signature.
+    let candidate = context.into_prepared(
+        existing.client_order_id.clone(),
+        existing.client_seq,
+        existing.client_created_at.clone(),
+        existing.signature.clone().unwrap_or_default(),
+    );
 
     match call_create_sale(client, request_context, &candidate).await {
         Ok(payload) => {
@@ -457,6 +466,68 @@ async fn replay_existing(
         }),
         Err(error) => Err(error),
     }
+}
+
+/// Compares the stored sale payload with the new cart without re-signing.
+///
+/// The order signature covers the offline wire shape (no item discount), so it
+/// cannot decide an online replay. This comparison includes the per-unit
+/// discount and keeps the stored item/payment order.
+fn payload_matches(
+    existing: &LocalSale,
+    stored_items: &[LocalSaleItem],
+    stored_payments: &[LocalSalePayment],
+    context: &CartContext,
+) -> bool {
+    if existing.shift_id != context.shift.client_shift_id {
+        return false;
+    }
+    if existing.user_id != context.user.id {
+        return false;
+    }
+    if existing.customer_id.as_deref()
+        != context
+            .customer
+            .as_ref()
+            .map(|customer| customer.id.as_str())
+    {
+        return false;
+    }
+    if existing.settlement != context.settlement
+        || existing.subtotal != context.subtotal
+        || existing.discount != context.discount
+        || existing.total_amount != context.total_amount
+    {
+        return false;
+    }
+    if stored_items.len() != context.lines.len() || stored_payments.len() != context.payments.len()
+    {
+        return false;
+    }
+
+    let items_match = stored_items
+        .iter()
+        .zip(context.lines.iter())
+        .all(|(stored, incoming)| {
+            stored.product_id == incoming.product_id
+                && stored.product_unit_id == incoming.product_unit_id
+                && stored.qty == incoming.qty
+                && stored.unit_price == incoming.unit_price
+                && stored.discount == incoming.discount
+        });
+    if !items_match {
+        return false;
+    }
+
+    stored_payments
+        .iter()
+        .zip(context.payments.iter())
+        .all(|(stored, incoming)| {
+            stored.method == incoming.method
+                && stored.amount == incoming.amount
+                && stored.cash_received == incoming.cash_received
+                && stored.payment_ref == incoming.payment_ref
+        })
 }
 
 async fn create_local_first(
@@ -570,7 +641,7 @@ async fn call_create_sale(
             })
             .collect(),
         shift_id: prepared.server_shift_id.clone(),
-        signature: Some(prepared.signature.clone()),
+        signature: (!prepared.signature.is_empty()).then(|| prepared.signature.clone()),
     };
     let response = client
         .graphql::<CreateSale>(request_context, create_sale::Variables { input })
@@ -1114,6 +1185,30 @@ mod tests {
         key.public_key_b64()
     }
 
+    async fn rotate_active_device_key(database: &PosDatabase) {
+        let key =
+            crate::auth::device::DeviceKey::from_seed([0x43; 32], "key-2").expect("device key");
+        let public_key = key.public_key_b64();
+        let seed = key.seed_b64();
+        call(database.connection(), move |connection| {
+            connection.execute(
+                "UPDATE device_keys SET status = 'RETIRED', retired_at = ?1
+                 WHERE key_id = ?2",
+                rusqlite::params![TIMESTAMP, KEY_ID],
+            )?;
+            connection.execute(
+                "INSERT INTO device_keys (
+                    key_id, device_id, key_alg, public_key, private_seed, status,
+                    activated_at, created_at, updated_at
+                 ) VALUES (?1, ?2, 'ed25519', ?3, ?4, 'ACTIVE', ?5, ?5, ?5)",
+                rusqlite::params!["key-2", DEVICE_ID, public_key, seed.as_str(), TIMESTAMP],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("rotate device key");
+    }
+
     async fn fixture_with(
         server: &MockServer,
         access_token: Option<&str>,
@@ -1217,6 +1312,17 @@ mod tests {
     }
 
     fn sale_response(settlement: &str, source: &str, status: &str) -> Value {
+        sale_response_with_totals(settlement, source, status, "5000", "0", "5000")
+    }
+
+    fn sale_response_with_totals(
+        settlement: &str,
+        source: &str,
+        status: &str,
+        subtotal: &str,
+        discount: &str,
+        total: &str,
+    ) -> Value {
         json!({
             "duplicate": false,
             "sale": {
@@ -1224,9 +1330,9 @@ mod tests {
                 "invoiceNo": INVOICE,
                 "clientOrderId": null,
                 "clientSeq": null,
-                "subtotal": "5000",
-                "discount": "0",
-                "totalAmount": "5000",
+                "subtotal": subtotal,
+                "discount": discount,
+                "totalAmount": total,
                 "settlementMethod": settlement,
                 "source": source,
                 "status": status,
@@ -1495,7 +1601,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cash_sale_queues_pending_outbox_on_a_retryable_failure() {
+    async fn zero_discount_cash_sale_queues_pending_outbox_on_503() {
         let server = MockServer::start().await;
         mount_http_status(&server, 503).await;
         let fixture = fixture(&server).await;
@@ -1880,6 +1986,152 @@ mod tests {
 
         assert_eq!(error.code, CONFLICT);
         assert_eq!(count_rows(&fixture.database, "sales").await, 1);
+        assert_eq!(stock_qty(&fixture.database).await, "9");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn replay_changed_per_unit_discount_conflicts() {
+        let server = MockServer::start().await;
+        mount_sale(&server, sale_response("DEBT", "ONLINE", "COMPLETED")).await;
+        let fixture = fixture(&server).await;
+        let mut original = cash(vec![]);
+        original.client_order_id = Some(ORDER_ID.to_owned());
+        original.customer_id = Some("customer-1".to_owned());
+        SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &original,
+        )
+        .await
+        .expect("full DEBT sale");
+
+        let mut changed = original.clone();
+        changed.items[0].discount = Some("500".to_owned());
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &changed,
+        )
+        .await
+        .expect_err("changed discount");
+
+        assert_eq!(error.code, CONFLICT);
+        assert_eq!(
+            server.received_requests().await.expect("requests").len(),
+            1,
+            "a changed discount must not reach the API"
+        );
+        assert_eq!(count_rows(&fixture.database, "sales").await, 1);
+        assert_eq!(stock_qty(&fixture.database).await, "9");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn replay_survives_device_key_rotation() {
+        let server = MockServer::start().await;
+        mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
+        let fixture = fixture(&server).await;
+        let sale = request(Some(ORDER_ID), "1", "5000");
+        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+            .await
+            .expect("first sale");
+
+        rotate_active_device_key(&fixture.database).await;
+
+        let replay =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("replay after key rotation");
+
+        assert!(replay.duplicate);
+        assert!(replay.synced);
+        assert_eq!(
+            server.received_requests().await.expect("requests").len(),
+            1,
+            "a synced payload replay must not need a fresh key or API call"
+        );
+        assert_eq!(count_rows(&fixture.database, "sales").await, 1);
+        assert_eq!(stock_qty(&fixture.database).await, "9");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn discounted_cash_sale_is_server_first_on_network_failure() {
+        let server = MockServer::start().await;
+        mount_http_status(&server, 503).await;
+        let fixture = fixture(&server).await;
+        let mut sale = request(Some(ORDER_ID), "1", "5000");
+        sale.items[0].discount = Some("500".to_owned());
+        sale.payments = vec![cash_payment("4500", "4500")];
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("server unavailable");
+
+        assert!(error.retryable);
+        assert_eq!(
+            server.received_requests().await.expect("requests").len(),
+            1,
+            "the discounted sale must call the API before any local write"
+        );
+        assert!(
+            Repositories::new(&fixture.database)
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get")
+                .is_none()
+        );
+        assert_eq!(count_rows(&fixture.database, "sync_queue").await, 0);
+        assert_eq!(stock_qty(&fixture.database).await, "10");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn discounted_cash_sale_success_persists_synced_without_outbox() {
+        let server = MockServer::start().await;
+        mount_sale(
+            &server,
+            sale_response_with_totals("CASH", "ONLINE", "COMPLETED", "5000", "500", "4500"),
+        )
+        .await;
+        let fixture = fixture(&server).await;
+        let mut sale = request(Some(ORDER_ID), "1", "5000");
+        sale.items[0].discount = Some("500".to_owned());
+        sale.payments = vec![cash_payment("4500", "4500")];
+
+        let outcome =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("discounted cash sale");
+
+        assert!(outcome.synced);
+        assert_eq!(outcome.sale.discount, "500");
+        assert_eq!(outcome.sale.total_amount, "4500");
+        assert_eq!(outcome.sale.sync_state, SyncStateView::Synced);
+        assert_eq!(outcome.sale.server_id.as_deref(), Some(SERVER_SALE));
+        let stored = Repositories::new(&fixture.database)
+            .sales
+            .get_sale(ORDER_ID)
+            .await
+            .expect("get")
+            .expect("stored sale");
+        assert_eq!(stored.sync_state, SyncState::Synced);
+        assert_eq!(stored.discount, "500");
+        assert_eq!(stored.total_amount, "4500");
+        assert_eq!(
+            count_rows(&fixture.database, "sync_queue").await,
+            0,
+            "a discounted sale is never queued for offline sync"
+        );
         assert_eq!(stock_qty(&fixture.database).await, "9");
 
         fixture.shutdown().await;
