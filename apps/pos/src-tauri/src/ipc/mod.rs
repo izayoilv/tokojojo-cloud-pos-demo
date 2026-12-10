@@ -41,6 +41,8 @@ pub struct AppState {
     data_dir: PathBuf,
     config: RuntimeConfig,
     terminal: Mutex<TerminalState>,
+    sync_wake: tokio::sync::Notify,
+    sync_serial: tokio::sync::Mutex<()>,
 }
 
 impl AppState {
@@ -63,7 +65,27 @@ impl AppState {
                 pos_state,
                 reason: initial_reason(pos_state).map(str::to_owned),
             }),
+            sync_wake: tokio::sync::Notify::new(),
+            sync_serial: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Wakes the background sync task after an unlock, login, or manual sync.
+    ///
+    /// `notify_one` stores one permit when the task is not sleeping yet, so a
+    /// wake that races the loop is not lost.
+    pub(crate) fn notify_sync(&self) {
+        self.sync_wake.notify_one();
+    }
+
+    pub(crate) async fn wait_for_sync_wake(&self) {
+        self.sync_wake.notified().await;
+    }
+
+    /// Serializes manual and background sync passes. Held only while a pass
+    /// runs, never while waiting for one.
+    pub(crate) async fn sync_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.sync_serial.lock().await
     }
 
     pub(crate) fn client(&self) -> &ApiClient {

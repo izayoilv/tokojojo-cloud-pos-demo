@@ -437,6 +437,18 @@ impl OutboxRepository {
         .await
     }
 
+    /// Requeues every operator-quarantined sync row with fresh attempts.
+    ///
+    /// This is the only path that requeues a quarantine; automatic sync never
+    /// retries rejected or duplicate-null quarantine rows.
+    pub async fn retry_quarantined(&self, updated_at: &str) -> Result<u64, PosError> {
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            retry_quarantined_in(connection, &updated_at)
+        })
+        .await
+    }
+
     /// Counts unsynced queue items, including orders already in flight.
     pub async fn pending_count(&self) -> Result<i64, PosError> {
         call(&self.connection, |connection| {
@@ -564,6 +576,46 @@ pub(crate) fn requeue_in(
         params![item_type.as_str(), item_id, created_at, updated_at],
     )?;
     Ok(())
+}
+
+fn retry_quarantined_in(
+    connection: &mut rusqlite::Connection,
+    updated_at: &str,
+) -> rusqlite::Result<u64> {
+    let transaction = connection.transaction()?;
+    let requeued = transaction.execute(
+        "UPDATE sync_queue SET
+            status = 'PENDING',
+            attempts = 0,
+            next_attempt_at = NULL,
+            last_attempt_at = NULL,
+            last_error_code = NULL,
+            last_error_message = NULL,
+            batch_id = NULL,
+            updated_at = ?1
+         WHERE status = 'QUARANTINED'",
+        params![updated_at],
+    )?;
+    transaction.execute(
+        "UPDATE sales SET
+            sync_state = 'PENDING',
+            sync_error_code = NULL,
+            sync_error_message = NULL,
+            updated_at = ?1
+         WHERE sync_state = 'QUARANTINED'",
+        params![updated_at],
+    )?;
+    transaction.execute(
+        "UPDATE shifts SET
+            sync_state = 'PENDING',
+            sync_error_code = NULL,
+            sync_error_message = NULL,
+            updated_at = ?1
+         WHERE sync_state = 'QUARANTINED'",
+        params![updated_at],
+    )?;
+    transaction.commit()?;
+    Ok(u64::try_from(requeued).unwrap_or(u64::MAX))
 }
 
 const BATCH_COLUMNS: &str = "client_batch_id, server_batch_id, batch_hash, payload_json,

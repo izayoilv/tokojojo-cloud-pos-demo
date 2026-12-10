@@ -679,7 +679,17 @@ impl SessionManager {
     }
 
     #[cfg(test)]
-    async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
+    pub(crate) async fn install_test_auth(&self, auth: AuthState, access_token: Option<&str>) {
+        let access_token = access_token.map(|token| Zeroizing::new(token.to_owned()));
+        let mut session = self.inner.lock().await;
+        if let Some(inner) = session.as_mut() {
+            inner.auth = Some(auth);
+            inner.access_token = access_token;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
         let session = self.inner.lock().await;
         session
             .as_ref()
@@ -1171,7 +1181,7 @@ impl SessionManager {
         verify_offline_token(token, &auth.key_set, &device_id, self.now()).map(Some)
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         (self.clock)()
     }
 

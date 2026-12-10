@@ -116,6 +116,22 @@ impl MetaRepository {
         .await
     }
 
+    /// Records the last successful end-to-end sync for the status read model.
+    pub async fn set_last_sync_at(&self, last_sync_at: &str) -> Result<(), PosError> {
+        let last_sync_at = last_sync_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE meta SET last_sync_at = ?1 WHERE id = 1",
+                params![last_sync_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Clears both completeness flags in one statement.
     ///
     /// Watermarks are deliberately untouched: an incomplete attempt must not

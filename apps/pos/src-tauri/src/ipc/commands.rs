@@ -29,9 +29,7 @@ use crate::db::repos::sales::{
     PaymentMethod as DbPaymentMethod, SaleHistoryFilter, SaleSource as DbSaleSource,
 };
 use crate::db::repos::users::LocalUser;
-use crate::error::{
-    AUTH_REQUIRED, BLOCKED, PosError, SALE_BLOCKED, SESSION_LOCKED, SHIFT_BLOCKED, SYNC_UNAVAILABLE,
-};
+use crate::error::{AUTH_REQUIRED, BLOCKED, PosError, SALE_BLOCKED, SESSION_LOCKED, SHIFT_BLOCKED};
 use crate::ipc::AppState;
 use crate::ipc::dto::{
     AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
@@ -48,6 +46,7 @@ use crate::sales::service::{
 };
 use crate::shifts::service::{ShiftService, shift_view};
 use crate::sync::health::Connectivity;
+use crate::sync::reconnect::ReconnectService;
 use crate::sync::state::{
     OfflineAuthorization, PosEvent, PosState, allows_local_settlement, allows_online_sale,
     apply_offline_token_expiry,
@@ -134,6 +133,7 @@ pub async fn login_impl(
         Ok(outcome) => {
             if outcome.tokens_issued {
                 state.apply(PosEvent::LoginActive { online: true }, None);
+                state.notify_sync();
             } else {
                 state.set_state(PosState::Pending, Some("device pending activation"));
             }
@@ -146,6 +146,7 @@ pub async fn login_impl(
 pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, PosError> {
     let outcome = state.session().unlock(pin).await?;
     if outcome.unlocked {
+        state.notify_sync();
         let auth = state.auth_view().await;
         if auth.device_id.is_some() {
             migrate_legacy_enrollment_marker(state, &auth).await;
@@ -609,12 +610,18 @@ pub async fn sync_status_impl(state: &AppState) -> Result<SyncStatusView, PosErr
     state.sync_status().await
 }
 
-pub async fn sync_now_impl(_state: &AppState) -> Result<(), PosError> {
-    Err(sync_unavailable())
+pub async fn sync_now_impl(state: &AppState) -> Result<SyncStatusView, PosError> {
+    ReconnectService::sync_now(state).await
 }
 
-pub async fn retry_quarantine_impl(_state: &AppState) -> Result<(), PosError> {
-    Err(sync_unavailable())
+pub async fn retry_quarantine_impl(state: &AppState) -> Result<SyncStatusView, PosError> {
+    let database = state.session().database().await?;
+    Repositories::new(&database)
+        .outbox
+        .retry_quarantined(&state.session().now_rfc3339())
+        .await?;
+    state.notify_sync();
+    state.sync_status().await
 }
 
 pub fn sale_request_from_view(view: &SaleRequestView) -> SaleRequest {
@@ -781,13 +788,6 @@ fn session_locked() -> PosError {
     PosError::new(
         SESSION_LOCKED,
         "the terminal is locked; unlock it before continuing",
-    )
-}
-
-fn sync_unavailable() -> PosError {
-    PosError::new(
-        SYNC_UNAVAILABLE,
-        "sync orchestration is not wired yet; queued sales will sync when the sync service is enabled",
     )
 }
 
@@ -1180,9 +1180,14 @@ pub async fn sync_status(state: State<'_, AppState>) -> Result<SyncStatusView, P
 }
 
 #[tauri::command]
-pub async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<(), PosErrorView> {
+pub async fn sync_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncStatusView, PosErrorView> {
     let result = sync_now_impl(state.inner()).await;
     events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -1190,9 +1195,11 @@ pub async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
 pub async fn retry_quarantine(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), PosErrorView> {
+) -> Result<SyncStatusView, PosErrorView> {
     let result = retry_quarantine_impl(state.inner()).await;
     events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -3058,22 +3065,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_actions_are_typed_not_yet_wired() {
+    async fn sync_actions_are_wired_without_fake_connectivity() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, true).await;
 
-        for error in [
-            sync_now_impl(&fixture.state)
-                .await
-                .expect_err("sync_now is not wired"),
-            retry_quarantine_impl(&fixture.state)
-                .await
-                .expect_err("retry is not wired"),
-        ] {
-            assert_eq!(error.code, SYNC_UNAVAILABLE);
-            assert!(!error.retryable);
-            assert!(error.message.contains("not wired"), "{}", error.message);
-        }
+        fixture
+            .state
+            .set_state(PosState::Lock, Some("terminal locked"));
+        let status = sync_now_impl(&fixture.state)
+            .await
+            .expect("a locked sync_now returns the live status");
+        assert_eq!(status.connection, ConnectionState::Locked);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn retry_quarantine_resets_rows_and_returns_the_live_status() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-quarantined".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue row");
+        fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "UPDATE sync_queue SET status = 'QUARANTINED'
+                     WHERE item_id = 'sale-quarantined'",
+                    [],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("quarantine row");
+
+        let status = retry_quarantine_impl(&fixture.state)
+            .await
+            .expect("retry quarantine");
+        assert_eq!(status.pending, 1);
+        let queue = Repositories::new(&fixture.database)
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("pending queue");
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].attempts, 0);
 
         fixture.shutdown().await;
     }

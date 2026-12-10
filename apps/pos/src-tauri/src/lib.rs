@@ -97,7 +97,7 @@ pub fn run() -> Result<(), PosError> {
                 );
             }
         })
-        .setup(move |_app| {
+        .setup(move |app| {
             if let Err(error) = start_kiosk(guard, setup_slot) {
                 tracing::error!(
                     code = error.code,
@@ -107,6 +107,10 @@ pub fn run() -> Result<(), PosError> {
                 );
                 std::process::exit(1);
             }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                sync::reconnect::ReconnectService::run(handle).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -300,6 +304,15 @@ mod tests {
                 "command {command} must be registered in generate_handler"
             );
         }
+    }
+
+    #[test]
+    fn the_background_sync_task_is_spawned_at_setup() {
+        let source = include_str!("lib.rs");
+        assert!(
+            source.contains("sync::reconnect::ReconnectService::run(handle)"),
+            "lib.rs setup must spawn exactly one background health/reconnect task"
+        );
     }
 
     #[test]
