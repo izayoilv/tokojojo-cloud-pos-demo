@@ -58,8 +58,11 @@ impl PosState {
         match event {
             PosEvent::DeviceRevoked | PosEvent::DeviceAccountDisabled => Self::Blocked,
             PosEvent::LocalCashierDisabled => self,
-            PosEvent::Boot { database_present } => match self {
-                Self::Boot if database_present => Self::Lock,
+            PosEvent::Boot {
+                database_present,
+                device_enrolled,
+            } => match self {
+                Self::Boot if database_present && device_enrolled => Self::Lock,
                 Self::Boot => Self::Enrollment,
                 _ => self,
             },
@@ -68,8 +71,13 @@ impl PosState {
                 _ => self,
             },
             PosEvent::LoginActive { online } => match self {
-                Self::Pending if online => Self::Online,
-                Self::Pending => Self::Lock,
+                Self::Pending | Self::AuthRequired => {
+                    if online {
+                        Self::Online
+                    } else {
+                        Self::Lock
+                    }
+                }
                 _ => self,
             },
             PosEvent::Unlock {
@@ -103,7 +111,11 @@ impl PosState {
                 _ => self,
             },
             PosEvent::RefreshInvalid => match self {
-                Self::Offline | Self::Grace | Self::HardLock => Self::AuthRequired,
+                Self::Online
+                | Self::OnlineSyncing
+                | Self::Offline
+                | Self::Grace
+                | Self::HardLock => Self::AuthRequired,
                 _ => self,
             },
             PosEvent::Lock => match self {
@@ -123,9 +135,12 @@ impl PosState {
 /// server authorization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PosEvent {
-    /// Startup probe: a DB/device exists (`Lock`) or the terminal is blank.
+    /// Startup probe: lock only when both the DB and an enrolled device exist.
+    /// A DB without a device is a partial/crashed enrollment and stays on the
+    /// enrollment path.
     Boot {
         database_present: bool,
+        device_enrolled: bool,
     },
     /// Enrollment completed and the device is awaiting activation.
     Enrolled,
@@ -270,22 +285,46 @@ mod tests {
     }
 
     #[test]
-    fn boot_resolves_to_enrollment_or_lock_only_from_boot() {
+    fn boot_requires_both_database_and_enrolled_device_to_lock() {
         assert_eq!(
             PosState::Boot.transition(PosEvent::Boot {
-                database_present: false
+                database_present: false,
+                device_enrolled: false,
             }),
             PosState::Enrollment
         );
         assert_eq!(
             PosState::Boot.transition(PosEvent::Boot {
-                database_present: true
+                database_present: true,
+                device_enrolled: false,
+            }),
+            PosState::Enrollment
+        );
+        assert_eq!(
+            PosState::Boot.transition(PosEvent::Boot {
+                database_present: true,
+                device_enrolled: true,
             }),
             PosState::Lock
         );
         assert_eq!(
+            PosState::Boot.transition(PosEvent::Boot {
+                database_present: false,
+                device_enrolled: true,
+            }),
+            PosState::Enrollment
+        );
+        assert_eq!(
             PosState::Online.transition(PosEvent::Boot {
-                database_present: false
+                database_present: true,
+                device_enrolled: true,
+            }),
+            PosState::Online
+        );
+        assert_eq!(
+            PosState::Online.transition(PosEvent::Boot {
+                database_present: false,
+                device_enrolled: false,
             }),
             PosState::Online
         );
@@ -304,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn active_login_moves_pending_to_online_or_lock() {
+    fn active_login_moves_pending_and_auth_required_to_online_or_lock() {
         assert_eq!(
             PosState::Pending.transition(PosEvent::LoginActive { online: true }),
             PosState::Online
@@ -314,7 +353,19 @@ mod tests {
             PosState::Lock
         );
         assert_eq!(
+            PosState::AuthRequired.transition(PosEvent::LoginActive { online: true }),
+            PosState::Online
+        );
+        assert_eq!(
+            PosState::AuthRequired.transition(PosEvent::LoginActive { online: false }),
+            PosState::Lock
+        );
+        assert_eq!(
             PosState::Lock.transition(PosEvent::LoginActive { online: true }),
+            PosState::Lock
+        );
+        assert_eq!(
+            PosState::Lock.transition(PosEvent::LoginActive { online: false }),
             PosState::Lock
         );
     }
@@ -462,17 +513,29 @@ mod tests {
     }
 
     #[test]
-    fn invalid_refresh_requires_authentication_from_offline_states() {
-        for offline in [PosState::Offline, PosState::Grace, PosState::HardLock] {
+    fn invalid_refresh_requires_authentication_from_live_states() {
+        for live in [
+            PosState::Online,
+            PosState::OnlineSyncing,
+            PosState::Offline,
+            PosState::Grace,
+            PosState::HardLock,
+        ] {
             assert_eq!(
-                offline.transition(PosEvent::RefreshInvalid),
+                live.transition(PosEvent::RefreshInvalid),
                 PosState::AuthRequired
             );
         }
-        assert_eq!(
-            PosState::Online.transition(PosEvent::RefreshInvalid),
-            PosState::Online
-        );
+        for other in [
+            PosState::Boot,
+            PosState::Enrollment,
+            PosState::Pending,
+            PosState::Lock,
+            PosState::AuthRequired,
+            PosState::Blocked,
+        ] {
+            assert_eq!(other.transition(PosEvent::RefreshInvalid), other);
+        }
     }
 
     #[test]
