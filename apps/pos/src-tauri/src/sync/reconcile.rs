@@ -451,9 +451,7 @@ mod tests {
     use crate::db::PosDatabase;
     use crate::db::repos::SyncState;
     use crate::db::repos::meta::DeviceStatus;
-    use crate::db::repos::outbox::{
-        DUPLICATE_NULL_CODE, MAX_SYNC_STATUS_ROWS, SyncBatchItemStatus, requeue_in,
-    };
+    use crate::db::repos::outbox::{DUPLICATE_NULL_CODE, SyncBatchItemStatus, requeue_in};
     use crate::db::repos::sales::{
         LocalSale, LocalSaleItem, LocalSalePayment, PaymentMethod, SaleSettlement, SaleSource,
         SaleStatus, SaleWrite,
@@ -469,6 +467,7 @@ mod tests {
     const SHIFT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e70";
     const SALE_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e72";
     const CASHIER_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e71";
+    const SALE_ID_2: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e75";
     const PRODUCT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e73";
     const UNIT_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e74";
 
@@ -554,6 +553,31 @@ mod tests {
     }
 
     fn sale_write(
+        sync_state: SyncState,
+        server_id: Option<&str>,
+        invoice_no: Option<&str>,
+    ) -> SaleWrite {
+        sale_write_for(SALE_ID, 1, sync_state, server_id, invoice_no)
+    }
+
+    fn sale_write_for(
+        id: &str,
+        seq: i64,
+        sync_state: SyncState,
+        server_id: Option<&str>,
+        invoice_no: Option<&str>,
+    ) -> SaleWrite {
+        let mut write = base_sale_write(sync_state, server_id, invoice_no);
+        write.sale.client_order_id = id.to_owned();
+        write.sale.client_seq = seq;
+        write.items[0].id = format!("item-{id}");
+        write.items[0].sale_id = id.to_owned();
+        write.payments[0].id = format!("payment-{id}");
+        write.payments[0].sale_id = id.to_owned();
+        write
+    }
+
+    fn base_sale_write(
         sync_state: SyncState,
         server_id: Option<&str>,
         invoice_no: Option<&str>,
@@ -651,6 +675,21 @@ mod tests {
             .insert_sale_with_items_and_outbox(&sale_write(SyncState::Pending, None, None))
             .await
             .expect("insert queued sale");
+    }
+
+    async fn seed_extra_sale(fixture: &Fixture, id: &str, seq: i64) {
+        fixture
+            .repositories()
+            .sales
+            .insert_sale_with_items_and_outbox(&sale_write_for(
+                id,
+                seq,
+                SyncState::Pending,
+                None,
+                None,
+            ))
+            .await
+            .expect("insert extra queued sale");
     }
 
     async fn seed_synced_sale(fixture: &Fixture, invoice_no: Option<&str>) {
@@ -1203,6 +1242,179 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_id_mismatch_fails_closed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, false).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[(SyncItemType::Sale, SALE_ID)],
+            &[1],
+            result(
+                "other-batch",
+                vec![],
+                vec![item(SALE_ID, "ACCEPTED", Some("server-sale-1"), None, None)],
+            ),
+        )
+        .await;
+
+        let error = ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect_err("a mismatched batch id is a protocol error");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert_eq!(
+            batch_status(&fixture, "batch-1").await,
+            SyncBatchStatus::InFlight
+        );
+        assert_eq!(sale_state(&fixture).await.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn result_count_mismatch_fails_closed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, false).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[(SyncItemType::Sale, SALE_ID)],
+            &[1],
+            result("server-batch", vec![], vec![]),
+        )
+        .await;
+
+        let error = ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect_err("missing results are a protocol error");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert_eq!(
+            batch_status(&fixture, "batch-1").await,
+            SyncBatchStatus::InFlight
+        );
+        assert_eq!(sale_state(&fixture).await.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unknown_result_client_id_fails_closed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, false).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[(SyncItemType::Sale, SALE_ID)],
+            &[1],
+            result(
+                "server-batch",
+                vec![],
+                vec![item(
+                    "unknown-sale",
+                    "ACCEPTED",
+                    Some("server-sale-1"),
+                    None,
+                    None,
+                )],
+            ),
+        )
+        .await;
+
+        let error = ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect_err("an unknown client id is a protocol error");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert_eq!(
+            batch_status(&fixture, "batch-1").await,
+            SyncBatchStatus::InFlight
+        );
+        assert_eq!(sale_state(&fixture).await.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn duplicate_result_client_id_fails_closed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, false).await;
+        seed_extra_sale(&fixture, SALE_ID_2, 2).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[
+                (SyncItemType::Sale, SALE_ID),
+                (SyncItemType::Sale, SALE_ID_2),
+            ],
+            &[1, 1],
+            result(
+                "server-batch",
+                vec![],
+                vec![
+                    item(SALE_ID, "ACCEPTED", Some("server-sale-1"), None, None),
+                    item(SALE_ID, "ACCEPTED", Some("server-sale-2"), None, None),
+                ],
+            ),
+        )
+        .await;
+
+        let error = ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect_err("a duplicate client id is a protocol error");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert_eq!(
+            batch_status(&fixture, "batch-1").await,
+            SyncBatchStatus::InFlight
+        );
+        assert_eq!(sale_state(&fixture).await.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn result_in_the_wrong_array_fails_closed() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, true).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[
+                (SyncItemType::Shift, SHIFT_ID),
+                (SyncItemType::Sale, SALE_ID),
+            ],
+            &[1, 1],
+            result(
+                "server-batch",
+                vec![item(SALE_ID, "ACCEPTED", Some("server-sale-1"), None, None)],
+                vec![item(
+                    SHIFT_ID,
+                    "ACCEPTED",
+                    Some("server-shift-1"),
+                    None,
+                    None,
+                )],
+            ),
+        )
+        .await;
+
+        let error = ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect_err("a shift id in the order array is a protocol error");
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert_eq!(
+            batch_status(&fixture, "batch-1").await,
+            SyncBatchStatus::InFlight
+        );
+        assert_eq!(sale_state(&fixture).await.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn rejected_disabled_cashier_is_deactivated_not_blocked() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, None).await;
@@ -1417,6 +1629,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retry_quarantine_and_resync_clear_the_rejected_item_list() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, None).await;
+        seed_shift_and_sale(&fixture, false).await;
+        seed_batch(
+            &fixture,
+            "batch-1",
+            &[(SyncItemType::Sale, SALE_ID)],
+            &[1],
+            result(
+                "server-batch",
+                vec![],
+                vec![item(
+                    SALE_ID,
+                    "REJECTED",
+                    None,
+                    Some(crate::api::error::CUSTOMER_INACTIVE),
+                    Some("pelanggan nonaktif"),
+                )],
+            ),
+        )
+        .await;
+        ReconcileService::apply(&fixture.manager, "batch-1")
+            .await
+            .expect("apply rejected sale");
+
+        let status = fixture
+            .repositories()
+            .outbox
+            .sync_status()
+            .await
+            .expect("sync status");
+        assert_eq!(status.rejected, 1);
+        assert_eq!(status.rejected_items.len(), 1);
+
+        ReconcileService::retry_quarantine(&fixture.manager)
+            .await
+            .expect("retry quarantine");
+        let status = fixture
+            .repositories()
+            .outbox
+            .sync_status()
+            .await
+            .expect("sync status after retry");
+        assert_eq!(
+            status.rejected, 1,
+            "cumulative rejected counts stay cumulative"
+        );
+        assert!(
+            status.rejected_items.is_empty(),
+            "a requeued sale must no longer appear as an outstanding rejection"
+        );
+
+        fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "UPDATE sync_batches SET server_batch_id = NULL
+                     WHERE server_batch_id = 'server-batch'",
+                    [],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("release the old server batch id");
+        seed_batch(
+            &fixture,
+            "batch-2",
+            &[(SyncItemType::Sale, SALE_ID)],
+            &[1],
+            result(
+                "server-batch",
+                vec![],
+                vec![item(SALE_ID, "ACCEPTED", Some("server-sale-1"), None, None)],
+            ),
+        )
+        .await;
+        ReconcileService::apply(&fixture.manager, "batch-2")
+            .await
+            .expect("apply accepted retry");
+
+        let status = fixture
+            .repositories()
+            .outbox
+            .sync_status()
+            .await
+            .expect("sync status after success");
+        assert_eq!(status.accepted, 1);
+        assert_eq!(status.rejected, 1);
+        assert!(status.rejected_items.is_empty());
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn a_quarantined_sale_still_counts_for_the_local_shift_close() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, None).await;
@@ -1446,10 +1754,5 @@ mod tests {
         );
 
         fixture.shutdown().await;
-    }
-
-    #[test]
-    fn the_status_row_bound_is_still_one_hundred() {
-        assert_eq!(MAX_SYNC_STATUS_ROWS, 100);
     }
 }

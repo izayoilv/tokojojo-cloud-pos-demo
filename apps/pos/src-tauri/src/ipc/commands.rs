@@ -147,7 +147,6 @@ pub async fn login_impl(
 pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, PosError> {
     let outcome = state.session().unlock(pin).await?;
     if outcome.unlocked {
-        state.notify_sync();
         let auth = state.auth_view().await;
         if auth.device_id.is_some() {
             migrate_legacy_enrollment_marker(state, &auth).await;
@@ -207,6 +206,9 @@ pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, P
         state.set_state(PosState::Blocked, Some("unlock attempts exhausted"));
     } else {
         state.set_state(PosState::Lock, Some("unlock failed"));
+    }
+    if outcome.unlocked {
+        state.notify_sync();
     }
     Ok(outcome)
 }
@@ -3005,6 +3007,16 @@ mod tests {
             })
             .await
             .expect("queue quarantined sale");
+        repositories
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-rejected".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue rejected sale");
         fixture
             .database
             .connection()
@@ -3013,6 +3025,12 @@ mod tests {
                     "UPDATE sync_queue
                      SET status = 'QUARANTINED', last_error_message = 'stok tidak cocok'
                      WHERE item_id = 'sale-quarantined'",
+                    [],
+                )?;
+                connection.execute(
+                    "UPDATE sync_queue
+                     SET status = 'QUARANTINED', last_error_message = 'ditolak'
+                     WHERE item_id = 'sale-rejected'",
                     [],
                 )?;
                 connection.execute(
@@ -3049,9 +3067,14 @@ mod tests {
         assert_eq!(status.accepted, 1);
         assert_eq!(status.rejected, 1);
         assert_eq!(status.last_sync_at.as_deref(), Some(SERVER_TIME));
-        assert_eq!(status.quarantine.len(), 1);
-        assert_eq!(status.quarantine[0].item_id, "sale-quarantined");
-        assert_eq!(status.quarantine[0].reason, "stok tidak cocok");
+        assert_eq!(status.quarantine.len(), 2);
+        assert!(
+            status
+                .quarantine
+                .iter()
+                .any(|issue| issue.item_id == "sale-quarantined"
+                    && issue.reason == "stok tidak cocok")
+        );
         assert_eq!(status.rejected_items.len(), 1);
         assert_eq!(
             status.device_status,
@@ -4052,6 +4075,63 @@ mod tests {
         assert_eq!(fixture.state.pos_state(), PosState::Online);
 
         fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unlock_wakes_the_loop_only_after_the_state_transition() {
+        let server = MockServer::start().await;
+        mount_health_ok(&server).await;
+        let fixture = pin_fixture_with_auth(
+            &server,
+            DeviceStatus::Active,
+            Some(AuthState {
+                user_id: Some(DEVICE_USER.to_owned()),
+                refresh_token: Some(Zeroizing::new("refresh-token".to_owned())),
+                refresh_expires_at: Some("2026-12-10T10:00:00.000Z".to_owned()),
+                updated_at: TIMESTAMP.to_owned(),
+                ..AuthState::default()
+            }),
+        )
+        .await;
+        let Fixture {
+            _directory,
+            state,
+            database,
+        } = fixture;
+        let state = Arc::new(state);
+        let loop_state = state.clone();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let mut monitor = crate::sync::health::HealthMonitor::default();
+            ready_tx.send(()).ok();
+            tokio::select! {
+                _ = loop_state.wait_for_sync_wake() => {}
+                _ = tokio::time::sleep(monitor.next_interval()) => {}
+            }
+            let outcome = ReconnectService::tick(&loop_state, &mut monitor).await;
+            done_tx.send(outcome.map(|outcome| outcome.paused)).ok();
+        });
+        ready_rx.await.expect("loop ready");
+        tokio::task::yield_now().await;
+
+        let outcome = unlock_impl(&state, PIN).await.expect("unlock");
+        assert!(outcome.unlocked);
+        let paused = tokio::time::timeout(std::time::Duration::from_secs(5), done_rx)
+            .await
+            .expect("unlock must wake the loop promptly")
+            .expect("loop tick result")
+            .expect("tick result");
+        assert!(
+            !paused,
+            "the loop must not wake while the terminal is still LOCK"
+        );
+        handle.await.expect("loop task");
+        assert_eq!(state.pos_state(), PosState::Online);
+
+        let _ = state.session().lock().await;
+        let _ = database.close().await;
+        drop(_directory);
     }
 
     #[tokio::test]
