@@ -124,6 +124,28 @@ pub struct SaleSyncUpdate {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SaleHistoryFilter {
+    pub search: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSaleDetail {
+    pub sale: LocalSale,
+    pub items: Vec<LocalSaleItem>,
+    pub payments: Vec<LocalSalePayment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaleHistoryPage {
+    pub items: Vec<LocalSaleDetail>,
+    pub total: u32,
+}
+
 pub struct SalesRepository {
     connection: tokio_rusqlite::Connection,
 }
@@ -186,14 +208,7 @@ impl SalesRepository {
     pub async fn list_sale_items(&self, sale_id: &str) -> Result<Vec<LocalSaleItem>, PosError> {
         let sale_id = sale_id.to_owned();
         call(&self.connection, move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT id, sale_id, line_no, product_id, product_unit_id, sku,
-                        product_name, unit_name, qty, qty_base, unit_price, discount,
-                        subtotal, created_at
-                 FROM sale_items WHERE sale_id = ?1 ORDER BY line_no",
-            )?;
-            let rows = statement.query_map(params![sale_id], row_to_sale_item)?;
-            rows.collect()
+            load_sale_items_in(connection, &sale_id)
         })
         .await
     }
@@ -204,13 +219,7 @@ impl SalesRepository {
     ) -> Result<Vec<LocalSalePayment>, PosError> {
         let sale_id = sale_id.to_owned();
         call(&self.connection, move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT id, sale_id, line_no, method, amount, cash_received, \"change\",
-                        payment_ref, paid_at, shift_id, received_by_user_id, created_at
-                 FROM sale_payments WHERE sale_id = ?1 ORDER BY line_no",
-            )?;
-            let rows = statement.query_map(params![sale_id], row_to_payment)?;
-            rows.collect()
+            load_sale_payments_in(connection, &sale_id)
         })
         .await
     }
@@ -275,6 +284,126 @@ impl SalesRepository {
         })
         .await
     }
+
+    /// Lists sales newest first with their lines and payments.
+    ///
+    /// Search matches the local order id, invoice, customer, and cashier; the
+    /// date bounds are inclusive RFC 3339 strings over `created_at`.
+    pub async fn list_sales(
+        &self,
+        filter: &SaleHistoryFilter,
+    ) -> Result<SaleHistoryPage, PosError> {
+        let search = search_pattern(filter.search.as_deref());
+        let from = timestamp_bound(filter.from.as_deref());
+        let to = timestamp_bound(filter.to.as_deref());
+        let limit = to_i64(filter.limit);
+        let offset = to_i64(filter.offset);
+        call(&self.connection, move |connection| {
+            let total: i64 = connection.query_row(
+                "SELECT count(*) FROM sales
+                 WHERE (?1 IS NULL
+                        OR client_order_id LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR invoice_no LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR customer_name LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR username LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR user_name LIKE '%' || ?1 || '%' ESCAPE '\\')
+                   AND (?2 IS NULL OR created_at >= ?2)
+                   AND (?3 IS NULL OR created_at <= ?3)",
+                params![search, from, to],
+                |row| row.get(0),
+            )?;
+            let mut statement = connection.prepare(
+                "SELECT client_order_id, server_id, invoice_no, client_seq, shift_id,
+                        user_id, username, user_name, customer_id, customer_name,
+                        settlement, source, status, subtotal, discount, total_amount,
+                        signature, sync_state, sync_error_code, sync_error_message,
+                        client_created_at, created_at, server_received_at, updated_at
+                 FROM sales
+                 WHERE (?1 IS NULL
+                        OR client_order_id LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR invoice_no LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR customer_name LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR username LIKE '%' || ?1 || '%' ESCAPE '\\'
+                        OR user_name LIKE '%' || ?1 || '%' ESCAPE '\\')
+                   AND (?2 IS NULL OR created_at >= ?2)
+                   AND (?3 IS NULL OR created_at <= ?3)
+                 ORDER BY created_at DESC, client_seq DESC, client_order_id DESC
+                 LIMIT ?4 OFFSET ?5",
+            )?;
+            let sales = statement
+                .query_map(params![search, from, to, limit, offset], row_to_sale)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let items = sales
+                .into_iter()
+                .map(|sale| {
+                    Ok(LocalSaleDetail {
+                        items: load_sale_items_in(connection, &sale.client_order_id)?,
+                        payments: load_sale_payments_in(connection, &sale.client_order_id)?,
+                        sale,
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(SaleHistoryPage {
+                items,
+                total: u32::try_from(total.max(0)).unwrap_or(u32::MAX),
+            })
+        })
+        .await
+    }
+}
+
+fn load_sale_items_in(
+    connection: &rusqlite::Connection,
+    sale_id: &str,
+) -> rusqlite::Result<Vec<LocalSaleItem>> {
+    let mut statement = connection.prepare(
+        "SELECT id, sale_id, line_no, product_id, product_unit_id, sku,
+                product_name, unit_name, qty, qty_base, unit_price, discount,
+                subtotal, created_at
+         FROM sale_items WHERE sale_id = ?1 ORDER BY line_no",
+    )?;
+    let rows = statement.query_map(params![sale_id], row_to_sale_item)?;
+    rows.collect()
+}
+
+fn load_sale_payments_in(
+    connection: &rusqlite::Connection,
+    sale_id: &str,
+) -> rusqlite::Result<Vec<LocalSalePayment>> {
+    let mut statement = connection.prepare(
+        "SELECT id, sale_id, line_no, method, amount, cash_received, \"change\",
+                payment_ref, paid_at, shift_id, received_by_user_id, created_at
+         FROM sale_payments WHERE sale_id = ?1 ORDER BY line_no",
+    )?;
+    let rows = statement.query_map(params![sale_id], row_to_payment)?;
+    rows.collect()
+}
+
+fn search_pattern(query: Option<&str>) -> Option<String> {
+    query
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+        .map(|query| {
+            let mut escaped = String::with_capacity(query.len());
+            for character in query.chars() {
+                if matches!(character, '\\' | '%' | '_') {
+                    escaped.push('\\');
+                }
+                escaped.push(character);
+            }
+            escaped
+        })
+}
+
+fn timestamp_bound(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn to_i64(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 fn insert_write(
@@ -1163,6 +1292,135 @@ mod tests {
         assert_eq!(payments.len(), 1);
         assert_eq!(payments[0].method, PaymentMethod::Cash);
         assert_eq!(payments[0].amount, "10000");
+
+        database.close().await.expect("close database");
+    }
+
+    fn history_write(
+        order_id: &str,
+        client_seq: i64,
+        created_at: &str,
+        invoice_no: Option<&str>,
+        customer_name: Option<&str>,
+    ) -> SaleWrite {
+        let mut sale = sale(client_seq);
+        sale.client_order_id = order_id.to_owned();
+        sale.invoice_no = invoice_no.map(str::to_owned);
+        sale.customer_name = customer_name.map(str::to_owned);
+        sale.client_created_at = created_at.to_owned();
+        sale.created_at = created_at.to_owned();
+        let mut first = item(&format!("{order_id}-item-1"), 1);
+        first.sale_id = order_id.to_owned();
+        let mut second = item(&format!("{order_id}-item-2"), 2);
+        second.sale_id = order_id.to_owned();
+        let mut payment = payment();
+        payment.id = format!("{order_id}-payment-1");
+        payment.sale_id = order_id.to_owned();
+        SaleWrite {
+            sale,
+            items: vec![first, second],
+            payments: vec![payment],
+            movements: vec![],
+            balances: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_history_with_search_date_paging_and_children() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        for write in [
+            history_write(
+                "sale-early",
+                1,
+                "2026-12-09T08:00:00.000Z",
+                Some("INV-1"),
+                Some("Budi"),
+            ),
+            history_write(
+                "sale-middle",
+                2,
+                "2026-12-09T09:00:00.000Z",
+                Some("INV-2"),
+                Some("Siti"),
+            ),
+            history_write(
+                "sale-late",
+                3,
+                "2026-12-09T10:00:00.000Z",
+                None,
+                Some("Budi"),
+            ),
+        ] {
+            repositories
+                .sales
+                .insert_sale_with_items(&write)
+                .await
+                .expect("insert history sale");
+        }
+
+        let all = repositories
+            .sales
+            .list_sales(&SaleHistoryFilter {
+                limit: 10,
+                ..SaleHistoryFilter::default()
+            })
+            .await
+            .expect("list all history");
+        assert_eq!(all.total, 3);
+        let ids: Vec<&str> = all
+            .items
+            .iter()
+            .map(|detail| detail.sale.client_order_id.as_str())
+            .collect();
+        assert_eq!(ids, ["sale-late", "sale-middle", "sale-early"]);
+        assert_eq!(all.items[0].items.len(), 2);
+        assert_eq!(all.items[0].payments.len(), 1);
+
+        let searched = repositories
+            .sales
+            .list_sales(&SaleHistoryFilter {
+                search: Some("budi".to_owned()),
+                limit: 10,
+                ..SaleHistoryFilter::default()
+            })
+            .await
+            .expect("search history");
+        assert_eq!(searched.total, 2);
+        assert_eq!(
+            searched
+                .items
+                .iter()
+                .map(|detail| detail.sale.client_order_id.as_str())
+                .collect::<Vec<_>>(),
+            ["sale-late", "sale-early"]
+        );
+
+        let dated = repositories
+            .sales
+            .list_sales(&SaleHistoryFilter {
+                from: Some("2026-12-09T09:00:00.000Z".to_owned()),
+                limit: 10,
+                ..SaleHistoryFilter::default()
+            })
+            .await
+            .expect("date history");
+        assert_eq!(dated.total, 2);
+
+        let page = repositories
+            .sales
+            .list_sales(&SaleHistoryFilter {
+                limit: 1,
+                offset: 1,
+                ..SaleHistoryFilter::default()
+            })
+            .await
+            .expect("page history");
+        assert_eq!(page.total, 3);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].sale.client_order_id, "sale-middle");
 
         database.close().await.expect("close database");
     }

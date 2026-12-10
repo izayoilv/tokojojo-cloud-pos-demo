@@ -18,6 +18,7 @@ use pasetors::version4::{PublicToken, V4};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use ts_rs::TS;
 use zeroize::Zeroizing;
 
 use super::acting::ActingUser;
@@ -91,8 +92,9 @@ pub struct UnlockOutcome {
     pub support_required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct AuthOutcome {
     pub user_id: Option<String>,
     pub device_status: String,
@@ -103,8 +105,9 @@ pub struct AuthOutcome {
     pub grace_until: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct RotatedKey {
     pub key_id: String,
     pub public_key_b64: String,

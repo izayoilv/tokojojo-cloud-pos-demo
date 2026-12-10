@@ -7,6 +7,7 @@
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::api::error::NOT_FOUND;
 use crate::catalog::{ReceiptSettings, StoreSettings, load_receipt_settings, load_store_settings};
@@ -22,12 +23,13 @@ use crate::ipc::dto::{
     PaymentMethod as PaymentMethodView, SaleSettlement as SaleSettlementView,
     SaleSource as SaleSourceView, SaleStatus as SaleStatusView, SyncState as SyncStateView,
 };
-use crate::printing::PaperSize;
+use crate::printing::{PaperSize, PrintDocument};
 use crate::sales::totals::money_string;
 
 /// Snapshot of the cached receipt settings taken when the receipt is built.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct ReceiptSettingsSnapshot {
     pub paper_size: PaperSize,
     pub show_price: bool,
@@ -36,8 +38,9 @@ pub struct ReceiptSettingsSnapshot {
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct ReceiptItem {
     pub name: String,
     pub qty: String,
@@ -50,8 +53,9 @@ pub struct ReceiptItem {
     pub subtotal: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct ReceiptPayment {
     pub method: PaymentMethodView,
     pub amount: String,
@@ -60,8 +64,9 @@ pub struct ReceiptPayment {
     pub reference: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct Receipt {
     /// Stable local number: `POS-<client_seq>` for the stored sale.
     pub local_no: String,
@@ -87,6 +92,15 @@ pub struct Receipt {
     pub client_created_at: String,
     pub created_at: String,
     pub server_received_at: Option<String>,
+}
+
+/// Receipt plus the self-contained print document for the system dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct ReceiptPrintView {
+    pub receipt: Receipt,
+    pub document: PrintDocument,
 }
 
 pub struct ReceiptService;

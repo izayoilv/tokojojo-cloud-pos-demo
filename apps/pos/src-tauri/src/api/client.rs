@@ -20,6 +20,7 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 
+#[derive(Clone)]
 pub struct ApiClient {
     http: reqwest::Client,
     graphql_url: Url,

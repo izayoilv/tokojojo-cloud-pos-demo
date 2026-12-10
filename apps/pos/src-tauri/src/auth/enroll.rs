@@ -24,6 +24,8 @@ use crate::error::{
 use crate::metadata::{DbMeta, db_meta_path, read_db_meta, verify_db_meta, write_db_meta_atomic};
 
 pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
+/// Settings key persisted at enrollment for `bootstrap` display.
+pub const DEVICE_NAME_KEY: &str = "device_name";
 
 pub struct EnrollmentStore {
     data_dir: PathBuf,
@@ -90,6 +92,14 @@ pub async fn enroll_device(
         device_name,
     )
     .await;
+    let result = match result {
+        Ok(outcome) => Repositories::new(&database)
+            .settings
+            .set(DEVICE_NAME_KEY, device_name, &outcome.server_time)
+            .await
+            .map(|()| outcome),
+        Err(error) => Err(error),
+    };
     let close = database.close().await;
 
     match result {
@@ -525,6 +535,15 @@ mod tests {
         let meta = repositories.meta.load_meta().await.expect("meta");
         assert_eq!(meta.device_id.as_deref(), Some("device-1"));
         assert_eq!(meta.device_status, Some(DeviceStatus::Pending));
+        assert_eq!(
+            repositories
+                .settings
+                .get(DEVICE_NAME_KEY)
+                .await
+                .expect("read device name"),
+            Some("Kasir Depan".to_owned()),
+            "enrollment must persist the device name for bootstrap"
+        );
         assert!(
             repositories
                 .auth

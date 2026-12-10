@@ -44,6 +44,26 @@ pub struct OutboxItem {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncQueueIssue {
+    pub item_type: String,
+    pub item_id: String,
+    pub reason: String,
+    pub code: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SyncQueueStatus {
+    pub pending: i64,
+    pub accepted: i64,
+    pub duplicate: i64,
+    pub flagged: i64,
+    pub rejected: i64,
+    pub quarantine: Vec<SyncQueueIssue>,
+    pub rejected_items: Vec<SyncQueueIssue>,
+}
+
 pub struct OutboxRepository {
     connection: tokio_rusqlite::Connection,
 }
@@ -92,6 +112,81 @@ impl OutboxRepository {
                 [],
                 |row| row.get(0),
             )
+        })
+        .await
+    }
+
+    /// Local sync status read model: queue counts, cumulative batch outcomes,
+    /// and the rows an operator may need to act on.
+    pub async fn sync_status(&self) -> Result<SyncQueueStatus, PosError> {
+        call(&self.connection, |connection| {
+            let pending = connection.query_row(
+                "SELECT count(*) FROM sync_queue WHERE status IN ('PENDING', 'BATCHED')",
+                [],
+                |row| row.get(0),
+            )?;
+            let mut batch_counts = SyncQueueStatus {
+                pending,
+                ..SyncQueueStatus::default()
+            };
+            let mut statement = connection
+                .prepare("SELECT status, count(*) FROM sync_batch_items GROUP BY status")?;
+            let counts = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for count in counts {
+                let (status, total) = count?;
+                match status.as_str() {
+                    "ACCEPTED" => batch_counts.accepted = total,
+                    "DUPLICATE" => batch_counts.duplicate = total,
+                    "FLAGGED" => batch_counts.flagged = total,
+                    "REJECTED" => batch_counts.rejected = total,
+                    _ => {}
+                }
+            }
+
+            let mut statement = connection.prepare(
+                "SELECT item_type, item_id, last_error_message, last_error_code
+                 FROM sync_queue WHERE status = 'QUARANTINED'
+                 ORDER BY updated_at, id",
+            )?;
+            let quarantine = statement.query_map([], |row| {
+                let message: Option<String> = row.get(2)?;
+                let code: Option<String> = row.get(3)?;
+                Ok(SyncQueueIssue {
+                    item_type: row.get(0)?,
+                    item_id: row.get(1)?,
+                    reason: message
+                        .clone()
+                        .or_else(|| code.clone())
+                        .unwrap_or_else(|| "UNKNOWN".to_owned()),
+                    code,
+                    message,
+                })
+            })?;
+            batch_counts.quarantine = quarantine.collect::<rusqlite::Result<Vec<_>>>()?;
+
+            let mut statement = connection.prepare(
+                "SELECT item_type, item_id, code, message
+                 FROM sync_batch_items WHERE status = 'REJECTED'
+                 ORDER BY updated_at, batch_id, item_id",
+            )?;
+            let rejected = statement.query_map([], |row| {
+                let code: Option<String> = row.get(2)?;
+                let message: Option<String> = row.get(3)?;
+                Ok(SyncQueueIssue {
+                    item_type: row.get(0)?,
+                    item_id: row.get(1)?,
+                    reason: message
+                        .clone()
+                        .or_else(|| code.clone())
+                        .unwrap_or_else(|| "REJECTED".to_owned()),
+                    code,
+                    message,
+                })
+            })?;
+            batch_counts.rejected_items = rejected.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(batch_counts)
         })
         .await
     }
@@ -321,5 +416,101 @@ mod tests {
             })
             .await
             .expect("set queue status");
+    }
+
+    #[tokio::test]
+    async fn reports_local_sync_status_counts_quarantine_and_rejected_items() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Sale, "sale-pending"))
+            .await
+            .expect("queue pending sale");
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Shift, "shift-batched"))
+            .await
+            .expect("queue batched shift");
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Sale, "sale-quarantined"))
+            .await
+            .expect("queue quarantined sale");
+
+        database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "UPDATE sync_queue SET status = 'BATCHED' WHERE item_id = 'shift-batched'",
+                    [],
+                )?;
+                connection.execute(
+                    "UPDATE sync_queue
+                     SET status = 'QUARANTINED', last_error_code = 'SYNC_REJECTED',
+                         last_error_message = 'stok tidak cocok'
+                     WHERE item_id = 'sale-quarantined'",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO sync_batches (
+                        client_batch_id, batch_hash, payload_json, order_count,
+                        shift_count, status, created_at, updated_at
+                     ) VALUES ('batch-1', 'hash', '{}', 2, 0, 'COMPLETED', ?1, ?1)",
+                    params![TIMESTAMP],
+                )?;
+                for (item_id, status, code, message) in [
+                    ("sale-accepted", "ACCEPTED", None, None),
+                    ("sale-duplicate", "DUPLICATE", None, None),
+                    (
+                        "sale-flagged",
+                        "FLAGGED",
+                        Some("ORDER_FLAGGED"),
+                        Some("perlu review"),
+                    ),
+                    (
+                        "sale-rejected",
+                        "REJECTED",
+                        Some("SYNC_REJECTED"),
+                        Some("ditolak"),
+                    ),
+                ] {
+                    connection.execute(
+                        "INSERT INTO sync_batch_items (
+                            batch_id, item_type, item_id, status, code, message,
+                            quarantined, created_at, updated_at
+                         ) VALUES ('batch-1', 'SALE', ?1, ?2, ?3, ?4, 0, ?5, ?5)",
+                        params![item_id, status, code, message, TIMESTAMP],
+                    )?;
+                }
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("seed batch items");
+
+        let status = repositories
+            .outbox
+            .sync_status()
+            .await
+            .expect("sync status");
+
+        assert_eq!(status.pending, 2);
+        assert_eq!(status.accepted, 1);
+        assert_eq!(status.duplicate, 1);
+        assert_eq!(status.flagged, 1);
+        assert_eq!(status.rejected, 1);
+        assert_eq!(status.quarantine.len(), 1);
+        assert_eq!(status.quarantine[0].item_id, "sale-quarantined");
+        assert_eq!(status.quarantine[0].reason, "stok tidak cocok");
+        assert_eq!(status.rejected_items.len(), 1);
+        assert_eq!(status.rejected_items[0].item_id, "sale-rejected");
+        assert_eq!(
+            status.rejected_items[0].code.as_deref(),
+            Some("SYNC_REJECTED")
+        );
+        assert_eq!(status.rejected_items[0].message.as_deref(), Some("ditolak"));
+
+        database.close().await.expect("close database");
     }
 }

@@ -39,6 +39,15 @@ impl ActingUser {
         Self::for_device(device_user_id)
     }
 
+    /// Customer creation runs as the selected cashier; it does not require an
+    /// open shift, leaving the server's `customers:write` policy authoritative.
+    pub fn for_customer_write(selected: &LocalUser) -> Result<Self, PosError> {
+        validate_sales_user(selected)?;
+        Ok(Self {
+            user_id: selected.id.clone(),
+        })
+    }
+
     /// Device principal closing a stranded shift whose cashier is inactive or
     /// whose shift write scope was lost.
     ///
@@ -283,6 +292,33 @@ mod tests {
                 .expect_err("blank device")
                 .code,
             VALIDATION_FAILED
+        );
+    }
+
+    #[test]
+    fn customer_writes_use_the_selected_sales_user() {
+        let cashier = user("cashier-1", UserRole::Cashier, true);
+        assert_eq!(
+            ActingUser::for_customer_write(&cashier)
+                .expect("customer write")
+                .user_id(),
+            "cashier-1"
+        );
+
+        let inactive = user("cashier-1", UserRole::Cashier, false);
+        assert_eq!(
+            ActingUser::for_customer_write(&inactive)
+                .expect_err("inactive customer write")
+                .code,
+            USER_DISABLED
+        );
+
+        let warehouse = user("warehouse-1", UserRole::Warehouse, true);
+        assert_eq!(
+            ActingUser::for_customer_write(&warehouse)
+                .expect_err("warehouse customer write")
+                .code,
+            FORBIDDEN
         );
     }
 

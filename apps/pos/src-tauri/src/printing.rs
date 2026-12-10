@@ -6,6 +6,7 @@
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::ipc::dto::{
     PaymentMethod, SaleSettlement as SaleSettlementView, SaleSource as SaleSourceView,
@@ -14,7 +15,8 @@ use crate::ipc::dto::{
 use crate::sales::receipt::Receipt;
 
 /// Receipt paper width supported by the print dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "bindings/")]
 pub enum PaperSize {
     #[serde(rename = "MM58")]
     Mm58,
@@ -53,8 +55,9 @@ impl PaperSize {
 }
 
 /// A self-contained document the webview can print through the system dialog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct PrintDocument {
     pub text: String,
     pub html: String,

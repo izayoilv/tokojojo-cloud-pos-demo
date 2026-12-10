@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::api::ApiClient;
 use crate::api::error::API_INVALID_RESPONSE;
@@ -51,8 +52,9 @@ impl Default for CatalogSyncOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct CatalogSyncOutcome {
     pub applied: bool,
     pub products: usize,
@@ -64,8 +66,9 @@ pub struct CatalogSyncOutcome {
 }
 
 /// Typed view of the cached `storeSettings` document for receipts and UI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct StoreSettings {
     pub store_name: String,
     pub tagline: Option<String>,

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::error::PosError;
+use crate::printing::PaperSize;
 
 /// Directory (relative to the ts-rs export base) holding the committed view
 /// bindings.
@@ -119,6 +120,85 @@ pub struct PosUserView {
     pub role: Role,
 }
 
+/// Sanitized authentication session for the webview.
+///
+/// Deliberately mirrors [`crate::auth::session::SessionView`] without token
+/// strings, and maps the device status to the wire enum.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct AuthSessionView {
+    pub unlocked: bool,
+    pub user_id: Option<String>,
+    pub device_id: Option<String>,
+    pub device_status: Option<DeviceStatus>,
+    pub access_expires_at: Option<String>,
+    pub refresh_expires_at: Option<String>,
+    pub offline_expires_at: Option<String>,
+    pub grace_until: Option<String>,
+    pub server_time: Option<String>,
+    pub has_access_token: bool,
+    pub has_refresh_token: bool,
+    pub has_offline_token: bool,
+}
+
+impl From<crate::auth::session::SessionView> for AuthSessionView {
+    fn from(view: crate::auth::session::SessionView) -> Self {
+        Self {
+            unlocked: view.unlocked,
+            user_id: view.user_id,
+            device_id: view.device_id,
+            device_status: view.device_status.as_deref().and_then(parse_device_status),
+            access_expires_at: view.access_expires_at,
+            refresh_expires_at: view.refresh_expires_at,
+            offline_expires_at: view.offline_expires_at,
+            grace_until: view.grace_until,
+            server_time: view.server_time,
+            has_access_token: view.has_access_token,
+            has_refresh_token: view.has_refresh_token,
+            has_offline_token: view.has_offline_token,
+        }
+    }
+}
+
+fn parse_device_status(value: &str) -> Option<DeviceStatus> {
+    match value {
+        "PENDING" => Some(DeviceStatus::Pending),
+        "ACTIVE" => Some(DeviceStatus::Active),
+        "REVOKED" => Some(DeviceStatus::Revoked),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct CustomerView {
+    pub id: String,
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+    pub is_active: bool,
+    pub outstanding_receivable: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Customer fields the webview may supply when creating a customer.
+///
+/// Server-owned attributes (`id`, `isActive`, `outstandingReceivable`, and
+/// timestamps) are rejected by `deny_unknown_fields`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct CustomerInputView {
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "bindings/")]
@@ -209,6 +289,61 @@ pub struct SaleView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SaleItemRequestView {
+    pub product_id: String,
+    pub product_unit_id: String,
+    pub qty: String,
+    pub unit_price: String,
+    pub discount: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SalePaymentRequestView {
+    pub method: PaymentMethod,
+    pub amount: String,
+    pub cash_received: Option<String>,
+    pub payment_ref: Option<String>,
+}
+
+/// The cart the webview may submit.
+///
+/// The shift, cashier, and device identity stay in Rust; a payload carrying
+/// `shiftId`, `userId`, or another unknown field is rejected before the sale
+/// engine runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SaleRequestView {
+    pub client_order_id: Option<String>,
+    pub customer_id: Option<String>,
+    pub items: Vec<SaleItemRequestView>,
+    pub payments: Vec<SalePaymentRequestView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SalesFilterView {
+    pub search: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct SalesPageView {
+    pub items: Vec<SaleView>,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "bindings/")]
 pub struct ShiftView {
@@ -285,15 +420,65 @@ pub struct SyncStatusView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "bindings/")]
+pub struct EnrollmentView {
+    pub device_id: String,
+    pub device_status: DeviceStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[ts(export_to = "bindings/")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[ts(export_to = "bindings/")]
+pub enum TextScale {
+    Normal,
+    Large,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct LocalSettingsView {
+    pub paper_size: PaperSize,
+    pub auto_print: bool,
+    pub theme: Theme,
+    pub text_scale: TextScale,
+}
+
+/// Partial local UI preferences the webview may update.
+///
+/// These never touch the cached server `receiptSettings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct LocalSettingsUpdateView {
+    pub paper_size: Option<PaperSize>,
+    pub auto_print: Option<bool>,
+    pub theme: Option<Theme>,
+    pub text_scale: Option<TextScale>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct AppBootstrap {
     pub device_name: Option<String>,
     pub device_status: Option<DeviceStatus>,
     pub session: Option<SessionView>,
+    pub auth: AuthSessionView,
     pub users: Vec<PosUserView>,
     pub connection: ConnectionState,
     pub sync: SyncStatusView,
     pub support_phone: Option<String>,
     pub support_qr: Option<String>,
+    pub state: crate::ipc::events::StateEvent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -334,8 +519,9 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 9] = [
+    const REQUIRED_BINDINGS: [&str; 29] = [
         "AppBootstrap",
+        "AuthSessionView",
         "SessionView",
         "PosUserView",
         "ProductView",
@@ -344,6 +530,25 @@ mod tests {
         "ShiftView",
         "SyncStatusView",
         "PosErrorView",
+        "CustomerView",
+        "SaleRequestView",
+        "SalesPageView",
+        "StateEvent",
+        "PosStateView",
+        "SaleEvent",
+        "CatalogEvent",
+        "SyncEvent",
+        "EnrollmentView",
+        "Receipt",
+        "ReceiptItem",
+        "ReceiptPayment",
+        "ReceiptSettingsSnapshot",
+        "PrintDocument",
+        "PaperSize",
+        "ReceiptPrintView",
+        "LocalSettingsView",
+        "SaleOutcome",
+        "CatalogSyncOutcome",
     ];
 
     #[test]
@@ -352,6 +557,7 @@ mod tests {
         let config = ts_rs::Config::new().with_out_dir(directory.path());
 
         AppBootstrap::export_all(&config).expect("export AppBootstrap");
+        AuthSessionView::export_all(&config).expect("export AuthSessionView");
         SessionView::export_all(&config).expect("export SessionView");
         PosUserView::export_all(&config).expect("export PosUserView");
         ProductView::export_all(&config).expect("export ProductView");
@@ -360,6 +566,21 @@ mod tests {
         ShiftView::export_all(&config).expect("export ShiftView");
         SyncStatusView::export_all(&config).expect("export SyncStatusView");
         PosErrorView::export_all(&config).expect("export PosErrorView");
+        CustomerView::export_all(&config).expect("export CustomerView");
+        SaleRequestView::export_all(&config).expect("export SaleRequestView");
+        SalesPageView::export_all(&config).expect("export SalesPageView");
+        crate::ipc::events::StateEvent::export_all(&config).expect("export StateEvent");
+        crate::ipc::events::SaleEvent::export_all(&config).expect("export SaleEvent");
+        crate::ipc::events::CatalogEvent::export_all(&config).expect("export CatalogEvent");
+        crate::ipc::events::SyncEvent::export_all(&config).expect("export SyncEvent");
+        EnrollmentView::export_all(&config).expect("export EnrollmentView");
+        crate::sales::receipt::Receipt::export_all(&config).expect("export Receipt");
+        crate::printing::PrintDocument::export_all(&config).expect("export PrintDocument");
+        crate::sales::receipt::ReceiptPrintView::export_all(&config)
+            .expect("export ReceiptPrintView");
+        LocalSettingsView::export_all(&config).expect("export LocalSettingsView");
+        crate::sales::service::SaleOutcome::export_all(&config).expect("export SaleOutcome");
+        crate::catalog::CatalogSyncOutcome::export_all(&config).expect("export CatalogSyncOutcome");
 
         for name in REQUIRED_BINDINGS {
             let path = directory
@@ -393,6 +614,63 @@ mod tests {
         assert!(
             sale.contains("clientOrderId") && sale.contains("totalAmount"),
             "sale fields must use camelCase wire names: {sale}"
+        );
+
+        let customer_path = directory.path().join(BINDINGS_DIR).join("CustomerView.ts");
+        let customer = fs::read_to_string(&customer_path).expect("customer binding");
+        assert!(
+            customer.contains("outstandingReceivable") && customer.contains("isActive"),
+            "customer fields must use camelCase wire names: {customer}"
+        );
+
+        let request_path = directory
+            .path()
+            .join(BINDINGS_DIR)
+            .join("SaleRequestView.ts");
+        let request = fs::read_to_string(&request_path).expect("sale request binding");
+        assert!(
+            request.contains("clientOrderId") && request.contains("customerId"),
+            "sale request fields must use camelCase wire names: {request}"
+        );
+        let item_path = directory
+            .path()
+            .join(BINDINGS_DIR)
+            .join("SaleItemRequestView.ts");
+        let item = fs::read_to_string(&item_path).expect("sale item request binding");
+        assert!(
+            item.contains("productUnitId"),
+            "sale item request fields must use camelCase wire names: {item}"
+        );
+        let payment_path = directory
+            .path()
+            .join(BINDINGS_DIR)
+            .join("SalePaymentRequestView.ts");
+        let payment = fs::read_to_string(&payment_path).expect("sale payment request binding");
+        assert!(
+            payment.contains("paymentRef"),
+            "sale payment request fields must use camelCase wire names: {payment}"
+        );
+        let type_line = request
+            .lines()
+            .find(|line| line.starts_with("export type"))
+            .expect("sale request type line");
+        assert!(
+            !type_line.contains("shiftId") && !type_line.contains("userId"),
+            "the webview must not be able to choose the shift or acting user: {type_line}"
+        );
+
+        let state_path = directory.path().join(BINDINGS_DIR).join("StateEvent.ts");
+        let state = fs::read_to_string(&state_path).expect("state event binding");
+        assert!(
+            state.contains("posState") && state.contains("connection"),
+            "state events must carry posState and connection: {state}"
+        );
+
+        let paper_path = directory.path().join(BINDINGS_DIR).join("PaperSize.ts");
+        let paper = fs::read_to_string(&paper_path).expect("paper size binding");
+        assert!(
+            paper.contains("\"MM58\"") && paper.contains("\"MM80\""),
+            "paper sizes must keep their wire values: {paper}"
         );
     }
 
@@ -430,5 +708,100 @@ mod tests {
             serde_json::to_string(&DeviceStatus::Pending).expect("serialize device status"),
             "\"PENDING\""
         );
+    }
+
+    #[test]
+    fn customer_and_auth_views_omit_secret_keys() {
+        let customer = CustomerView {
+            id: "customer-1".to_owned(),
+            name: "Sari".to_owned(),
+            phone: Some("0811000111".to_owned()),
+            address: Some("Jl. Mawar 1".to_owned()),
+            notes: Some("langganan".to_owned()),
+            is_active: true,
+            outstanding_receivable: "0".to_owned(),
+            created_at: "2026-12-09T00:00:00.000Z".to_owned(),
+            updated_at: "2026-12-09T00:00:00.000Z".to_owned(),
+        };
+        let customer_json = serde_json::to_value(&customer).expect("customer json");
+        assert_eq!(
+            customer_json.as_object().expect("customer object").len(),
+            9,
+            "customer views must only expose display fields: {customer_json}"
+        );
+        assert!(customer_json.get("outstandingReceivable").is_some());
+
+        let auth = AuthSessionView::from(crate::auth::session::SessionView {
+            unlocked: true,
+            user_id: Some("device-user".to_owned()),
+            device_id: Some("device-1".to_owned()),
+            device_status: Some("ACTIVE".to_owned()),
+            access_expires_at: Some("2026-12-09T11:00:00.000Z".to_owned()),
+            refresh_expires_at: Some("2026-12-10T11:00:00.000Z".to_owned()),
+            offline_expires_at: Some("2026-12-12T11:00:00.000Z".to_owned()),
+            grace_until: Some("2026-12-19T11:00:00.000Z".to_owned()),
+            server_time: Some("2026-12-09T10:00:00.000Z".to_owned()),
+            has_access_token: true,
+            has_refresh_token: false,
+            has_offline_token: true,
+        });
+        let auth_json = serde_json::to_value(&auth).expect("auth json");
+        assert_eq!(
+            auth_json["deviceStatus"],
+            serde_json::json!("ACTIVE"),
+            "auth views must map the sanitized device status"
+        );
+        assert_eq!(auth_json["hasAccessToken"], serde_json::json!(true));
+        for forbidden in [
+            "accessToken",
+            "refreshToken",
+            "offlineToken",
+            "privateSeed",
+            "password",
+            "pepper",
+        ] {
+            assert!(
+                auth_json.get(forbidden).is_none(),
+                "auth view leaked {forbidden}: {auth_json}"
+            );
+        }
+    }
+
+    #[test]
+    fn sale_and_customer_inputs_reject_fields_the_webview_must_not_choose() {
+        let sale = serde_json::json!({
+            "clientOrderId": "018f5a2e-0000-7000-8000-000000000001",
+            "items": [{
+                "productId": "product-1",
+                "productUnitId": "unit-1",
+                "qty": "1",
+                "unitPrice": "5000"
+            }],
+            "payments": [{"method": "CASH", "amount": "5000"}],
+            "shiftId": "shift-from-webview"
+        });
+        let error = serde_json::from_value::<SaleRequestView>(sale)
+            .expect_err("a webview-supplied shift id must be rejected");
+        assert!(error.to_string().contains("shiftId"), "{error}");
+
+        let item = serde_json::json!({
+            "productId": "product-1",
+            "productUnitId": "unit-1",
+            "qty": "1",
+            "unitPrice": "5000",
+            "userId": "user-from-webview"
+        });
+        let error = serde_json::from_value::<SaleItemRequestView>(item)
+            .expect_err("a webview-supplied user id must be rejected");
+        assert!(error.to_string().contains("userId"), "{error}");
+
+        let customer = serde_json::json!({
+            "name": "Sari",
+            "id": "customer-from-webview",
+            "isActive": false
+        });
+        let error = serde_json::from_value::<CustomerInputView>(customer)
+            .expect_err("server-owned customer fields must be rejected");
+        assert!(error.to_string().contains("id"), "{error}");
     }
 }

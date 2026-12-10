@@ -347,7 +347,7 @@ fn mirror_shift(remote: ServerShift, now: &str, existing: Option<&LocalShift>) -
     }
 }
 
-fn shift_view(shift: &LocalShift) -> Result<ShiftView, PosError> {
+pub(crate) fn shift_view(shift: &LocalShift) -> Result<ShiftView, PosError> {
     Ok(ShiftView {
         id: shift.client_shift_id.clone(),
         server_id: shift.server_id.clone(),

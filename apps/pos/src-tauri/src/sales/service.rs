@@ -4,6 +4,7 @@
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::api::ApiClient;
@@ -103,8 +104,9 @@ pub struct PreparedSale {
     pub signature: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct SaleOutcome {
     pub sale: SaleView,
     pub duplicate: bool,
@@ -1091,7 +1093,7 @@ async fn load_view(
     sale_view(&sale, &items, &payments)
 }
 
-fn sale_view(
+pub(crate) fn sale_view(
     sale: &LocalSale,
     items: &[LocalSaleItem],
     payments: &[LocalSalePayment],

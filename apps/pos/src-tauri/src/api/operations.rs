@@ -98,6 +98,14 @@ pub struct Customers;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/create_customer.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CreateCustomer;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
     query_path = "src/api/operations/store_settings.graphql",
     response_derives = "Debug, Clone, PartialEq, Eq"
 )]

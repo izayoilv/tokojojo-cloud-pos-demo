@@ -183,7 +183,7 @@ fn sales_role(user_id: &str, role: &pos_users::UserRole) -> Option<(Role, UserRo
     }
 }
 
-fn view_from_local(user: &LocalUser) -> PosUserView {
+pub(crate) fn view_from_local(user: &LocalUser) -> PosUserView {
     PosUserView {
         id: user.id.clone(),
         username: user.username.clone(),

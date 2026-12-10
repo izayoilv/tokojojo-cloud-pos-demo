@@ -112,6 +112,18 @@ impl CatalogRepository {
         .await
     }
 
+    pub async fn active_product_count(&self) -> Result<u32, PosError> {
+        call(&self.connection, |connection| {
+            let total: i64 = connection.query_row(
+                "SELECT count(*) FROM catalog_products WHERE is_active = 1",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(u32::try_from(total.max(0)).unwrap_or(u32::MAX))
+        })
+        .await
+    }
+
     /// Applies a complete server snapshot atomically.
     ///
     /// Catalog, stock, customers, settings, and cache metadata commit together
