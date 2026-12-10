@@ -10,8 +10,9 @@ use chrono::{DateTime, Utc};
 use tauri::{AppHandle, State};
 
 use crate::api::HealthStatus;
+use crate::api::error::USER_DISABLED;
 use crate::auth::enroll::enroll_device;
-use crate::auth::local_users::{refresh_local_users, view_from_local};
+use crate::auth::local_users::{LAST_LOCAL_USER_KEY, refresh_local_users, view_from_local};
 use crate::auth::session::{AuthOutcome, RotatedKey, UnlockOutcome};
 use crate::catalog::{
     CatalogService, CatalogSyncOptions, CatalogSyncOutcome, NewCustomer,
@@ -129,7 +130,7 @@ pub async fn login_impl(
             }
             Ok(outcome)
         }
-        Err(error) => Err(map_api_error(state, error).await),
+        Err(error) => Err(map_device_api_error(state, error).await),
     }
 }
 
@@ -148,26 +149,36 @@ pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, P
                     set_state_unless_blocked(state, PosState::Pending, "device pending activation");
                 }
                 Some(crate::ipc::dto::DeviceStatus::Active) => {
-                    if matches!(
-                        state.pos_state(),
-                        PosState::Boot
-                            | PosState::Enrollment
-                            | PosState::Pending
-                            | PosState::AuthRequired
-                    ) {
-                        state.set_state(PosState::Lock, Some("terminal locked"));
+                    // An ACTIVE device with no refresh/offline token has no device
+                    // session yet. Stay off ONLINE until the device account logs in.
+                    if !auth.has_refresh && !auth.has_offline {
+                        set_state_unless_blocked(
+                            state,
+                            PosState::AuthRequired,
+                            "device login required",
+                        );
+                    } else {
+                        if matches!(
+                            state.pos_state(),
+                            PosState::Boot
+                                | PosState::Enrollment
+                                | PosState::Pending
+                                | PosState::AuthRequired
+                        ) {
+                            state.set_state(PosState::Lock, Some("terminal locked"));
+                        }
+                        let connectivity = match state.client().health().await {
+                            Ok(health) if health.status == HealthStatus::Ok => Connectivity::Online,
+                            _ => Connectivity::Offline,
+                        };
+                        state.apply(
+                            PosEvent::Unlock {
+                                connectivity,
+                                authorization: offline_authorization(&auth),
+                            },
+                            None,
+                        );
                     }
-                    let connectivity = match state.client().health().await {
-                        Ok(health) if health.status == HealthStatus::Ok => Connectivity::Online,
-                        _ => Connectivity::Offline,
-                    };
-                    state.apply(
-                        PosEvent::Unlock {
-                            connectivity,
-                            authorization: offline_authorization(&auth),
-                        },
-                        None,
-                    );
                 }
                 None => {
                     set_state_unless_blocked(
@@ -196,7 +207,7 @@ pub async fn lock_impl(state: &AppState) -> Result<(), PosError> {
 
 pub async fn logout_impl(state: &AppState) -> Result<(), PosError> {
     if let Err(error) = state.session().logout().await {
-        return Err(map_api_error(state, error).await);
+        return Err(map_device_api_error(state, error).await);
     }
     if state.pos_state() != PosState::Blocked {
         state.set_state(PosState::AuthRequired, Some("logged out"));
@@ -207,7 +218,7 @@ pub async fn logout_impl(state: &AppState) -> Result<(), PosError> {
 pub async fn rotate_key_impl(state: &AppState) -> Result<RotatedKey, PosError> {
     match state.session().rotate_key().await {
         Ok(key) => Ok(key),
-        Err(error) => Err(map_api_error(state, error).await),
+        Err(error) => Err(map_device_api_error(state, error).await),
     }
 }
 
@@ -228,7 +239,7 @@ pub async fn pos_users_impl(state: &AppState) -> Result<Vec<PosUserView>, PosErr
         match refresh_local_users(state.client(), state.session()).await {
             Ok(users) => return Ok(users),
             Err(error) => {
-                let error = map_api_error(state, error).await;
+                let error = map_device_api_error(state, error).await;
                 if error.code == BLOCKED {
                     return Err(error);
                 }
@@ -252,7 +263,7 @@ pub async fn catalog_sync_impl(state: &AppState) -> Result<CatalogSyncOutcome, P
     .await
     {
         Ok(outcome) => Ok(outcome),
-        Err(error) => Err(map_api_error(state, error).await),
+        Err(error) => Err(map_device_api_error(state, error).await),
     }
 }
 
@@ -349,7 +360,7 @@ pub async fn create_customer_impl(
     .await
     {
         Ok(customer) => customer,
-        Err(error) => return Err(map_api_error(state, error).await),
+        Err(error) => return Err(map_cashier_api_error(state, &selected, error).await),
     };
     Ok(customer_view(&customer))
 }
@@ -386,7 +397,7 @@ pub async fn open_shift_impl(state: &AppState, opening_cash: &str) -> Result<Shi
     let selected = selected_user(state).await?;
     match ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash).await {
         Ok(shift) => Ok(shift),
-        Err(error) => Err(map_api_error(state, error).await),
+        Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
     }
 }
 
@@ -397,7 +408,7 @@ pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, P
         match ShiftService::current_shift(state.client(), state.session(), &selected.id).await {
             Ok(shift) => return Ok(shift),
             Err(error) => {
-                let error = map_api_error(state, error).await;
+                let error = map_device_api_error(state, error).await;
                 if error.code == BLOCKED || !error.retryable {
                     return Err(error);
                 }
@@ -416,7 +427,7 @@ pub async fn close_shift_impl(state: &AppState, actual_cash: &str) -> Result<Shi
     let selected = selected_user(state).await?;
     match ShiftService::close_shift(state.client(), state.session(), &selected, actual_cash).await {
         Ok(shift) => Ok(shift),
-        Err(error) => Err(map_api_error(state, error).await),
+        Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
     }
 }
 
@@ -452,7 +463,7 @@ pub async fn create_sale_impl(
                 );
                 return Err(error);
             }
-            Err(map_api_error(state, error).await)
+            Err(map_cashier_api_error(state, &selected, error).await)
         }
     }
 }
@@ -540,12 +551,55 @@ async fn selected_user(state: &AppState) -> Result<LocalUser, PosError> {
         .ok_or_else(|| PosError::new(AUTH_REQUIRED, "select a local user before continuing"))
 }
 
-async fn map_api_error(state: &AppState, error: PosError) -> PosError {
+async fn map_device_api_error(state: &AppState, error: PosError) -> PosError {
     let error = state.session().apply_api_error(error).await;
     if error.code == BLOCKED {
         state.set_state(PosState::Blocked, Some("device blocked"));
     }
     error
+}
+
+/// Maps an error from a command whose acting user is the selected cashier.
+///
+/// `USER_DISABLED` belongs to that cashier: deactivate the local mirror and
+/// clear the selection without touching device tokens or terminal state. Other
+/// errors keep the device-account policy, so revocation still blocks.
+async fn map_cashier_api_error(
+    state: &AppState,
+    selected: &LocalUser,
+    error: PosError,
+) -> PosError {
+    if error.code == USER_DISABLED {
+        deactivate_local_cashier(state, &selected.id).await;
+        error
+    } else {
+        map_device_api_error(state, error).await
+    }
+}
+
+async fn deactivate_local_cashier(state: &AppState, user_id: &str) {
+    let result = async {
+        let database = state.session().database().await?;
+        let repositories = Repositories::new(&database);
+        let now = state.session().now_rfc3339();
+        repositories
+            .users
+            .set_user_active(user_id, false, &now)
+            .await?;
+        repositories
+            .settings
+            .delete_if_value(LAST_LOCAL_USER_KEY, user_id)
+            .await?;
+        Ok::<(), PosError>(())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(
+            code = error.code,
+            user_id,
+            "failed to deactivate a disabled local cashier"
+        );
+    }
 }
 
 fn set_state_unless_blocked(state: &AppState, next: PosState, reason: &str) {
@@ -989,12 +1043,14 @@ mod tests {
     use crate::auth::enroll::{
         DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore, write_enrollment_marker,
     };
+    use crate::auth::local_users::LAST_LOCAL_USER_KEY;
     use crate::auth::session::SessionManager;
     use crate::catalog::{RECEIPT_SETTINGS_KEY, STORE_SETTINGS_KEY};
     use crate::config::RuntimeConfig;
     use crate::crypto::{derive_db_key, derive_pin_key};
     use crate::db::PosDatabase;
     use crate::db::repos::SyncState;
+    use crate::db::repos::auth::AuthState;
     use crate::db::repos::meta::DeviceStatus;
     use crate::db::repos::sales::{LocalSale, LocalSaleItem, LocalSalePayment, SaleWrite};
     use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
@@ -1114,6 +1170,14 @@ mod tests {
     }
 
     async fn pin_fixture(server: &MockServer, status: DeviceStatus) -> Fixture {
+        pin_fixture_with_auth(server, status, None).await
+    }
+
+    async fn pin_fixture_with_auth(
+        server: &MockServer,
+        status: DeviceStatus,
+        auth: Option<AuthState>,
+    ) -> Fixture {
         let directory = tempfile::tempdir().expect("temp data dir");
         let path = directory.path().join("pos.sqlite3");
         let pepper = Zeroizing::new([0x42; 32]);
@@ -1140,6 +1204,14 @@ mod tests {
             .set_device_state(Some(DEVICE_ID), Some(status), TIMESTAMP)
             .await
             .expect("seed device meta");
+        if let Some(auth) = auth {
+            Repositories::new(&database)
+                .auth
+                .save_auth_state(&auth)
+                .await
+                .expect("seed auth state");
+        }
+        seed_device_key(&database).await;
         database.close().await.expect("close pin database");
 
         let config = runtime_config(server);
@@ -1159,6 +1231,18 @@ mod tests {
             state,
             database,
         }
+    }
+
+    async fn mount_health_ok(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "ok",
+                "time": LOGIN_SERVER_TIME,
+                "version": "0.1.0"
+            })))
+            .mount(server)
+            .await;
     }
 
     fn assert_no_secret_keys(value: &Value) {
@@ -2859,6 +2943,232 @@ mod tests {
                 .expect_err("sale without a sale session");
             assert_eq!(error.code, crate::error::SALE_BLOCKED, "state {state:?}");
         }
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_cashier_during_a_sale_deactivates_only_the_local_user() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateSale", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+
+        let error = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect_err("disabled cashier sale");
+
+        assert_eq!(error.code, crate::api::error::USER_DISABLED);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        let auth = fixture.state.auth_view().await;
+        assert!(
+            auth.has_access,
+            "the device token must survive a cashier disable"
+        );
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Active)
+        );
+        let repositories = Repositories::new(&fixture.database);
+        let cashier = repositories
+            .users
+            .find_user("cashier-1")
+            .await
+            .expect("find cashier")
+            .expect("cashier");
+        assert!(!cashier.is_active);
+        assert_eq!(
+            repositories
+                .settings
+                .get(LAST_LOCAL_USER_KEY)
+                .await
+                .expect("selection"),
+            None
+        );
+        let event = events::auth_event(&fixture.state).await;
+        assert!(
+            event.session.is_none(),
+            "the picker selection must be cleared"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_cashier_during_customer_create_keeps_the_device_session() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateCustomer", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let error = create_customer_impl(
+            &fixture.state,
+            &CustomerInputView {
+                name: "Sari".to_owned(),
+                phone: None,
+                address: None,
+                notes: None,
+            },
+        )
+        .await
+        .expect_err("disabled cashier customer create");
+
+        assert_eq!(error.code, crate::api::error::USER_DISABLED);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert!(fixture.state.auth_view().await.has_access);
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            !repositories
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_cashier_during_open_shift_keeps_the_device_session() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation OpenShift", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let error = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("disabled cashier open shift");
+
+        assert_eq!(error.code, crate::api::error::USER_DISABLED);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert!(fixture.state.auth_view().await.has_access);
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            !repositories
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_cashier_during_close_shift_keeps_the_device_session() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CloseShift", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let error = close_shift_impl(&fixture.state, "100000")
+            .await
+            .expect_err("disabled cashier close shift");
+
+        assert_eq!(error.code, crate::api::error::USER_DISABLED);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert!(fixture.state.auth_view().await.has_access);
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            !repositories
+                .users
+                .find_user("cashier-1")
+                .await
+                .expect("find cashier")
+                .expect("cashier")
+                .is_active
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_device_account_still_blocks_and_clears_tokens() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "query CatalogSync", "USER_DISABLED").await;
+        let fixture = fixture(&server, true).await;
+
+        let error = catalog_sync_impl(&fixture.state)
+            .await
+            .expect_err("disabled device account");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        assert!(!fixture.state.auth_view().await.has_access);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unlock_active_without_session_requires_login_then_login_returns_online() {
+        let server = MockServer::start().await;
+        mount_login(&server).await;
+        let fixture = pin_fixture(&server, DeviceStatus::Active).await;
+
+        let outcome = unlock_impl(&fixture.state, PIN)
+            .await
+            .expect("unlock active device without tokens");
+
+        assert!(outcome.unlocked);
+        assert_eq!(fixture.state.pos_state(), PosState::AuthRequired);
+
+        let login = login_impl(&fixture.state, "owner", "admin-password")
+            .await
+            .expect("device login");
+
+        assert!(login.tokens_issued);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unlock_active_with_a_stored_refresh_token_keeps_connection_mapping() {
+        let server = MockServer::start().await;
+        mount_health_ok(&server).await;
+        let fixture = pin_fixture_with_auth(
+            &server,
+            DeviceStatus::Active,
+            Some(AuthState {
+                user_id: Some(DEVICE_USER.to_owned()),
+                refresh_token: Some(Zeroizing::new("refresh-token".to_owned())),
+                refresh_expires_at: Some("2026-12-10T10:00:00.000Z".to_owned()),
+                updated_at: TIMESTAMP.to_owned(),
+                ..AuthState::default()
+            }),
+        )
+        .await;
+
+        let outcome = unlock_impl(&fixture.state, PIN)
+            .await
+            .expect("unlock active device with refresh");
+
+        assert!(outcome.unlocked);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
 
         fixture.shutdown().await;
     }

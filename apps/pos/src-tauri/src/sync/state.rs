@@ -145,7 +145,11 @@ pub enum PosEvent {
     },
     /// Enrollment completed and the device is awaiting activation.
     Enrolled,
-    /// Device-account login is active; offline login lands on the PIN lock.
+    /// Device-account login outcome.
+    ///
+    /// `Pending`/`AuthRequired` keep the Task 12 online→`Online`,
+    /// offline→`Lock` rule. `Lock`/`Offline`/`Grace`/`HardLock` become
+    /// `Online` because a successful login response proves reachability.
     LoginActive {
         online: bool,
     },
