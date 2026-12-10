@@ -494,6 +494,28 @@ impl OutboxRepository {
         .await
     }
 
+    /// Releases a rejected-but-unprocessed batch for a smaller retry.
+    ///
+    /// The API rejects `QUEUE_LIMIT` before processing, so the queue rows go
+    /// back to `PENDING` without counting a duplicate-null attempt. The batch
+    /// stays as a quarantined history row; unsynced rows are never deleted.
+    pub async fn release_batch_for_retry(
+        &self,
+        client_batch_id: &str,
+        code: &str,
+        message: &str,
+        updated_at: &str,
+    ) -> Result<u64, PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        let code = code.to_owned();
+        let message = message.to_owned();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            release_batch_for_retry_in(connection, &client_batch_id, &code, &message, &updated_at)
+        })
+        .await
+    }
+
     /// Counts unsynced queue items, including orders already in flight.
     pub async fn pending_count(&self) -> Result<i64, PosError> {
         call(&self.connection, |connection| {
@@ -557,9 +579,12 @@ impl OutboxRepository {
             batch_counts.quarantine = quarantine.collect::<rusqlite::Result<Vec<_>>>()?;
 
             let mut statement = connection.prepare(
-                "SELECT item_type, item_id, code, message
-                 FROM sync_batch_items WHERE status = 'REJECTED'
-                 ORDER BY updated_at, batch_id, item_id LIMIT ?1",
+                "SELECT i.item_type, i.item_id, i.code, i.message
+                 FROM sync_batch_items i
+                 JOIN sync_queue q
+                   ON q.item_type = i.item_type AND q.item_id = i.item_id
+                 WHERE i.status = 'REJECTED' AND q.status = 'QUARANTINED'
+                 ORDER BY i.updated_at, i.batch_id, i.item_id LIMIT ?1",
             )?;
             let rejected = statement.query_map(params![MAX_SYNC_STATUS_ROWS], |row| {
                 let code: Option<String> = row.get(2)?;
@@ -1021,6 +1046,43 @@ fn mark_unsynced_item_in(
     Ok(())
 }
 
+fn release_batch_for_retry_in(
+    connection: &mut rusqlite::Connection,
+    client_batch_id: &str,
+    code: &str,
+    message: &str,
+    updated_at: &str,
+) -> rusqlite::Result<u64> {
+    let transaction = connection.transaction()?;
+    let changed = transaction.execute(
+        "UPDATE sync_batches SET
+            status = 'QUARANTINED',
+            last_error_code = ?2,
+            last_error_message = ?3,
+            updated_at = ?4
+         WHERE client_batch_id = ?1 AND status = 'IN_FLIGHT'",
+        params![client_batch_id, code, message, updated_at],
+    )?;
+    if changed != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    let released = transaction.execute(
+        "UPDATE sync_queue SET
+            status = 'PENDING',
+            batch_id = NULL,
+            next_attempt_at = NULL,
+            last_attempt_at = ?2,
+            last_error_code = ?3,
+            last_error_message = ?4,
+            attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+            updated_at = ?2
+         WHERE batch_id = ?1 AND status = 'BATCHED'",
+        params![client_batch_id, updated_at, code, message],
+    )?;
+    transaction.commit()?;
+    Ok(u64::try_from(released).unwrap_or(u64::MAX))
+}
+
 fn retry_quarantined_in(
     connection: &mut rusqlite::Connection,
     updated_at: &str,
@@ -1289,6 +1351,11 @@ mod tests {
             .insert_outbox_item(&item(SyncItemType::Sale, "sale-quarantined"))
             .await
             .expect("queue quarantined sale");
+        repositories
+            .outbox
+            .insert_outbox_item(&item(SyncItemType::Sale, "sale-rejected"))
+            .await
+            .expect("queue rejected sale");
 
         database
             .connection()
@@ -1302,6 +1369,13 @@ mod tests {
                      SET status = 'QUARANTINED', last_error_code = 'SYNC_REJECTED',
                          last_error_message = 'stok tidak cocok'
                      WHERE item_id = 'sale-quarantined'",
+                    [],
+                )?;
+                connection.execute(
+                    "UPDATE sync_queue
+                     SET status = 'QUARANTINED', last_error_code = 'SYNC_REJECTED',
+                         last_error_message = 'ditolak'
+                     WHERE item_id = 'sale-rejected'",
                     [],
                 )?;
                 connection.execute(
@@ -1351,9 +1425,14 @@ mod tests {
         assert_eq!(status.duplicate, 1);
         assert_eq!(status.flagged, 1);
         assert_eq!(status.rejected, 1);
-        assert_eq!(status.quarantine.len(), 1);
-        assert_eq!(status.quarantine[0].item_id, "sale-quarantined");
-        assert_eq!(status.quarantine[0].reason, "stok tidak cocok");
+        assert_eq!(status.quarantine.len(), 2);
+        assert!(
+            status
+                .quarantine
+                .iter()
+                .any(|issue| issue.item_id == "sale-quarantined"
+                    && issue.reason == "stok tidak cocok")
+        );
         assert_eq!(status.rejected_items.len(), 1);
         assert_eq!(status.rejected_items[0].item_id, "sale-rejected");
         assert_eq!(
@@ -1379,6 +1458,13 @@ mod tests {
                             created_at, updated_at
                          ) VALUES ('SALE', ?1, 'QUARANTINED', 'reason', ?2, ?2)",
                         params![format!("sale-{index}"), TIMESTAMP],
+                    )?;
+                    connection.execute(
+                        "INSERT INTO sync_queue (
+                            item_type, item_id, status, last_error_message,
+                            created_at, updated_at
+                         ) VALUES ('SALE', ?1, 'QUARANTINED', 'reason', ?2, ?2)",
+                        params![format!("rejected-{index}"), TIMESTAMP],
                     )?;
                 }
                 connection.execute(

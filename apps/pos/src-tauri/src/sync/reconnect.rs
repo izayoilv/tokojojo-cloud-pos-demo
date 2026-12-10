@@ -9,8 +9,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::api::HealthStatus;
 use crate::api::error::{
-    API_UNAVAILABLE, CLOCK_SKEW, FORBIDDEN, INTERNAL_SERVER_ERROR, INVALID_NONCE,
-    INVALID_SIGNATURE, NETWORK_ERROR, RATE_LIMITED, UNAUTHENTICATED,
+    CLOCK_SKEW, FORBIDDEN, INVALID_NONCE, INVALID_SIGNATURE, NETWORK_ERROR, QUEUE_LIMIT,
+    UNAUTHENTICATED,
 };
 use crate::auth::session::{AuthOutcome, SessionManager};
 use crate::catalog::{CatalogService, CatalogSyncOptions};
@@ -29,6 +29,9 @@ use crate::sync::state::{
 
 /// Batches drained in one pass before yielding to the next health tick.
 pub const MAX_DRAIN_BATCHES: usize = 256;
+
+/// Delay before the next pass after application-level backpressure.
+pub const PASS_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncTrigger {
@@ -61,21 +64,9 @@ impl ReconnectService {
     pub async fn run(app: AppHandle) {
         let mut monitor = HealthMonitor::default();
         loop {
-            let wait = {
+            {
                 let state = app.state::<AppState>();
-                if sync_allowed(state.session().is_unlocked().await, state.pos_state()) {
-                    monitor.next_interval()
-                } else {
-                    ONLINE_INTERVAL
-                }
-            };
-            let notified = async {
-                let state = app.state::<AppState>();
-                state.wait_for_sync_wake().await;
-            };
-            tokio::select! {
-                _ = notified => {}
-                _ = tokio::time::sleep(wait) => {}
+                Self::wait_for_next_tick(&state, &monitor).await;
             }
 
             let state = app.state::<AppState>();
@@ -91,6 +82,25 @@ impl ReconnectService {
                 );
             }
             emit_changes(&app, &state, previous_state, previous_auth, previous_sync).await;
+        }
+    }
+
+    /// Waits for the next health interval, an explicit wake, or an active pass
+    /// backoff, whichever comes first.
+    pub(crate) async fn wait_for_next_tick(state: &AppState, monitor: &HealthMonitor) {
+        let operational =
+            state.session().is_unlocked().await && sync_allowed(true, state.pos_state());
+        let mut wait = if operational {
+            monitor.next_interval()
+        } else {
+            ONLINE_INTERVAL
+        };
+        if operational && let Some(backoff) = state.sync_backoff_remaining().await {
+            wait = wait.min(backoff);
+        }
+        tokio::select! {
+            _ = state.wait_for_sync_wake() => {}
+            _ = tokio::time::sleep(wait) => {}
         }
     }
 
@@ -117,26 +127,30 @@ impl ReconnectService {
 
         match probe(state).await {
             Probe::AuthOutcome => Ok(TickOutcome::default()),
-            Probe::Success => match monitor.record_success() {
-                HealthTransition::Reconnecting => {
-                    let pass = Self::run_sync_pass(state, SyncTrigger::Reconnect).await?;
-                    Ok(TickOutcome {
-                        paused: false,
-                        pass: Some(pass),
-                    })
+            Probe::Success => {
+                let was_offline = monitor.connectivity() == Connectivity::Offline;
+                match monitor.record_success() {
+                    HealthTransition::Reconnecting => {
+                        let pass = Self::run_sync_pass(state, SyncTrigger::Reconnect).await?;
+                        Ok(TickOutcome {
+                            paused: false,
+                            pass: Some(pass),
+                        })
+                    }
+                    _ if was_offline => Ok(TickOutcome::default()),
+                    _ => {
+                        let pass = if should_run_online_pass(state).await? {
+                            Some(Self::run_sync_pass(state, SyncTrigger::Pending).await?)
+                        } else {
+                            None
+                        };
+                        Ok(TickOutcome {
+                            paused: false,
+                            pass,
+                        })
+                    }
                 }
-                _ => {
-                    let pass = if should_run_online_pass(state).await? {
-                        Some(Self::run_sync_pass(state, SyncTrigger::Pending).await?)
-                    } else {
-                        None
-                    };
-                    Ok(TickOutcome {
-                        paused: false,
-                        pass,
-                    })
-                }
-            },
+            }
             Probe::Failure => {
                 if monitor.record_failure() == HealthTransition::WentOffline {
                     state.apply(PosEvent::ConnectionLost, Some("the server is unreachable"));
@@ -185,16 +199,34 @@ impl ReconnectService {
         }
 
         let mut outcome = SyncPassOutcome::default();
+        let database = session.database().await?;
+        let repositories = Repositories::new(&database);
+        let mut max_orders = MAX_BATCH_ORDERS;
         loop {
             if !sync_allowed(session.is_unlocked().await, state.pos_state()) {
                 return Ok(outcome);
             }
-            let Some(batch) = OutboxService::build_or_resume(session, MAX_BATCH_ORDERS).await?
-            else {
+            let Some(batch) = OutboxService::build_or_resume(session, max_orders).await? else {
                 break;
             };
             let upload = match OutboxService::upload_batch(session, &batch).await {
                 Ok(upload) => upload,
+                Err(error) if error.code == QUEUE_LIMIT => {
+                    repositories
+                        .outbox
+                        .release_batch_for_retry(
+                            &batch.client_batch_id,
+                            QUEUE_LIMIT,
+                            &error.message,
+                            &session.now_rfc3339(),
+                        )
+                        .await?;
+                    if max_orders <= 1 {
+                        return Err(handle_pass_error(state, error).await);
+                    }
+                    max_orders = (max_orders / 2).max(1);
+                    continue;
+                }
                 Err(error) => return Err(handle_pass_error(state, error).await),
             };
             let applied = match ReconcileService::apply(session, &upload.client_batch_id).await {
@@ -213,8 +245,6 @@ impl ReconnectService {
             Err(error) => return Err(handle_pass_error(state, error).await),
         }
 
-        let database = session.database().await?;
-        let repositories = Repositories::new(&database);
         let pending = repositories.outbox.pending_count().await?;
         if pending == 0 {
             let catalog =
@@ -239,6 +269,7 @@ impl ReconnectService {
             state.apply(PosEvent::SyncCompleted, Some("sync completed"));
         }
 
+        state.clear_sync_backoff().await;
         Ok(outcome)
     }
 }
@@ -305,12 +336,11 @@ fn is_auth_outcome(code: &str) -> bool {
     )
 }
 
+/// Only a transport failure owns a connectivity transition. A reachable server
+/// applying backpressure (`QUEUE_LIMIT`, `RATE_LIMITED`, 5xx) is a pass-level
+/// backoff and must leave the terminal state alone.
 fn is_connectivity_failure(error: &PosError) -> bool {
-    error.retryable
-        || matches!(
-            error.code,
-            NETWORK_ERROR | API_UNAVAILABLE | INTERNAL_SERVER_ERROR | RATE_LIMITED
-        )
+    error.code == NETWORK_ERROR
 }
 
 fn align_monitor(pos_state: PosState, monitor: &mut HealthMonitor) {
@@ -372,6 +402,8 @@ async fn handle_refresh_error(state: &AppState, error: PosError) -> PosError {
         state.set_state(PosState::Blocked, Some("device blocked"));
     } else if is_connectivity_failure(&error) {
         state.apply(PosEvent::ConnectionLost, Some("the server is unreachable"));
+    } else if error.retryable {
+        state.record_sync_backoff(PASS_BACKOFF).await;
     } else if !matches!(error.code, INVALID_NONCE | INVALID_SIGNATURE | CLOCK_SKEW) {
         state.apply(PosEvent::RefreshInvalid, Some("device sign-in required"));
     }
@@ -387,6 +419,8 @@ async fn handle_pass_error(state: &AppState, error: PosError) -> PosError {
             PosEvent::ConnectionLost,
             Some("sync was interrupted by a network failure"),
         );
+    } else if error.retryable {
+        state.record_sync_backoff(PASS_BACKOFF).await;
     }
     error
 }
@@ -439,6 +473,7 @@ mod tests {
         SaleStatus, SaleWrite,
     };
     use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
+    use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, temp_db};
     use crate::ipc::AppState;
     use crate::ipc::dto::ConnectionState;
@@ -704,7 +739,7 @@ mod tests {
                 }],
                 "products": [{
                     "id": PRODUCT_ID,
-                    "sku": "SKU-1",
+                    "sku": "SKU-CATALOG",
                     "name": "Teh",
                     "categoryId": "category-1",
                     "baseUnit": "pcs",
@@ -870,6 +905,17 @@ mod tests {
             movements: vec![],
             balances: vec![],
         }
+    }
+
+    fn queued_sale(id: &str, seq: i64) -> SaleWrite {
+        let mut write = sale_write();
+        write.sale.client_order_id = id.to_owned();
+        write.sale.client_seq = seq;
+        write.items[0].id = format!("item-{id}");
+        write.items[0].sale_id = id.to_owned();
+        write.payments[0].id = format!("payment-{id}");
+        write.payments[0].sale_id = id.to_owned();
+        write
     }
 
     async fn seed_queued_sale(fixture: &Fixture) {
@@ -1225,6 +1271,7 @@ mod tests {
     #[tokio::test]
     async fn offline_expiry_progresses_without_health_changes() {
         let server = MockServer::start().await;
+        mount_health(&server, 503).await;
         let fixture = fixture(
             &server,
             Some(auth_state(
@@ -1236,12 +1283,17 @@ mod tests {
         )
         .await;
         fixture.state.set_state(PosState::Offline, None);
+        let mut monitor = HealthMonitor::default();
 
-        assert!(apply_offline_authorization(&fixture.state).await);
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("offline tick");
         assert_eq!(fixture.state.pos_state(), PosState::Grace);
 
         fixture.clock.advance(Duration::hours(3));
-        assert!(apply_offline_authorization(&fixture.state).await);
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("grace tick");
         assert_eq!(fixture.state.pos_state(), PosState::HardLock);
 
         fixture.shutdown().await;
@@ -1307,7 +1359,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_now_does_not_flip_connectivity_on_failure() {
+    async fn sync_now_does_not_flip_connectivity_on_application_backpressure() {
         let server = MockServer::start().await;
         mount_nonce(&server).await;
         mount_refresh_unavailable(&server).await;
@@ -1321,14 +1373,18 @@ mod tests {
             None,
         )
         .await;
-        fixture.state.set_state(PosState::Offline, None);
+        fixture.state.set_state(PosState::Online, None);
 
         let error = ReconnectService::sync_now(&fixture.state)
             .await
-            .expect_err("network failure");
+            .expect_err("application backpressure");
         assert!(error.retryable);
-        assert_eq!(fixture.state.pos_state(), PosState::Offline);
-        assert_eq!(fixture.state.connection(), ConnectionState::Offline);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(fixture.state.connection(), ConnectionState::Online);
+        assert!(
+            fixture.state.sync_backoff_remaining().await.is_some(),
+            "application backpressure must schedule a later pass, not an offline state"
+        );
 
         fixture.shutdown().await;
     }
@@ -1357,6 +1413,207 @@ mod tests {
         assert_eq!(status.connection, ConnectionState::Online);
         assert!(status.last_sync_at.is_some());
         assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn first_health_success_does_not_sync_pending_work() {
+        let server = MockServer::start().await;
+        mount_health(&server, 200).await;
+        mount_nonce(&server).await;
+        mount_refresh_ok(&server).await;
+        mount_batch_ok(&server).await;
+        mount_invoice(&server, "INV-1").await;
+        mount_catalog(&server, json!([]), json!([])).await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            None,
+        )
+        .await;
+        fixture.state.set_state(PosState::Offline, None);
+        seed_queued_sale(&fixture).await;
+        let mut monitor = HealthMonitor::default();
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("first success");
+        assert_eq!(
+            fixture.state.pos_state(),
+            PosState::Offline,
+            "one successful probe must not bypass the two-success hysteresis"
+        );
+        let requests = server.received_requests().await.expect("requests");
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.url.path() == "/healthz"),
+            "the first success must not refresh or sync"
+        );
+
+        ReconnectService::tick(&fixture.state, &mut monitor)
+            .await
+            .expect("reconnect pass");
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .iter()
+                .any(|request| String::from_utf8_lossy(&request.body)
+                    .contains("mutation SyncOfflineBatch")),
+            "the second success must drain the queued batch"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queue_limit_releases_the_batch_and_retries_with_a_smaller_cap() {
+        let server = MockServer::start().await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        seed_queued_sale(&fixture).await;
+        let repositories = Repositories::new(&fixture.database);
+        for index in 0..50 {
+            let id = format!("01939a4c-6a5b-7c3d-8e4f-2{index:011x}");
+            repositories
+                .sales
+                .insert_sale_with_items_and_outbox(&queued_sale(&id, index + 2))
+                .await
+                .expect("insert queued sale");
+        }
+        fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.execute("UPDATE sales SET invoice_no = 'INV-SEEDED'", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("pre-seed invoices to skip invoice retries");
+
+        let observed = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let observed_for_mock = observed.clone();
+        mount_nonce(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation SyncOfflineBatch"))
+            .respond_with(move |request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).expect("request json");
+                let orders = body
+                    .pointer("/variables/input/orders")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let shifts = body
+                    .pointer("/variables/input/shifts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                observed_for_mock
+                    .lock()
+                    .expect("observed")
+                    .push(orders.len());
+                if orders.len() >= 50 {
+                    return ResponseTemplate::new(200).set_body_json(json!({
+                        "data": null,
+                        "errors": [{
+                            "message": "terlalu banyak",
+                            "extensions": {"code": "QUEUE_LIMIT"}
+                        }]
+                    }));
+                }
+                let shift_results: Vec<Value> = shifts
+                    .iter()
+                    .map(|shift| {
+                        json!({
+                            "clientId": shift["id"],
+                            "status": "ACCEPTED",
+                            "serverId": shift["id"],
+                            "code": null,
+                            "message": null
+                        })
+                    })
+                    .collect();
+                let order_results: Vec<Value> = orders
+                    .iter()
+                    .map(|order| {
+                        let client_id = order["clientOrderId"].as_str().expect("client order id");
+                        json!({
+                            "clientId": client_id,
+                            "status": "ACCEPTED",
+                            "serverId": format!("server-{client_id}"),
+                            "code": null,
+                            "message": null
+                        })
+                    })
+                    .collect();
+                let batch_id = orders
+                    .first()
+                    .and_then(|order| order["clientOrderId"].as_str())
+                    .unwrap_or("empty");
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"syncOfflineBatch": {
+                        "batchId": format!("server-batch-{batch_id}"),
+                        "shifts": shift_results,
+                        "orders": order_results
+                    }}
+                }))
+            })
+            .mount(&server)
+            .await;
+        mount_catalog(&server, json!([]), json!([])).await;
+
+        let outcome = ReconnectService::run_sync_pass(&fixture.state, SyncTrigger::Pending)
+            .await
+            .expect("queue-limit recovery pass");
+        assert!(outcome.completed);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(
+            observed.lock().expect("observed").as_slice(),
+            &[50, 25, 25, 1],
+            "the rejected 50-order batch must be released before smaller retries"
+        );
+
+        let first_batch_id: String = fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.query_row(
+                    "SELECT client_batch_id FROM sync_batches ORDER BY rowid LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .expect("first batch id");
+        let first_batch = repositories
+            .outbox
+            .get_batch(&first_batch_id)
+            .await
+            .expect("first batch")
+            .expect("first batch row");
+        assert_eq!(
+            first_batch.status,
+            crate::db::repos::outbox::SyncBatchStatus::Quarantined
+        );
+        assert_eq!(first_batch.last_error_code.as_deref(), Some("QUEUE_LIMIT"));
 
         fixture.shutdown().await;
     }
@@ -1421,13 +1678,27 @@ mod tests {
         .await;
         fixture.state.set_state(PosState::Online, None);
         seed_queued_sale(&fixture).await;
+        crate::db::repos::test_support::seed_catalog(&fixture.database).await;
+        Repositories::new(&fixture.database)
+            .stock
+            .set_stock_balance(&StockBalance {
+                product_id: "product-1".to_owned(),
+                location: StockLocation::Store,
+                qty: "20".to_owned(),
+                min_qty: Some("1".to_owned()),
+                status: StockStatus::Ok,
+                is_negative: false,
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed local stock before the catalog refresh");
         mount_nonce(&server).await;
         mount_batch_ok(&server).await;
         mount_invoice(&server, "INV-1").await;
         mount_catalog(
             &server,
             json!([{
-                "productId": PRODUCT_ID,
+                "productId": "product-1",
                 "location": "STORE",
                 "qty": "9",
                 "minQty": "1",
@@ -1464,7 +1735,7 @@ mod tests {
         assert_eq!(
             balances
                 .iter()
-                .find(|balance| balance.product_id == PRODUCT_ID)
+                .find(|balance| balance.product_id == "product-1")
                 .expect("refreshed balance")
                 .qty,
             "9",

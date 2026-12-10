@@ -43,6 +43,7 @@ pub struct AppState {
     terminal: Mutex<TerminalState>,
     sync_wake: tokio::sync::Notify,
     sync_serial: tokio::sync::Mutex<()>,
+    sync_backoff: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl AppState {
@@ -67,6 +68,7 @@ impl AppState {
             }),
             sync_wake: tokio::sync::Notify::new(),
             sync_serial: tokio::sync::Mutex::new(()),
+            sync_backoff: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -86,6 +88,31 @@ impl AppState {
     /// runs, never while waiting for one.
     pub(crate) async fn sync_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.sync_serial.lock().await
+    }
+
+    /// Delays the next background sync pass after an application-level
+    /// backpressure response. Transport failures are owned by the health
+    /// monitor instead.
+    pub(crate) async fn record_sync_backoff(&self, delay: std::time::Duration) {
+        let mut backoff = self.sync_backoff.lock().await;
+        *backoff = Some(tokio::time::Instant::now() + delay);
+    }
+
+    pub(crate) async fn clear_sync_backoff(&self) {
+        *self.sync_backoff.lock().await = None;
+    }
+
+    /// Returns the remaining backoff, clearing an expired deadline.
+    pub(crate) async fn sync_backoff_remaining(&self) -> Option<std::time::Duration> {
+        let mut backoff = self.sync_backoff.lock().await;
+        let deadline = backoff.as_ref()?;
+        let now = tokio::time::Instant::now();
+        if *deadline > now {
+            Some(*deadline - now)
+        } else {
+            *backoff = None;
+            None
+        }
     }
 
     pub(crate) fn client(&self) -> &ApiClient {
