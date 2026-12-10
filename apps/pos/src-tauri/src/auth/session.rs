@@ -537,6 +537,10 @@ impl SessionManager {
         }
     }
 
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub async fn database(&self) -> Result<PosDatabase, PosError> {
         let session = self.inner.lock().await;
         session

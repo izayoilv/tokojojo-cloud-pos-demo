@@ -224,6 +224,30 @@ impl SalesRepository {
         .await
     }
 
+    /// CASH payment amounts for completed sales in one shift, used by the
+    /// offline close expected-cash rule. Partial DEBT contributes only its CASH
+    /// part; DEBT is never stored as a payment method.
+    pub async fn cash_payment_amounts_for_shift(
+        &self,
+        shift_id: &str,
+    ) -> Result<Vec<String>, PosError> {
+        let shift_id = shift_id.to_owned();
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT p.amount FROM sale_payments p
+                 JOIN sales s ON s.client_order_id = p.sale_id
+                 WHERE s.shift_id = ?1
+                   AND s.status = 'COMPLETED'
+                   AND p.method = 'CASH'
+                 ORDER BY s.client_seq, p.line_no",
+            )?;
+            statement
+                .query_map(params![shift_id], |row| row.get::<_, String>(0))?
+                .collect()
+        })
+        .await
+    }
+
     pub async fn mark_sale_synced(&self, update: &SaleSyncUpdate) -> Result<(), PosError> {
         let update = update.clone();
         call(&self.connection, move |connection| {

@@ -35,6 +35,9 @@ pub const LOGOUT_PENDING: &str = "LOGOUT_PENDING";
 pub const BLOCKED: &str = "BLOCKED";
 pub const SYNC_UNAVAILABLE: &str = "SYNC_UNAVAILABLE";
 pub const SALE_BLOCKED: &str = "SALE_BLOCKED";
+pub const SHIFT_BLOCKED: &str = "SHIFT_BLOCKED";
+pub const QUEUE_LIMIT: &str = "QUEUE_LIMIT";
+pub const STORAGE_LOW: &str = "STORAGE_LOW";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {
