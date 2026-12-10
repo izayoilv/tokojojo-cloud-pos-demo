@@ -1244,6 +1244,19 @@ impl SessionManager {
         })
     }
 
+    /// Applies device-auth error policy to one API failure.
+    ///
+    /// `DEVICE_REVOKED` clears in-memory tokens, persists the revoked device
+    /// state, and returns `BLOCKED`; `USER_DISABLED` clears tokens and returns
+    /// `BLOCKED`. Other errors pass through unchanged.
+    pub(crate) async fn apply_api_error(&self, error: PosError) -> PosError {
+        let mut session = self.inner.lock().await;
+        let Some(inner) = session.as_mut() else {
+            return error;
+        };
+        self.api_error(inner, error).await
+    }
+
     async fn api_error(&self, inner: &mut SessionInner, error: PosError) -> PosError {
         match error.code {
             DEVICE_REVOKED => {

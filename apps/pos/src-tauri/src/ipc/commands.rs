@@ -22,7 +22,7 @@ use crate::db::repos::customers::Customer;
 use crate::db::repos::meta::DeviceStatus as DbDeviceStatus;
 use crate::db::repos::sales::{PaymentMethod as DbPaymentMethod, SaleHistoryFilter};
 use crate::db::repos::users::LocalUser;
-use crate::error::{AUTH_REQUIRED, PosError, SESSION_LOCKED, SYNC_UNAVAILABLE};
+use crate::error::{AUTH_REQUIRED, BLOCKED, PosError, SESSION_LOCKED, SYNC_UNAVAILABLE};
 use crate::ipc::AppState;
 use crate::ipc::dto::{
     AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
@@ -38,7 +38,10 @@ use crate::sales::service::{
 };
 use crate::shifts::service::{ShiftService, shift_view};
 use crate::sync::health::Connectivity;
-use crate::sync::state::{OfflineAuthorization, PosEvent, PosState, apply_offline_token_expiry};
+use crate::sync::state::{
+    OfflineAuthorization, PosEvent, PosState, allows_local_settlement, allows_online_sale,
+    apply_offline_token_expiry,
+};
 
 pub(crate) const LOCAL_PAPER_SIZE_KEY: &str = "local.paper_size";
 pub(crate) const LOCAL_AUTO_PRINT_KEY: &str = "local.auto_print";
@@ -126,10 +129,7 @@ pub async fn login_impl(
             }
             Ok(outcome)
         }
-        Err(error) => {
-            observe_auth_error(state, &error);
-            Err(error)
-        }
+        Err(error) => Err(map_api_error(state, error).await),
     }
 }
 
@@ -195,7 +195,9 @@ pub async fn lock_impl(state: &AppState) -> Result<(), PosError> {
 }
 
 pub async fn logout_impl(state: &AppState) -> Result<(), PosError> {
-    state.session().logout().await?;
+    if let Err(error) = state.session().logout().await {
+        return Err(map_api_error(state, error).await);
+    }
     if state.pos_state() != PosState::Blocked {
         state.set_state(PosState::AuthRequired, Some("logged out"));
     }
@@ -203,7 +205,10 @@ pub async fn logout_impl(state: &AppState) -> Result<(), PosError> {
 }
 
 pub async fn rotate_key_impl(state: &AppState) -> Result<RotatedKey, PosError> {
-    state.session().rotate_key().await
+    match state.session().rotate_key().await {
+        Ok(key) => Ok(key),
+        Err(error) => Err(map_api_error(state, error).await),
+    }
 }
 
 pub async fn change_pin_impl(
@@ -222,10 +227,12 @@ pub async fn pos_users_impl(state: &AppState) -> Result<Vec<PosUserView>, PosErr
     if state.connection() == ConnectionState::Online && auth.has_access {
         match refresh_local_users(state.client(), state.session()).await {
             Ok(users) => return Ok(users),
-            Err(error) if error.retryable => {
-                state.apply(PosEvent::ConnectionLost, Some("user refresh failed"));
+            Err(error) => {
+                let error = map_api_error(state, error).await;
+                if error.code == BLOCKED {
+                    return Err(error);
+                }
             }
-            Err(error) => return Err(error),
         }
     }
     state.active_local_users().await
@@ -245,12 +252,7 @@ pub async fn catalog_sync_impl(state: &AppState) -> Result<CatalogSyncOutcome, P
     .await
     {
         Ok(outcome) => Ok(outcome),
-        Err(error) => {
-            if error.retryable {
-                state.apply(PosEvent::ConnectionLost, Some("catalog sync failed"));
-            }
-            Err(error)
-        }
+        Err(error) => Err(map_api_error(state, error).await),
     }
 }
 
@@ -333,7 +335,7 @@ pub async fn create_customer_impl(
     input: &CustomerInputView,
 ) -> Result<CustomerView, PosError> {
     let selected = selected_user(state).await?;
-    let customer = create_customer_service(
+    let customer = match create_customer_service(
         state.client(),
         state.session(),
         &selected,
@@ -344,7 +346,11 @@ pub async fn create_customer_impl(
             notes: input.notes.clone(),
         },
     )
-    .await?;
+    .await
+    {
+        Ok(customer) => customer,
+        Err(error) => return Err(map_api_error(state, error).await),
+    };
     Ok(customer_view(&customer))
 }
 
@@ -378,7 +384,10 @@ pub async fn update_settings_impl(
 
 pub async fn open_shift_impl(state: &AppState, opening_cash: &str) -> Result<ShiftView, PosError> {
     let selected = selected_user(state).await?;
-    ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash).await
+    match ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash).await {
+        Ok(shift) => Ok(shift),
+        Err(error) => Err(map_api_error(state, error).await),
+    }
 }
 
 pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, PosError> {
@@ -387,10 +396,12 @@ pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, P
     if auth.has_access && state.connection() == ConnectionState::Online {
         match ShiftService::current_shift(state.client(), state.session(), &selected.id).await {
             Ok(shift) => return Ok(shift),
-            Err(error) if error.retryable => {
-                state.apply(PosEvent::ConnectionLost, Some("shift refresh failed"));
+            Err(error) => {
+                let error = map_api_error(state, error).await;
+                if error.code == BLOCKED || !error.retryable {
+                    return Err(error);
+                }
             }
-            Err(error) => return Err(error),
         }
     }
     let database = state.session().database().await?;
@@ -403,7 +414,10 @@ pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, P
 
 pub async fn close_shift_impl(state: &AppState, actual_cash: &str) -> Result<ShiftView, PosError> {
     let selected = selected_user(state).await?;
-    ShiftService::close_shift(state.client(), state.session(), &selected, actual_cash).await
+    match ShiftService::close_shift(state.client(), state.session(), &selected, actual_cash).await {
+        Ok(shift) => Ok(shift),
+        Err(error) => Err(map_api_error(state, error).await),
+    }
 }
 
 pub async fn create_sale_impl(
@@ -411,8 +425,16 @@ pub async fn create_sale_impl(
     request: &SaleRequestView,
 ) -> Result<SaleOutcome, PosError> {
     let selected = selected_user(state).await?;
+    let auth = state.auth_view().await;
+    let authorization = offline_authorization(&auth);
+    let gates = crate::sales::service::SaleGates {
+        local: allows_local_settlement(state.pos_state(), authorization),
+        online: allows_online_sale(state.pos_state(), auth.has_access),
+    };
     let request = sale_request_from_view(request);
-    match SaleService::create_sale(state.client(), state.session(), &selected, &request).await {
+    match SaleService::create_sale(state.client(), state.session(), &selected, &request, gates)
+        .await
+    {
         Ok(outcome) => {
             if !outcome.synced {
                 state.apply(
@@ -428,8 +450,9 @@ pub async fn create_sale_impl(
                     PosEvent::SaleNetworkFailure,
                     Some("sale could not reach the server"),
                 );
+                return Err(error);
             }
-            Err(error)
+            Err(map_api_error(state, error).await)
         }
     }
 }
@@ -517,10 +540,12 @@ async fn selected_user(state: &AppState) -> Result<LocalUser, PosError> {
         .ok_or_else(|| PosError::new(AUTH_REQUIRED, "select a local user before continuing"))
 }
 
-fn observe_auth_error(state: &AppState, error: &PosError) {
-    if error.code == crate::error::BLOCKED {
+async fn map_api_error(state: &AppState, error: PosError) -> PosError {
+    let error = state.session().apply_api_error(error).await;
+    if error.code == BLOCKED {
         state.set_state(PosState::Blocked, Some("device blocked"));
     }
+    error
 }
 
 fn set_state_unless_blocked(state: &AppState, next: PosState, reason: &str) {
@@ -734,7 +759,9 @@ pub async fn rotate_key(
     state: State<'_, AppState>,
 ) -> Result<RotatedKey, PosErrorView> {
     let result = rotate_key_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
     events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -751,10 +778,15 @@ pub async fn change_pin(
 }
 
 #[tauri::command]
-pub async fn pos_users(state: State<'_, AppState>) -> Result<Vec<PosUserView>, PosErrorView> {
-    pos_users_impl(state.inner())
-        .await
-        .map_err(PosErrorView::from)
+pub async fn pos_users(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<PosUserView>, PosErrorView> {
+    let result = pos_users_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
 }
 
 #[tauri::command]
@@ -778,6 +810,7 @@ pub async fn catalog_sync(
         events::emit_catalog(&app, &events::catalog_event_from_sync(outcome));
     }
     events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
     events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
@@ -813,6 +846,9 @@ pub async fn create_customer(
     input: CustomerInputView,
 ) -> Result<CustomerView, PosErrorView> {
     let result = create_customer_impl(state.inner(), &input).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     if result.is_ok() {
         events::emit_store_catalog(&app, state.inner()).await;
     }
@@ -836,7 +872,9 @@ pub async fn open_shift(
     opening_cash: String,
 ) -> Result<ShiftView, PosErrorView> {
     let result = open_shift_impl(state.inner(), &opening_cash).await;
+    events::emit_state(&app, state.inner());
     events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -846,7 +884,9 @@ pub async fn current_shift(
     state: State<'_, AppState>,
 ) -> Result<Option<ShiftView>, PosErrorView> {
     let result = current_shift_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
     events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -857,7 +897,9 @@ pub async fn close_shift(
     actual_cash: String,
 ) -> Result<ShiftView, PosErrorView> {
     let result = close_shift_impl(state.inner(), &actual_cash).await;
+    events::emit_state(&app, state.inner());
     events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
 }
 
@@ -869,6 +911,7 @@ pub async fn create_sale(
 ) -> Result<SaleOutcome, PosErrorView> {
     let result = create_sale_impl(state.inner(), &request).await;
     events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
     events::emit_sync(&app, state.inner()).await;
     if let Ok(outcome) = &result {
         events::emit_sale(&app, outcome);
@@ -1441,6 +1484,85 @@ mod tests {
                     }
                 }
             })))
+            .mount(server)
+            .await;
+    }
+
+    async fn seed_sale_cart(fixture: &Fixture) {
+        seed_device_key(&fixture.database).await;
+        seed_catalog(&fixture.database).await;
+        seed_stock(fixture, "10").await;
+        seed_user(fixture, &local_user("cashier-1", "Budi", UserRole::Cashier)).await;
+        select_user(fixture, "cashier-1").await;
+        seed_shift(
+            fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+    }
+
+    fn electronic_request() -> SaleRequestView {
+        let mut request = sale_request();
+        request.payments = vec![SalePaymentRequestView {
+            method: PaymentMethodView::Qris,
+            amount: "5000".to_owned(),
+            cash_received: None,
+            payment_ref: Some("qris-ref".to_owned()),
+        }];
+        request
+    }
+
+    fn sale_response() -> Value {
+        json!({
+            "duplicate": false,
+            "sale": {
+                "id": "server-sale-1",
+                "invoiceNo": "INV-1",
+                "clientOrderId": null,
+                "clientSeq": null,
+                "subtotal": "5000",
+                "discount": "0",
+                "totalAmount": "5000",
+                "settlementMethod": "QRIS",
+                "source": "ONLINE",
+                "status": "COMPLETED",
+                "receivedAt": SERVER_TIME,
+                "createdAt": SERVER_TIME
+            }
+        })
+    }
+
+    async fn mount_sale_success(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation CreateSale"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"createSale": sale_response()}
+            })))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_graphql_error(server: &MockServer, marker: &str, code: &str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(marker))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{
+                    "message": "server menolak permintaan",
+                    "extensions": {"code": code}
+                }]
+            })))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_graphql_status(server: &MockServer, marker: &str, status: u16) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(marker))
+            .respond_with(ResponseTemplate::new(status))
             .mount(server)
             .await;
     }
@@ -2421,6 +2543,250 @@ mod tests {
 
         assert_eq!(fixture.state.pos_state(), PosState::Blocked);
         assert_eq!(fixture.state.reason().as_deref(), Some("device blocked"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sale_device_revoked_blocks_and_clears_tokens() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "mutation CreateSale", "DEVICE_REVOKED").await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+
+        let error = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect_err("revoked device sale");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        let auth = fixture.state.auth_view().await;
+        assert!(!auth.has_access);
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Revoked)
+        );
+        let repositories = Repositories::new(&fixture.database);
+        assert_eq!(
+            repositories
+                .sales
+                .list_sales(&SaleHistoryFilter::default())
+                .await
+                .expect("sales")
+                .total,
+            1,
+            "the local-first sale stays visible for later reconciliation"
+        );
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            1
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn catalog_device_revoked_blocks_and_clears_tokens() {
+        let server = MockServer::start().await;
+        mount_graphql_error(&server, "query CatalogSync", "DEVICE_REVOKED").await;
+        let fixture = fixture(&server, true).await;
+
+        let error = catalog_sync_impl(&fixture.state)
+            .await
+            .expect_err("revoked device catalog sync");
+
+        assert_eq!(error.code, crate::error::BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        let auth = fixture.state.auth_view().await;
+        assert!(!auth.has_access);
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Revoked)
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pos_users_falls_back_on_a_forbidden_refresh_without_flipping_state() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "me": {
+                        "id": DEVICE_USER,
+                        "username": "perangkat",
+                        "name": "Akun Perangkat",
+                        "role": "OWNER",
+                        "isActive": true
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+        mount_graphql_error(&server, "query PosUsers", "FORBIDDEN").await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+
+        let users = pos_users_impl(&fixture.state)
+            .await
+            .expect("local fallback after forbidden refresh");
+
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].id, "cashier-1");
+        assert_eq!(
+            fixture.state.pos_state(),
+            PosState::Online,
+            "a transient user-refresh failure must not flip connectivity"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn catalog_network_failure_does_not_flip_connectivity() {
+        let server = MockServer::start().await;
+        mount_graphql_status(&server, "query CatalogSync", 503).await;
+        let fixture = fixture(&server, true).await;
+
+        let error = catalog_sync_impl(&fixture.state)
+            .await
+            .expect_err("catalog network failure");
+
+        assert!(error.retryable);
+        assert_eq!(
+            fixture.state.pos_state(),
+            PosState::Online,
+            "command failures do not own the health transition"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_retryable_failure_stays_local_without_flipping_state() {
+        let server = MockServer::start().await;
+        mount_graphql_status(&server, "query CurrentShift", 503).await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let shift = current_shift_impl(&fixture.state)
+            .await
+            .expect("local fallback")
+            .expect("open shift");
+
+        assert_eq!(shift.id, "shift-1");
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn hard_lock_cash_sale_is_blocked_before_writes() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+        fixture.state.set_state(PosState::HardLock, None);
+
+        let error = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect_err("hard-locked cash sale");
+
+        assert_eq!(error.code, crate::error::SALE_BLOCKED);
+        let repositories = Repositories::new(&fixture.database);
+        assert_eq!(
+            repositories
+                .sales
+                .list_sales(&SaleHistoryFilter::default())
+                .await
+                .expect("sales")
+                .total,
+            0
+        );
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            0
+        );
+        assert_eq!(
+            repositories
+                .stock
+                .get_stock_balance("product-1", StockLocation::Store)
+                .await
+                .expect("stock")
+                .expect("balance")
+                .qty,
+            "10"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn hard_lock_electronic_sale_with_an_access_token_is_allowed() {
+        let server = MockServer::start().await;
+        mount_sale_success(&server).await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+        fixture.state.set_state(PosState::HardLock, None);
+
+        let outcome = create_sale_impl(&fixture.state, &electronic_request())
+            .await
+            .expect("online electronic sale at hard lock");
+
+        assert!(outcome.synced);
+        assert_eq!(
+            outcome.sale.settlement,
+            crate::ipc::dto::SaleSettlement::Qris
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn offline_electronic_sale_is_blocked() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+        fixture.state.set_state(PosState::Offline, None);
+
+        let error = create_sale_impl(&fixture.state, &electronic_request())
+            .await
+            .expect_err("offline electronic sale");
+
+        assert_eq!(error.code, crate::error::SALE_BLOCKED);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn lock_blocked_and_auth_required_sales_are_blocked() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_sale_cart(&fixture).await;
+
+        for state in [PosState::Lock, PosState::Blocked, PosState::AuthRequired] {
+            fixture.state.set_state(state, None);
+            let error = create_sale_impl(&fixture.state, &sale_request())
+                .await
+                .expect_err("sale without a sale session");
+            assert_eq!(error.code, crate::error::SALE_BLOCKED, "state {state:?}");
+        }
 
         fixture.shutdown().await;
     }

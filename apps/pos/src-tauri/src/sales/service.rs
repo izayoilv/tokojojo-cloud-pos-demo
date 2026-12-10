@@ -25,7 +25,7 @@ use crate::db::repos::sales::{
 use crate::db::repos::shifts::LocalShift;
 use crate::db::repos::stock::{MovementType, ReferenceType, StockLocation, StockMovement};
 use crate::db::repos::users::LocalUser;
-use crate::error::{DB_QUERY_FAILED, PosError};
+use crate::error::{DB_QUERY_FAILED, PosError, SALE_BLOCKED};
 use crate::ipc::dto::{
     CartLineView, PaymentMethod as PaymentMethodView, PaymentView,
     SaleSettlement as SaleSettlementView, SaleSource as SaleSourceView,
@@ -58,6 +58,22 @@ pub struct SaleRequest {
     pub customer_id: Option<String>,
     pub items: Vec<SaleItemRequest>,
     pub payments: Vec<SalePaymentRequest>,
+}
+
+/// Task 12 sale gates computed by the command from terminal state and auth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaleGates {
+    pub local: bool,
+    pub online: bool,
+}
+
+impl SaleGates {
+    pub const fn permissive() -> Self {
+        Self {
+            local: true,
+            online: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +159,7 @@ impl SaleService {
         session: &SessionManager,
         selected: &LocalUser,
         request: &SaleRequest,
+        gates: SaleGates,
     ) -> Result<SaleOutcome, PosError> {
         let database = session.database().await?;
         let repositories = Repositories::new(&database);
@@ -183,6 +200,19 @@ impl SaleService {
         }
 
         let context = load_cart(session, selected, request).await?;
+        let server_first = requires_server_first(&context);
+        if server_first && !gates.online {
+            return Err(PosError::new(
+                SALE_BLOCKED,
+                "electronic and discounted sales require an online terminal",
+            ));
+        }
+        if !server_first && !gates.local {
+            return Err(PosError::new(
+                SALE_BLOCKED,
+                "this terminal cannot settle sales in its current state",
+            ));
+        }
         let acting = ActingUser::for_sale(selected, true)?;
         let request_context = session.request_context(Some(&acting)).await?;
 
@@ -198,7 +228,6 @@ impl SaleService {
             .await;
         }
 
-        let server_first = requires_server_first(&context);
         let client_order_id = if server_first {
             request.client_order_id.clone().ok_or_else(|| {
                 PosError::new(
@@ -1336,6 +1365,10 @@ mod tests {
         ApiClient::new(runtime_config(server)).expect("client")
     }
 
+    fn gates() -> SaleGates {
+        SaleGates::permissive()
+    }
+
     fn selected() -> LocalUser {
         LocalUser {
             id: CASHIER_ID.to_owned(),
@@ -1733,6 +1766,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect("cash sale");
@@ -1852,6 +1886,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect("offline fallback");
@@ -1889,6 +1924,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("server rejected");
@@ -1929,6 +1965,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("electronic sale");
@@ -1986,6 +2023,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect_err("server unavailable");
@@ -2027,6 +2065,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect_err("server rejected");
@@ -2058,10 +2097,15 @@ mod tests {
         }]);
         sale.client_order_id = None;
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("server-first without id");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("server-first without id");
 
         assert_eq!(error.code, VALIDATION_FAILED);
         assert!(
@@ -2083,10 +2127,15 @@ mod tests {
         let mut sale = request(Some(ORDER_ID), "1", "1");
         sale.payments = vec![cash_payment("1", "1")];
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("underpriced request");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("underpriced request");
 
         assert_eq!(error.code, VALIDATION_FAILED);
         assert!(
@@ -2126,10 +2175,15 @@ mod tests {
         }]);
         sale.client_order_id = Some(ORDER_ID.to_owned());
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("server total mismatch");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("server total mismatch");
 
         assert_eq!(error.code, API_INVALID_RESPONSE);
         assert!(
@@ -2159,10 +2213,15 @@ mod tests {
         let mut sale = request(Some(ORDER_ID), "1.5", "5000");
         sale.payments = vec![cash_payment("7500", "7500")];
 
-        let outcome =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("fractional sale");
+        let outcome = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("fractional sale");
 
         assert!(outcome.synced);
         let repositories = Repositories::new(&fixture.database);
@@ -2201,10 +2260,15 @@ mod tests {
         sale.items[0].discount = Some("1".to_owned());
         sale.payments = vec![cash_payment("5", "5")];
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("discounted line must be server-first");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("discounted line must be server-first");
 
         assert!(error.retryable);
         assert!(
@@ -2234,6 +2298,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect_err("DEBT without customer");
@@ -2252,6 +2317,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("full DEBT sale");
@@ -2279,6 +2345,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("partial DEBT sale");
@@ -2312,6 +2379,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect_err("inactive DEBT customer");
@@ -2348,6 +2416,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("first sale");
@@ -2357,6 +2426,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("replay");
@@ -2385,6 +2455,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect("first sale");
@@ -2396,6 +2467,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &changed,
+            gates(),
         )
         .await
         .expect_err("changed cart");
@@ -2420,6 +2492,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &original,
+            gates(),
         )
         .await
         .expect("full DEBT sale");
@@ -2431,6 +2504,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &changed,
+            gates(),
         )
         .await
         .expect_err("changed discount");
@@ -2453,16 +2527,27 @@ mod tests {
         mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
         let fixture = fixture(&server).await;
         let sale = request(Some(ORDER_ID), "1", "5000");
-        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-            .await
-            .expect("first sale");
+        SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("first sale");
 
         rotate_active_device_key(&fixture.database).await;
 
-        let replay =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("replay after key rotation");
+        let replay = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("replay after key rotation");
 
         assert!(replay.duplicate);
         assert!(replay.synced);
@@ -2483,9 +2568,15 @@ mod tests {
         mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
         let fixture = fixture(&server).await;
         let sale = request(Some(ORDER_ID), "1", "5000");
-        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-            .await
-            .expect("first sale");
+        SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("first sale");
 
         call(fixture.database.connection(), |connection| {
             connection.execute(
@@ -2510,10 +2601,15 @@ mod tests {
             .install_test_session(fixture.database.clone(), Some(DEVICE_USER), None)
             .await;
 
-        let replay =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("synced replay");
+        let replay = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("synced replay");
 
         assert!(replay.duplicate);
         assert!(replay.synced);
@@ -2536,9 +2632,15 @@ mod tests {
         mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
         let fixture = fixture(&server).await;
         let sale = request(Some(ORDER_ID), "1", "5000");
-        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-            .await
-            .expect("first sale");
+        SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("first sale");
         call(fixture.database.connection(), |connection| {
             connection.execute(
                 "UPDATE sales SET sync_state = 'QUARANTINED' WHERE client_order_id = ?1",
@@ -2553,10 +2655,15 @@ mod tests {
             .install_test_session(fixture.database.clone(), Some(DEVICE_USER), None)
             .await;
 
-        let replay =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("quarantined replay");
+        let replay = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("quarantined replay");
 
         assert!(replay.duplicate);
         assert!(!replay.synced);
@@ -2579,10 +2686,15 @@ mod tests {
         sale.items[0].discount = Some("500".to_owned());
         sale.payments = vec![cash_payment("4500", "4500")];
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("server unavailable");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("server unavailable");
 
         assert!(error.retryable);
         assert_eq!(
@@ -2617,10 +2729,15 @@ mod tests {
         sale.items[0].discount = Some("500".to_owned());
         sale.payments = vec![cash_payment("4500", "4500")];
 
-        let outcome =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("discounted cash sale");
+        let outcome = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("discounted cash sale");
 
         assert!(outcome.synced);
         assert_eq!(outcome.sale.discount, "500");
@@ -2682,6 +2799,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("pending fallback");
@@ -2693,6 +2811,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("retry pending sale");
@@ -2742,10 +2861,15 @@ mod tests {
         }]);
         sale.client_order_id = Some(ORDER_ID.to_owned());
 
-        let error =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect_err("first attempt loses the response");
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect_err("first attempt loses the response");
         assert!(error.retryable);
         assert!(
             Repositories::new(&fixture.database)
@@ -2756,10 +2880,15 @@ mod tests {
                 .is_none()
         );
 
-        let outcome =
-            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
-                .await
-                .expect("retry with the same id");
+        let outcome = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &sale,
+            gates(),
+        )
+        .await
+        .expect("retry with the same id");
         assert!(outcome.synced);
         assert_eq!(count_rows(&fixture.database, "sales").await, 1);
         assert_eq!(count_rows(&fixture.database, "sync_queue").await, 0);
@@ -2810,8 +2939,10 @@ mod tests {
         let first_request = request(Some("01939a4c-6a5b-7c3d-8e4f-000000000001"), "1", "5000");
         let second_request = request(Some("01939a4c-6a5b-7c3d-8e4f-000000000002"), "1", "5000");
 
-        let first = SaleService::create_sale(&client, &fixture.manager, &user, &first_request);
-        let second = SaleService::create_sale(&client, &fixture.manager, &user, &second_request);
+        let first =
+            SaleService::create_sale(&client, &fixture.manager, &user, &first_request, gates());
+        let second =
+            SaleService::create_sale(&client, &fixture.manager, &user, &second_request, gates());
         let (first, second) = tokio::join!(first, second);
         first.expect("first sale");
         second.expect("second sale");
@@ -2848,6 +2979,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("no access token");
@@ -2881,6 +3013,7 @@ mod tests {
             &missing.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("missing shift");
@@ -2899,6 +3032,7 @@ mod tests {
             &closed.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("closed shift");
@@ -2917,6 +3051,7 @@ mod tests {
             &offline.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("offline-only shift");
@@ -2940,6 +3075,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect_err("missing device key");
@@ -2967,6 +3103,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
         )
         .await
         .expect("sale");
@@ -3045,6 +3182,7 @@ mod tests {
             &fixture.manager,
             &selected(),
             &request,
+            gates(),
         )
         .await
         .expect("negative stock sale");
@@ -3063,6 +3201,45 @@ mod tests {
             .expect("movement");
         assert_eq!(flagged, 1);
         assert_eq!(reason.as_deref(), Some("NEGATIVE_STOCK"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn blocked_sale_gates_stop_before_any_local_or_server_write() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        let request = request(Some(ORDER_ID), "1", "5000");
+
+        let error = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &request,
+            SaleGates {
+                local: false,
+                online: false,
+            },
+        )
+        .await
+        .expect_err("blocked sale gates");
+
+        assert_eq!(error.code, crate::error::SALE_BLOCKED);
+        let repositories = Repositories::new(&fixture.database);
+        assert!(
+            repositories
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get sale")
+                .is_none(),
+            "a blocked sale must not be stored"
+        );
+        assert_eq!(
+            repositories.outbox.pending_count().await.expect("pending"),
+            0
+        );
+        assert_eq!(stock_qty(&fixture.database).await, "10");
 
         fixture.shutdown().await;
     }
