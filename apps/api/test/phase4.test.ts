@@ -943,6 +943,113 @@ test("sales support cash, partial DEBT, idempotency, discounts, and void rules",
   }
 });
 
+test("sale lines use exact decimal half-up rounding", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    async function sell(input: {
+      unitName: "pcs" | "dus";
+      qty: string;
+      unitPrice: string;
+      discount?: string;
+      amount: string;
+    }) {
+      const result = await createSale(server, auth.headers, {
+        shiftId: shift.id,
+        items: [
+          {
+            productId: product.id,
+            productUnitId: unit(product, input.unitName).id,
+            qty: input.qty,
+            unitPrice: input.unitPrice,
+            ...(input.discount ? { discount: input.discount } : {}),
+          },
+        ],
+        payments: [
+          { method: "CASH", amount: input.amount, cashReceived: input.amount },
+        ],
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (
+        result.body.data?.createSale as {
+          sale: {
+            subtotal: string;
+            discount: string;
+            totalAmount: string;
+            items: Array<{
+              qty: string;
+              qtyBase: string;
+              unitPrice: string;
+              discount: string;
+              subtotal: string;
+            }>;
+          };
+        }
+      ).sale;
+    }
+
+    const atHalf = await sell({
+      unitName: "pcs",
+      qty: "1.005",
+      unitPrice: "100",
+      amount: "101",
+    });
+    assert.equal(atHalf.items[0]?.qty, "1.005");
+    assert.equal(atHalf.items[0]?.subtotal, "101");
+    assert.equal(atHalf.subtotal, "101");
+    assert.equal(atHalf.totalAmount, "101");
+
+    const aboveHalf = await sell({
+      unitName: "pcs",
+      qty: "1.015",
+      unitPrice: "100",
+      amount: "102",
+    });
+    assert.equal(aboveHalf.items[0]?.subtotal, "102");
+    assert.equal(aboveHalf.subtotal, "102");
+
+    const roundedQty = await sell({
+      unitName: "pcs",
+      qty: "1.2345",
+      unitPrice: "100",
+      amount: "124",
+    });
+    assert.equal(roundedQty.items[0]?.qty, "1.235");
+    assert.equal(roundedQty.items[0]?.qtyBase, "1.235");
+    assert.equal(roundedQty.items[0]?.subtotal, "124");
+
+    const convertedQty = await sell({
+      unitName: "dus",
+      qty: "1.2345",
+      unitPrice: "120000",
+      amount: "148200",
+    });
+    assert.equal(convertedQty.items[0]?.qtyBase, "14.820");
+    assert.equal(convertedQty.items[0]?.subtotal, "148200");
+
+    const halfDiscount = await sell({
+      unitName: "pcs",
+      qty: "1.5",
+      unitPrice: "100",
+      discount: "1",
+      amount: "148",
+    });
+    assert.equal(halfDiscount.items[0]?.unitPrice, "100");
+    assert.equal(halfDiscount.items[0]?.discount, "1");
+    assert.equal(halfDiscount.items[0]?.subtotal, "150");
+    assert.equal(halfDiscount.subtotal, "150");
+    assert.equal(halfDiscount.discount, "2");
+    assert.equal(halfDiscount.totalAmount, "148");
+  } finally {
+    await server.close();
+  }
+});
+
 test("DEBT sales reject inactive customers while cash sales still work", async () => {
   const owner = await createUser("OWNER");
   const server = await startServer();
