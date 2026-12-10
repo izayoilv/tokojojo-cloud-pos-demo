@@ -1,5 +1,5 @@
-//! Online sale engine: local validation, signing, local-first CASH/DEBT, and
-//! server-first electronic payments.
+//! Online sale engine: local validation, signing, zero-discount CASH/DEBT
+//! local-first, and server-first discounted/electronic payments.
 
 use std::str::FromStr;
 
@@ -133,23 +133,58 @@ impl SaleService {
         Ok(prepared)
     }
 
-    /// Creates a sale. CASH/DEBT commit locally first; electronic payments only
-    /// persist after the server accepts them.
+    /// Creates a sale. Zero-discount CASH/DEBT commits locally first;
+    /// discounted CASH/DEBT and electronic payments only persist after the
+    /// server accepts them.
     pub async fn create_sale(
         client: &ApiClient,
         session: &SessionManager,
         selected: &LocalUser,
         request: &SaleRequest,
     ) -> Result<SaleOutcome, PosError> {
-        let context = load_cart(session, selected, request).await?;
-        let acting = ActingUser::for_sale(selected, true)?;
-        let request_context = session.request_context(Some(&acting)).await?;
         let database = session.database().await?;
         let repositories = Repositories::new(&database);
 
-        if let Some(client_order_id) = request.client_order_id.as_deref()
-            && let Some(existing) = repositories.sales.get_sale(client_order_id).await?
-        {
+        let mut pending_existing = None;
+        if let Some(client_order_id) = request.client_order_id.as_deref() {
+            validate_order_id(client_order_id)?;
+            if let Some(existing) = repositories.sales.get_sale(client_order_id).await? {
+                match existing.sync_state {
+                    SyncState::Synced => {
+                        let items = repositories
+                            .sales
+                            .list_sale_items(&existing.client_order_id)
+                            .await?;
+                        let payments = repositories
+                            .sales
+                            .list_sale_payments(&existing.client_order_id)
+                            .await?;
+                        if !request_matches_stored(&existing, &items, &payments, selected, request)
+                        {
+                            return Err(PosError::new(
+                                CONFLICT,
+                                "clientOrderId already belongs to a different sale",
+                            ));
+                        }
+                        return Ok(SaleOutcome {
+                            sale: sale_view(&existing, &items, &payments)?,
+                            duplicate: true,
+                            synced: true,
+                        });
+                    }
+                    SyncState::Quarantined => {
+                        return stored_outcome(&repositories, existing, true, false).await;
+                    }
+                    SyncState::Pending => pending_existing = Some(existing),
+                }
+            }
+        }
+
+        let context = load_cart(session, selected, request).await?;
+        let acting = ActingUser::for_sale(selected, true)?;
+        let request_context = session.request_context(Some(&acting)).await?;
+
+        if let Some(existing) = pending_existing {
             return replay_existing(
                 client,
                 session,
@@ -161,28 +196,138 @@ impl SaleService {
             .await;
         }
 
+        let server_first = requires_server_first(&context);
+        let client_order_id = if server_first {
+            request.client_order_id.clone().ok_or_else(|| {
+                PosError::new(
+                    VALIDATION_FAILED,
+                    "clientOrderId is required for server-first sales",
+                )
+            })?
+        } else {
+            resolve_order_id(request.client_order_id.as_deref())?
+        };
+
         let now = session.now_rfc3339();
-        let client_order_id = resolve_order_id(request.client_order_id.as_deref())?;
         let client_seq = repositories.meta.next_client_seq(&now).await?;
         let mut prepared = context.into_prepared(client_order_id, client_seq, now, String::new());
         prepared.signature = sign_prepared(session, &prepared).await?;
 
-        if matches!(
-            prepared.settlement,
-            SaleSettlement::Cash | SaleSettlement::Debt
-        ) && !sale_has_discount(&prepared)
-        {
-            return create_local_first(client, session, &repositories, &request_context, prepared)
-                .await;
+        if server_first {
+            create_server_first(client, &repositories, &request_context, prepared).await
+        } else {
+            create_local_first(client, session, &repositories, &request_context, prepared).await
         }
-        create_server_first(client, &repositories, &request_context, prepared).await
     }
 }
 
-fn sale_has_discount(prepared: &PreparedSale) -> bool {
-    Decimal::from_str(&prepared.discount)
-        .map(|discount| discount > Decimal::ZERO)
-        .unwrap_or(true)
+fn requires_server_first(context: &CartContext) -> bool {
+    !matches!(
+        context.settlement,
+        SaleSettlement::Cash | SaleSettlement::Debt
+    ) || lines_have_discount(&context.lines)
+}
+
+fn lines_have_discount(lines: &[PreparedLine]) -> bool {
+    lines.iter().any(|line| {
+        Decimal::from_str(&line.discount)
+            .map(|discount| discount > Decimal::ZERO)
+            .unwrap_or(true)
+    })
+}
+
+/// Compares a synced sale with the raw retry request without loading mutable
+/// cart/auth state. Ids, quantities, prices, discounts, and payments must all
+/// match the stored payload before a replay is acknowledged.
+fn request_matches_stored(
+    existing: &LocalSale,
+    stored_items: &[LocalSaleItem],
+    stored_payments: &[LocalSalePayment],
+    selected: &LocalUser,
+    request: &SaleRequest,
+) -> bool {
+    if existing.user_id != selected.id
+        || existing.customer_id.as_deref() != request.customer_id.as_deref()
+        || stored_items.len() != request.items.len()
+        || stored_payments.len() != request.payments.len()
+    {
+        return false;
+    }
+
+    let mut lines = Vec::with_capacity(request.items.len());
+    for (stored, incoming) in stored_items.iter().zip(request.items.iter()) {
+        let Ok(validated) = totals::line(
+            &incoming.qty,
+            &incoming.unit_price,
+            incoming.discount.as_deref(),
+            "1",
+        ) else {
+            return false;
+        };
+        if stored.product_id != incoming.product_id
+            || stored.product_unit_id != incoming.product_unit_id
+            || stored.qty != totals::quantity_string(validated.qty)
+            || stored.unit_price != totals::money_string(validated.unit_price)
+            || stored.discount != totals::money_string(validated.discount)
+        {
+            return false;
+        }
+        lines.push(validated);
+    }
+
+    let mut payments = Vec::with_capacity(request.payments.len());
+    for (stored, incoming) in stored_payments.iter().zip(request.payments.iter()) {
+        let Ok(validated) = totals::payment(
+            incoming.method,
+            &incoming.amount,
+            incoming.cash_received.as_deref(),
+        ) else {
+            return false;
+        };
+        let reference = incoming
+            .payment_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|reference| !reference.is_empty())
+            .map(str::to_owned);
+        if stored.method != validated.method
+            || stored.amount != totals::money_string(validated.amount)
+            || stored.cash_received != validated.cash_received.map(totals::money_string)
+            || stored.payment_ref != reference
+        {
+            return false;
+        }
+        payments.push(validated);
+    }
+
+    let Ok(totals) = totals::totals(&lines, &payments) else {
+        return false;
+    };
+    existing.settlement == totals::settlement(&payments, &totals)
+        && existing.subtotal == totals::money_string(totals.subtotal)
+        && existing.discount == totals::money_string(totals.discount)
+        && existing.total_amount == totals::money_string(totals.total_amount)
+}
+
+async fn stored_outcome(
+    repositories: &Repositories,
+    existing: LocalSale,
+    duplicate: bool,
+    synced: bool,
+) -> Result<SaleOutcome, PosError> {
+    let items = repositories
+        .sales
+        .list_sale_items(&existing.client_order_id)
+        .await?;
+    let payments = repositories
+        .sales
+        .list_sale_payments(&existing.client_order_id)
+        .await?;
+    Ok(SaleOutcome {
+        sale: sale_view(&existing, &items, &payments)?,
+        duplicate,
+        synced,
+    })
 }
 
 struct CartContext {
@@ -304,9 +449,22 @@ async fn load_cart(
                     "productUnitId does not belong to the selected product",
                 )
             })?;
+        // Price overrides are not a POS feature: the cached catalog price is
+        // authoritative and a different client price must not undercharge.
+        let catalog_price = totals::money("catalog sellingPrice", &unit.selling_price)?;
+        let requested_price = totals::money("unitPrice", &item.unit_price)?;
+        if requested_price != catalog_price {
+            return Err(PosError::new(
+                VALIDATION_FAILED,
+                format!(
+                    "unitPrice does not match the catalog price for {}",
+                    product.product.name
+                ),
+            ));
+        }
         let validated = totals::line(
             &item.qty,
-            &item.unit_price,
+            &unit.selling_price,
             item.discount.as_deref(),
             &unit.conversion_qty,
         )?;
@@ -397,12 +555,17 @@ async fn sign_prepared(
 fn resolve_order_id(requested: Option<&str>) -> Result<String, PosError> {
     match requested {
         Some(id) => {
-            Uuid::parse_str(id)
-                .map_err(|_| PosError::new(VALIDATION_FAILED, "clientOrderId must be a UUID"))?;
+            validate_order_id(id)?;
             Ok(id.to_owned())
         }
         None => Ok(Uuid::now_v7().to_string()),
     }
+}
+
+fn validate_order_id(id: &str) -> Result<(), PosError> {
+    Uuid::parse_str(id)
+        .map(|_| ())
+        .map_err(|_| PosError::new(VALIDATION_FAILED, "clientOrderId must be a UUID"))
 }
 
 async fn replay_existing(
@@ -448,7 +611,7 @@ async fn replay_existing(
         existing.signature.clone().unwrap_or_default(),
     );
 
-    match call_create_sale(client, request_context, &candidate).await {
+    match call_create_sale(client, request_context, &candidate, true).await {
         Ok(payload) => {
             let server = server_sale(&payload, &candidate)?;
             mark_synced(session, repositories, &candidate, &server).await?;
@@ -538,12 +701,15 @@ async fn create_local_first(
     prepared: PreparedSale,
 ) -> Result<SaleOutcome, PosError> {
     let write = prepared_write(&prepared, SyncState::Pending, None);
-    repositories
+    if let Err(error) = repositories
         .sales
         .insert_sale_with_items_and_outbox_applying_stock(&write)
-        .await?;
+        .await
+    {
+        return recover_concurrent_insert(repositories, &prepared, error).await;
+    }
 
-    match call_create_sale(client, request_context, &prepared).await {
+    match call_create_sale(client, request_context, &prepared, true).await {
         Ok(payload) => {
             let server = server_sale(&payload, &prepared)?;
             mark_synced(session, repositories, &prepared, &server).await?;
@@ -572,13 +738,16 @@ async fn create_server_first(
     request_context: &crate::api::RequestContext,
     prepared: PreparedSale,
 ) -> Result<SaleOutcome, PosError> {
-    let payload = call_create_sale(client, request_context, &prepared).await?;
+    let payload = call_create_sale(client, request_context, &prepared, false).await?;
     let server = server_sale(&payload, &prepared)?;
     let write = prepared_write(&prepared, SyncState::Synced, Some(&server));
-    repositories
+    if let Err(error) = repositories
         .sales
         .insert_sale_with_items_applying_stock(&write)
-        .await?;
+        .await
+    {
+        return recover_concurrent_insert(repositories, &prepared, error).await;
+    }
     let sale = load_view(repositories, &prepared.client_order_id).await?;
 
     Ok(SaleOutcome {
@@ -586,6 +755,30 @@ async fn create_server_first(
         duplicate: payload.duplicate,
         synced: true,
     })
+}
+
+/// Best-effort recovery when another request inserted the same client order
+/// between the replay lookup and this transaction's insert.
+async fn recover_concurrent_insert(
+    repositories: &Repositories,
+    prepared: &PreparedSale,
+    error: PosError,
+) -> Result<SaleOutcome, PosError> {
+    if !error
+        .message
+        .contains("UNIQUE constraint failed: sales.client_order_id")
+    {
+        return Err(error);
+    }
+    let Some(existing) = repositories
+        .sales
+        .get_sale(&prepared.client_order_id)
+        .await?
+    else {
+        return Err(error);
+    };
+    let synced = existing.sync_state == SyncState::Synced;
+    stored_outcome(repositories, existing, true, synced).await
 }
 
 async fn mark_synced(
@@ -610,11 +803,12 @@ async fn call_create_sale(
     client: &ApiClient,
     request_context: &crate::api::RequestContext,
     prepared: &PreparedSale,
+    include_client_identity: bool,
 ) -> Result<create_sale::CreateSaleCreateSale, PosError> {
     let input = create_sale::CreateSaleInput {
-        client_created_at: Some(prepared.client_created_at.clone()),
+        client_created_at: include_client_identity.then(|| prepared.client_created_at.clone()),
         client_order_id: Some(prepared.client_order_id.clone()),
-        client_seq: Some(prepared.client_seq.to_string()),
+        client_seq: include_client_identity.then(|| prepared.client_seq.to_string()),
         customer_id: prepared
             .customer
             .as_ref()
@@ -687,7 +881,7 @@ fn server_sale(
         return Err(contract_drift("clientSeq", client_seq));
     }
 
-    Ok(ServerSale {
+    let server = ServerSale {
         id: payload.sale.id.clone(),
         invoice_no: payload.sale.invoice_no.clone(),
         subtotal: payload.sale.subtotal.clone(),
@@ -698,7 +892,33 @@ fn server_sale(
         status: server_status(payload.sale.status.clone())?,
         received_at: payload.sale.received_at.clone(),
         created_at: payload.sale.created_at.clone(),
-    })
+    };
+    verify_server_totals(&server, prepared)?;
+    Ok(server)
+}
+
+fn verify_server_totals(server: &ServerSale, prepared: &PreparedSale) -> Result<(), PosError> {
+    if server.subtotal != prepared.subtotal
+        || server.discount != prepared.discount
+        || server.total_amount != prepared.total_amount
+        || server.settlement != prepared.settlement
+    {
+        return Err(PosError::new(
+            API_INVALID_RESPONSE,
+            format!(
+                "server sale totals do not match the prepared sale: server subtotal={}, discount={}, total={}, settlement={:?}; prepared subtotal={}, discount={}, total={}, settlement={:?}",
+                server.subtotal,
+                server.discount,
+                server.total_amount,
+                server.settlement,
+                prepared.subtotal,
+                prepared.discount,
+                prepared.total_amount,
+                prepared.settlement,
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn server_settlement(value: create_sale::SaleSettlement) -> Result<SaleSettlement, PosError> {
@@ -1428,6 +1648,22 @@ mod tests {
             .qty
     }
 
+    async fn update_catalog_unit(database: &PosDatabase, conversion: &str, price: &str) {
+        let conversion = conversion.to_owned();
+        let price = price.to_owned();
+        call(database.connection(), move |connection| {
+            connection.execute(
+                "UPDATE catalog_product_units
+                 SET conversion_qty = ?1, selling_price = ?2
+                 WHERE id = 'unit-1'",
+                rusqlite::params![conversion, price],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("update catalog unit");
+    }
+
     fn cash(payments: Vec<SalePaymentRequest>) -> SaleRequest {
         SaleRequest {
             client_order_id: None,
@@ -1464,8 +1700,8 @@ mod tests {
         assert_eq!(prepared.lines[0].sku, "SKU-1");
         assert_eq!(prepared.lines[0].product_name, "Teh");
         assert_eq!(prepared.lines[0].unit_name, "pcs");
-        assert_eq!(prepared.lines[0].qty, "2");
-        assert_eq!(prepared.lines[0].qty_base, "2");
+        assert_eq!(prepared.lines[0].qty, "2.000");
+        assert_eq!(prepared.lines[0].qty_base, "2.000");
         assert_eq!(prepared.lines[0].subtotal, "10000");
         assert_eq!(prepared.subtotal, "10000");
         assert_eq!(prepared.total_amount, "10000");
@@ -1547,7 +1783,10 @@ mod tests {
             body_variable(&body, "/variables/input/items/0/productUnitId"),
             "unit-1"
         );
-        assert_eq!(body_variable(&body, "/variables/input/items/0/qty"), "1");
+        assert_eq!(
+            body_variable(&body, "/variables/input/items/0/qty"),
+            "1.000"
+        );
         assert_eq!(
             body_variable(&body, "/variables/input/items/0/unitPrice"),
             "5000"
@@ -1800,6 +2039,181 @@ mod tests {
                 .expect("get")
                 .is_none()
         );
+        assert_eq!(stock_qty(&fixture.database).await, "10");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn server_first_requires_a_client_order_id() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        let mut sale = cash(vec![SalePaymentRequest {
+            method: PaymentMethod::Qris,
+            amount: "5000".to_owned(),
+            cash_received: None,
+            payment_ref: None,
+        }]);
+        sale.client_order_id = None;
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("server-first without id");
+
+        assert_eq!(error.code, VALIDATION_FAILED);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn catalog_price_is_authoritative() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        update_catalog_unit(&fixture.database, "1", "10000").await;
+        let mut sale = request(Some(ORDER_ID), "1", "1");
+        sale.payments = vec![cash_payment("1", "1")];
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("underpriced request");
+
+        assert_eq!(error.code, VALIDATION_FAILED);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
+        );
+        assert!(
+            Repositories::new(&fixture.database)
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get")
+                .is_none()
+        );
+        assert_eq!(stock_qty(&fixture.database).await, "10");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn server_totals_mismatch_fails_closed() {
+        let server = MockServer::start().await;
+        mount_sale(
+            &server,
+            sale_response_with_totals("QRIS", "ONLINE", "COMPLETED", "5000", "0", "4999"),
+        )
+        .await;
+        let fixture = fixture(&server).await;
+        let mut sale = cash(vec![SalePaymentRequest {
+            method: PaymentMethod::Qris,
+            amount: "5000".to_owned(),
+            cash_received: None,
+            payment_ref: None,
+        }]);
+        sale.client_order_id = Some(ORDER_ID.to_owned());
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("server total mismatch");
+
+        assert_eq!(error.code, API_INVALID_RESPONSE);
+        assert!(
+            Repositories::new(&fixture.database)
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get")
+                .is_none()
+        );
+        assert_eq!(count_rows(&fixture.database, "sync_queue").await, 0);
+        assert_eq!(stock_qty(&fixture.database).await, "10");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn fractional_qty_stock_uses_quantized_qty_base() {
+        let server = MockServer::start().await;
+        mount_sale(
+            &server,
+            sale_response_with_totals("CASH", "ONLINE", "COMPLETED", "7500", "0", "7500"),
+        )
+        .await;
+        let fixture = fixture(&server).await;
+        update_catalog_unit(&fixture.database, "12", "5000").await;
+        let mut sale = request(Some(ORDER_ID), "1.5", "5000");
+        sale.payments = vec![cash_payment("7500", "7500")];
+
+        let outcome =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("fractional sale");
+
+        assert!(outcome.synced);
+        let repositories = Repositories::new(&fixture.database);
+        let items = repositories
+            .sales
+            .list_sale_items(ORDER_ID)
+            .await
+            .expect("items");
+        assert_eq!(items[0].qty, "1.500");
+        assert_eq!(items[0].qty_base, "18.000");
+        assert_eq!(stock_qty(&fixture.database).await, "-8");
+        let (qty_change, flagged, reason): (String, i64, Option<String>) =
+            call(fixture.database.connection(), |connection| {
+                connection.query_row(
+                    "SELECT qty_change, flagged, flag_reason FROM stock_movements
+                     WHERE sale_id = ?1",
+                    rusqlite::params![ORDER_ID],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+            })
+            .await
+            .expect("movement");
+        assert_eq!(qty_change, "-18.000");
+        assert_eq!(flagged, 1);
+        assert_eq!(reason.as_deref(), Some("NEGATIVE_STOCK"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn positive_line_discount_with_rounded_zero_total_discount_is_server_first() {
+        let server = MockServer::start().await;
+        mount_http_status(&server, 503).await;
+        let fixture = fixture(&server).await;
+        let mut sale = request(Some(ORDER_ID), "0.001", "5000");
+        sale.items[0].discount = Some("1".to_owned());
+        sale.payments = vec![cash_payment("5", "5")];
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("discounted line must be server-first");
+
+        assert!(error.retryable);
+        assert!(
+            Repositories::new(&fixture.database)
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get")
+                .is_none()
+        );
+        assert_eq!(count_rows(&fixture.database, "sync_queue").await, 0);
         assert_eq!(stock_qty(&fixture.database).await, "10");
 
         fixture.shutdown().await;
@@ -2062,6 +2476,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn synced_replay_ignores_mutable_cart_and_auth_state() {
+        let server = MockServer::start().await;
+        mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
+        let fixture = fixture(&server).await;
+        let sale = request(Some(ORDER_ID), "1", "5000");
+        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+            .await
+            .expect("first sale");
+
+        call(fixture.database.connection(), |connection| {
+            connection.execute(
+                "UPDATE shifts SET status = 'CLOSED', closed_at = ?1
+                 WHERE client_shift_id = ?2",
+                rusqlite::params![TIMESTAMP, LOCAL_SHIFT],
+            )?;
+            connection.execute(
+                "UPDATE catalog_products SET is_active = 0 WHERE id = 'product-1'",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE local_users SET is_active = 0 WHERE id = ?1",
+                rusqlite::params![CASHIER_ID],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("mutate local state");
+        fixture
+            .manager
+            .install_test_session(fixture.database.clone(), Some(DEVICE_USER), None)
+            .await;
+
+        let replay =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("synced replay");
+
+        assert!(replay.duplicate);
+        assert!(replay.synced);
+        assert_eq!(replay.sale.server_id.as_deref(), Some(SERVER_SALE));
+        assert_eq!(replay.sale.sync_state, SyncStateView::Synced);
+        assert_eq!(
+            server.received_requests().await.expect("requests").len(),
+            1,
+            "a synced replay must not need cart, auth, or API work"
+        );
+        assert_eq!(count_rows(&fixture.database, "sales").await, 1);
+        assert_eq!(stock_qty(&fixture.database).await, "9");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn quarantined_replay_returns_stored_state_without_api() {
+        let server = MockServer::start().await;
+        mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
+        let fixture = fixture(&server).await;
+        let sale = request(Some(ORDER_ID), "1", "5000");
+        SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+            .await
+            .expect("first sale");
+        call(fixture.database.connection(), |connection| {
+            connection.execute(
+                "UPDATE sales SET sync_state = 'QUARANTINED' WHERE client_order_id = ?1",
+                rusqlite::params![ORDER_ID],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("quarantine sale");
+        fixture
+            .manager
+            .install_test_session(fixture.database.clone(), Some(DEVICE_USER), None)
+            .await;
+
+        let replay =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("quarantined replay");
+
+        assert!(replay.duplicate);
+        assert!(!replay.synced);
+        assert_eq!(replay.sale.sync_state, SyncStateView::Quarantined);
+        assert_eq!(
+            server.received_requests().await.expect("requests").len(),
+            1,
+            "a quarantined replay must never call the API"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn discounted_cash_sale_is_server_first_on_network_failure() {
         let server = MockServer::start().await;
         mount_http_status(&server, 503).await;
@@ -2209,6 +2716,78 @@ mod tests {
             response["sale"]["invoiceNo"] = json!(format!("{INVOICE}-{call}"));
             ResponseTemplate::new(200).set_body_json(json!({"data": {"createSale": response}}))
         }
+    }
+
+    #[tokio::test]
+    async fn server_first_retry_reuses_the_same_id_without_client_identity() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation CreateSale"))
+            .respond_with(FailOnce {
+                calls: AtomicUsize::new(0),
+                success: sale_response("QRIS", "ONLINE", "COMPLETED"),
+            })
+            .expect(2u64)
+            .mount(&server)
+            .await;
+        let fixture = fixture(&server).await;
+        let mut sale = cash(vec![SalePaymentRequest {
+            method: PaymentMethod::Qris,
+            amount: "5000".to_owned(),
+            cash_received: None,
+            payment_ref: None,
+        }]);
+        sale.client_order_id = Some(ORDER_ID.to_owned());
+
+        let error =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect_err("first attempt loses the response");
+        assert!(error.retryable);
+        assert!(
+            Repositories::new(&fixture.database)
+                .sales
+                .get_sale(ORDER_ID)
+                .await
+                .expect("get")
+                .is_none()
+        );
+
+        let outcome =
+            SaleService::create_sale(&client_for(&server), &fixture.manager, &selected(), &sale)
+                .await
+                .expect("retry with the same id");
+        assert!(outcome.synced);
+        assert_eq!(count_rows(&fixture.database, "sales").await, 1);
+        assert_eq!(count_rows(&fixture.database, "sync_queue").await, 0);
+        assert_eq!(stock_qty(&fixture.database).await, "9");
+        let stored = Repositories::new(&fixture.database)
+            .sales
+            .get_sale(ORDER_ID)
+            .await
+            .expect("get")
+            .expect("stored sale");
+        assert!(stored.client_seq > 0);
+        assert_eq!(stored.client_created_at, CLOCK_TIMESTAMP);
+
+        let requests = server.received_requests().await.expect("requests");
+        assert_eq!(requests.len(), 2);
+        for request in requests {
+            let body: Value = serde_json::from_slice(&request.body).expect("body");
+            assert!(
+                body.pointer("/variables/input/clientSeq")
+                    .is_some_and(Value::is_null),
+                "server-first requests must omit clientSeq for a stable fingerprint"
+            );
+            assert!(
+                body.pointer("/variables/input/clientCreatedAt")
+                    .is_some_and(Value::is_null),
+                "server-first requests must omit clientCreatedAt for a stable fingerprint"
+            );
+        }
+
+        fixture.shutdown().await;
     }
 
     #[tokio::test]
@@ -2450,7 +3029,11 @@ mod tests {
     #[tokio::test]
     async fn negative_stock_is_allowed_and_flagged() {
         let server = MockServer::start().await;
-        mount_sale(&server, sale_response("CASH", "ONLINE", "COMPLETED")).await;
+        mount_sale(
+            &server,
+            sale_response_with_totals("CASH", "ONLINE", "COMPLETED", "60000", "0", "60000"),
+        )
+        .await;
         let fixture = fixture(&server).await;
         let mut request = request(Some(ORDER_ID), "12", "5000");
         request.payments = vec![cash_payment("60000", "60000")];

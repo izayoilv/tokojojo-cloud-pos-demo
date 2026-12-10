@@ -195,8 +195,8 @@ pub struct SaleView {
     pub total_amount: String,
     /// Sum of `sale_payments.change` for this sale.
     pub change: String,
-    /// Receivable remainder for `DEBT`/`MIXED` settlements:
-    /// `total_amount - sum(sale_payments.amount)`, otherwise `None`.
+    /// Receivable remainder for `DEBT` settlements:
+    /// `total_amount - sum(sale_payments.amount)`; `None` otherwise.
     pub outstanding: Option<String>,
     pub sync_state: SyncState,
     pub sync_error_code: Option<String>,

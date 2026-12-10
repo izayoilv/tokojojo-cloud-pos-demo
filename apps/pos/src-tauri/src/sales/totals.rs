@@ -6,11 +6,13 @@
 
 use std::str::FromStr;
 
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 
 use crate::api::error::VALIDATION_FAILED;
 use crate::db::repos::sales::{PaymentMethod, SaleSettlement};
 use crate::error::PosError;
+
+const QUANTITY_SCALE: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedLine {
@@ -19,6 +21,7 @@ pub struct ValidatedLine {
     pub unit_price: Decimal,
     pub discount: Decimal,
     pub subtotal: Decimal,
+    pub line_discount: Decimal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +86,7 @@ pub fn line(
     discount: Option<&str>,
     conversion_qty: &str,
 ) -> Result<ValidatedLine, PosError> {
-    let qty = quantity("qty", qty)?;
+    let raw_qty = quantity("qty", qty)?;
     let unit_price = money("unitPrice", unit_price)?;
     let discount = match discount {
         Some(value) => money("discount", value)?,
@@ -94,12 +97,17 @@ pub fn line(
     }
     let conversion_qty = conversion("conversionQty", conversion_qty)?;
 
+    let qty_base = checked_mul(raw_qty, conversion_qty, "qtyBase")?;
+    let subtotal = checked_mul(raw_qty, unit_price, "line subtotal")?;
+    let line_discount = checked_mul(raw_qty, discount, "line discount")?;
+
     Ok(ValidatedLine {
-        qty,
-        qty_base: qty * conversion_qty,
+        qty: round_quantity(raw_qty),
+        qty_base: round_quantity(qty_base),
         unit_price,
         discount,
-        subtotal: qty * unit_price,
+        subtotal: round_money(subtotal),
+        line_discount: round_money(line_discount),
     })
 }
 
@@ -126,7 +134,7 @@ pub fn payment(
                 method,
                 amount,
                 cash_received: Some(cash_received),
-                change: Some(cash_received - amount),
+                change: Some(checked_sub(cash_received, amount, "cash change")?),
             })
         }
         _ => {
@@ -156,20 +164,20 @@ pub fn totals(
     if lines.is_empty() {
         return Err(invalid("a sale requires at least one item"));
     }
-    let subtotal = lines.iter().map(|line| line.subtotal).sum();
-    let discount = lines
-        .iter()
-        .map(|line| line.qty * line.discount)
-        .sum::<Decimal>();
-    let total_amount = subtotal - discount;
-    let paid = payments.iter().map(|payment| payment.amount).sum();
+    let subtotal = checked_sum(lines.iter().map(|line| line.subtotal), "sale subtotal")?;
+    let discount = checked_sum(lines.iter().map(|line| line.line_discount), "sale discount")?;
+    let total_amount = checked_sub(subtotal, discount, "sale total")?;
+    let paid = checked_sum(
+        payments.iter().map(|payment| payment.amount),
+        "sale payments",
+    )?;
     if paid > total_amount {
         return Err(invalid("payments exceed the sale total"));
     }
-    let change = payments
-        .iter()
-        .filter_map(|payment| payment.change)
-        .sum::<Decimal>();
+    let change = checked_sum(
+        payments.iter().filter_map(|payment| payment.change),
+        "sale change",
+    )?;
 
     Ok(ValidatedTotals {
         subtotal,
@@ -204,7 +212,41 @@ pub fn money_string(value: Decimal) -> String {
 }
 
 pub fn quantity_string(value: Decimal) -> String {
-    value.normalize().to_string()
+    let mut quantity = round_quantity(value);
+    quantity.rescale(QUANTITY_SCALE);
+    quantity.to_string()
+}
+
+fn round_quantity(value: Decimal) -> Decimal {
+    value.round_dp_with_strategy(QUANTITY_SCALE, RoundingStrategy::MidpointAwayFromZero)
+}
+
+fn round_money(value: Decimal) -> Decimal {
+    value.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
+}
+
+fn checked_mul(left: Decimal, right: Decimal, label: &str) -> Result<Decimal, PosError> {
+    left.checked_mul(right)
+        .ok_or_else(|| invalid(format!("{label} overflowed")))
+}
+
+fn checked_add(left: Decimal, right: Decimal, label: &str) -> Result<Decimal, PosError> {
+    left.checked_add(right)
+        .ok_or_else(|| invalid(format!("{label} overflowed")))
+}
+
+fn checked_sub(left: Decimal, right: Decimal, label: &str) -> Result<Decimal, PosError> {
+    left.checked_sub(right)
+        .ok_or_else(|| invalid(format!("{label} did not fit in a decimal")))
+}
+
+fn checked_sum(
+    values: impl IntoIterator<Item = Decimal>,
+    label: &str,
+) -> Result<Decimal, PosError> {
+    values
+        .into_iter()
+        .try_fold(Decimal::ZERO, |sum, value| checked_add(sum, value, label))
 }
 
 fn parse(label: &str, value: &str) -> Result<Decimal, PosError> {
@@ -235,14 +277,15 @@ mod tests {
     fn line_totals_apply_per_unit_discount_and_conversion() {
         let prepared = line("2", "10000", Some("500"), "1");
 
-        assert_eq!(prepared.qty.to_string(), "2");
-        assert_eq!(prepared.qty_base.to_string(), "2");
+        assert_eq!(quantity_string(prepared.qty), "2.000");
+        assert_eq!(quantity_string(prepared.qty_base), "2.000");
         assert_eq!(prepared.unit_price.to_string(), "10000");
         assert_eq!(prepared.discount.to_string(), "500");
         assert_eq!(prepared.subtotal.to_string(), "20000");
+        assert_eq!(prepared.line_discount.to_string(), "1000");
 
         assert_eq!(money_string(prepared.subtotal), "20000");
-        assert_eq!(money_string(prepared.discount), "500");
+        assert_eq!(money_string(prepared.line_discount), "1000");
     }
 
     #[test]
@@ -254,7 +297,8 @@ mod tests {
         )
         .expect("totals");
 
-        assert_eq!(quantity_string(prepared.qty_base), "18");
+        assert_eq!(quantity_string(prepared.qty), "1.500");
+        assert_eq!(quantity_string(prepared.qty_base), "18.000");
         assert_eq!(money_string(prepared.subtotal), "15000");
         assert_eq!(money_string(totals.total_amount), "15000");
     }
@@ -271,6 +315,94 @@ mod tests {
         assert_eq!(totals.subtotal.to_string(), "15000");
         assert_eq!(totals.discount.to_string(), "3000");
         assert_eq!(totals.total_amount.to_string(), "12000");
+    }
+
+    #[test]
+    fn rounds_money_like_math_round_per_line() {
+        let zero_point_two = line("0.2", "10001", None, "1");
+        let cash = payment(PaymentMethod::Cash, "2000", Some("2000"));
+        let rounded_zero = totals(std::slice::from_ref(&zero_point_two), &[cash]).expect("totals");
+        assert_eq!(money_string(zero_point_two.subtotal), "2000");
+        assert_eq!(money_string(rounded_zero.total_amount), "2000");
+        assert_eq!(
+            settlement(
+                &[payment(PaymentMethod::Cash, "2000", Some("2000"))],
+                &rounded_zero
+            ),
+            SaleSettlement::Cash,
+            "0.2 x 10001 rounds to 2000 before settlement"
+        );
+
+        let one_point_five = line("1.5", "1001", None, "1");
+        let cash = payment(PaymentMethod::Cash, "1502", Some("1502"));
+        let rounded_half = totals(std::slice::from_ref(&one_point_five), &[cash]).expect("totals");
+        assert_eq!(money_string(one_point_five.subtotal), "1502");
+        assert_eq!(money_string(rounded_half.total_amount), "1502");
+        assert_eq!(
+            settlement(
+                &[payment(PaymentMethod::Cash, "1502", Some("1502"))],
+                &rounded_half
+            ),
+            SaleSettlement::Cash,
+            "1.5 x 1001 = 1501.5 rounds up to 1502"
+        );
+    }
+
+    #[test]
+    fn rounds_line_discount_and_uses_it_for_debt() {
+        let prepared = line("1.5", "1001", Some("1"), "1");
+        let cash = payment(PaymentMethod::Cash, "1500", Some("1500"));
+        let discount_totals = totals(std::slice::from_ref(&prepared), &[cash]).expect("totals");
+
+        assert_eq!(prepared.subtotal.to_string(), "1502");
+        assert_eq!(prepared.line_discount.to_string(), "2");
+        assert_eq!(discount_totals.total_amount.to_string(), "1500");
+
+        let partial = line("0.2", "10001", None, "1");
+        let cash = payment(PaymentMethod::Cash, "1000", Some("1000"));
+        let partial_totals = totals(std::slice::from_ref(&partial), &[cash]).expect("totals");
+        assert_eq!(partial_totals.total_amount.to_string(), "2000");
+        assert_eq!(partial_totals.paid.to_string(), "1000");
+        assert_eq!(
+            settlement(
+                &[payment(PaymentMethod::Cash, "1000", Some("1000"))],
+                &partial_totals
+            ),
+            SaleSettlement::Debt
+        );
+    }
+
+    #[test]
+    fn quantizes_quantities_to_three_decimals() {
+        let prepared = line("1.2345", "1000", None, "12");
+
+        assert_eq!(quantity_string(prepared.qty), "1.235");
+        assert_eq!(quantity_string(prepared.qty_base), "14.814");
+        assert_eq!(prepared.subtotal.to_string(), "1235");
+    }
+
+    #[test]
+    fn decimal_overflow_is_a_validation_error_not_a_panic() {
+        assert_eq!(
+            super::line(
+                "1000000000000000000000000000",
+                "1000000000000000000000000000",
+                None,
+                "1"
+            )
+            .expect_err("overflowing line")
+            .code,
+            VALIDATION_FAILED
+        );
+
+        let first = line("1", "70000000000000000000000000000", None, "1");
+        let second = line("1", "70000000000000000000000000000", None, "1");
+        assert_eq!(
+            totals(&[first, second], &[])
+                .expect_err("overflowing total")
+                .code,
+            VALIDATION_FAILED
+        );
     }
 
     #[test]
