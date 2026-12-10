@@ -1,4 +1,7 @@
+use std::str::FromStr;
+
 use rusqlite::{OptionalExtension, params};
+use rust_decimal::Decimal;
 
 use super::outbox::requeue_in;
 use super::{SyncState, call};
@@ -104,6 +107,72 @@ impl ShiftsRepository {
         .await
     }
 
+    /// Closes an OPEN local shift and computes expected cash atomically.
+    ///
+    /// The returned expected cash is `opening_cash + CASH payments of completed
+    /// sales in the shift`, summed with checked `Decimal` inside the same
+    /// transaction that writes the close and requeues the SHIFT item. A stale
+    /// or absent `expected_cash` on `shift` is ignored.
+    pub async fn close_local_shift_computing_cash(
+        &self,
+        shift: &LocalShift,
+    ) -> Result<String, PosError> {
+        let shift = shift.clone();
+        call(&self.connection, move |connection| {
+            // IMMEDIATE locks the write before the cash read, so a sale cannot
+            // commit between the expected-cash sum and the close write.
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let opening_cash: Option<String> = transaction
+                .query_row(
+                    "SELECT opening_cash FROM shifts
+                     WHERE client_shift_id = ?1 AND status = 'OPEN'",
+                    params![shift.client_shift_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(opening_cash) = opening_cash else {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            };
+            let expected_cash =
+                expected_cash_in(&transaction, &shift.client_shift_id, &opening_cash)?;
+            let changed = transaction.execute(
+                "UPDATE shifts SET
+                    status = 'CLOSED',
+                    expected_cash = ?2,
+                    actual_cash = ?3,
+                    closed_at = ?4,
+                    closed_at_client = ?5,
+                    sync_state = 'PENDING',
+                    sync_error_code = NULL,
+                    sync_error_message = NULL,
+                    updated_at = ?6
+                 WHERE client_shift_id = ?1 AND status = 'OPEN'",
+                params![
+                    &shift.client_shift_id,
+                    &expected_cash,
+                    &shift.actual_cash,
+                    &shift.closed_at,
+                    &shift.closed_at_client,
+                    &shift.updated_at,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            requeue_in(
+                &transaction,
+                super::outbox::SyncItemType::Shift,
+                &shift.client_shift_id,
+                &shift.created_at,
+                &shift.updated_at,
+            )?;
+            transaction.commit()?;
+            Ok(expected_cash)
+        })
+        .await
+    }
+
     pub async fn current_shift(&self, user_id: &str) -> Result<Option<LocalShift>, PosError> {
         let user_id = user_id.to_owned();
         call(&self.connection, move |connection| {
@@ -164,6 +233,48 @@ const SHIFT_COLUMNS: &str = "client_shift_id, server_id, user_id, username, user
      source, opening_cash, expected_cash, actual_cash, opened_at, opened_at_client,
      closed_at, closed_at_client, sync_state, sync_error_code, sync_error_message,
      server_received_at, created_at, updated_at";
+
+/// Sums opening cash and the CASH part of completed sales for one shift.
+///
+/// Only `CASH` payment rows contribute; partial DEBT contributes its CASH part
+/// and DEBT is never a payment method. The sum uses checked `Decimal`.
+fn expected_cash_in(
+    connection: &rusqlite::Connection,
+    shift_id: &str,
+    opening_cash: &str,
+) -> rusqlite::Result<String> {
+    let mut total = decimal_amount("opening cash", opening_cash)?;
+    if total < Decimal::ZERO {
+        return Err(conversion_error(
+            "stored opening cash must not be negative".to_owned(),
+        ));
+    }
+    let mut statement = connection.prepare(
+        "SELECT p.amount FROM sale_payments p
+         JOIN sales s ON s.client_order_id = p.sale_id
+         WHERE s.shift_id = ?1
+           AND s.status = 'COMPLETED'
+           AND p.method = 'CASH'
+         ORDER BY s.client_seq, p.line_no",
+    )?;
+    let rows = statement.query_map(params![shift_id], |row| row.get::<_, String>(0))?;
+    for raw in rows {
+        let amount = decimal_amount("payment amount", &raw?)?;
+        total = total.checked_add(amount).ok_or_else(|| {
+            conversion_error("the stored expected cash sum overflowed".to_owned())
+        })?;
+    }
+    Ok(crate::sales::totals::money_string(total))
+}
+
+fn decimal_amount(label: &str, value: &str) -> rusqlite::Result<Decimal> {
+    Decimal::from_str(value)
+        .map_err(|error| conversion_error(format!("stored {label} is not a decimal: {error}")))
+}
+
+fn conversion_error(message: String) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(message)))
+}
 
 fn upsert_shift_in(connection: &rusqlite::Connection, shift: &LocalShift) -> rusqlite::Result<()> {
     connection.execute(
@@ -334,6 +445,10 @@ mod tests {
     use super::*;
     use crate::db::repos::Repositories;
     use crate::db::repos::outbox::SyncItemType;
+    use crate::db::repos::sales::{
+        LocalSale, LocalSalePayment, PaymentMethod, SaleSettlement, SaleSource, SaleStatus,
+        SaleWrite,
+    };
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, seed_catalog, temp_db};
 
     fn shift(id: &str, user_id: &str) -> LocalShift {
@@ -526,6 +641,221 @@ mod tests {
                 .await
                 .expect("missing server id")
                 .is_none()
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    fn sale_write(
+        order_id: &str,
+        client_seq: i64,
+        settlement: SaleSettlement,
+        cash: Option<&str>,
+    ) -> SaleWrite {
+        let created_at = TIMESTAMP.to_owned();
+        let payments = cash
+            .map(|amount| {
+                vec![LocalSalePayment {
+                    id: format!("{order_id}-payment-1"),
+                    sale_id: order_id.to_owned(),
+                    line_no: 1,
+                    method: PaymentMethod::Cash,
+                    amount: amount.to_owned(),
+                    cash_received: Some(amount.to_owned()),
+                    change: Some("0".to_owned()),
+                    payment_ref: None,
+                    paid_at: created_at.clone(),
+                    shift_id: Some("shift-1".to_owned()),
+                    received_by_user_id: Some("user-1".to_owned()),
+                    created_at: created_at.clone(),
+                }]
+            })
+            .unwrap_or_default();
+        SaleWrite {
+            sale: LocalSale {
+                client_order_id: order_id.to_owned(),
+                server_id: None,
+                invoice_no: None,
+                client_seq,
+                shift_id: "shift-1".to_owned(),
+                user_id: "user-1".to_owned(),
+                username: "cashier".to_owned(),
+                user_name: "Kasir".to_owned(),
+                customer_id: (settlement == SaleSettlement::Debt).then(|| "customer-1".to_owned()),
+                customer_name: (settlement == SaleSettlement::Debt).then(|| "Sari".to_owned()),
+                settlement,
+                source: SaleSource::Offline,
+                status: SaleStatus::Completed,
+                subtotal: "10000".to_owned(),
+                discount: "0".to_owned(),
+                total_amount: "10000".to_owned(),
+                signature: Some("v1:key-1:signature".to_owned()),
+                sync_state: SyncState::Pending,
+                sync_error_code: None,
+                sync_error_message: None,
+                client_created_at: created_at.clone(),
+                created_at: created_at.clone(),
+                server_received_at: None,
+                updated_at: created_at.clone(),
+            },
+            items: vec![],
+            payments,
+            movements: vec![],
+            balances: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn close_computing_cash_ignores_stale_expected_and_requeues_atomically() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .shifts
+            .open_local_shift(&shift("shift-1", "user-1"))
+            .await
+            .expect("open shift");
+        repositories
+            .customers
+            .upsert_customer(&crate::db::repos::customers::Customer {
+                id: "customer-1".to_owned(),
+                name: "Sari".to_owned(),
+                phone: None,
+                address: None,
+                notes: None,
+                is_active: true,
+                outstanding_receivable: "0".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed customer");
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&sale_write(
+                "sale-cash",
+                1,
+                SaleSettlement::Cash,
+                Some("5000"),
+            ))
+            .await
+            .expect("cash sale");
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&sale_write(
+                "sale-partial-debt",
+                2,
+                SaleSettlement::Debt,
+                Some("3000"),
+            ))
+            .await
+            .expect("partial debt sale");
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&sale_write(
+                "sale-full-debt",
+                3,
+                SaleSettlement::Debt,
+                None,
+            ))
+            .await
+            .expect("full debt sale");
+
+        let mut closed = shift("shift-1", "user-1");
+        closed.status = ShiftStatus::Closed;
+        closed.expected_cash = Some("1".to_owned());
+        closed.actual_cash = Some("108000".to_owned());
+        closed.closed_at = Some(TIMESTAMP.to_owned());
+        closed.closed_at_client = Some(TIMESTAMP.to_owned());
+        closed.updated_at = TIMESTAMP.to_owned();
+
+        let expected = repositories
+            .shifts
+            .close_local_shift_computing_cash(&closed)
+            .await
+            .expect("close shift");
+        assert_eq!(
+            expected, "108000",
+            "opening 100000 + cash 5000 + partial-debt cash 3000; DEBT ignored"
+        );
+
+        let stored = repositories
+            .shifts
+            .get_shift("shift-1")
+            .await
+            .expect("get shift")
+            .expect("closed shift");
+        assert_eq!(stored.status, ShiftStatus::Closed);
+        assert_eq!(stored.expected_cash.as_deref(), Some("108000"));
+        assert_eq!(stored.actual_cash.as_deref(), Some("108000"));
+        assert_eq!(stored.closed_at.as_deref(), Some(TIMESTAMP));
+        assert_eq!(stored.sync_state, SyncState::Pending);
+        let queue = repositories.outbox.list_pending(10).await.expect("queue");
+        assert_eq!(
+            queue
+                .iter()
+                .filter(|item| {
+                    item.item_type == SyncItemType::Shift && item.item_id == "shift-1"
+                })
+                .count(),
+            1,
+            "the close keeps exactly one queued SHIFT item"
+        );
+        assert_eq!(
+            queue
+                .iter()
+                .filter(|item| item.item_type == SyncItemType::Sale)
+                .count(),
+            3,
+            "SALE rows are untouched"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn close_computing_cash_rejects_a_row_that_is_no_longer_open() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .shifts
+            .open_local_shift(&shift("shift-1", "user-1"))
+            .await
+            .expect("open shift");
+        let mut closed = shift("shift-1", "user-1");
+        closed.status = ShiftStatus::Closed;
+        closed.actual_cash = Some("100000".to_owned());
+        closed.closed_at = Some(TIMESTAMP.to_owned());
+        closed.closed_at_client = Some(TIMESTAMP.to_owned());
+        repositories
+            .shifts
+            .close_local_shift_computing_cash(&closed)
+            .await
+            .expect("first close");
+        let pending_after_first = repositories.outbox.pending_count().await.expect("pending");
+
+        let error = repositories
+            .shifts
+            .close_local_shift_computing_cash(&closed)
+            .await
+            .expect_err("second close must fail");
+        assert_eq!(error.code, crate::error::DB_QUERY_FAILED);
+        let stored = repositories
+            .shifts
+            .get_shift("shift-1")
+            .await
+            .expect("get shift")
+            .expect("closed shift");
+        assert_eq!(stored.status, ShiftStatus::Closed);
+        assert_eq!(
+            repositories
+                .outbox
+                .pending_count()
+                .await
+                .expect("pending after failed close"),
+            pending_after_first,
+            "a failed second close must not requeue or mutate rows"
         );
 
         database.close().await.expect("close database");

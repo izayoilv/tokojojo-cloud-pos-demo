@@ -454,15 +454,20 @@ pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, P
 pub async fn close_shift_impl(state: &AppState, actual_cash: &str) -> Result<ShiftView, PosError> {
     let selected = selected_user(state).await?;
     let database = state.session().database().await?;
-    let local = Repositories::new(&database)
-        .shifts
-        .current_shift(&selected.id)
-        .await?;
+    let repositories = Repositories::new(&database);
+    let local = repositories.shifts.current_shift(&selected.id).await?;
     let offline = match state.pos_state() {
         PosState::Offline | PosState::Grace => true,
-        PosState::Online | PosState::OnlineSyncing => local
-            .as_ref()
-            .is_some_and(|shift| shift.server_id.is_none()),
+        PosState::Online | PosState::OnlineSyncing => match local.as_ref() {
+            Some(shift) => {
+                shift.server_id.is_none()
+                    || repositories
+                        .sales
+                        .has_pending_sales_for_shift(&shift.client_shift_id)
+                        .await?
+            }
+            None => false,
+        },
         _ => {
             return Err(PosError::new(
                 SHIFT_BLOCKED,
@@ -2725,6 +2730,67 @@ mod tests {
         let bootstrap = bootstrap_impl(&fixture.state).await.expect("bootstrap");
         assert!(bootstrap.sync.queue_warning);
         assert!(bootstrap.sync.queue_blocked);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn close_shift_with_pending_sales_stays_local_and_includes_them_in_expected_cash() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+        let (sale, items, payments) = stored_sale("sale-1", 1, "2026-12-09T10:00:00.000Z", None);
+        seed_sale(&fixture, sale, items, payments).await;
+        Repositories::new(&fixture.database)
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-1".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue pending sale");
+
+        let view = close_shift_impl(&fixture.state, "105000")
+            .await
+            .expect("local close with pending sales");
+
+        assert_eq!(
+            view.expected_cash.as_deref(),
+            Some("105000"),
+            "opening 100000 + the queued CASH sale 5000"
+        );
+        assert_eq!(view.actual_cash.as_deref(), Some("105000"));
+        assert_eq!(view.sync_state, crate::ipc::dto::SyncState::Pending);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "a shift with pending local sales must not call closeShift"
+        );
+        let repositories = Repositories::new(&fixture.database);
+        let queue = repositories.outbox.list_pending(10).await.expect("queue");
+        assert!(queue.iter().any(|item| {
+            item.item_type == crate::db::repos::outbox::SyncItemType::Shift
+                && item.item_id == "shift-1"
+        }));
+        assert!(queue.iter().any(|item| {
+            item.item_type == crate::db::repos::outbox::SyncItemType::Sale
+                && item.item_id == "sale-1"
+        }));
 
         fixture.shutdown().await;
     }

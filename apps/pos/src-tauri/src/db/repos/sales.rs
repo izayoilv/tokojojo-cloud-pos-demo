@@ -227,23 +227,25 @@ impl SalesRepository {
     /// CASH payment amounts for completed sales in one shift, used by the
     /// offline close expected-cash rule. Partial DEBT contributes only its CASH
     /// part; DEBT is never stored as a payment method.
-    pub async fn cash_payment_amounts_for_shift(
-        &self,
-        shift_id: &str,
-    ) -> Result<Vec<String>, PosError> {
+    /// Returns whether the shift still has SALE rows waiting in the outbox.
+    ///
+    /// A server close would exclude those local sales from expected cash, so
+    /// the command routes such shifts through the local close instead.
+    pub async fn has_pending_sales_for_shift(&self, shift_id: &str) -> Result<bool, PosError> {
         let shift_id = shift_id.to_owned();
         call(&self.connection, move |connection| {
-            let mut statement = connection.prepare(
-                "SELECT p.amount FROM sale_payments p
-                 JOIN sales s ON s.client_order_id = p.sale_id
-                 WHERE s.shift_id = ?1
-                   AND s.status = 'COMPLETED'
-                   AND p.method = 'CASH'
-                 ORDER BY s.client_seq, p.line_no",
+            let pending: i64 = connection.query_row(
+                "SELECT EXISTS (
+                    SELECT 1 FROM sync_queue q
+                    JOIN sales s ON s.client_order_id = q.item_id
+                    WHERE q.item_type = 'SALE'
+                      AND q.status IN ('PENDING', 'BATCHED')
+                      AND s.shift_id = ?1
+                 )",
+                params![shift_id],
+                |row| row.get(0),
             )?;
-            statement
-                .query_map(params![shift_id], |row| row.get::<_, String>(0))?
-                .collect()
+            Ok(pending != 0)
         })
         .await
     }
@@ -972,6 +974,72 @@ mod tests {
         );
 
         database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn detects_pending_sales_for_a_shift() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&write(1))
+            .await
+            .expect("insert queued sale");
+
+        assert!(
+            repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("pending sales"),
+            "a PENDING SALE row belongs to the shift"
+        );
+        assert!(
+            !repositories
+                .sales
+                .has_pending_sales_for_shift("shift-other")
+                .await
+                .expect("other shift"),
+            "other shifts must not match"
+        );
+
+        set_queue_status(&database, "sale-1", "BATCHED").await;
+        assert!(
+            repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("batched sales"),
+            "an in-flight BATCHED sale still blocks the server close"
+        );
+
+        set_queue_status(&database, "sale-1", "SYNCED").await;
+        assert!(
+            !repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("synced sales")
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    async fn set_queue_status(database: &crate::db::PosDatabase, item_id: &str, status: &str) {
+        let item_id = item_id.to_owned();
+        let status = status.to_owned();
+        database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sync_queue SET status = ?1 WHERE item_id = ?2",
+                    rusqlite::params![status, item_id],
+                )
+            })
+            .await
+            .expect("set queue status");
     }
 
     #[tokio::test]

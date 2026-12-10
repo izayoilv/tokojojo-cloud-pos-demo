@@ -27,7 +27,7 @@ use crate::db::repos::Repositories;
 use crate::db::repos::SyncState;
 use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
 use crate::db::repos::users::LocalUser;
-use crate::error::{AUTH_REQUIRED, DB_QUERY_FAILED, PosError};
+use crate::error::{AUTH_REQUIRED, PosError};
 use crate::ipc::dto::{
     ShiftSource as ShiftSourceView, ShiftStatus as ShiftStatusView, ShiftView,
     SyncState as SyncStateView,
@@ -96,6 +96,18 @@ impl ShiftService {
         session: &SessionManager,
         user_id: &str,
     ) -> Result<Option<ShiftView>, PosError> {
+        let database = session.database().await?;
+        let shifts = Repositories::new(&database).shifts;
+
+        // Never let a server read overwrite unsynced local state. A pending
+        // open is the local authority; a pending close must not be reopened by
+        // a stale server row.
+        if let Some(local) = shifts.current_shift(user_id).await?
+            && local.sync_state == SyncState::Pending
+        {
+            return shift_view(&local).map(Some);
+        }
+
         let device_id = device_user_id(session).await?;
         let device_actor = ActingUser::for_terminal_read(&device_id)?;
         let context = session.request_context(Some(&device_actor)).await?;
@@ -111,12 +123,21 @@ impl ShiftService {
         };
 
         let remote = remote_shift_from_current(remote)?;
-        let now = session.now_rfc3339();
-        let database = session.database().await?;
-        let shifts = Repositories::new(&database).shifts;
         // A synced offline shift keeps its offline client id and gains a
         // server id, so the response id only matches through `server_id`.
         let existing = shifts.get_shift_by_server_id(&remote.id).await?;
+        if existing
+            .as_ref()
+            .is_some_and(|shift| shift.sync_state == SyncState::Pending)
+        {
+            return shifts
+                .current_shift(user_id)
+                .await?
+                .as_ref()
+                .map(shift_view)
+                .transpose();
+        }
+        let now = session.now_rfc3339();
         let mirror = mirror_shift(remote, &now, existing.as_ref());
         shifts.save_shift(&mirror).await?;
         shift_view(&mirror).map(Some)
@@ -277,9 +298,10 @@ impl ShiftService {
     /// Closes any open local shift, including an online shift by its server id.
     ///
     /// Expected cash is the opening cash plus the CASH part of every completed
-    /// local sale in the shift. Partial DEBT contributes its CASH payment;
-    /// DEBT itself is never a payment. The close always writes locally and
-    /// requeues the shift; it never calls the API.
+    /// local sale in the shift, computed inside the same transaction that
+    /// writes the close and requeues the shift. Partial DEBT contributes its
+    /// CASH payment; DEBT itself is never a payment. The close never calls the
+    /// API.
     pub async fn close_offline_shift(
         session: &SessionManager,
         selected: &LocalUser,
@@ -304,15 +326,10 @@ impl ShiftService {
         let status = limits::check(&repositories, session.data_dir()).await?;
         limits::ensure_capacity(&status)?;
 
-        let cash_amounts = repositories
-            .sales
-            .cash_payment_amounts_for_shift(&local.client_shift_id)
-            .await?;
-        let expected_cash = expected_cash(&local.opening_cash, &cash_amounts)?;
         let now = session.now_rfc3339();
         let closed = LocalShift {
             status: ShiftStatus::Closed,
-            expected_cash: Some(expected_cash),
+            expected_cash: None,
             actual_cash: Some(actual_cash),
             closed_at: Some(now.clone()),
             closed_at_client: Some(now.clone()),
@@ -320,25 +337,16 @@ impl ShiftService {
             updated_at: now,
             ..local
         };
-        repositories.shifts.close_local_shift(&closed).await?;
+        let expected_cash = repositories
+            .shifts
+            .close_local_shift_computing_cash(&closed)
+            .await?;
+        let closed = LocalShift {
+            expected_cash: Some(expected_cash),
+            ..closed
+        };
         shift_view(&closed)
     }
-}
-
-fn expected_cash(opening_cash: &str, cash_amounts: &[String]) -> Result<String, PosError> {
-    let mut total = totals::money("openingCash", opening_cash)?;
-    for amount in cash_amounts {
-        let amount = Decimal::from_str(amount).map_err(|error| {
-            PosError::new(
-                DB_QUERY_FAILED,
-                format!("stored payment amount is not a decimal: {error}"),
-            )
-        })?;
-        total = total.checked_add(amount).ok_or_else(|| {
-            PosError::new(DB_QUERY_FAILED, "the stored expected cash sum overflowed")
-        })?;
-    }
-    Ok(totals::money_string(total))
 }
 
 async fn device_user_id(session: &SessionManager) -> Result<String, PosError> {
@@ -1197,6 +1205,163 @@ mod tests {
                 .await
                 .expect("current shift")
                 .is_none()
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_returns_a_pending_local_open_without_an_api_read() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "query CurrentShift",
+            "currentShift",
+            shift_json(
+                "server-shift-1",
+                "OPEN",
+                "OFFLINE",
+                Some("100000"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, Some(DEVICE_USER), Some(ACCESS_TOKEN)).await;
+        let mut pending = local_shift("offline-1", Some("server-shift-1"), ShiftSource::Offline);
+        pending.sync_state = SyncState::Pending;
+        Repositories::new(&fixture.database)
+            .shifts
+            .open_local_shift(&pending)
+            .await
+            .expect("seed pending shift");
+
+        let view = ShiftService::current_shift(&client_for(&server), &fixture.manager, "cashier-1")
+            .await
+            .expect("current shift")
+            .expect("local pending shift");
+
+        assert_eq!(view.id, "offline-1");
+        assert_eq!(view.status, ShiftStatusView::Open);
+        assert_eq!(view.sync_state, SyncStateView::Pending);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "a pending local shift must not be refreshed from the server"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_preserves_a_pending_local_close_and_returns_none() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "query CurrentShift",
+            "currentShift",
+            shift_json(
+                "server-shift-1",
+                "OPEN",
+                "OFFLINE",
+                Some("100000"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, Some(DEVICE_USER), Some(ACCESS_TOKEN)).await;
+        let repositories = Repositories::new(&fixture.database);
+        let open = local_shift("offline-1", Some("server-shift-1"), ShiftSource::Offline);
+        repositories
+            .shifts
+            .open_local_shift(&open)
+            .await
+            .expect("seed pending shift");
+        let closed = LocalShift {
+            status: ShiftStatus::Closed,
+            expected_cash: Some("105000".to_owned()),
+            actual_cash: Some("105000".to_owned()),
+            closed_at: Some("2026-12-09T10:05:00.000Z".to_owned()),
+            closed_at_client: Some("2026-12-09T10:05:00.000Z".to_owned()),
+            sync_state: SyncState::Pending,
+            updated_at: "2026-12-09T10:05:00.000Z".to_owned(),
+            ..open
+        };
+        repositories
+            .shifts
+            .close_local_shift(&closed)
+            .await
+            .expect("close shift locally");
+
+        let view = ShiftService::current_shift(&client_for(&server), &fixture.manager, "cashier-1")
+            .await
+            .expect("current shift");
+
+        assert!(
+            view.is_none(),
+            "a queued local close stays closed even while the server says OPEN"
+        );
+        let stored = repositories
+            .shifts
+            .get_shift("offline-1")
+            .await
+            .expect("get shift")
+            .expect("closed shift");
+        assert_eq!(stored.status, ShiftStatus::Closed);
+        assert_eq!(stored.expected_cash.as_deref(), Some("105000"));
+        assert_eq!(stored.actual_cash.as_deref(), Some("105000"));
+        assert_eq!(
+            stored.closed_at.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
+        assert_eq!(
+            stored.closed_at_client.as_deref(),
+            Some("2026-12-09T10:05:00.000Z")
+        );
+        assert_eq!(stored.sync_state, SyncState::Pending);
+        let queue = repositories.outbox.list_pending(10).await.expect("queue");
+        assert!(
+            queue.iter().any(|item| {
+                item.item_type == crate::db::repos::outbox::SyncItemType::Shift
+                    && item.item_id == "offline-1"
+            }),
+            "the queued close must survive a server read"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_returns_a_pending_local_open_when_the_server_has_none() {
+        let server = MockServer::start().await;
+        mount_shift(&server, "query CurrentShift", "currentShift", Value::Null).await;
+        let fixture = fixture(&server, Some(DEVICE_USER), Some(ACCESS_TOKEN)).await;
+        let mut pending = local_shift("offline-1", None, ShiftSource::Offline);
+        pending.sync_state = SyncState::Pending;
+        Repositories::new(&fixture.database)
+            .shifts
+            .open_local_shift(&pending)
+            .await
+            .expect("seed pending shift");
+
+        let view = ShiftService::current_shift(&client_for(&server), &fixture.manager, "cashier-1")
+            .await
+            .expect("current shift")
+            .expect("local pending shift");
+        assert_eq!(view.id, "offline-1");
+        assert_eq!(view.sync_state, SyncStateView::Pending);
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty()
         );
 
         fixture.shutdown().await;
