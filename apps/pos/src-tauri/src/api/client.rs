@@ -66,6 +66,16 @@ impl ApiClient {
         context: &RequestContext,
         variables: Q::Variables,
     ) -> Result<Q::ResponseData, PosError> {
+        Ok(self.graphql_with_raw::<Q>(context, variables).await?.0)
+    }
+
+    /// Same request as [`Self::graphql`], also returning the raw `data` value
+    /// so a caller can persist exactly what the server answered.
+    pub async fn graphql_with_raw<Q: GraphQLQuery>(
+        &self,
+        context: &RequestContext,
+        variables: Q::Variables,
+    ) -> Result<(Q::ResponseData, Value), PosError> {
         let mut context = context.clone();
         let request_id = context.ensure_request_id();
         let headers = context.headers()?;
@@ -117,12 +127,13 @@ impl ApiClient {
                 "GraphQL response did not contain data",
             )
         })?;
-        serde_json::from_value(data).map_err(|error| {
+        let typed = serde_json::from_value(data.clone()).map_err(|error| {
             PosError::new(
                 API_INVALID_RESPONSE,
                 format!("GraphQL data did not match the operation: {error}"),
             )
-        })
+        })?;
+        Ok((typed, data))
     }
 
     pub async fn nonce(&self, device_id: &str, key_id: &str) -> Result<NonceResponse, PosError> {

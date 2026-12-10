@@ -1,0 +1,19 @@
+mutation SyncOfflineBatch($input: SyncOfflineBatchInput!) {
+  syncOfflineBatch(input: $input) {
+    batchId
+    shifts {
+      clientId
+      code
+      message
+      serverId
+      status
+    }
+    orders {
+      clientId
+      code
+      message
+      serverId
+      status
+    }
+  }
+}

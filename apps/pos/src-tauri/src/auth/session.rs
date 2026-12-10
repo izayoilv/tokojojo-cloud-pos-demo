@@ -594,6 +594,37 @@ impl SessionManager {
         Ok(identity.key.sign(canonical))
     }
 
+    /// Builds the device request context for one signed offline batch.
+    ///
+    /// `syncOfflineBatch` proves the device itself: the context carries the
+    /// nonce proof only and never a bearer or acting-user header.
+    pub(crate) async fn batch_context(
+        &self,
+        batch_hash: &str,
+    ) -> Result<crate::api::RequestContext, PosError> {
+        let mut session = self.inner.lock().await;
+        let inner = session.as_mut().ok_or_else(session_locked)?;
+        let identity = load_identity(&inner.database).await?;
+        let proof = match nonce::sign_request(
+            &self.client,
+            &identity.key,
+            &identity.device_id,
+            DeviceOperation::SyncOfflineBatch,
+            batch_hash,
+            self.now(),
+        )
+        .await
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
+        Ok(proof.context(None, None, &identity.device_id, identity.key.key_id()))
+    }
+
+    pub(crate) fn api_client(&self) -> &ApiClient {
+        &self.client
+    }
+
     /// Selects and persists the active cashier for this terminal.
     pub async fn select_local_user(&self, id: &str) -> Result<LocalUser, PosError> {
         let updated_at = self.now_rfc3339();

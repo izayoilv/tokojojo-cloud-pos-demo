@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::call;
 use crate::db::PosDatabase;
@@ -18,6 +18,75 @@ db_enum! {
         Synced => "SYNCED",
         Quarantined => "QUARANTINED",
     }
+}
+
+db_enum! {
+    pub enum SyncBatchStatus {
+        Pending => "PENDING",
+        InFlight => "IN_FLIGHT",
+        Completed => "COMPLETED",
+        Quarantined => "QUARANTINED",
+    }
+}
+
+db_enum! {
+    pub enum SyncBatchItemStatus {
+        Pending => "PENDING",
+        Accepted => "ACCEPTED",
+        Duplicate => "DUPLICATE",
+        Flagged => "FLAGGED",
+        Rejected => "REJECTED",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSyncBatch {
+    pub client_batch_id: String,
+    pub server_batch_id: Option<String>,
+    pub batch_hash: String,
+    pub payload_json: String,
+    pub result_json: Option<String>,
+    pub order_count: i64,
+    pub shift_count: i64,
+    pub status: SyncBatchStatus,
+    pub attempts: i64,
+    pub last_attempt_at: Option<String>,
+    pub last_error_code: Option<String>,
+    pub last_error_message: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSyncBatch {
+    pub client_batch_id: String,
+    pub batch_hash: String,
+    pub payload_json: String,
+    pub order_count: i64,
+    pub shift_count: i64,
+    pub items: Vec<NewSyncBatchItem>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSyncBatchItem {
+    pub item_type: SyncItemType,
+    pub item_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncBatchItem {
+    pub batch_id: String,
+    pub item_type: SyncItemType,
+    pub item_id: String,
+    pub status: SyncBatchItemStatus,
+    pub code: Option<String>,
+    pub message: Option<String>,
+    pub server_id: Option<String>,
+    pub quarantined: bool,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +171,240 @@ impl OutboxRepository {
                  FROM sync_queue WHERE status = 'PENDING' ORDER BY id LIMIT ?1",
             )?;
             let rows = statement.query_map(params![limit], row_to_item)?;
+            rows.collect()
+        })
+        .await
+    }
+
+    /// PENDING rows of one type in queue order. Batch building reads shifts
+    /// before sales so a batch never carries an order ahead of its shift.
+    pub async fn list_pending_type(
+        &self,
+        item_type: SyncItemType,
+        limit: i64,
+    ) -> Result<Vec<OutboxItem>, PosError> {
+        let limit = limit.max(0);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, item_type, item_id, status, attempts, next_attempt_at,
+                        last_attempt_at, last_error_code, last_error_message, batch_id,
+                        created_at, updated_at
+                 FROM sync_queue
+                 WHERE status = 'PENDING' AND item_type = ?1
+                 ORDER BY id LIMIT ?2",
+            )?;
+            let rows = statement.query_map(params![item_type.as_str(), limit], row_to_item)?;
+            rows.collect()
+        })
+        .await
+    }
+
+    pub async fn find_unfinished_batch(&self) -> Result<Option<StoredSyncBatch>, PosError> {
+        call(&self.connection, |connection| {
+            connection
+                .query_row(
+                    &format!(
+                        "SELECT {BATCH_COLUMNS} FROM sync_batches
+                         WHERE status IN ('PENDING', 'IN_FLIGHT')
+                         ORDER BY created_at, client_batch_id LIMIT 1"
+                    ),
+                    [],
+                    row_to_batch,
+                )
+                .optional()
+        })
+        .await
+    }
+
+    pub async fn get_batch(
+        &self,
+        client_batch_id: &str,
+    ) -> Result<Option<StoredSyncBatch>, PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        call(&self.connection, move |connection| {
+            connection
+                .query_row(
+                    &format!("SELECT {BATCH_COLUMNS} FROM sync_batches WHERE client_batch_id = ?1"),
+                    params![client_batch_id],
+                    row_to_batch,
+                )
+                .optional()
+        })
+        .await
+    }
+
+    /// Persists one batch, its PENDING item rows, and marks exactly the selected
+    /// PENDING queue rows BATCHED in one transaction. A queue row that changed
+    /// status concurrently rolls the whole batch back.
+    pub async fn insert_batch(&self, batch: &NewSyncBatch) -> Result<(), PosError> {
+        let batch = batch.clone();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute(
+                "INSERT INTO sync_batches (
+                    client_batch_id, batch_hash, payload_json, order_count,
+                    shift_count, status, attempts, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'PENDING', 0, ?6, ?6)",
+                params![
+                    batch.client_batch_id,
+                    batch.batch_hash,
+                    batch.payload_json,
+                    batch.order_count,
+                    batch.shift_count,
+                    batch.created_at,
+                ],
+            )?;
+            for item in &batch.items {
+                transaction.execute(
+                    "INSERT INTO sync_batch_items (
+                        batch_id, item_type, item_id, status, quarantined,
+                        created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, 'PENDING', 0, ?4, ?4)",
+                    params![
+                        batch.client_batch_id,
+                        item.item_type.as_str(),
+                        item.item_id,
+                        batch.created_at,
+                    ],
+                )?;
+                let changed = transaction.execute(
+                    "UPDATE sync_queue SET
+                        status = 'BATCHED',
+                        batch_id = ?3,
+                        attempts = attempts + 1,
+                        last_attempt_at = ?4,
+                        updated_at = ?4
+                     WHERE item_type = ?1 AND item_id = ?2 AND status = 'PENDING'",
+                    params![
+                        item.item_type.as_str(),
+                        item.item_id,
+                        batch.client_batch_id,
+                        batch.updated_at,
+                    ],
+                )?;
+                if changed != 1 {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Stores the server batch id and raw GraphQL data; the batch stays
+    /// IN_FLIGHT until result application marks it complete.
+    pub async fn record_batch_upload_success(
+        &self,
+        client_batch_id: &str,
+        server_batch_id: &str,
+        result_json: &str,
+        attempts: i64,
+        attempted_at: &str,
+    ) -> Result<(), PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        let server_batch_id = server_batch_id.to_owned();
+        let result_json = result_json.to_owned();
+        let attempts = attempts.max(0);
+        let attempted_at = attempted_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sync_batches SET
+                    status = 'IN_FLIGHT',
+                    server_batch_id = ?2,
+                    result_json = ?3,
+                    attempts = ?4,
+                    last_attempt_at = ?5,
+                    last_error_code = NULL,
+                    last_error_message = NULL,
+                    updated_at = ?5
+                 WHERE client_batch_id = ?1",
+                params![
+                    client_batch_id,
+                    server_batch_id,
+                    result_json,
+                    attempts,
+                    attempted_at,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Records one failed attempt without discarding a previous result or the
+    /// payload the next retry must reuse.
+    pub async fn record_batch_attempt_failure(
+        &self,
+        client_batch_id: &str,
+        status: SyncBatchStatus,
+        attempts: i64,
+        attempted_at: &str,
+        code: &str,
+        message: &str,
+    ) -> Result<(), PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        let attempts = attempts.max(0);
+        let attempted_at = attempted_at.to_owned();
+        let code = code.to_owned();
+        let message = message.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sync_batches SET
+                    status = ?2,
+                    attempts = ?3,
+                    last_attempt_at = ?4,
+                    last_error_code = ?5,
+                    last_error_message = ?6,
+                    updated_at = ?4
+                 WHERE client_batch_id = ?1",
+                params![
+                    client_batch_id,
+                    status.as_str(),
+                    attempts,
+                    attempted_at,
+                    code,
+                    message,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn list_batch_items(
+        &self,
+        client_batch_id: &str,
+    ) -> Result<Vec<SyncBatchItem>, PosError> {
+        let client_batch_id = client_batch_id.to_owned();
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT batch_id, item_type, item_id, status, code, message,
+                        server_id, quarantined, created_at, updated_at
+                 FROM sync_batch_items
+                 WHERE batch_id = ?1
+                 ORDER BY CASE item_type WHEN 'SHIFT' THEN 0 ELSE 1 END, item_id",
+            )?;
+            let rows = statement.query_map(params![client_batch_id], |row| {
+                Ok(SyncBatchItem {
+                    batch_id: row.get(0)?,
+                    item_type: row.get(1)?,
+                    item_id: row.get(2)?,
+                    status: row.get(3)?,
+                    code: row.get(4)?,
+                    message: row.get(5)?,
+                    server_id: row.get(6)?,
+                    quarantined: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?;
             rows.collect()
         })
         .await
@@ -234,6 +537,29 @@ pub(crate) fn requeue_in(
         params![item_type.as_str(), item_id, created_at, updated_at],
     )?;
     Ok(())
+}
+
+const BATCH_COLUMNS: &str = "client_batch_id, server_batch_id, batch_hash, payload_json,
+    result_json, order_count, shift_count, status, attempts, last_attempt_at,
+    last_error_code, last_error_message, created_at, updated_at";
+
+fn row_to_batch(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredSyncBatch> {
+    Ok(StoredSyncBatch {
+        client_batch_id: row.get(0)?,
+        server_batch_id: row.get(1)?,
+        batch_hash: row.get(2)?,
+        payload_json: row.get(3)?,
+        result_json: row.get(4)?,
+        order_count: row.get(5)?,
+        shift_count: row.get(6)?,
+        status: row.get(7)?,
+        attempts: row.get(8)?,
+        last_attempt_at: row.get(9)?,
+        last_error_code: row.get(10)?,
+        last_error_message: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
+    })
 }
 
 fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxItem> {
