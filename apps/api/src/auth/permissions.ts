@@ -260,6 +260,9 @@ export const TAURI_DEVICE_LEVEL_OPERATIONS = new Set([
  * device's own id by the operation guard.
  */
 export const TAURI_TERMINAL_OPERATIONS = new Set([
+  // Device identity probe: the POS compares the token subject with its stored
+  // session account before any acting user exists.
+  "me",
   "catalogSync",
   "products",
   "product",

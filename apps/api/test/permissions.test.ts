@@ -90,11 +90,13 @@ test("every SDL operation has exactly one RBAC policy", () => {
     "catalogSync",
     "categories",
     "device",
+    "me",
     "product",
     "products",
     "receiptSettings",
     "storeSettings",
   ]);
+  assert.equal(tauriScopeForOperation("me"), "terminal");
   assert.equal(tauriScopeForOperation("suppliers"), "acting-user");
   assert.equal(tauriScopeForOperation("supplier"), "acting-user");
   assert.equal(tauriScopeForOperation("stockSummary"), "acting-user");

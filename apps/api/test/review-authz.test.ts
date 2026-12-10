@@ -650,17 +650,6 @@ test("TAURI user-scoped operations require an acting user", async () => {
           headers,
         },
       ),
-      await graphql(
-        server,
-        `
-          {
-            me {
-              id
-            }
-          }
-        `,
-        { headers },
-      ),
     ];
     for (const result of denied) {
       assert.equal(
@@ -669,6 +658,28 @@ test("TAURI user-scoped operations require an acting user", async () => {
         JSON.stringify(result.body),
       );
     }
+
+    const deviceMe = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      { headers },
+    );
+    assert.equal(
+      deviceMe.body.errors,
+      undefined,
+      JSON.stringify(deviceMe.body.errors),
+    );
+    assert.deepEqual(deviceMe.body.data?.me as unknown, {
+      id: owner.id,
+      role: "OWNER",
+    });
 
     await testSql`
       insert into cashier_shifts (

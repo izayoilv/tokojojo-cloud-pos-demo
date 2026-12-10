@@ -296,7 +296,7 @@ lacks access, never `0` or the real value.
 - `SaleItem.unitCost` is not exposed. The sale still snapshots the real cost in
   `sale_items.unit_cost`, so stored COGS and report totals are unchanged.
 - Web and TAURI user-scoped reads evaluate the effective acting user. TAURI
-  terminal reads (`catalogSync`, `products`, `product`, `categories`,
+  terminal reads (`me`, `catalogSync`, `products`, `product`, `categories`,
   `storeSettings`, `receiptSettings`, and own `device`) run as the token subject
   without an acting user, so their cost fields stay `null` even for an
   OWNER-enrolled token.
@@ -484,11 +484,12 @@ order; keep money, quantity, and sequence values as strings.
   first-shift bootstrap where the acting user opens or reads their own shift.
   Every user-scoped operation requires the acting header. Device-level `login`,
   `logout`, `refresh`, `rotateDeviceKey`, `upgradeOfflineSession`,
-  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads
-  (`catalogSync`, `products`, `product`, `categories`, `storeSettings`,
-  `receiptSettings`, and own `device`) may omit the header and run as the token
-  subject with no acting user: cost stays `null` and `catalogSync.suppliers` is
-  empty. `suppliers`/`supplier` and `stockSummary` are not terminal-scoped.
+  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads (`me` as the
+  device identity probe, `catalogSync`, `products`, `product`, `categories`,
+  `storeSettings`, `receiptSettings`, and own `device`) may omit the header and run
+  as the token subject with no acting user: cost stays `null` and
+  `catalogSync.suppliers` is empty. `suppliers`/`supplier` and `stockSummary` are
+  not terminal-scoped.
   The `openShift` bootstrap applies only when the target equals the validated
   acting user. Cross-user `openShift`/`currentShift` require the effective
   principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER shift
