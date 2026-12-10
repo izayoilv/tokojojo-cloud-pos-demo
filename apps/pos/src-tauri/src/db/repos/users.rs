@@ -146,16 +146,24 @@ impl UsersRepository {
             }
 
             // Missing rows are only deactivated. Deletes would break the
-            // `user_id` references kept by queued shifts and sales.
+            // `user_id` references kept by queued shifts and sales. The
+            // snapshot is expected to stay small: the NOT IN list consumes one
+            // SQLite parameter per row, so a snapshot beyond the variable limit
+            // would need chunking. `username` is UNIQUE and server usernames are
+            // immutable and unique; an upsert never moves a username across ids.
+            // A cross-id conflict aborts this transaction and leaves the
+            // previous mirror intact.
             let sql = if users.is_empty() {
-                "UPDATE local_users SET is_active = 0, updated_at = ?1".to_owned()
+                "UPDATE local_users SET is_active = 0, updated_at = ?1
+                 WHERE is_active = 1"
+                    .to_owned()
             } else {
                 let placeholders = std::iter::repeat_n("?", users.len())
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(
                     "UPDATE local_users SET is_active = 0, updated_at = ?1
-                     WHERE id NOT IN ({placeholders})"
+                     WHERE is_active = 1 AND id NOT IN ({placeholders})"
                 )
             };
             let mut values: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(users.len() + 1);
@@ -341,6 +349,41 @@ mod tests {
                 .len(),
             3,
             "reconciliation must deactivate, never delete"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn empty_snapshot_deactivates_every_user() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let repositories = Repositories::new(&database);
+
+        repositories
+            .users
+            .upsert_user(&user("user-1", "one", "Satu", UserRole::Cashier))
+            .await
+            .expect("seed first user");
+        repositories
+            .users
+            .upsert_user(&user("user-2", "two", "Dua", UserRole::Admin))
+            .await
+            .expect("seed second user");
+
+        repositories
+            .users
+            .sync_local_users(&[], "2026-12-09T04:00:00.000Z")
+            .await
+            .expect("sync empty snapshot");
+
+        let users = repositories.users.list_users().await.expect("list users");
+        assert_eq!(users.len(), 2, "rows are deactivated, not deleted");
+        assert!(users.iter().all(|user| !user.is_active));
+        assert!(
+            users
+                .iter()
+                .all(|user| user.updated_at == "2026-12-09T04:00:00.000Z")
         );
 
         database.close().await.expect("close database");

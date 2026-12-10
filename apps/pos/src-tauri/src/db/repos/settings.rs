@@ -56,6 +56,21 @@ impl SettingsRepository {
         })
         .await
     }
+
+    /// Deletes the row only when it still holds `value`, so a concurrent
+    /// selection update is not lost. Returns whether a row was deleted.
+    pub async fn delete_if_value(&self, key: &str, value: &str) -> Result<bool, PosError> {
+        let key = key.to_owned();
+        let value = value.to_owned();
+        call(&self.connection, move |connection| {
+            let deleted = connection.execute(
+                "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+                params![key, value],
+            )?;
+            Ok(deleted > 0)
+        })
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +125,50 @@ mod tests {
                 .get("last_local_user_id")
                 .await
                 .expect("get deleted"),
+            None
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn deletes_only_a_matching_value() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let settings = Repositories::new(&database).settings;
+
+        settings
+            .set("last_local_user_id", "user-1", TIMESTAMP)
+            .await
+            .expect("insert setting");
+
+        assert!(
+            !settings
+                .delete_if_value("last_local_user_id", "user-2")
+                .await
+                .expect("mismatched compare-delete"),
+            "a mismatched value must not delete"
+        );
+        assert_eq!(
+            settings
+                .get("last_local_user_id")
+                .await
+                .expect("get after mismatch"),
+            Some("user-1".to_owned())
+        );
+
+        assert!(
+            settings
+                .delete_if_value("last_local_user_id", "user-1")
+                .await
+                .expect("matching compare-delete"),
+            "the matching value must delete"
+        );
+        assert_eq!(
+            settings
+                .get("last_local_user_id")
+                .await
+                .expect("get after match"),
             None
         );
 

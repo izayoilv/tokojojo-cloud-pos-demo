@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use super::acting::ActingUser;
 use super::device::DeviceKey;
 use super::enroll::DATABASE_FILE_NAME;
 use super::nonce::{self, DeviceOperation};
@@ -544,11 +545,12 @@ impl SessionManager {
     /// This is plumbing for code such as local-user refresh and the acting-user
     /// policy. It is deliberately `pub(crate)` and must never be exposed over
     /// IPC: the webview must neither receive the access token nor choose an
-    /// arbitrary acting user. [`crate::api::RequestContext`] Debug redacts the
-    /// token.
+    /// acting user. The acting user must come from an [`ActingUser`] policy
+    /// constructor, so an arbitrary string cannot cross this boundary.
+    /// [`crate::api::RequestContext`] Debug redacts the token.
     pub(crate) async fn request_context(
         &self,
-        acting_user_id: Option<&str>,
+        acting_user: Option<&ActingUser>,
     ) -> Result<crate::api::RequestContext, PosError> {
         let session = self.inner.lock().await;
         let inner = session.as_ref().ok_or_else(session_locked)?;
@@ -566,14 +568,15 @@ impl SessionManager {
         Ok(crate::api::RequestContext {
             access_token: Some(access_token),
             device_id: Some(device_id),
-            acting_user: acting_user_id.map(str::to_owned),
+            acting_user: acting_user.map(|acting| acting.user_id().to_owned()),
             ..crate::api::RequestContext::default()
         })
     }
 
     /// Selects and persists the active cashier for this terminal.
     pub async fn select_local_user(&self, id: &str) -> Result<LocalUser, PosError> {
-        super::local_users::select_local_user(&self.database().await?, id).await
+        let updated_at = self.now_rfc3339();
+        super::local_users::select_local_user(&self.database().await?, id, &updated_at).await
     }
 
     /// Returns the persisted cashier when it is still active.
@@ -1098,6 +1101,11 @@ impl SessionManager {
 
     fn now(&self) -> DateTime<Utc> {
         (self.clock)()
+    }
+
+    /// Timestamp from the session clock for service-owned writes.
+    pub(crate) fn now_rfc3339(&self) -> String {
+        now_rfc3339(self.now())
     }
 
     fn read_meta(&self) -> Result<DbMeta, PosError> {
@@ -4466,6 +4474,9 @@ mod tests {
         let (_database_directory, path) = crate::db::repos::test_support::temp_db();
         let database = crate::db::repos::test_support::open_migrated(&path).await;
 
+        let locked = manager.request_context(None).await.expect_err("no session");
+        assert_eq!(locked.code, SESSION_LOCKED);
+
         manager
             .install_test_session(database.clone(), Some("user-1"), None)
             .await;
@@ -4504,10 +4515,25 @@ mod tests {
         );
         assert!(debug.contains("[REDACTED]"), "debug: {debug}");
 
+        let acting = ActingUser::for_terminal_read("cashier-1").expect("policy actor");
         let acting = manager
-            .request_context(Some("cashier-1"))
+            .request_context(Some(&acting))
             .await
             .expect("acting context");
         assert_eq!(acting.acting_user.as_deref(), Some("cashier-1"));
+    }
+
+    /// Compile-level pin: `request_context` accepts only an `ActingUser`, so a
+    /// raw string cannot be passed as an acting user.
+    fn request_context_with_policy_actor<'a>(
+        manager: &'a SessionManager,
+        acting_user: Option<&'a ActingUser>,
+    ) -> impl std::future::Future<Output = Result<crate::api::RequestContext, PosError>> + 'a {
+        manager.request_context(acting_user)
+    }
+
+    #[test]
+    fn request_context_requires_a_policy_acting_user() {
+        let _ = request_context_with_policy_actor;
     }
 }

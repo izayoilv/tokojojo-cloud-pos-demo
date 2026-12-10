@@ -4,11 +4,10 @@
 //! refreshes the encrypted `local_users` mirror from `Me` + `posUsers`, then
 //! persists the selected cashier so the next unlock can restore it.
 
-use chrono::{SecondsFormat, Utc};
-
 use crate::api::ApiClient;
 use crate::api::error::{FORBIDDEN, NOT_FOUND, USER_DISABLED};
 use crate::api::operations::{Me, PosUsers, me, pos_users};
+use crate::auth::acting::{ActingUser, is_sales_role};
 use crate::auth::session::SessionManager;
 use crate::db::PosDatabase;
 use crate::db::repos::Repositories;
@@ -21,11 +20,14 @@ pub const LAST_LOCAL_USER_KEY: &str = "last_local_user_id";
 
 /// Refreshes the local mirror with the sales users this device account may use.
 ///
-/// `Me` identifies the device account and runs without an acting user; the
+/// `Me` identifies the device account and runs header-free by contract; the
 /// device account id is then compared with the session's stored account id so
 /// an unexpected API identity can never seed the local mirror. `PosUsers` runs
-/// as the device account. Rows for the device itself, roles outside
-/// OWNER/ADMIN/CASHIER, and owners on an ADMIN device are excluded.
+/// as the device account and requires the validated acting header. Rows for the
+/// device itself, roles outside OWNER/ADMIN/CASHIER, and owners on an ADMIN
+/// device are excluded. The caller passes the client built from the session's
+/// runtime config/origin; the parameter stays explicit so services and tests
+/// share one transport.
 pub async fn refresh_local_users(
     client: &ApiClient,
     session: &SessionManager,
@@ -52,13 +54,14 @@ pub async fn refresh_local_users(
         }
     }
 
-    let users_context = session.request_context(Some(&device.id)).await?;
+    let users_actor = ActingUser::for_terminal_read(&device.id)?;
+    let users_context = session.request_context(Some(&users_actor)).await?;
     let remote_users = client
         .graphql::<PosUsers>(&users_context, pos_users::Variables {})
         .await?
         .pos_users;
 
-    let updated_at = now_rfc3339();
+    let updated_at = session.now_rfc3339();
     let exclude_owner = matches!(device.role, me::UserRole::ADMIN);
     let mut snapshot = Vec::new();
     for remote in remote_users {
@@ -96,9 +99,22 @@ pub async fn refresh_local_users(
     Ok(snapshot.iter().map(view_from_local).collect())
 }
 
-/// Persists and returns an active local user, or fails with `NOT_FOUND` /
-/// `USER_DISABLED`.
-pub async fn select_local_user(database: &PosDatabase, id: &str) -> Result<LocalUser, PosError> {
+/// Persists and returns an active sales user.
+///
+/// Missing users fail with `NOT_FOUND`, inactive users with `USER_DISABLED`,
+/// and active non-sales roles with `FORBIDDEN`. The setting is written only
+/// after every policy check passes, so a failed selection leaves the previous
+/// value unchanged.
+///
+/// These free selection functions cannot know the device role. They rely on
+/// the refreshed mirror: an OWNER row on an ADMIN device was already excluded
+/// by [`refresh_local_users`], and the server plus the acting-user policy stay
+/// authoritative for that case.
+pub async fn select_local_user(
+    database: &PosDatabase,
+    id: &str,
+    updated_at: &str,
+) -> Result<LocalUser, PosError> {
     let repositories = Repositories::new(database);
     let user = repositories
         .users
@@ -111,16 +127,28 @@ pub async fn select_local_user(database: &PosDatabase, id: &str) -> Result<Local
             "the selected local user is disabled",
         ));
     }
+    if !is_sales_role(user.role) {
+        return Err(PosError::new(
+            FORBIDDEN,
+            "the selected local user is not a sales user",
+        ));
+    }
 
     repositories
         .settings
-        .set(LAST_LOCAL_USER_KEY, id, &now_rfc3339())
+        .set(LAST_LOCAL_USER_KEY, id, updated_at)
         .await?;
     Ok(user)
 }
 
-/// Returns the persisted selection only while it still resolves to an active
-/// local user; a stale or disabled selection is cleared.
+/// Returns the persisted selection only while it resolves to an active sales
+/// user; a stale, disabled, or non-sales selection is cleared.
+///
+/// The compare-and-delete removes the key only when it still holds the value
+/// that was just rejected, so a concurrent new selection is not lost. Like
+/// [`select_local_user`], this relies on the refreshed mirror rather than the
+/// device role; an OWNER row on an ADMIN device is filtered by
+/// [`refresh_local_users`].
 pub async fn default_local_user(database: &PosDatabase) -> Result<Option<LocalUser>, PosError> {
     let repositories = Repositories::new(database);
     let Some(id) = repositories.settings.get(LAST_LOCAL_USER_KEY).await? else {
@@ -128,9 +156,12 @@ pub async fn default_local_user(database: &PosDatabase) -> Result<Option<LocalUs
     };
 
     match repositories.users.find_user(&id).await? {
-        Some(user) if user.is_active => Ok(Some(user)),
+        Some(user) if user.is_active && is_sales_role(user.role) => Ok(Some(user)),
         _ => {
-            repositories.settings.delete(LAST_LOCAL_USER_KEY).await?;
+            repositories
+                .settings
+                .delete_if_value(LAST_LOCAL_USER_KEY, &id)
+                .await?;
             Ok(None)
         }
     }
@@ -166,15 +197,11 @@ fn view_from_local(user: &LocalUser) -> PosUserView {
     }
 }
 
-fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use chrono::Utc;
+    use chrono::{DateTime, TimeZone, Utc};
     use serde_json::{Value, json};
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -190,6 +217,7 @@ mod tests {
     use crate::db::repos::SyncState;
     use crate::db::repos::meta::DeviceStatus;
     use crate::db::repos::outbox::SyncItemType;
+    use crate::db::repos::sales::{LocalSale, SaleSettlement, SaleSource, SaleStatus, SaleWrite};
     use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
     use crate::db::repos::test_support::{TEST_KEY, TIMESTAMP, open_migrated, temp_db};
     use crate::db::repos::users::{LocalUser, UserRole};
@@ -199,6 +227,7 @@ mod tests {
     const ACCESS_TOKEN: &str = "access-token";
     const DEVICE_ID: &str = "device-1";
     const OLD_CREATED_AT: &str = "2026-01-01T00:00:00.000Z";
+    const CLOCK_TIMESTAMP: &str = "2026-12-09T10:00:00.000Z";
 
     struct Fixture {
         directory: tempfile::TempDir,
@@ -216,12 +245,18 @@ mod tests {
         }
     }
 
+    fn fixed_now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 9, 10, 0, 0)
+            .single()
+            .expect("fixed test time")
+    }
+
     fn manager_for(server: &MockServer, directory: &tempfile::TempDir) -> SessionManager {
         SessionManager::new_with_clock(
             ApiClient::new(runtime_config(server)).expect("client"),
             directory.path(),
             Zeroizing::new([0x42; 32]),
-            Arc::new(Utc::now),
+            Arc::new(fixed_now),
         )
     }
 
@@ -280,6 +315,21 @@ mod tests {
             .await;
     }
 
+    async fn mount_users_error(server: &MockServer, code: &str) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query PosUsers"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{
+                    "message": "server menolak daftar pengguna",
+                    "extensions": {"code": code}
+                }]
+            })))
+            .mount(server)
+            .await;
+    }
+
     fn user(id: &str, username: &str, name: &str, role: UserRole) -> LocalUser {
         LocalUser {
             id: id.to_owned(),
@@ -326,6 +376,35 @@ mod tests {
         }
     }
 
+    fn sale(id: &str, user_id: &str) -> LocalSale {
+        LocalSale {
+            client_order_id: id.to_owned(),
+            server_id: None,
+            invoice_no: None,
+            client_seq: 1,
+            shift_id: "shift-1".to_owned(),
+            user_id: user_id.to_owned(),
+            username: "stale".to_owned(),
+            user_name: "Kasir Lama".to_owned(),
+            customer_id: None,
+            customer_name: None,
+            settlement: SaleSettlement::Cash,
+            source: SaleSource::Offline,
+            status: SaleStatus::Completed,
+            subtotal: "5000".to_owned(),
+            discount: "0".to_owned(),
+            total_amount: "5000".to_owned(),
+            signature: None,
+            sync_state: SyncState::Pending,
+            sync_error_code: None,
+            sync_error_message: None,
+            client_created_at: TIMESTAMP.to_owned(),
+            created_at: TIMESTAMP.to_owned(),
+            server_received_at: None,
+            updated_at: TIMESTAMP.to_owned(),
+        }
+    }
+
     fn request_with_body<'a>(
         requests: &'a [wiremock::Request],
         marker: &str,
@@ -334,6 +413,18 @@ mod tests {
             .iter()
             .find(|request| String::from_utf8_lossy(&request.body).contains(marker))
             .unwrap_or_else(|| panic!("missing request containing {marker}"))
+    }
+
+    async fn setting_updated_at(database: &PosDatabase, key: &'static str) -> String {
+        crate::db::repos::call(database.connection(), move |connection| {
+            connection.query_row(
+                "SELECT updated_at FROM settings WHERE key = ?1",
+                rusqlite::params![key],
+                |row| row.get(0),
+            )
+        })
+        .await
+        .expect("read setting updated_at")
     }
 
     #[tokio::test]
@@ -377,9 +468,11 @@ mod tests {
             DEVICE_USER
         );
         let me_request = request_with_body(&requests, "query Me");
+        // Me is a header-free terminal read by API contract; only PosUsers
+        // uses the validated acting header.
         assert!(
             me_request.headers.get("x-acting-user-id").is_none(),
-            "Me must run as the session account, not a cashier"
+            "Me is header-free by contract; only PosUsers requires the acting header"
         );
 
         let stored = Repositories::new(&fixture.database)
@@ -410,6 +503,12 @@ mod tests {
         )
         .await;
         let fixture = fixture(&server).await;
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .users
+            .upsert_user(&user("user-owner", "owner", "Owner", UserRole::Owner))
+            .await
+            .expect("seed owner");
 
         let views = refresh_local_users(&client_for(&server), &fixture.manager)
             .await
@@ -422,6 +521,59 @@ mod tests {
                 view("user-cashier", "kasir", "Kasir", Role::Cashier),
             ]
         );
+
+        let owner = repositories
+            .users
+            .find_user("user-owner")
+            .await
+            .expect("find owner")
+            .expect("owner row retained");
+        assert!(
+            !owner.is_active,
+            "an ADMIN device must deactivate OWNER rows"
+        );
+        for id in ["user-admin-2", "user-cashier"] {
+            let active = repositories
+                .users
+                .find_user(id)
+                .await
+                .expect("find sales user")
+                .expect("sales user stored");
+            assert!(active.is_active, "{id} must stay active");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_pos_users_leaves_the_local_mirror_untouched() {
+        let server = MockServer::start().await;
+        mount_me(&server, DEVICE_USER, "OWNER").await;
+        mount_users_error(&server, FORBIDDEN).await;
+        let fixture = fixture(&server).await;
+        let repositories = Repositories::new(&fixture.database);
+        let mut existing = user("user-1", "kasir", "Kasir Lama", UserRole::Cashier);
+        existing.created_at = OLD_CREATED_AT.to_owned();
+        existing.updated_at = OLD_CREATED_AT.to_owned();
+        repositories
+            .users
+            .upsert_user(&existing)
+            .await
+            .expect("seed mirror");
+
+        let error = refresh_local_users(&client_for(&server), &fixture.manager)
+            .await
+            .expect_err("posUsers failure must propagate");
+        assert_eq!(error.code, FORBIDDEN);
+
+        let stored = repositories
+            .users
+            .find_user("user-1")
+            .await
+            .expect("find mirror")
+            .expect("mirror row retained");
+        assert_eq!(stored.name, "Kasir Lama");
+        assert!(stored.is_active);
+        assert_eq!(stored.created_at, OLD_CREATED_AT);
+        assert_eq!(stored.updated_at, OLD_CREATED_AT);
     }
 
     #[tokio::test]
@@ -441,6 +593,30 @@ mod tests {
                 .iter()
                 .any(|request| String::from_utf8_lossy(&request.body).contains("query PosUsers")),
             "posUsers must not run for a mismatched device account"
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_stored_account_identity_fails_before_pos_users() {
+        let server = MockServer::start().await;
+        mount_me(&server, DEVICE_USER, "OWNER").await;
+        let fixture = fixture(&server).await;
+        fixture
+            .manager
+            .install_test_session(fixture.database.clone(), None, Some(ACCESS_TOKEN))
+            .await;
+
+        let error = refresh_local_users(&client_for(&server), &fixture.manager)
+            .await
+            .expect_err("missing account identity must fail");
+        assert_eq!(error.code, AUTH_REQUIRED);
+
+        let requests = server.received_requests().await.expect("requests");
+        assert!(
+            !requests
+                .iter()
+                .any(|request| String::from_utf8_lossy(&request.body).contains("query PosUsers")),
+            "posUsers must not run without a stored account identity"
         );
     }
 
@@ -482,6 +658,17 @@ mod tests {
             .open_local_shift(&shift("shift-1", "user-stale"))
             .await
             .expect("queue shift for stale user");
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&SaleWrite {
+                sale: sale("sale-1", "user-stale"),
+                items: vec![],
+                payments: vec![],
+                movements: vec![],
+                balances: vec![],
+            })
+            .await
+            .expect("queue sale for stale user");
 
         let views = refresh_local_users(&client_for(&server), &fixture.manager)
             .await
@@ -499,7 +686,10 @@ mod tests {
             existing.created_at, OLD_CREATED_AT,
             "created_at must survive reconciliation"
         );
-        assert_ne!(existing.updated_at, OLD_CREATED_AT);
+        assert_eq!(
+            existing.updated_at, CLOCK_TIMESTAMP,
+            "the session clock owns reconciliation timestamps"
+        );
         assert!(existing.is_active);
 
         let stale = repositories
@@ -509,6 +699,7 @@ mod tests {
             .expect("find stale")
             .expect("stale user is retained");
         assert!(!stale.is_active);
+        assert_eq!(stale.updated_at, CLOCK_TIMESTAMP);
 
         let queued_shift = repositories
             .shifts
@@ -517,6 +708,13 @@ mod tests {
             .expect("get shift")
             .expect("queued shift survives reconciliation");
         assert_eq!(queued_shift.user_id, "user-stale");
+        let queued_sale = repositories
+            .sales
+            .get_sale("sale-1")
+            .await
+            .expect("get sale")
+            .expect("queued sale survives reconciliation");
+        assert_eq!(queued_sale.user_id, "user-stale");
         let pending = repositories
             .outbox
             .list_pending(10)
@@ -527,6 +725,12 @@ mod tests {
                 .iter()
                 .any(|item| item.item_type == SyncItemType::Shift && item.item_id == "shift-1"),
             "queued shift must stay queued: {pending:?}"
+        );
+        assert!(
+            pending
+                .iter()
+                .any(|item| item.item_type == SyncItemType::Sale && item.item_id == "sale-1"),
+            "queued sale must stay queued: {pending:?}"
         );
     }
 
@@ -553,6 +757,11 @@ mod tests {
                 .await
                 .expect("read selection"),
             Some("user-1".to_owned())
+        );
+        assert_eq!(
+            setting_updated_at(&fixture.database, LAST_LOCAL_USER_KEY).await,
+            CLOCK_TIMESTAMP,
+            "selection must use the session clock"
         );
 
         let Fixture {
@@ -619,6 +828,38 @@ mod tests {
         );
 
         repositories
+            .users
+            .upsert_user(&user(
+                "warehouse-1",
+                "gudang",
+                "Gudang",
+                UserRole::Warehouse,
+            ))
+            .await
+            .expect("seed warehouse user");
+        repositories
+            .settings
+            .set(LAST_LOCAL_USER_KEY, "warehouse-1", TIMESTAMP)
+            .await
+            .expect("seed non-sales selection");
+        assert_eq!(
+            fixture
+                .manager
+                .default_local_user()
+                .await
+                .expect("default non-sales user"),
+            None
+        );
+        assert_eq!(
+            repositories
+                .settings
+                .get(LAST_LOCAL_USER_KEY)
+                .await
+                .expect("read non-sales key"),
+            None
+        );
+
+        repositories
             .settings
             .set(LAST_LOCAL_USER_KEY, "missing-user", TIMESTAMP)
             .await
@@ -642,7 +883,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn select_rejects_missing_and_inactive_users_with_policy_codes() {
+    async fn select_rejects_missing_inactive_and_non_sales_users_without_persisting() {
         let server = MockServer::start().await;
         let fixture = fixture(&server).await;
         let repositories = Repositories::new(&fixture.database);
@@ -653,6 +894,21 @@ mod tests {
             .upsert_user(&disabled)
             .await
             .expect("seed disabled user");
+        repositories
+            .users
+            .upsert_user(&user(
+                "warehouse-1",
+                "gudang",
+                "Gudang",
+                UserRole::Warehouse,
+            ))
+            .await
+            .expect("seed warehouse user");
+        repositories
+            .settings
+            .set(LAST_LOCAL_USER_KEY, "user-keep", TIMESTAMP)
+            .await
+            .expect("seed existing selection");
 
         let missing = fixture
             .manager
@@ -668,14 +924,21 @@ mod tests {
             .expect_err("inactive user");
         assert_eq!(inactive.code, USER_DISABLED);
 
+        let non_sales = fixture
+            .manager
+            .select_local_user("warehouse-1")
+            .await
+            .expect_err("non-sales user");
+        assert_eq!(non_sales.code, FORBIDDEN);
+
         assert_eq!(
             repositories
                 .settings
                 .get(LAST_LOCAL_USER_KEY)
                 .await
                 .expect("read selection"),
-            None,
-            "a failed selection must not persist"
+            Some("user-keep".to_owned()),
+            "a failed selection must leave the previous selection unchanged"
         );
     }
 }

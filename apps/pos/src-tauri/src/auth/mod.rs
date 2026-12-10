@@ -7,7 +7,7 @@ pub mod local_users;
 pub mod nonce;
 pub mod session;
 
-pub use acting::ActingUser;
+pub use acting::{ActingUser, OpenShiftActing, for_open_shift};
 pub use device::DeviceKey;
 pub use enroll::{EnrollmentOutcome, EnrollmentStore, enroll_device};
 pub use local_users::{default_local_user, refresh_local_users, select_local_user};
