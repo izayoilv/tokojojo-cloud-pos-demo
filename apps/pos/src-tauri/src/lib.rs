@@ -1,4 +1,5 @@
 use serde::Serialize;
+use tauri::{Runtime, WindowEvent};
 
 pub mod api;
 pub mod auth;
@@ -18,6 +19,14 @@ pub mod sync;
 pub mod time;
 
 pub use error::PosError;
+
+const CONTEXT_MENU_SCRIPT: &str = r#"
+(function () {
+  window.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+  }, true);
+})();
+"#;
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -59,10 +68,35 @@ pub fn run() -> Result<(), PosError> {
     let guard = kiosk::KioskGuard::acquire(&data_dir)?;
     tracing::info!(data_dir = %data_dir.display(), "single-instance lock acquired");
 
+    let runtime_config = credentials.config.clone();
+    let enrollment_pepper = credentials.pepper.clone();
+    let client = api::ApiClient::new(runtime_config.clone())?;
+    let session =
+        auth::session::SessionManager::new(client.clone(), data_dir.clone(), credentials.pepper);
+    let enrollment = auth::enroll::EnrollmentStore::new(data_dir.clone(), Some(enrollment_pepper));
+    let state = ipc::AppState::new(
+        client,
+        session,
+        enrollment,
+        data_dir.clone(),
+        runtime_config,
+    );
+
     let lifecycle_slot = kiosk::lifecycle_slot();
     let setup_slot = lifecycle_slot.clone();
 
     let app = tauri::Builder::default()
+        .plugin(security_plugin())
+        .manage(state)
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                tracing::warn!(
+                    window = window.label(),
+                    "window close request intercepted; the kiosk lifecycle owns shutdown"
+                );
+            }
+        })
         .setup(move |_app| {
             if let Err(error) = start_kiosk(guard, setup_slot) {
                 tracing::error!(
@@ -75,7 +109,34 @@ pub fn run() -> Result<(), PosError> {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            ipc::commands::bootstrap,
+            ipc::commands::enroll,
+            ipc::commands::login,
+            ipc::commands::unlock,
+            ipc::commands::lock,
+            ipc::commands::logout,
+            ipc::commands::rotate_key,
+            ipc::commands::change_pin,
+            ipc::commands::pos_users,
+            ipc::commands::select_user,
+            ipc::commands::catalog_sync,
+            ipc::commands::products,
+            ipc::commands::customers,
+            ipc::commands::create_customer,
+            ipc::commands::update_settings,
+            ipc::commands::open_shift,
+            ipc::commands::current_shift,
+            ipc::commands::close_shift,
+            ipc::commands::create_sale,
+            ipc::commands::receipt,
+            ipc::commands::sales,
+            ipc::commands::history,
+            ipc::commands::sync_status,
+            ipc::commands::sync_now,
+            ipc::commands::retry_quarantine,
+        ])
         .build(tauri::generate_context!())
         .map_err(|tauri_error| {
             PosError::new(
@@ -96,6 +157,30 @@ pub fn run() -> Result<(), PosError> {
             error::APP_START_FAILED,
             format!("Tauri application exited with code {exit_code}"),
         ))
+    }
+}
+
+/// Denies external navigation and removes the webview context menu.
+///
+/// The plugin applies to config-created windows, so the navigation handler is
+/// installed before the main webview loads. Only the Tauri origin and the Vite
+/// dev origin are navigable.
+fn security_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("pos-security")
+        .on_navigation(|_webview, url| navigation_allowed(url, cfg!(debug_assertions)))
+        .js_init_script(CONTEXT_MENU_SCRIPT)
+        .build()
+}
+
+fn navigation_allowed(url: &reqwest::Url, allow_dev: bool) -> bool {
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" => match url.host_str() {
+            Some("tauri.localhost") | Some("ipc.localhost") => true,
+            Some("localhost") | Some("127.0.0.1") => allow_dev && url.port() == Some(1420),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -178,5 +263,152 @@ mod tests {
             .block_on(probe.schema_version())
             .expect_err("database must be closed after cleanup");
         assert_eq!(error.code, DB_CLOSED);
+    }
+
+    #[test]
+    fn every_online_command_is_registered() {
+        let source = include_str!("lib.rs");
+        for command in [
+            "bootstrap",
+            "enroll",
+            "login",
+            "unlock",
+            "lock",
+            "logout",
+            "rotate_key",
+            "change_pin",
+            "pos_users",
+            "select_user",
+            "catalog_sync",
+            "products",
+            "customers",
+            "create_customer",
+            "update_settings",
+            "open_shift",
+            "current_shift",
+            "close_shift",
+            "create_sale",
+            "receipt",
+            "sales",
+            "history",
+            "sync_status",
+            "sync_now",
+            "retry_quarantine",
+        ] {
+            assert!(
+                source.contains(&format!("ipc::commands::{command}")),
+                "command {command} must be registered in generate_handler"
+            );
+        }
+    }
+
+    #[test]
+    fn navigation_allows_only_internal_and_configured_dev_origins() {
+        for allowed in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/index.html",
+            "about:blank",
+        ] {
+            assert!(
+                navigation_allowed(&reqwest::Url::parse(allowed).expect("url"), false),
+                "{allowed} must be allowed"
+            );
+        }
+        for allowed_dev in ["http://localhost:1420/", "http://127.0.0.1:1420/"] {
+            let url = reqwest::Url::parse(allowed_dev).expect("dev url");
+            assert!(
+                navigation_allowed(&url, true),
+                "{allowed_dev} must work in dev"
+            );
+            assert!(
+                !navigation_allowed(&url, false),
+                "{allowed_dev} must be denied in release"
+            );
+        }
+        for denied in [
+            "https://example.test/",
+            "http://localhost:1421/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hello",
+        ] {
+            assert!(
+                !navigation_allowed(
+                    &reqwest::Url::parse(denied).unwrap_or_else(|_| {
+                        reqwest::Url::parse("https://denied.invalid/").expect("fallback url")
+                    }),
+                    true
+                ),
+                "{denied} must be denied"
+            );
+        }
+    }
+
+    #[test]
+    fn context_menu_script_blocks_the_webview_menu() {
+        assert!(CONTEXT_MENU_SCRIPT.contains("contextmenu"));
+        assert!(CONTEXT_MENU_SCRIPT.contains("preventDefault"));
+    }
+
+    #[test]
+    fn window_close_requests_are_intercepted() {
+        let source = include_str!("lib.rs");
+        assert!(source.contains("WindowEvent::CloseRequested"));
+        assert!(source.contains("prevent_close()"));
+    }
+
+    #[test]
+    fn tauri_config_sets_a_production_csp_and_keeps_dev_working() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri config JSON");
+        let security = &config["app"]["security"];
+        let csp = &security["csp"];
+        assert!(csp.is_object(), "production CSP must be configured");
+        assert_eq!(csp["default-src"], "'self'");
+        assert_eq!(csp["object-src"], "'none'");
+        assert_eq!(csp["base-uri"], "'self'");
+        assert_eq!(csp["frame-ancestors"], "'none'");
+        for directive in ["script-src", "style-src", "img-src"] {
+            let value = csp[directive]
+                .as_str()
+                .unwrap_or_else(|| panic!("{directive} must be a string"));
+            assert!(
+                value.contains("'self'"),
+                "{directive} must allow the bundled app: {value}"
+            );
+            assert!(
+                !value.contains("http://") && !value.contains("https://"),
+                "{directive} must not allow remote origins: {value}"
+            );
+        }
+        let connect = csp["connect-src"].as_str().expect("connect-src string");
+        assert!(connect.contains("ipc:"), "IPC must be reachable: {connect}");
+        let csp_text = csp.to_string();
+        let scrubbed = csp_text.replace("http://ipc.localhost", "");
+        assert!(
+            !scrubbed.contains("http://") && !scrubbed.contains("https://"),
+            "the production CSP must not allow remote origins: {csp_text}"
+        );
+        assert!(
+            !csp_text.contains("\"*\""),
+            "the production CSP must not contain a wildcard: {csp_text}"
+        );
+
+        let dev_csp = security["devCsp"].to_string();
+        assert!(
+            dev_csp.contains("http://localhost:1420") && dev_csp.contains("ws://localhost:1420"),
+            "dev CSP must allow the Vite origin and HMR socket: {dev_csp}"
+        );
+
+        assert_eq!(
+            config["app"]["windows"][0]["devtools"],
+            serde_json::json!(false),
+            "release windows must not expose devtools"
+        );
+        assert!(
+            !include_str!("../Cargo.toml").contains("\"devtools\""),
+            "the release binary must not enable the devtools feature"
+        );
     }
 }

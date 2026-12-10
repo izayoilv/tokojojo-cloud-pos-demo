@@ -33,6 +33,7 @@ pub const DEVICE_KEY_MISSING: &str = "DEVICE_KEY_MISSING";
 pub const AUTH_REQUIRED: &str = "AUTH_REQUIRED";
 pub const LOGOUT_PENDING: &str = "LOGOUT_PENDING";
 pub const BLOCKED: &str = "BLOCKED";
+pub const SYNC_UNAVAILABLE: &str = "SYNC_UNAVAILABLE";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PosError {

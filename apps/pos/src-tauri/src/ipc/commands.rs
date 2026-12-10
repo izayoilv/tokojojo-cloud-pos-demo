@@ -1,0 +1,2272 @@
+//! Tauri commands for the online POS flow.
+//!
+//! Every command returns a sanitized DTO or a [`PosErrorView`] code. Selection,
+//! shift, device, and acting-user identity stay in Rust; the webview supplies
+//! only its cart, customer fields, and local UI preferences.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use tauri::{AppHandle, State};
+
+use crate::api::HealthStatus;
+use crate::auth::enroll::enroll_device;
+use crate::auth::local_users::{refresh_local_users, view_from_local};
+use crate::auth::session::{AuthOutcome, RotatedKey, UnlockOutcome};
+use crate::catalog::{
+    CatalogService, CatalogSyncOptions, CatalogSyncOutcome, NewCustomer,
+    create_customer as create_customer_service,
+};
+use crate::db::repos::Repositories;
+use crate::db::repos::customers::Customer;
+use crate::db::repos::meta::DeviceStatus as DbDeviceStatus;
+use crate::db::repos::sales::{PaymentMethod as DbPaymentMethod, SaleHistoryFilter};
+use crate::db::repos::users::LocalUser;
+use crate::error::{AUTH_REQUIRED, PosError, SESSION_LOCKED, SYNC_UNAVAILABLE};
+use crate::ipc::AppState;
+use crate::ipc::dto::{
+    AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
+    LocalSettingsUpdateView, LocalSettingsView, PaymentMethod as PaymentMethodView, PosErrorView,
+    PosUserView, ProductUnitView, ProductView, SaleRequestView, SalesFilterView, SalesPageView,
+    ShiftView, SyncStatusView, TextScale, Theme,
+};
+use crate::ipc::events;
+use crate::printing::{PaperSize, ReceiptPrinter, SystemDialogPrinter};
+use crate::sales::receipt::{ReceiptPrintView, ReceiptService};
+use crate::sales::service::{
+    SaleItemRequest, SaleOutcome, SalePaymentRequest, SaleRequest, SaleService, sale_view,
+};
+use crate::shifts::service::{ShiftService, shift_view};
+use crate::sync::health::Connectivity;
+use crate::sync::state::{OfflineAuthorization, PosEvent, PosState, apply_offline_token_expiry};
+
+pub(crate) const LOCAL_PAPER_SIZE_KEY: &str = "local.paper_size";
+pub(crate) const LOCAL_AUTO_PRINT_KEY: &str = "local.auto_print";
+pub(crate) const LOCAL_THEME_KEY: &str = "local.theme";
+pub(crate) const LOCAL_TEXT_SCALE_KEY: &str = "local.text_scale";
+
+pub async fn bootstrap_impl(state: &AppState) -> Result<AppBootstrap, PosError> {
+    let auth = state.auth_view().await;
+    let unlocked = auth.unlocked;
+    let sync = state.sync_status().await?;
+    let session = if unlocked {
+        state.app_session().await?
+    } else {
+        None
+    };
+    let users = if unlocked {
+        state.active_local_users().await?
+    } else {
+        Vec::new()
+    };
+    let device_name = if unlocked {
+        state.device_name().await?
+    } else {
+        None
+    };
+
+    Ok(AppBootstrap {
+        device_name,
+        device_status: sync.device_status,
+        session,
+        auth,
+        users,
+        connection: state.connection(),
+        sync,
+        support_phone: state.config().support_phone.clone(),
+        support_qr: state.config().support_qr.clone(),
+        state: events::state_event(state),
+    })
+}
+
+pub async fn enroll_impl(
+    state: &AppState,
+    admin_username: &str,
+    admin_password: &str,
+    device_name: &str,
+    pin: &str,
+) -> Result<EnrollmentView, PosError> {
+    let outcome = enroll_device(
+        state.client(),
+        state.enrollment(),
+        admin_username,
+        admin_password,
+        device_name,
+        pin,
+    )
+    .await?;
+    if state.pos_state() != PosState::Blocked {
+        state.set_state(PosState::Pending, Some("device pending activation"));
+    }
+    Ok(EnrollmentView {
+        device_id: outcome.device_id,
+        device_status: device_status_view(outcome.device_status),
+    })
+}
+
+pub async fn login_impl(
+    state: &AppState,
+    username: &str,
+    password: &str,
+) -> Result<AuthOutcome, PosError> {
+    match state.session().login(username, password).await {
+        Ok(outcome) => {
+            if outcome.tokens_issued {
+                state.apply(PosEvent::LoginActive { online: true }, None);
+            } else {
+                state.set_state(PosState::Pending, Some("device pending activation"));
+            }
+            Ok(outcome)
+        }
+        Err(error) => {
+            observe_auth_error(state, &error);
+            Err(error)
+        }
+    }
+}
+
+pub async fn unlock_impl(state: &AppState, pin: &str) -> Result<UnlockOutcome, PosError> {
+    let outcome = state.session().unlock(pin).await?;
+    if outcome.unlocked {
+        let auth = state.auth_view().await;
+        if auth.device_id.is_none() {
+            state.set_state(PosState::Enrollment, Some("no device enrollment"));
+        } else {
+            if matches!(state.pos_state(), PosState::Boot | PosState::Enrollment) {
+                state.set_state(PosState::Lock, Some("terminal locked"));
+            }
+            let connectivity = match state.client().health().await {
+                Ok(health) if health.status == HealthStatus::Ok => Connectivity::Online,
+                _ => Connectivity::Offline,
+            };
+            state.apply(
+                PosEvent::Unlock {
+                    connectivity,
+                    authorization: offline_authorization(&auth),
+                },
+                None,
+            );
+        }
+    } else if outcome.support_required {
+        state.set_state(PosState::Blocked, Some("unlock attempts exhausted"));
+    } else {
+        state.set_state(PosState::Lock, Some("unlock failed"));
+    }
+    Ok(outcome)
+}
+
+pub async fn lock_impl(state: &AppState) -> Result<(), PosError> {
+    state.session().lock().await?;
+    if state.apply(PosEvent::Lock, None) == PosState::Lock {
+        state.set_state(PosState::Lock, Some("locked"));
+    }
+    Ok(())
+}
+
+pub async fn logout_impl(state: &AppState) -> Result<(), PosError> {
+    state.session().logout().await?;
+    if state.pos_state() != PosState::Blocked {
+        state.set_state(PosState::AuthRequired, Some("logged out"));
+    }
+    Ok(())
+}
+
+pub async fn rotate_key_impl(state: &AppState) -> Result<RotatedKey, PosError> {
+    state.session().rotate_key().await
+}
+
+pub async fn change_pin_impl(
+    state: &AppState,
+    old_pin: &str,
+    new_pin: &str,
+) -> Result<(), PosError> {
+    state.session().change_pin(old_pin, new_pin).await
+}
+
+pub async fn pos_users_impl(state: &AppState) -> Result<Vec<PosUserView>, PosError> {
+    let auth = state.auth_view().await;
+    if !auth.unlocked {
+        return Err(session_locked());
+    }
+    if state.connection() == ConnectionState::Online && auth.has_access {
+        match refresh_local_users(state.client(), state.session()).await {
+            Ok(users) => return Ok(users),
+            Err(error) if error.retryable => {
+                state.apply(PosEvent::ConnectionLost, Some("user refresh failed"));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    state.active_local_users().await
+}
+
+pub async fn select_user_impl(state: &AppState, id: &str) -> Result<PosUserView, PosError> {
+    let user = state.session().select_local_user(id).await?;
+    Ok(view_from_local(&user))
+}
+
+pub async fn catalog_sync_impl(state: &AppState) -> Result<CatalogSyncOutcome, PosError> {
+    match CatalogService::sync(
+        state.client(),
+        state.session(),
+        CatalogSyncOptions::default(),
+    )
+    .await
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => {
+            if error.retryable {
+                state.apply(PosEvent::ConnectionLost, Some("catalog sync failed"));
+            }
+            Err(error)
+        }
+    }
+}
+
+pub async fn products_impl(
+    state: &AppState,
+    query: Option<&str>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<ProductView>, PosError> {
+    let database = state.session().database().await?;
+    let repositories = Repositories::new(&database);
+    let entries = repositories
+        .catalog
+        .list_products(query, list_limit(limit), list_offset(offset))
+        .await?;
+    let categories: HashMap<String, String> = repositories
+        .catalog
+        .list_categories()
+        .await?
+        .into_iter()
+        .map(|category| (category.id, category.name))
+        .collect();
+    let stock: HashMap<String, String> = repositories
+        .stock
+        .list_stock_balances()
+        .await?
+        .into_iter()
+        .filter(|balance| balance.location == crate::db::repos::stock::StockLocation::Store)
+        .map(|balance| (balance.product_id, balance.qty))
+        .collect();
+
+    Ok(entries
+        .into_iter()
+        .map(|entry| ProductView {
+            id: entry.product.id.clone(),
+            sku: entry.product.sku.clone(),
+            name: entry.product.name.clone(),
+            category_name: categories
+                .get(&entry.product.category_id)
+                .cloned()
+                .unwrap_or_default(),
+            category_id: entry.product.category_id.clone(),
+            base_unit: entry.product.base_unit.clone(),
+            stock: stock
+                .get(&entry.product.id)
+                .cloned()
+                .unwrap_or_else(|| "0".to_owned()),
+            is_active: entry.product.is_active,
+            units: entry
+                .units
+                .into_iter()
+                .map(|unit| ProductUnitView {
+                    id: unit.id,
+                    unit_name: unit.unit_name,
+                    conversion_qty: unit.conversion_qty,
+                    selling_price: unit.selling_price,
+                    barcode: unit.barcode,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+pub async fn customers_impl(
+    state: &AppState,
+    query: Option<&str>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<CustomerView>, PosError> {
+    let database = state.session().database().await?;
+    let customers = Repositories::new(&database)
+        .customers
+        .list_customers(query, list_limit(limit), list_offset(offset))
+        .await?;
+    Ok(customers.iter().map(customer_view).collect())
+}
+
+pub async fn create_customer_impl(
+    state: &AppState,
+    input: &CustomerInputView,
+) -> Result<CustomerView, PosError> {
+    let selected = selected_user(state).await?;
+    let customer = create_customer_service(
+        state.client(),
+        state.session(),
+        &selected,
+        NewCustomer {
+            name: input.name.clone(),
+            phone: input.phone.clone(),
+            address: input.address.clone(),
+            notes: input.notes.clone(),
+        },
+    )
+    .await?;
+    Ok(customer_view(&customer))
+}
+
+pub async fn update_settings_impl(
+    state: &AppState,
+    update: &LocalSettingsUpdateView,
+) -> Result<LocalSettingsView, PosError> {
+    let current = load_local_settings(state).await?;
+    let next = LocalSettingsView {
+        paper_size: update.paper_size.unwrap_or(current.paper_size),
+        auto_print: update.auto_print.unwrap_or(current.auto_print),
+        theme: update.theme.unwrap_or(current.theme),
+        text_scale: update.text_scale.unwrap_or(current.text_scale),
+    };
+    let database = state.session().database().await?;
+    let auto_print = if next.auto_print { "true" } else { "false" };
+    Repositories::new(&database)
+        .settings
+        .set_many(
+            &[
+                (LOCAL_PAPER_SIZE_KEY, next.paper_size.as_str()),
+                (LOCAL_AUTO_PRINT_KEY, auto_print),
+                (LOCAL_THEME_KEY, theme_key(next.theme)),
+                (LOCAL_TEXT_SCALE_KEY, text_scale_key(next.text_scale)),
+            ],
+            &state.session().now_rfc3339(),
+        )
+        .await?;
+    Ok(next)
+}
+
+pub async fn open_shift_impl(state: &AppState, opening_cash: &str) -> Result<ShiftView, PosError> {
+    let selected = selected_user(state).await?;
+    ShiftService::open_shift(state.client(), state.session(), &selected, opening_cash).await
+}
+
+pub async fn current_shift_impl(state: &AppState) -> Result<Option<ShiftView>, PosError> {
+    let selected = selected_user(state).await?;
+    let auth = state.auth_view().await;
+    if auth.has_access && state.connection() == ConnectionState::Online {
+        match ShiftService::current_shift(state.client(), state.session(), &selected.id).await {
+            Ok(shift) => return Ok(shift),
+            Err(error) if error.retryable => {
+                state.apply(PosEvent::ConnectionLost, Some("shift refresh failed"));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let database = state.session().database().await?;
+    let shift = Repositories::new(&database)
+        .shifts
+        .current_shift(&selected.id)
+        .await?;
+    shift.as_ref().map(shift_view).transpose()
+}
+
+pub async fn close_shift_impl(state: &AppState, actual_cash: &str) -> Result<ShiftView, PosError> {
+    let selected = selected_user(state).await?;
+    ShiftService::close_shift(state.client(), state.session(), &selected, actual_cash).await
+}
+
+pub async fn create_sale_impl(
+    state: &AppState,
+    request: &SaleRequestView,
+) -> Result<SaleOutcome, PosError> {
+    let selected = selected_user(state).await?;
+    let request = sale_request_from_view(request);
+    match SaleService::create_sale(state.client(), state.session(), &selected, &request).await {
+        Ok(outcome) => {
+            if !outcome.synced {
+                state.apply(
+                    PosEvent::SaleNetworkFailure,
+                    Some("sale queued because the server was unreachable"),
+                );
+            }
+            Ok(outcome)
+        }
+        Err(error) => {
+            if error.retryable {
+                state.apply(
+                    PosEvent::SaleNetworkFailure,
+                    Some("sale could not reach the server"),
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+pub async fn receipt_impl(
+    state: &AppState,
+    client_order_id: &str,
+) -> Result<ReceiptPrintView, PosError> {
+    let database = state.session().database().await?;
+    let receipt = ReceiptService::for_sale(&database, client_order_id).await?;
+    let document = SystemDialogPrinter.print_system_dialog(&receipt);
+    Ok(ReceiptPrintView { receipt, document })
+}
+
+pub async fn sales_impl(
+    state: &AppState,
+    filter: Option<&SalesFilterView>,
+) -> Result<SalesPageView, PosError> {
+    let database = state.session().database().await?;
+    let page = Repositories::new(&database)
+        .sales
+        .list_sales(&SaleHistoryFilter {
+            search: filter.and_then(|filter| filter.search.clone()),
+            from: filter.and_then(|filter| filter.from.clone()),
+            to: filter.and_then(|filter| filter.to.clone()),
+            limit: list_limit(filter.and_then(|filter| filter.limit)),
+            offset: list_offset(filter.and_then(|filter| filter.offset)),
+        })
+        .await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for detail in page.items {
+        items.push(sale_view(&detail.sale, &detail.items, &detail.payments)?);
+    }
+    Ok(SalesPageView {
+        items,
+        total: page.total,
+    })
+}
+
+pub async fn sync_status_impl(state: &AppState) -> Result<SyncStatusView, PosError> {
+    state.sync_status().await
+}
+
+pub async fn sync_now_impl(_state: &AppState) -> Result<(), PosError> {
+    Err(sync_unavailable())
+}
+
+pub async fn retry_quarantine_impl(_state: &AppState) -> Result<(), PosError> {
+    Err(sync_unavailable())
+}
+
+pub fn sale_request_from_view(view: &SaleRequestView) -> SaleRequest {
+    SaleRequest {
+        client_order_id: view.client_order_id.clone(),
+        customer_id: view.customer_id.clone(),
+        items: view
+            .items
+            .iter()
+            .map(|item| SaleItemRequest {
+                product_id: item.product_id.clone(),
+                product_unit_id: item.product_unit_id.clone(),
+                qty: item.qty.clone(),
+                unit_price: item.unit_price.clone(),
+                discount: item.discount.clone(),
+            })
+            .collect(),
+        payments: view
+            .payments
+            .iter()
+            .map(|payment| SalePaymentRequest {
+                method: payment_method(payment.method),
+                amount: payment.amount.clone(),
+                cash_received: payment.cash_received.clone(),
+                payment_ref: payment.payment_ref.clone(),
+            })
+            .collect(),
+    }
+}
+
+async fn selected_user(state: &AppState) -> Result<LocalUser, PosError> {
+    state
+        .session()
+        .default_local_user()
+        .await?
+        .ok_or_else(|| PosError::new(AUTH_REQUIRED, "select a local user before continuing"))
+}
+
+fn observe_auth_error(state: &AppState, error: &PosError) {
+    if error.code == crate::error::BLOCKED {
+        state.set_state(PosState::Blocked, Some("device blocked"));
+    }
+}
+
+fn session_locked() -> PosError {
+    PosError::new(
+        SESSION_LOCKED,
+        "the terminal is locked; unlock it before continuing",
+    )
+}
+
+fn sync_unavailable() -> PosError {
+    PosError::new(
+        SYNC_UNAVAILABLE,
+        "sync orchestration is not wired yet; queued sales will sync when the sync service is enabled",
+    )
+}
+
+fn list_limit(limit: Option<u32>) -> usize {
+    usize::try_from(limit.unwrap_or(50).clamp(1, 200)).unwrap_or(200)
+}
+
+fn list_offset(offset: Option<u32>) -> usize {
+    usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX)
+}
+
+fn customer_view(customer: &Customer) -> CustomerView {
+    CustomerView {
+        id: customer.id.clone(),
+        name: customer.name.clone(),
+        phone: customer.phone.clone(),
+        address: customer.address.clone(),
+        notes: customer.notes.clone(),
+        is_active: customer.is_active,
+        outstanding_receivable: customer.outstanding_receivable.clone(),
+        created_at: customer.created_at.clone(),
+        updated_at: customer.updated_at.clone(),
+    }
+}
+
+fn device_status_view(status: DbDeviceStatus) -> crate::ipc::dto::DeviceStatus {
+    match status {
+        DbDeviceStatus::Pending => crate::ipc::dto::DeviceStatus::Pending,
+        DbDeviceStatus::Active => crate::ipc::dto::DeviceStatus::Active,
+        DbDeviceStatus::Revoked => crate::ipc::dto::DeviceStatus::Revoked,
+    }
+}
+
+fn payment_method(method: PaymentMethodView) -> DbPaymentMethod {
+    match method {
+        PaymentMethodView::Cash => DbPaymentMethod::Cash,
+        PaymentMethodView::Qris => DbPaymentMethod::Qris,
+        PaymentMethodView::Debit => DbPaymentMethod::Debit,
+        PaymentMethodView::Transfer => DbPaymentMethod::Transfer,
+    }
+}
+
+fn offline_authorization(auth: &crate::ipc::dto::AuthSessionView) -> OfflineAuthorization {
+    if !auth.has_offline {
+        return OfflineAuthorization::HardLock;
+    }
+    let (Some(offline_expires_at), Some(grace_until)) = (
+        auth.offline_expires_at.as_deref().and_then(parse_timestamp),
+        auth.grace_until.as_deref().and_then(parse_timestamp),
+    ) else {
+        return OfflineAuthorization::HardLock;
+    };
+    apply_offline_token_expiry(Utc::now(), offline_expires_at, grace_until)
+}
+
+fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|timestamp| timestamp.with_timezone(&Utc))
+}
+
+async fn load_local_settings(state: &AppState) -> Result<LocalSettingsView, PosError> {
+    let database = state.session().database().await?;
+    let settings = Repositories::new(&database).settings;
+    let paper_size = settings
+        .get(LOCAL_PAPER_SIZE_KEY)
+        .await?
+        .map(|value| PaperSize::from_setting(&value))
+        .unwrap_or(PaperSize::Mm80);
+    let auto_print = settings
+        .get(LOCAL_AUTO_PRINT_KEY)
+        .await?
+        .is_some_and(|value| value == "true");
+    let theme = parse_theme(settings.get(LOCAL_THEME_KEY).await?.as_deref());
+    let text_scale = parse_text_scale(settings.get(LOCAL_TEXT_SCALE_KEY).await?.as_deref());
+    Ok(LocalSettingsView {
+        paper_size,
+        auto_print,
+        theme,
+        text_scale,
+    })
+}
+
+fn parse_theme(value: Option<&str>) -> Theme {
+    match value {
+        Some("LIGHT") => Theme::Light,
+        Some("DARK") => Theme::Dark,
+        _ => Theme::System,
+    }
+}
+
+fn parse_text_scale(value: Option<&str>) -> TextScale {
+    match value {
+        Some("LARGE") => TextScale::Large,
+        _ => TextScale::Normal,
+    }
+}
+
+fn theme_key(theme: Theme) -> &'static str {
+    match theme {
+        Theme::System => "SYSTEM",
+        Theme::Light => "LIGHT",
+        Theme::Dark => "DARK",
+    }
+}
+
+fn text_scale_key(scale: TextScale) -> &'static str {
+    match scale {
+        TextScale::Normal => "NORMAL",
+        TextScale::Large => "LARGE",
+    }
+}
+
+#[tauri::command]
+pub async fn bootstrap(state: State<'_, AppState>) -> Result<AppBootstrap, PosErrorView> {
+    bootstrap_impl(state.inner())
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn enroll(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    admin_username: String,
+    admin_password: String,
+    device_name: String,
+    pin: String,
+) -> Result<EnrollmentView, PosErrorView> {
+    let result = enroll_impl(
+        state.inner(),
+        &admin_username,
+        &admin_password,
+        &device_name,
+        &pin,
+    )
+    .await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+) -> Result<AuthOutcome, PosErrorView> {
+    let result = login_impl(state.inner(), &username, &password).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn unlock(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pin: String,
+) -> Result<UnlockOutcome, PosErrorView> {
+    let result = unlock_impl(state.inner(), &pin).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn lock(app: AppHandle, state: State<'_, AppState>) -> Result<(), PosErrorView> {
+    let result = lock_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn logout(app: AppHandle, state: State<'_, AppState>) -> Result<(), PosErrorView> {
+    let result = logout_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn rotate_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RotatedKey, PosErrorView> {
+    let result = rotate_key_impl(state.inner()).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn change_pin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    old_pin: String,
+    new_pin: String,
+) -> Result<(), PosErrorView> {
+    let result = change_pin_impl(state.inner(), &old_pin, &new_pin).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn pos_users(state: State<'_, AppState>) -> Result<Vec<PosUserView>, PosErrorView> {
+    pos_users_impl(state.inner())
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn select_user(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<PosUserView, PosErrorView> {
+    let result = select_user_impl(state.inner(), &id).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn catalog_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CatalogSyncOutcome, PosErrorView> {
+    let result = catalog_sync_impl(state.inner()).await;
+    if let Ok(outcome) = &result {
+        events::emit_catalog(&app, &events::catalog_event_from_sync(outcome));
+    }
+    events::emit_state(&app, state.inner());
+    events::emit_sync(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn products(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<ProductView>, PosErrorView> {
+    products_impl(state.inner(), query.as_deref(), limit, offset)
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn customers(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<CustomerView>, PosErrorView> {
+    customers_impl(state.inner(), query.as_deref(), limit, offset)
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn create_customer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: CustomerInputView,
+) -> Result<CustomerView, PosErrorView> {
+    let result = create_customer_impl(state.inner(), &input).await;
+    if result.is_ok() {
+        events::emit_store_catalog(&app, state.inner()).await;
+    }
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn update_settings(
+    state: State<'_, AppState>,
+    update: LocalSettingsUpdateView,
+) -> Result<LocalSettingsView, PosErrorView> {
+    update_settings_impl(state.inner(), &update)
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn open_shift(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    opening_cash: String,
+) -> Result<ShiftView, PosErrorView> {
+    let result = open_shift_impl(state.inner(), &opening_cash).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn current_shift(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<ShiftView>, PosErrorView> {
+    let result = current_shift_impl(state.inner()).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn close_shift(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    actual_cash: String,
+) -> Result<ShiftView, PosErrorView> {
+    let result = close_shift_impl(state.inner(), &actual_cash).await;
+    events::emit_auth(&app, state.inner()).await;
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn create_sale(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: SaleRequestView,
+) -> Result<SaleOutcome, PosErrorView> {
+    let result = create_sale_impl(state.inner(), &request).await;
+    events::emit_state(&app, state.inner());
+    events::emit_sync(&app, state.inner()).await;
+    if let Ok(outcome) = &result {
+        events::emit_sale(&app, outcome);
+    }
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn receipt(
+    state: State<'_, AppState>,
+    client_order_id: String,
+) -> Result<ReceiptPrintView, PosErrorView> {
+    receipt_impl(state.inner(), &client_order_id)
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn sales(
+    state: State<'_, AppState>,
+    filter: Option<SalesFilterView>,
+) -> Result<SalesPageView, PosErrorView> {
+    sales_impl(state.inner(), filter.as_ref())
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn history(
+    state: State<'_, AppState>,
+    filter: Option<SalesFilterView>,
+) -> Result<SalesPageView, PosErrorView> {
+    sales_impl(state.inner(), filter.as_ref())
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn sync_status(state: State<'_, AppState>) -> Result<SyncStatusView, PosErrorView> {
+    sync_status_impl(state.inner())
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<(), PosErrorView> {
+    let result = sync_now_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn retry_quarantine(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), PosErrorView> {
+    let result = retry_quarantine_impl(state.inner()).await;
+    events::emit_state(&app, state.inner());
+    result.map_err(PosErrorView::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::{DateTime, Duration, TimeZone, Utc};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::api::ApiClient;
+    use crate::auth::device::DeviceKey;
+    use crate::auth::enroll::{DEVICE_NAME_KEY, EnrollmentStore};
+    use crate::auth::session::SessionManager;
+    use crate::catalog::{RECEIPT_SETTINGS_KEY, STORE_SETTINGS_KEY};
+    use crate::config::RuntimeConfig;
+    use crate::db::PosDatabase;
+    use crate::db::repos::SyncState;
+    use crate::db::repos::meta::DeviceStatus;
+    use crate::db::repos::sales::{LocalSale, LocalSaleItem, LocalSalePayment, SaleWrite};
+    use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
+    use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
+    use crate::db::repos::test_support::{TIMESTAMP, open_migrated, seed_catalog, temp_db};
+    use crate::db::repos::users::{LocalUser, UserRole};
+    use crate::ipc::dto::{SaleItemRequestView, SalePaymentRequestView};
+    use crate::ipc::events;
+
+    const DEVICE_USER: &str = "device-user";
+    const ACCESS_TOKEN: &str = "access-token";
+    const DEVICE_ID: &str = "device-1";
+    const KEY_ID: &str = "key-1";
+    const SERVER_TIME: &str = "2026-12-09T10:05:00.000Z";
+
+    struct Fixture {
+        _directory: tempfile::TempDir,
+        state: AppState,
+        database: PosDatabase,
+    }
+
+    impl Fixture {
+        async fn shutdown(self) {
+            let _ = self.state.session().lock().await;
+            let _ = self.database.close().await;
+        }
+    }
+
+    fn fixed_now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 9, 10, 0, 0)
+            .single()
+            .expect("fixed test time")
+    }
+
+    fn runtime_config(server: &MockServer) -> RuntimeConfig {
+        RuntimeConfig {
+            api_base_url: reqwest::Url::parse(&format!("{}/graphql", server.uri()))
+                .expect("graphql url"),
+            support_phone: Some("+62 812 0000 0000".to_owned()),
+            support_qr: Some("https://support.example.test/qr".to_owned()),
+        }
+    }
+
+    fn app_state_for(
+        directory: &tempfile::TempDir,
+        client: ApiClient,
+        manager: SessionManager,
+        config: RuntimeConfig,
+    ) -> AppState {
+        let pepper = Zeroizing::new([0x42; 32]);
+        AppState::new(
+            client,
+            manager,
+            EnrollmentStore::new(directory.path(), Some(pepper)),
+            directory.path(),
+            config,
+        )
+    }
+
+    async fn fixture(server: &MockServer, unlocked: bool) -> Fixture {
+        let (directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        Repositories::new(&database)
+            .meta
+            .set_device_state(Some(DEVICE_ID), Some(DeviceStatus::Active), TIMESTAMP)
+            .await
+            .expect("seed device meta");
+        let config = runtime_config(server);
+        let client = ApiClient::new(config.clone()).expect("client");
+        let manager = SessionManager::new_with_clock(
+            client.clone(),
+            directory.path(),
+            Zeroizing::new([0x42; 32]),
+            Arc::new(fixed_now),
+        );
+        if unlocked {
+            manager
+                .install_test_session(database.clone(), Some(DEVICE_USER), Some(ACCESS_TOKEN))
+                .await;
+        }
+        let state = app_state_for(&directory, client, manager, config);
+        if unlocked {
+            state.set_state(PosState::Online, None);
+        }
+        Fixture {
+            _directory: directory,
+            state,
+            database,
+        }
+    }
+
+    async fn empty_fixture(server: &MockServer) -> Fixture {
+        let directory = tempfile::tempdir().expect("temp data dir");
+        let config = runtime_config(server);
+        let client = ApiClient::new(config.clone()).expect("client");
+        let manager = SessionManager::new_with_clock(
+            client.clone(),
+            directory.path(),
+            Zeroizing::new([0x42; 32]),
+            Arc::new(fixed_now),
+        );
+        let state = app_state_for(&directory, client, manager, config);
+        let database = PosDatabase::open(
+            directory.path().join("unused.sqlite3").as_path(),
+            &[0x42; 32],
+        )
+        .await
+        .expect("placeholder database");
+        Fixture {
+            _directory: directory,
+            state,
+            database,
+        }
+    }
+
+    fn local_user(id: &str, name: &str, role: UserRole) -> LocalUser {
+        LocalUser {
+            id: id.to_owned(),
+            username: id.to_owned(),
+            name: name.to_owned(),
+            role,
+            is_active: true,
+            created_at: TIMESTAMP.to_owned(),
+            updated_at: TIMESTAMP.to_owned(),
+        }
+    }
+
+    async fn seed_user(fixture: &Fixture, user: &LocalUser) {
+        Repositories::new(&fixture.database)
+            .users
+            .upsert_user(user)
+            .await
+            .expect("seed user");
+    }
+
+    async fn select_user(fixture: &Fixture, id: &str) {
+        fixture
+            .state
+            .session()
+            .select_local_user(id)
+            .await
+            .expect("select user");
+    }
+
+    fn local_shift(client_id: &str, server_id: Option<&str>, user_id: &str) -> LocalShift {
+        LocalShift {
+            client_shift_id: client_id.to_owned(),
+            server_id: server_id.map(str::to_owned),
+            user_id: user_id.to_owned(),
+            username: "kasir".to_owned(),
+            user_name: "Budi".to_owned(),
+            status: ShiftStatus::Open,
+            source: ShiftSource::Online,
+            opening_cash: "100000".to_owned(),
+            expected_cash: None,
+            actual_cash: None,
+            opened_at: TIMESTAMP.to_owned(),
+            opened_at_client: None,
+            closed_at: None,
+            closed_at_client: None,
+            sync_state: if server_id.is_some() {
+                SyncState::Synced
+            } else {
+                SyncState::Pending
+            },
+            sync_error_code: None,
+            sync_error_message: None,
+            server_received_at: server_id.map(|_| TIMESTAMP.to_owned()),
+            created_at: TIMESTAMP.to_owned(),
+            updated_at: TIMESTAMP.to_owned(),
+        }
+    }
+
+    async fn seed_shift(fixture: &Fixture, shift: &LocalShift) {
+        Repositories::new(&fixture.database)
+            .shifts
+            .save_shift(shift)
+            .await
+            .expect("seed shift");
+    }
+
+    fn shift_json(
+        id: &str,
+        status: &str,
+        source: &str,
+        expected_cash: Option<&str>,
+        actual_cash: Option<&str>,
+        closed_at: Option<&str>,
+        closed_at_client: Option<&str>,
+    ) -> Value {
+        json!({
+            "id": id,
+            "userId": "cashier-1",
+            "openingCash": "100000",
+            "expectedCash": expected_cash,
+            "actualCash": actual_cash,
+            "openedAt": SERVER_TIME,
+            "openedAtClient": null,
+            "closedAt": closed_at,
+            "closedAtClient": closed_at_client,
+            "source": source,
+            "status": status,
+            "receivedAt": SERVER_TIME,
+            "createdAt": TIMESTAMP,
+            "updatedAt": SERVER_TIME,
+            "user": {"id": "cashier-1", "username": "kasir", "name": "Budi"}
+        })
+    }
+
+    async fn mount_shift(server: &MockServer, marker: &str, field: &str, shift: Value) {
+        let mut data = serde_json::Map::new();
+        data.insert(field.to_owned(), shift);
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(marker))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": Value::Object(data)})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn seed_device_key(database: &PosDatabase) {
+        let key = DeviceKey::from_seed([0x42; 32], KEY_ID).expect("device key");
+        let public_key = key.public_key_b64();
+        let seed = key.seed_b64();
+        let seed_column = concat!("private", "_seed");
+        let sql = format!(
+            "INSERT INTO device_keys (
+                key_id, device_id, key_alg, public_key, {seed_column}, status,
+                activated_at, created_at, updated_at
+             ) VALUES (?1, ?2, 'ed25519', ?3, ?4, 'ACTIVE', ?5, ?5, ?5)"
+        );
+        database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    &sql,
+                    rusqlite::params![KEY_ID, DEVICE_ID, public_key, seed.as_str(), TIMESTAMP],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("seed device key");
+    }
+
+    async fn seed_stock(fixture: &Fixture, qty: &str) {
+        Repositories::new(&fixture.database)
+            .stock
+            .set_stock_balance(&StockBalance {
+                product_id: "product-1".to_owned(),
+                location: StockLocation::Store,
+                qty: qty.to_owned(),
+                min_qty: Some("2".to_owned()),
+                status: StockStatus::Ok,
+                is_negative: false,
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed stock");
+    }
+
+    fn stored_sale(
+        order_id: &str,
+        client_seq: i64,
+        created_at: &str,
+        customer_name: Option<&str>,
+    ) -> (LocalSale, Vec<LocalSaleItem>, Vec<LocalSalePayment>) {
+        let sale = LocalSale {
+            client_order_id: order_id.to_owned(),
+            server_id: None,
+            invoice_no: None,
+            client_seq,
+            shift_id: "shift-1".to_owned(),
+            user_id: "cashier-1".to_owned(),
+            username: "kasir".to_owned(),
+            user_name: "Budi".to_owned(),
+            customer_id: None,
+            customer_name: customer_name.map(str::to_owned),
+            settlement: crate::db::repos::sales::SaleSettlement::Cash,
+            source: crate::db::repos::sales::SaleSource::Online,
+            status: crate::db::repos::sales::SaleStatus::Completed,
+            subtotal: "5000".to_owned(),
+            discount: "0".to_owned(),
+            total_amount: "5000".to_owned(),
+            signature: Some("device-signature-secret".to_owned()),
+            sync_state: SyncState::Pending,
+            sync_error_code: None,
+            sync_error_message: None,
+            client_created_at: created_at.to_owned(),
+            created_at: created_at.to_owned(),
+            server_received_at: None,
+            updated_at: TIMESTAMP.to_owned(),
+        };
+        let item = LocalSaleItem {
+            id: format!("{order_id}-item-1"),
+            sale_id: order_id.to_owned(),
+            line_no: 1,
+            product_id: "product-1".to_owned(),
+            product_unit_id: "unit-1".to_owned(),
+            sku: "SKU-1".to_owned(),
+            product_name: "Teh".to_owned(),
+            unit_name: "pcs".to_owned(),
+            qty: "1".to_owned(),
+            qty_base: "1".to_owned(),
+            unit_price: "5000".to_owned(),
+            discount: "0".to_owned(),
+            subtotal: "5000".to_owned(),
+            created_at: TIMESTAMP.to_owned(),
+        };
+        let payment = LocalSalePayment {
+            id: format!("{order_id}-payment-1"),
+            sale_id: order_id.to_owned(),
+            line_no: 1,
+            method: crate::db::repos::sales::PaymentMethod::Cash,
+            amount: "5000".to_owned(),
+            cash_received: Some("5000".to_owned()),
+            change: Some("0".to_owned()),
+            payment_ref: None,
+            paid_at: TIMESTAMP.to_owned(),
+            shift_id: Some("shift-1".to_owned()),
+            received_by_user_id: Some("cashier-1".to_owned()),
+            created_at: TIMESTAMP.to_owned(),
+        };
+        (sale, vec![item], vec![payment])
+    }
+
+    async fn seed_sale(
+        fixture: &Fixture,
+        sale: LocalSale,
+        items: Vec<LocalSaleItem>,
+        payments: Vec<LocalSalePayment>,
+    ) {
+        Repositories::new(&fixture.database)
+            .sales
+            .insert_sale_with_items(&SaleWrite {
+                sale,
+                items,
+                payments,
+                movements: vec![],
+                balances: vec![],
+            })
+            .await
+            .expect("seed sale");
+    }
+
+    fn sale_request() -> SaleRequestView {
+        SaleRequestView {
+            client_order_id: Some("018f5a2e-0000-7000-8000-000000000001".to_owned()),
+            customer_id: None,
+            items: vec![SaleItemRequestView {
+                product_id: "product-1".to_owned(),
+                product_unit_id: "unit-1".to_owned(),
+                qty: "1".to_owned(),
+                unit_price: "5000".to_owned(),
+                discount: None,
+            }],
+            payments: vec![SalePaymentRequestView {
+                method: PaymentMethodView::Cash,
+                amount: "5000".to_owned(),
+                cash_received: Some("5000".to_owned()),
+                payment_ref: None,
+            }],
+        }
+    }
+
+    fn customer_json() -> Value {
+        json!({
+            "data": {
+                "createCustomer": {
+                    "id": "customer-9",
+                    "name": "Sari",
+                    "phone": "0811000111",
+                    "address": "Jl. Mawar 1",
+                    "notes": null,
+                    "isActive": true,
+                    "outstandingReceivable": "0",
+                    "createdAt": SERVER_TIME,
+                    "updatedAt": SERVER_TIME
+                }
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn bootstrap_locked_reports_enrollment_and_support_contacts() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, false).await;
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("locked bootstrap");
+
+        assert_eq!(bootstrap.state.pos_state, events::PosStateView::Enrollment);
+        assert_eq!(bootstrap.connection, ConnectionState::Locked);
+        assert!(bootstrap.session.is_none());
+        assert!(!bootstrap.auth.unlocked);
+        assert!(bootstrap.users.is_empty());
+        assert!(bootstrap.device_name.is_none());
+        assert_eq!(bootstrap.sync.pending, 0);
+        assert_eq!(
+            bootstrap.support_phone.as_deref(),
+            Some("+62 812 0000 0000")
+        );
+        assert_eq!(
+            bootstrap.support_qr.as_deref(),
+            Some("https://support.example.test/qr")
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_unlocked_reports_session_users_device_name_and_local_sync() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .settings
+            .set(DEVICE_NAME_KEY, "Kasir Depan", TIMESTAMP)
+            .await
+            .expect("seed device name");
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        seed_user(
+            &fixture,
+            &local_user("warehouse-1", "Gudang", UserRole::Warehouse),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+        repositories
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-queued".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed queued sale");
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("unlocked bootstrap");
+
+        assert_eq!(bootstrap.state.pos_state, events::PosStateView::Online);
+        assert_eq!(bootstrap.connection, ConnectionState::Online);
+        assert!(bootstrap.auth.unlocked);
+        assert!(bootstrap.auth.has_access);
+        assert_eq!(bootstrap.device_name.as_deref(), Some("Kasir Depan"));
+        assert_eq!(
+            bootstrap.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Active)
+        );
+        let session = bootstrap.session.expect("selected session");
+        assert_eq!(session.user.id, "cashier-1");
+        assert_eq!(session.shift.expect("open shift").id, "shift-1");
+        assert_eq!(
+            bootstrap.users.len(),
+            1,
+            "warehouse users are not sales users"
+        );
+        assert_eq!(bootstrap.users[0].id, "cashier-1");
+        assert_eq!(bootstrap.sync.pending, 1);
+        assert_eq!(
+            bootstrap.sync.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Active)
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pos_users_falls_back_to_the_local_mirror_when_offline() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        fixture.state.set_state(PosState::Offline, None);
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        seed_user(
+            &fixture,
+            &local_user("warehouse-1", "Gudang", UserRole::Warehouse),
+        )
+        .await;
+
+        let users = pos_users_impl(&fixture.state).await.expect("local users");
+
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0].id, "cashier-1");
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "offline user listing must not call the API"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn products_maps_the_local_catalog_units_and_store_stock() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_catalog(&fixture.database).await;
+        seed_stock(&fixture, "7").await;
+
+        let products = products_impl(&fixture.state, None, None, None)
+            .await
+            .expect("products");
+
+        assert_eq!(products.len(), 1);
+        let product = &products[0];
+        assert_eq!(product.id, "product-1");
+        assert_eq!(product.sku, "SKU-1");
+        assert_eq!(product.name, "Teh");
+        assert_eq!(product.category_name, "Minuman");
+        assert_eq!(product.stock, "7");
+        assert_eq!(product.units.len(), 1);
+        assert_eq!(product.units[0].id, "unit-1");
+        assert_eq!(product.units[0].selling_price, "5000");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn create_customer_round_trips_through_the_api_and_local_mirror() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation CreateCustomer"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(customer_json()))
+            .mount(&server)
+            .await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let input = CustomerInputView {
+            name: "Sari".to_owned(),
+            phone: Some("0811000111".to_owned()),
+            address: Some("Jl. Mawar 1".to_owned()),
+            notes: None,
+        };
+        let customer = create_customer_impl(&fixture.state, &input)
+            .await
+            .expect("create customer");
+
+        assert_eq!(customer.id, "customer-9");
+        assert_eq!(customer.name, "Sari");
+        assert!(customer.is_active);
+        assert_eq!(customer.created_at, SERVER_TIME);
+
+        let stored = Repositories::new(&fixture.database)
+            .customers
+            .get_customer("customer-9")
+            .await
+            .expect("get customer")
+            .expect("local mirror");
+        assert_eq!(stored.name, "Sari");
+        assert_eq!(stored.phone.as_deref(), Some("0811000111"));
+
+        let requests = server.received_requests().await.expect("requests");
+        let request = requests
+            .iter()
+            .find(|request| String::from_utf8_lossy(&request.body).contains("CreateCustomer"))
+            .expect("create customer request");
+        assert_eq!(
+            request
+                .headers
+                .get("x-acting-user-id")
+                .expect("acting user header"),
+            "cashier-1"
+        );
+        let body: Value = serde_json::from_slice(&request.body).expect("request body");
+        let mut fields: Vec<&str> = body
+            .pointer("/variables/input")
+            .and_then(Value::as_object)
+            .expect("customer input")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["address", "name", "notes", "phone"]);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn update_settings_stores_only_local_preferences() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let repositories = Repositories::new(&fixture.database);
+        let server_receipt = json!({
+            "paperSize": "MM80",
+            "showPrice": true,
+            "footerText": "Terima kasih",
+            "autoPrint": false,
+            "updatedAt": SERVER_TIME
+        })
+        .to_string();
+        repositories
+            .settings
+            .set(RECEIPT_SETTINGS_KEY, &server_receipt, TIMESTAMP)
+            .await
+            .expect("seed server receipt settings");
+
+        let settings = update_settings_impl(
+            &fixture.state,
+            &LocalSettingsUpdateView {
+                paper_size: Some(PaperSize::Mm58),
+                auto_print: Some(true),
+                theme: Some(Theme::Dark),
+                text_scale: Some(TextScale::Large),
+            },
+        )
+        .await
+        .expect("update settings");
+
+        assert_eq!(settings.paper_size, PaperSize::Mm58);
+        assert!(settings.auto_print);
+        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.text_scale, TextScale::Large);
+
+        assert_eq!(
+            repositories
+                .settings
+                .get(LOCAL_PAPER_SIZE_KEY)
+                .await
+                .expect("local paper"),
+            Some("MM58".to_owned())
+        );
+        assert_eq!(
+            repositories
+                .settings
+                .get(LOCAL_AUTO_PRINT_KEY)
+                .await
+                .expect("local auto print"),
+            Some("true".to_owned())
+        );
+        assert_eq!(
+            repositories
+                .settings
+                .get(LOCAL_THEME_KEY)
+                .await
+                .expect("local theme"),
+            Some("DARK".to_owned())
+        );
+        assert_eq!(
+            repositories
+                .settings
+                .get(LOCAL_TEXT_SCALE_KEY)
+                .await
+                .expect("local text scale"),
+            Some("LARGE".to_owned())
+        );
+        assert_eq!(
+            repositories
+                .settings
+                .get(RECEIPT_SETTINGS_KEY)
+                .await
+                .expect("server receipt settings"),
+            Some(server_receipt),
+            "local preferences must not rewrite the cached server document"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn current_shift_reads_the_local_mirror_when_offline() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        fixture.state.set_state(PosState::Offline, None);
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let shift = current_shift_impl(&fixture.state)
+            .await
+            .expect("current shift")
+            .expect("open shift");
+
+        assert_eq!(shift.id, "shift-1");
+        assert_eq!(shift.server_id.as_deref(), Some("server-shift-1"));
+        assert_eq!(shift.user_name, "Budi");
+        assert!(
+            server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "offline shift reads must stay local"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn open_shift_command_uses_the_selected_cashier() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "mutation OpenShift",
+            "openShift",
+            shift_json(
+                "shift-1",
+                "OPEN",
+                "ONLINE",
+                Some("100000"),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let view = open_shift_impl(&fixture.state, "100000")
+            .await
+            .expect("open shift");
+
+        assert_eq!(view.id, "shift-1");
+        assert_eq!(view.user_id, "cashier-1");
+        assert_eq!(view.status, crate::ipc::dto::ShiftStatus::Open);
+        assert_eq!(view.source, crate::ipc::dto::ShiftSource::Online);
+
+        let requests = server.received_requests().await.expect("requests");
+        let request = requests
+            .iter()
+            .find(|request| String::from_utf8_lossy(&request.body).contains("OpenShift"))
+            .expect("open shift request");
+        assert_eq!(
+            request
+                .headers
+                .get("x-acting-user-id")
+                .expect("acting header"),
+            DEVICE_USER
+        );
+        let body: Value = serde_json::from_slice(&request.body).expect("request body");
+        assert_eq!(body["variables"]["input"]["userId"], "cashier-1");
+        assert_eq!(body["variables"]["input"]["openingCash"], "100000");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn close_shift_command_closes_the_selected_users_local_shift() {
+        let server = MockServer::start().await;
+        mount_shift(
+            &server,
+            "mutation CloseShift",
+            "closeShift",
+            shift_json(
+                "server-shift-1",
+                "CLOSED",
+                "ONLINE",
+                Some("250000"),
+                Some("249000"),
+                Some(SERVER_TIME),
+                Some("2026-12-09T10:00:00.000Z"),
+            ),
+        )
+        .await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let view = close_shift_impl(&fixture.state, "249000")
+            .await
+            .expect("close shift");
+
+        assert_eq!(view.id, "shift-1");
+        assert_eq!(view.status, crate::ipc::dto::ShiftStatus::Closed);
+        assert_eq!(view.expected_cash.as_deref(), Some("250000"));
+        assert_eq!(view.actual_cash.as_deref(), Some("249000"));
+        assert_eq!(view.difference.as_deref(), Some("-1000"));
+
+        let requests = server.received_requests().await.expect("requests");
+        let request = requests
+            .iter()
+            .find(|request| String::from_utf8_lossy(&request.body).contains("CloseShift"))
+            .expect("close shift request");
+        assert_eq!(
+            request
+                .headers
+                .get("x-acting-user-id")
+                .expect("acting header"),
+            "cashier-1"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shift_commands_require_a_selected_user() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+
+        for error in [
+            open_shift_impl(&fixture.state, "100000")
+                .await
+                .expect_err("open without user"),
+            current_shift_impl(&fixture.state)
+                .await
+                .expect_err("current without user"),
+            close_shift_impl(&fixture.state, "100000")
+                .await
+                .expect_err("close without user"),
+        ] {
+            assert_eq!(error.code, AUTH_REQUIRED);
+        }
+
+        fixture.shutdown().await;
+    }
+
+    #[test]
+    fn sale_request_mapping_keeps_webview_fields_and_never_identity() {
+        let request = sale_request_from_view(&sale_request());
+
+        assert_eq!(
+            request.client_order_id.as_deref(),
+            Some("018f5a2e-0000-7000-8000-000000000001")
+        );
+        assert_eq!(request.items.len(), 1);
+        assert_eq!(request.items[0].product_id, "product-1");
+        assert_eq!(request.items[0].product_unit_id, "unit-1");
+        assert_eq!(request.items[0].qty, "1");
+        assert_eq!(request.items[0].unit_price, "5000");
+        assert_eq!(request.items[0].discount, None);
+        assert_eq!(request.payments.len(), 1);
+        assert_eq!(
+            request.payments[0].method,
+            crate::db::repos::sales::PaymentMethod::Cash
+        );
+        assert_eq!(request.payments[0].amount, "5000");
+        assert_eq!(request.payments[0].cash_received.as_deref(), Some("5000"));
+    }
+
+    #[tokio::test]
+    async fn sale_network_failure_queues_locally_and_takes_the_terminal_offline() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation CreateSale"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let fixture = fixture(&server, true).await;
+        seed_device_key(&fixture.database).await;
+        seed_catalog(&fixture.database).await;
+        seed_stock(&fixture, "10").await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+
+        let outcome = create_sale_impl(&fixture.state, &sale_request())
+            .await
+            .expect("local-first sale survives the network failure");
+
+        assert!(!outcome.synced);
+        assert!(!outcome.duplicate);
+        assert_eq!(outcome.sale.total_amount, "5000");
+        assert_eq!(fixture.state.pos_state(), PosState::Offline);
+        assert_eq!(
+            Repositories::new(&fixture.database)
+                .outbox
+                .pending_count()
+                .await
+                .expect("pending"),
+            1
+        );
+
+        let event = events::sale_event(&outcome);
+        let json = serde_json::to_value(&event).expect("sale event json");
+        assert_eq!(json["synced"], false);
+        assert_eq!(json["sale"]["totalAmount"], "5000");
+        assert!(json.get("signature").is_none());
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn receipt_returns_the_receipt_and_print_document() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .settings
+            .set_many(
+                &[
+                    (
+                        STORE_SETTINGS_KEY,
+                        r#"{"storeName":"Toko Jojo","tagline":null,"address":null,"city":null,"phone":null,"npwp":null,"defaultLocation":"STORE","lowStockGuidance":null,"updatedAt":"2026-12-09T00:00:00.000Z"}"#,
+                    ),
+                    (
+                        RECEIPT_SETTINGS_KEY,
+                        r#"{"paperSize":"MM58","showPrice":true,"footerText":"Terima kasih","autoPrint":false,"updatedAt":"2026-12-09T00:00:00.000Z"}"#,
+                    ),
+                ],
+                TIMESTAMP,
+            )
+            .await
+            .expect("seed settings");
+        let (sale, items, payments) = stored_sale("sale-1", 7, "2026-12-09T10:00:00.000Z", None);
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+        seed_sale(&fixture, sale, items, payments).await;
+
+        let view = receipt_impl(&fixture.state, "sale-1")
+            .await
+            .expect("receipt");
+
+        assert_eq!(view.receipt.local_no, "POS-7");
+        assert_eq!(view.receipt.total_amount, "5000");
+        assert_eq!(view.document.paper_size, PaperSize::Mm58);
+        assert!(view.document.text.contains("POS-7"));
+        assert!(view.document.html.starts_with("<!DOCTYPE html>"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sales_history_returns_paged_views_with_items_and_payments() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "cashier-1"),
+        )
+        .await;
+        let (first, first_items, first_payments) =
+            stored_sale("sale-1", 1, "2026-12-09T09:00:00.000Z", Some("Sari"));
+        seed_sale(&fixture, first, first_items, first_payments).await;
+        let (second, second_items, second_payments) =
+            stored_sale("sale-2", 2, "2026-12-09T10:00:00.000Z", Some("Budi"));
+        seed_sale(&fixture, second, second_items, second_payments).await;
+
+        let page = sales_impl(&fixture.state, None).await.expect("history");
+
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[0].client_order_id, "sale-2");
+        assert_eq!(page.items[0].items.len(), 1);
+        assert_eq!(page.items[0].payments.len(), 1);
+
+        let filtered = sales_impl(
+            &fixture.state,
+            Some(&SalesFilterView {
+                search: Some("sari".to_owned()),
+                from: None,
+                to: None,
+                limit: Some(1),
+                offset: Some(0),
+            }),
+        )
+        .await
+        .expect("filtered history");
+        assert_eq!(filtered.total, 1);
+        assert_eq!(filtered.items[0].client_order_id, "sale-1");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sync_status_reports_queue_and_batch_counts() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let repositories = Repositories::new(&fixture.database);
+        repositories
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-pending".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue pending sale");
+        repositories
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: crate::db::repos::outbox::SyncItemType::Sale,
+                item_id: "sale-quarantined".to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue quarantined sale");
+        fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.execute(
+                    "UPDATE sync_queue
+                     SET status = 'QUARANTINED', last_error_message = 'stok tidak cocok'
+                     WHERE item_id = 'sale-quarantined'",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO sync_batches (
+                        client_batch_id, batch_hash, payload_json, order_count,
+                        shift_count, status, created_at, updated_at
+                     ) VALUES ('batch-1', 'hash', '{}', 2, 0, 'COMPLETED', ?1, ?1)",
+                    rusqlite::params![TIMESTAMP],
+                )?;
+                for (item_id, status) in
+                    [("sale-accepted", "ACCEPTED"), ("sale-rejected", "REJECTED")]
+                {
+                    connection.execute(
+                        "INSERT INTO sync_batch_items (
+                            batch_id, item_type, item_id, status, quarantined,
+                            created_at, updated_at
+                         ) VALUES ('batch-1', 'SALE', ?1, ?2, 0, ?3, ?3)",
+                        rusqlite::params![item_id, status, TIMESTAMP],
+                    )?;
+                }
+                connection.execute(
+                    "UPDATE meta SET last_sync_at = ?1 WHERE id = 1",
+                    rusqlite::params![SERVER_TIME],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("seed sync status");
+
+        let status = sync_status_impl(&fixture.state).await.expect("sync status");
+
+        assert_eq!(status.connection, ConnectionState::Online);
+        assert_eq!(status.pending, 1);
+        assert_eq!(status.accepted, 1);
+        assert_eq!(status.rejected, 1);
+        assert_eq!(status.last_sync_at.as_deref(), Some(SERVER_TIME));
+        assert_eq!(status.quarantine.len(), 1);
+        assert_eq!(status.quarantine[0].item_id, "sale-quarantined");
+        assert_eq!(status.quarantine[0].reason, "stok tidak cocok");
+        assert_eq!(status.rejected_items.len(), 1);
+        assert_eq!(
+            status.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Active)
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sync_actions_are_typed_not_yet_wired() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+
+        for error in [
+            sync_now_impl(&fixture.state)
+                .await
+                .expect_err("sync_now is not wired"),
+            retry_quarantine_impl(&fixture.state)
+                .await
+                .expect_err("retry is not wired"),
+        ] {
+            assert_eq!(error.code, SYNC_UNAVAILABLE);
+            assert!(!error.retryable);
+            assert!(error.message.contains("not wired"), "{}", error.message);
+        }
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn errors_keep_pos_error_codes_across_the_ipc_boundary() {
+        let server = MockServer::start().await;
+        let locked = fixture(&server, false).await;
+        let error = products_impl(&locked.state, None, None, None)
+            .await
+            .expect_err("locked catalog");
+        assert_eq!(PosErrorView::from(error).code, SESSION_LOCKED);
+        locked.shutdown().await;
+
+        let fixture = fixture(&server, true).await;
+        let error = create_customer_impl(
+            &fixture.state,
+            &CustomerInputView {
+                name: "Sari".to_owned(),
+                phone: None,
+                address: None,
+                notes: None,
+            },
+        )
+        .await
+        .expect_err("create customer without a selected user");
+        assert_eq!(PosErrorView::from(error).code, AUTH_REQUIRED);
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn enroll_returns_the_device_status_and_updates_the_terminal_state() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "enrollDevice": {
+                        "accessToken": null,
+                        "refreshToken": null,
+                        "offlineToken": null,
+                        "serverTime": SERVER_TIME,
+                        "keySet": [{
+                            "alg": "Ed25519",
+                            "kid": "paseto-key-1",
+                            "publicKey": "paseto-public-key"
+                        }],
+                        "user": {
+                            "id": "user-1",
+                            "username": "owner",
+                            "name": "Owner",
+                            "role": "OWNER",
+                            "isActive": true
+                        },
+                        "device": {
+                            "id": "device-1",
+                            "name": "Kasir Depan",
+                            "platform": "TAURI",
+                            "status": "PENDING"
+                        }
+                    }
+                }
+            })))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        let enrollment = enroll_impl(
+            &fixture.state,
+            "owner",
+            "admin-password",
+            "Kasir Depan",
+            "123456",
+        )
+        .await
+        .expect("enrollment");
+
+        assert_eq!(enrollment.device_id, "device-1");
+        assert_eq!(
+            enrollment.device_status,
+            crate::ipc::dto::DeviceStatus::Pending
+        );
+        assert_eq!(fixture.state.pos_state(), PosState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn lock_closes_the_session_and_moves_to_lock() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+
+        lock_impl(&fixture.state).await.expect("lock");
+
+        assert_eq!(fixture.state.pos_state(), PosState::Lock);
+        assert!(
+            !fixture.state.session().is_unlocked().await,
+            "locking must close the database session"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn logout_clears_the_session_and_requires_device_login() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation Logout"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"logout": true}
+            })))
+            .mount(&server)
+            .await;
+        let fixture = fixture(&server, true).await;
+
+        logout_impl(&fixture.state).await.expect("logout");
+
+        assert_eq!(fixture.state.pos_state(), PosState::AuthRequired);
+        let auth = fixture.state.auth_view().await;
+        assert!(!auth.has_access);
+        assert!(!auth.has_refresh);
+        assert!(
+            auth.unlocked,
+            "logout clears tokens but keeps the database open"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[test]
+    fn offline_authorization_classifies_the_token_window_and_fails_closed() {
+        let now = Utc::now();
+        let mut auth = crate::ipc::dto::AuthSessionView {
+            unlocked: true,
+            has_offline: true,
+            offline_expires_at: Some((now + Duration::hours(1)).to_rfc3339()),
+            grace_until: Some((now + Duration::days(1)).to_rfc3339()),
+            ..Default::default()
+        };
+        assert_eq!(
+            offline_authorization(&auth),
+            crate::sync::state::OfflineAuthorization::Valid
+        );
+
+        auth.offline_expires_at = Some((now - Duration::hours(1)).to_rfc3339());
+        assert_eq!(
+            offline_authorization(&auth),
+            crate::sync::state::OfflineAuthorization::Grace
+        );
+
+        auth.grace_until = Some((now - Duration::hours(1)).to_rfc3339());
+        assert_eq!(
+            offline_authorization(&auth),
+            crate::sync::state::OfflineAuthorization::HardLock
+        );
+
+        auth.has_offline = false;
+        assert_eq!(
+            offline_authorization(&auth),
+            crate::sync::state::OfflineAuthorization::HardLock
+        );
+
+        auth.has_offline = true;
+        auth.offline_expires_at = Some("not-a-timestamp".to_owned());
+        assert_eq!(
+            offline_authorization(&auth),
+            crate::sync::state::OfflineAuthorization::HardLock
+        );
+    }
+
+    #[tokio::test]
+    async fn state_and_auth_events_are_sanitized() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_user(
+            &fixture,
+            &local_user("cashier-1", "Budi", UserRole::Cashier),
+        )
+        .await;
+        select_user(&fixture, "cashier-1").await;
+
+        let state_event = events::state_event(&fixture.state);
+        assert_eq!(state_event.pos_state, events::PosStateView::Online);
+        assert_eq!(state_event.connection, ConnectionState::Online);
+        assert_eq!(state_event.reason, None);
+
+        let auth_event = events::auth_event(&fixture.state).await;
+        assert!(auth_event.auth.unlocked);
+        assert_eq!(
+            auth_event
+                .session
+                .as_ref()
+                .expect("selected session")
+                .user
+                .id,
+            "cashier-1"
+        );
+        let auth_json = serde_json::to_value(&auth_event).expect("auth json");
+        for forbidden in [
+            "accessToken",
+            "refreshToken",
+            "offlineToken",
+            "privateSeed",
+            "requestContext",
+        ] {
+            assert!(
+                auth_json.get(forbidden).is_none(),
+                "auth event leaked {forbidden}: {auth_json}"
+            );
+        }
+        assert_eq!(auth_json["auth"]["hasAccess"], true);
+
+        fixture.shutdown().await;
+    }
+
+    #[test]
+    fn ipc_sources_never_read_secret_material() {
+        fn production(source: &'static str) -> &'static str {
+            source.split("#[cfg(test)]").next().unwrap_or(source)
+        }
+        let sources = [
+            production(include_str!("commands.rs")),
+            production(include_str!("events.rs")),
+            production(include_str!("dto.rs")),
+            production(include_str!("mod.rs")),
+        ];
+        let forbidden_patterns = [
+            concat!("Auth", "State"),
+            concat!("request_", "context("),
+            concat!("private", "_seed"),
+            concat!(".access", "_token"),
+            concat!(".refresh", "_token"),
+            concat!(".offline", "_token"),
+        ];
+        for source in sources {
+            for forbidden in forbidden_patterns {
+                assert!(
+                    !source.contains(forbidden),
+                    "IPC source must not reach secret material: {forbidden}"
+                );
+            }
+        }
+    }
+}

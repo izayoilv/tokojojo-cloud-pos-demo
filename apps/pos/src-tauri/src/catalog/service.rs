@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::api::ApiClient;
-use crate::api::error::API_INVALID_RESPONSE;
+use crate::api::error::{API_INVALID_RESPONSE, VALIDATION_FAILED};
 use crate::api::operations::{
-    CatalogSync, Customers, ReceiptSettings as ReceiptSettingsQuery, StockBalances,
-    StoreSettings as StoreSettingsQuery, catalog_sync, customers, receipt_settings, stock_balances,
+    CatalogSync, CreateCustomer, Customers, ReceiptSettings as ReceiptSettingsQuery, StockBalances,
+    StoreSettings as StoreSettingsQuery, catalog_sync,
+    create_customer as create_customer_operation, customers, receipt_settings, stock_balances,
     store_settings,
 };
 use crate::auth::acting::ActingUser;
@@ -30,6 +31,7 @@ use crate::db::repos::catalog::{
 use crate::db::repos::customers::Customer;
 use crate::db::repos::meta::CacheState;
 use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
+use crate::db::repos::users::LocalUser;
 use crate::error::{AUTH_REQUIRED, PosError, STORAGE_FAILED};
 
 pub use crate::db::repos::settings::{RECEIPT_SETTINGS_KEY, STORE_SETTINGS_KEY};
@@ -50,6 +52,15 @@ impl Default for CatalogSyncOptions {
             max_pages: DEFAULT_MAX_PAGES,
         }
     }
+}
+
+/// Customer fields accepted from the POS UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewCustomer {
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -224,6 +235,58 @@ impl CatalogService {
             server_time,
         })
     }
+}
+
+/// Creates a customer online as the selected sales user and mirrors the result.
+///
+/// The webview supplies only customer fields; the acting user comes from the
+/// local selection policy and the device identity from the unlocked session.
+pub async fn create_customer(
+    client: &ApiClient,
+    session: &SessionManager,
+    selected: &LocalUser,
+    input: NewCustomer,
+) -> Result<Customer, PosError> {
+    let name = input.name.trim().to_owned();
+    if name.is_empty() {
+        return Err(PosError::new(
+            VALIDATION_FAILED,
+            "a customer name is required",
+        ));
+    }
+    let actor = ActingUser::for_customer_write(selected)?;
+    let context = session.request_context(Some(&actor)).await?;
+    let remote = client
+        .graphql::<CreateCustomer>(
+            &context,
+            create_customer_operation::Variables {
+                input: create_customer_operation::CustomerInput {
+                    address: input.address,
+                    name,
+                    notes: input.notes,
+                    phone: input.phone,
+                },
+            },
+        )
+        .await?
+        .create_customer;
+    let customer = Customer {
+        id: remote.id,
+        name: remote.name,
+        phone: remote.phone,
+        address: remote.address,
+        notes: remote.notes,
+        is_active: remote.is_active,
+        outstanding_receivable: remote.outstanding_receivable,
+        created_at: remote.created_at,
+        updated_at: remote.updated_at,
+    };
+    let database = session.database().await?;
+    Repositories::new(&database)
+        .customers
+        .upsert_customer(&customer)
+        .await?;
+    Ok(customer)
 }
 
 async fn fetch_snapshot(

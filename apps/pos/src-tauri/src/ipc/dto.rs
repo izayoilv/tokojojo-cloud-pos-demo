@@ -137,9 +137,9 @@ pub struct AuthSessionView {
     pub offline_expires_at: Option<String>,
     pub grace_until: Option<String>,
     pub server_time: Option<String>,
-    pub has_access_token: bool,
-    pub has_refresh_token: bool,
-    pub has_offline_token: bool,
+    pub has_access: bool,
+    pub has_refresh: bool,
+    pub has_offline: bool,
 }
 
 impl From<crate::auth::session::SessionView> for AuthSessionView {
@@ -154,9 +154,9 @@ impl From<crate::auth::session::SessionView> for AuthSessionView {
             offline_expires_at: view.offline_expires_at,
             grace_until: view.grace_until,
             server_time: view.server_time,
-            has_access_token: view.has_access_token,
-            has_refresh_token: view.has_refresh_token,
-            has_offline_token: view.has_offline_token,
+            has_access: view.has_access_token,
+            has_refresh: view.has_refresh_token,
+            has_offline: view.has_offline_token,
         }
     }
 }
@@ -751,7 +751,7 @@ mod tests {
             serde_json::json!("ACTIVE"),
             "auth views must map the sanitized device status"
         );
-        assert_eq!(auth_json["hasAccessToken"], serde_json::json!(true));
+        assert_eq!(auth_json["hasAccess"], serde_json::json!(true));
         for forbidden in [
             "accessToken",
             "refreshToken",
@@ -763,6 +763,70 @@ mod tests {
             assert!(
                 auth_json.get(forbidden).is_none(),
                 "auth view leaked {forbidden}: {auth_json}"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_status_serializes_camel_case_without_secret_material() {
+        let status = SyncStatusView {
+            connection: ConnectionState::Grace,
+            last_sync_at: Some("2026-12-09T10:00:00.000Z".to_owned()),
+            pending: 2,
+            accepted: 3,
+            duplicate: 1,
+            flagged: 0,
+            rejected: 1,
+            quarantine: vec![QuarantineItemView {
+                item_type: "SALE".to_owned(),
+                item_id: "sale-1".to_owned(),
+                reason: "stok tidak cocok".to_owned(),
+            }],
+            rejected_items: vec![RejectedItemView {
+                item_id: "sale-2".to_owned(),
+                code: Some("SYNC_REJECTED".to_owned()),
+                message: Some("ditolak".to_owned()),
+            }],
+            device_status: Some(DeviceStatus::Active),
+            server_time: Some("2026-12-09T10:00:00.000Z".to_owned()),
+            offline_expires_at: Some("2026-12-12T10:00:00.000Z".to_owned()),
+            grace_until: Some("2026-12-19T10:00:00.000Z".to_owned()),
+        };
+        let json = serde_json::to_value(&status).expect("sync status json");
+
+        assert_eq!(json["connection"], "GRACE");
+        assert_eq!(json["lastSyncAt"], "2026-12-09T10:00:00.000Z");
+        assert_eq!(json["offlineExpiresAt"], "2026-12-12T10:00:00.000Z");
+        assert_eq!(json["graceUntil"], "2026-12-19T10:00:00.000Z");
+        assert_eq!(json["quarantine"][0]["itemId"], "sale-1");
+        assert_eq!(json["rejectedItems"][0]["code"], "SYNC_REJECTED");
+        assert!(json.get("offline_expires_at").is_none());
+        for forbidden in ["accessToken", "refreshToken", "offlineToken", "signature"] {
+            assert!(
+                json.get(forbidden).is_none(),
+                "sync status leaked {forbidden}: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn view_models_do_not_declare_secret_fields() {
+        let source = include_str!("dto.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default();
+        for forbidden in [
+            concat!("pub access", "_token:"),
+            concat!("pub refresh", "_token:"),
+            concat!("pub offline", "_token:"),
+            concat!("pub sign", "ature:"),
+            concat!("pub private", "_seed:"),
+            concat!("pub pass", "word:"),
+            concat!("pub pin", ":"),
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "IPC view models must not declare secret material: {forbidden}"
             );
         }
     }
