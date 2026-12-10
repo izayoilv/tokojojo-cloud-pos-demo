@@ -53,7 +53,7 @@ impl OutboxService {
     /// never added to an existing unfinished batch.
     pub async fn build_or_resume(
         session: &SessionManager,
-        max_orders: usize,
+        max_items: usize,
     ) -> Result<Option<PreparedBatch>, PosError> {
         let database = session.database().await?;
         let repositories = Repositories::new(&database);
@@ -64,7 +64,7 @@ impl OutboxService {
             return Ok(Some(prepared_from_stored(stored, true)));
         }
 
-        let (shift_limit, order_limit) = batch::batch_limits(max_orders);
+        let (shift_limit, order_limit) = batch::batch_limits(max_items);
         let shift_rows = repositories
             .outbox
             .list_pending_type(SyncItemType::Shift, shift_limit as i64)

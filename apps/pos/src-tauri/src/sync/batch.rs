@@ -20,9 +20,10 @@ use crate::db::repos::sales::{
 use crate::db::repos::shifts::{LocalShift, ShiftStatus};
 use crate::error::{DB_QUERY_FAILED, PosError};
 
-/// The API's default batch limit; orders and shifts each cap at this value.
-pub const MAX_BATCH_ORDERS: usize = 50;
-pub const MAX_BATCH_SHIFTS: usize = 50;
+/// The API's per-batch item cap covers shifts and orders alike.
+pub const MAX_BATCH_ITEMS: usize = 50;
+pub const MAX_BATCH_ORDERS: usize = MAX_BATCH_ITEMS;
+pub const MAX_BATCH_SHIFTS: usize = MAX_BATCH_ITEMS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,9 +207,12 @@ pub fn graphql_variables(
     })
 }
 
-/// Caps one batch at 50 shifts and `max_orders` orders (at most 50 orders).
-pub fn batch_limits(max_orders: usize) -> (usize, usize) {
-    (MAX_BATCH_SHIFTS, max_orders.min(MAX_BATCH_ORDERS))
+/// Caps one batch at `max_items` shifts and `max_items` orders, never above
+/// [`MAX_BATCH_ITEMS`]. The same cap must reach both arrays because the API's
+/// `batchLimit` rejects an oversized shift array or order array.
+pub fn batch_limits(max_items: usize) -> (usize, usize) {
+    let cap = max_items.min(MAX_BATCH_ITEMS);
+    (cap, cap)
 }
 
 pub fn shift_from_local(shift: &LocalShift) -> Result<WireShift, PosError> {
@@ -712,11 +716,12 @@ mod tests {
     }
 
     #[test]
-    fn batch_limits_are_fifty_shifts_and_at_most_fifty_orders() {
+    fn batch_limits_share_one_cap_for_shifts_and_orders() {
         assert_eq!(batch_limits(50), (50, 50));
         assert_eq!(batch_limits(100), (50, 50));
-        assert_eq!(batch_limits(3), (50, 3));
-        assert_eq!(batch_limits(0), (50, 0));
+        assert_eq!(batch_limits(20), (20, 20));
+        assert_eq!(batch_limits(3), (3, 3));
+        assert_eq!(batch_limits(0), (0, 0));
     }
 
     #[test]

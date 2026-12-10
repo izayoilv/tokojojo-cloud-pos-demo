@@ -20,7 +20,7 @@ use crate::ipc::AppState;
 use crate::ipc::dto::{AuthSessionView, SyncStatusView};
 use crate::ipc::events;
 use crate::outbox::service::OutboxService;
-use crate::sync::batch::MAX_BATCH_ORDERS;
+use crate::sync::batch::MAX_BATCH_ITEMS;
 use crate::sync::health::{Connectivity, HealthMonitor, HealthTransition, ONLINE_INTERVAL};
 use crate::sync::reconcile::{INVOICE_RETRY_LIMIT, ReconcileService};
 use crate::sync::state::{
@@ -201,12 +201,12 @@ impl ReconnectService {
         let mut outcome = SyncPassOutcome::default();
         let database = session.database().await?;
         let repositories = Repositories::new(&database);
-        let mut max_orders = MAX_BATCH_ORDERS;
+        let mut max_items = MAX_BATCH_ITEMS;
         loop {
             if !sync_allowed(session.is_unlocked().await, state.pos_state()) {
                 return Ok(outcome);
             }
-            let Some(batch) = OutboxService::build_or_resume(session, max_orders).await? else {
+            let Some(batch) = OutboxService::build_or_resume(session, max_items).await? else {
                 break;
             };
             let upload = match OutboxService::upload_batch(session, &batch).await {
@@ -221,10 +221,10 @@ impl ReconnectService {
                             &session.now_rfc3339(),
                         )
                         .await?;
-                    if max_orders <= 1 {
+                    if max_items <= 1 {
                         return Err(handle_pass_error(state, error).await);
                     }
-                    max_orders = (max_orders / 2).max(1);
+                    max_items = (max_items / 2).max(1);
                     continue;
                 }
                 Err(error) => return Err(handle_pass_error(state, error).await),
@@ -391,7 +391,7 @@ fn access_expiring(
     now: chrono::DateTime<chrono::Utc>,
 ) -> bool {
     let Some(expires_at) = view.access_expires_at.as_deref().and_then(parse_timestamp) else {
-        return true;
+        return false;
     };
     expires_at <= now + chrono::Duration::seconds(60)
 }
@@ -481,6 +481,7 @@ mod tests {
     const DEVICE_USER: &str = "device-user";
     const ACCESS_TOKEN: &str = "access-token";
     const ACCESS_EXPIRES: &str = "2026-12-09T10:20:00.000Z";
+    const EXPIRING_ACCESS_EXPIRES: &str = "2026-12-09T10:04:00.000Z";
     const REFRESHED_EXPIRES: &str = "2026-12-16T10:00:00.000Z";
     const REFRESHED_GRACE: &str = "2026-12-23T10:00:00.000Z";
     const DEVICE_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -842,6 +843,12 @@ mod tests {
         }
     }
 
+    fn local_shift_for(id: &str) -> LocalShift {
+        let mut shift = local_shift();
+        shift.client_shift_id = id.to_owned();
+        shift
+    }
+
     fn sale_write() -> SaleWrite {
         let items = vec![LocalSaleItem {
             id: "item-1".to_owned(),
@@ -915,6 +922,13 @@ mod tests {
         write.items[0].sale_id = id.to_owned();
         write.payments[0].id = format!("payment-{id}");
         write.payments[0].sale_id = id.to_owned();
+        write
+    }
+
+    fn queued_sale_for_shift(id: &str, seq: i64, shift_id: &str) -> SaleWrite {
+        let mut write = queued_sale(id, seq);
+        write.sale.shift_id = shift_id.to_owned();
+        write.payments[0].shift_id = Some(shift_id.to_owned());
         write
     }
 
@@ -1614,6 +1628,195 @@ mod tests {
             crate::db::repos::outbox::SyncBatchStatus::Quarantined
         );
         assert_eq!(first_batch.last_error_code.as_deref(), Some("QUEUE_LIMIT"));
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queue_limit_halving_applies_to_shift_heavy_batches() {
+        let server = MockServer::start().await;
+        let fixture = fixture(
+            &server,
+            Some(auth_state(
+                REFRESHED_EXPIRES,
+                REFRESHED_GRACE,
+                Some(ACCESS_EXPIRES),
+            )),
+            Some(ACCESS_TOKEN),
+        )
+        .await;
+        fixture.state.set_state(PosState::Online, None);
+        let repositories = Repositories::new(&fixture.database);
+        for index in 0..30 {
+            let shift_id = format!("01939a4c-6a5b-7c3d-8e4f-3{index:011x}");
+            let sale_id = format!("01939a4c-6a5b-7c3d-8e4f-4{index:011x}");
+            repositories
+                .shifts
+                .save_shift(&local_shift_for(&shift_id))
+                .await
+                .expect("save shift");
+            let queued_shift = shift_id.clone();
+            fixture
+                .database
+                .connection()
+                .call(move |connection| {
+                    requeue_in(
+                        connection,
+                        SyncItemType::Shift,
+                        &queued_shift,
+                        TIMESTAMP,
+                        TIMESTAMP,
+                    )
+                })
+                .await
+                .expect("queue shift");
+            repositories
+                .sales
+                .insert_sale_with_items_and_outbox(&queued_sale_for_shift(
+                    &sale_id,
+                    index + 1,
+                    &shift_id,
+                ))
+                .await
+                .expect("insert queued sale");
+        }
+        fixture
+            .database
+            .connection()
+            .call(|connection| {
+                connection.execute("UPDATE sales SET invoice_no = 'INV-SEEDED'", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .expect("pre-seed invoices to skip invoice retries");
+
+        let observed = Arc::new(Mutex::new(Vec::<(usize, usize)>::new()));
+        let observed_for_mock = observed.clone();
+        mount_nonce(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation SyncOfflineBatch"))
+            .respond_with(move |request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).expect("request json");
+                let orders = body
+                    .pointer("/variables/input/orders")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let shifts = body
+                    .pointer("/variables/input/shifts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                observed_for_mock
+                    .lock()
+                    .expect("observed")
+                    .push((shifts.len(), orders.len()));
+                if shifts.len() > 20 || orders.len() > 20 {
+                    return ResponseTemplate::new(200).set_body_json(json!({
+                        "data": null,
+                        "errors": [{
+                            "message": "terlalu banyak",
+                            "extensions": {"code": "QUEUE_LIMIT"}
+                        }]
+                    }));
+                }
+                let shift_results: Vec<Value> = shifts
+                    .iter()
+                    .map(|shift| {
+                        json!({
+                            "clientId": shift["id"],
+                            "status": "ACCEPTED",
+                            "serverId": shift["id"],
+                            "code": null,
+                            "message": null
+                        })
+                    })
+                    .collect();
+                let order_results: Vec<Value> = orders
+                    .iter()
+                    .map(|order| {
+                        let client_id = order["clientOrderId"].as_str().expect("client order id");
+                        json!({
+                            "clientId": client_id,
+                            "status": "ACCEPTED",
+                            "serverId": format!("server-{client_id}"),
+                            "code": null,
+                            "message": null
+                        })
+                    })
+                    .collect();
+                let batch_key = shifts
+                    .first()
+                    .and_then(|shift| shift["id"].as_str())
+                    .or_else(|| {
+                        orders
+                            .first()
+                            .and_then(|order| order["clientOrderId"].as_str())
+                    })
+                    .unwrap_or("empty");
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"syncOfflineBatch": {
+                        "batchId": format!("server-batch-{batch_key}"),
+                        "shifts": shift_results,
+                        "orders": order_results
+                    }}
+                }))
+            })
+            .mount(&server)
+            .await;
+        mount_catalog(&server, json!([]), json!([])).await;
+
+        let outcome = ReconnectService::run_sync_pass(&fixture.state, SyncTrigger::Pending)
+            .await
+            .expect("shift-driven queue-limit recovery");
+        assert!(outcome.completed);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        assert_eq!(outcome.batches, 3, "12 + 12 + 6 accepted shift batches");
+        assert_eq!(
+            observed.lock().expect("observed").as_slice(),
+            &[(30, 30), (25, 25), (12, 12), (12, 12), (6, 6)],
+            "the shared cap must shrink shifts and orders together"
+        );
+        assert!(
+            repositories
+                .outbox
+                .sync_status()
+                .await
+                .expect("sync status")
+                .pending
+                == 0
+        );
+
+        let batches: Vec<(String, Option<String>)> = fixture
+            .database
+            .connection()
+            .call(|connection| {
+                let mut statement = connection
+                    .prepare("SELECT status, last_error_code FROM sync_batches ORDER BY rowid")?;
+                statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
+            .await
+            .expect("batch statuses");
+        assert_eq!(
+            batches
+                .iter()
+                .filter(|(status, code)| {
+                    status == "QUARANTINED" && code.as_deref() == Some("QUEUE_LIMIT")
+                })
+                .count(),
+            2,
+            "the two oversized shared-cap batches must be released as QUEUE_LIMIT"
+        );
+        assert_eq!(
+            batches
+                .iter()
+                .filter(|(status, _)| status == "COMPLETED")
+                .count(),
+            3
+        );
 
         fixture.shutdown().await;
     }
