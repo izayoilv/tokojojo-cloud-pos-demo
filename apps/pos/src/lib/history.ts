@@ -1,6 +1,6 @@
-import type { PaymentMethod, PosSale, SaleStatus } from "../data/types";
+import type { PaymentMode, PosSale, SaleStatus } from "../data/types";
 
-export type SaleMethodFilter = PaymentMethod | "ALL";
+export type SaleMethodFilter = PaymentMode | "ALL";
 export type SaleStatusFilter = SaleStatus | "ALL";
 export type SaleDateRange = { from?: string; to?: string };
 
@@ -14,11 +14,13 @@ export const saleDate = (sale: PosSale) =>
     day: "2-digit",
   }).format(new Date(sale.time));
 
-export function saleMethod(sale: PosSale): PaymentMethod {
+export function saleMethod(sale: PosSale): PaymentMode {
+  if (sale.settlement === "DEBT") return "HUTANG";
   if (sale.payments.length === 0) return "HUTANG";
 
   const methods = new Set(sale.payments.map((payment) => payment.method));
-  return methods.size > 1 ? "CAMPURAN" : (sale.payments[0]?.method ?? "TUNAI");
+  if (methods.size > 1 || sale.settlement === "MIXED") return "CAMPURAN";
+  return sale.payments[0]?.method ?? "CASH";
 }
 
 export function filterSales(
@@ -52,35 +54,26 @@ export function filterSales(
     .sort((a, b) => timeValue(b) - timeValue(a));
 }
 
+const statusLabels: Record<SaleStatus, string> = {
+  COMPLETED: "Selesai",
+  VOIDED: "Void",
+};
+
+const statusTones: Record<SaleStatus, "success" | "warning" | "danger"> = {
+  COMPLETED: "success",
+  VOIDED: "danger",
+};
+
 export function saleStatusLabel(status: SaleStatus): string {
-  switch (status) {
-    case "COMPLETED":
-      return "Selesai";
-    case "PARTIAL_RETURN":
-      return "Retur sebagian";
-    case "VOIDED":
-      return "Void";
-  }
+  return statusLabels[status];
 }
 
-export const isFullReturn = (sale: PosSale) =>
-  sale.status === "PARTIAL_RETURN" && (sale.refundedAmount ?? 0) >= sale.total;
-
 export function saleStatusText(sale: PosSale): string {
-  if (isFullReturn(sale)) return "Retur penuh";
-
   return saleStatusLabel(sale.status);
 }
 
 export function saleStatusTone(
   status: SaleStatus,
 ): "success" | "warning" | "danger" {
-  switch (status) {
-    case "COMPLETED":
-      return "success";
-    case "PARTIAL_RETURN":
-      return "warning";
-    case "VOIDED":
-      return "danger";
-  }
+  return statusTones[status];
 }

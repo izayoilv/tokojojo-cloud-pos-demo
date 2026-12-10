@@ -4,20 +4,30 @@ import { createSignal, onMount, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
+import type { PaperSize } from "../data/types";
 
 export function ReceiptScreen() {
   const pos = usePos();
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
-  const printerReady = () => pos.state.settings().printerStatus === "READY";
 
   onMount(() => {
-    if (printerReady() && pos.state.settings().autoPrint) {
-      setPrintNotice("Auto-print aktif: struk dikirim ke printer.");
+    if (pos.state.settings().autoPrint) {
+      setPrintNotice("Auto-print aktif: struk disiapkan untuk dialog sistem.");
     }
   });
 
-  const setPaperSize = (paperSize: "58mm" | "80mm") => {
-    pos.actions.saveSettings({ paperSize });
+  const setPaperSize = (paperSize: PaperSize) => {
+    void pos.actions.updateSettings({ paperSize });
+  };
+
+  const prepareReceipt = () => {
+    const sale = pos.state.receipt();
+    if (!sale) return;
+    void pos.actions.loadReceipt(sale.clientOrderId).then((view) => {
+      if (view) {
+        setPrintNotice("Struk siap dicetak melalui dialog sistem.");
+      }
+    });
   };
 
   return (
@@ -27,9 +37,7 @@ export function ReceiptScreen() {
         <div>
           <h1 class="text-sm font-extrabold text-ink">Pembayaran berhasil</h1>
           <p class="text-sm font-semibold text-ink-muted">
-            {printerReady()
-              ? "Struk siap dicetak untuk pelanggan."
-              : "Printer tidak tersedia. Periksa pengaturan printer."}
+            Struk siap dicetak untuk pelanggan.
           </p>
         </div>
       </div>
@@ -50,14 +58,8 @@ export function ReceiptScreen() {
       <div class="shrink-0 border-t border-line bg-surface px-4 py-2">
         <div class="mx-auto flex w-full max-w-[520px] flex-col items-center gap-1.5">
           <div class="flex flex-wrap items-center justify-center gap-2">
-            <Button
-              variant="primary"
-              size="lg"
-              disabled={!printerReady()}
-              title={printerReady() ? undefined : "Printer tidak tersedia."}
-              onClick={() => setPrintNotice("Struk dikirim ke printer.")}
-            >
-              <Printer size={16} /> Cetak Struk
+            <Button variant="primary" size="lg" onClick={prepareReceipt}>
+              <Printer size={16} /> Siapkan Struk
             </Button>
             <Button
               variant="secondary"
@@ -73,7 +75,7 @@ export function ReceiptScreen() {
               <span class="text-sm font-bold text-ink-secondary">
                 Ukuran kertas
               </span>
-              {(["58mm", "80mm"] as const).map((size) => (
+              {(["MM58", "MM80"] as const).map((size) => (
                 <button
                   type="button"
                   aria-pressed={pos.state.settings().paperSize === size}
@@ -84,20 +86,13 @@ export function ReceiptScreen() {
                       : "text-ink-muted hover:bg-subtle hover:text-ink"
                   }`}
                 >
-                  {size}
+                  {size === "MM58" ? "58mm" : "80mm"}
                 </button>
               ))}
             </div>
 
-            <p
-              role="status"
-              class={`text-sm font-bold ${
-                printerReady() ? "text-success" : "text-danger"
-              }`}
-            >
-              {printerReady()
-                ? (printNotice() ?? "Printer siap.")
-                : "Printer tidak tersedia."}
+            <p role="status" class="text-sm font-bold text-success">
+              {printNotice() ?? "Struk siap."}
             </p>
           </div>
 

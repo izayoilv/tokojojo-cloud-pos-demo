@@ -2,31 +2,19 @@ import {
   Badge,
   Button,
   EmptyState,
-  Input,
   Modal,
   SearchInput,
   Select,
 } from "@tokojojo/ui";
-import {
-  Ban,
-  CloudOff,
-  Printer,
-  ReceiptText,
-  RotateCcw,
-  ShieldAlert,
-  X,
-} from "lucide-solid";
+import { CloudOff, Printer, ReceiptText, X } from "lucide-solid";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
-import { demo } from "../app/demo";
-import { demoOwnerGrant, demoOwnerGranted } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PosSale } from "../data/types";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
   filterSales,
-  isFullReturn,
   saleMethod,
   type SaleMethodFilter,
   type SaleStatusFilter,
@@ -39,7 +27,7 @@ import { formatRupiah } from "../lib/posCalc";
 
 const methodOptions: SaleMethodFilter[] = [
   "ALL",
-  "TUNAI",
+  "CASH",
   "QRIS",
   "DEBIT",
   "TRANSFER",
@@ -47,19 +35,10 @@ const methodOptions: SaleMethodFilter[] = [
   "HUTANG",
 ];
 
-const statusOptions: SaleStatusFilter[] = [
-  "ALL",
-  "COMPLETED",
-  "PARTIAL_RETURN",
-  "VOIDED",
-];
+const statusOptions: SaleStatusFilter[] = ["ALL", "COMPLETED", "VOIDED"];
 
 const statusFilterLabel = (status: SaleStatusFilter) =>
-  status === "ALL"
-    ? "Semua status"
-    : status === "PARTIAL_RETURN"
-      ? "Retur"
-      : saleStatusLabel(status);
+  status === "ALL" ? "Semua status" : saleStatusLabel(status);
 
 const headerGrid =
   "grid grid-cols-[1.3fr_1fr_1fr_0.85fr_1fr_auto] items-center gap-2";
@@ -73,12 +52,6 @@ export function HistoryScreen() {
   const [toDate, setToDate] = createSignal("");
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [reprintOpen, setReprintOpen] = createSignal(false);
-  const [confirmAction, setConfirmAction] = createSignal<
-    "RETURN" | "VOID" | null
-  >(null);
-  const [refundText, setRefundText] = createSignal("");
-  const [reasonText, setReasonText] = createSignal("");
-  const [confirmError, setConfirmError] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
 
   const filtered = createMemo(() =>
@@ -101,77 +74,8 @@ export function HistoryScreen() {
     );
   });
 
-  const canManage = () => {
-    const role = pos.state.session()?.role;
-    return role === "ADMIN" || role === "OWNER";
-  };
-
-  const actionReason = () => {
-    const sale = selected();
-    if (!sale) return null;
-    if (sale.status !== "COMPLETED") {
-      return "Transaksi ini sudah diretur atau di-void.";
-    }
-    if (pos.state.connection() !== "ONLINE") {
-      return "Retur/void membutuhkan koneksi online.";
-    }
-    if (!canManage()) {
-      return "Hanya ADMIN/OWNER yang dapat memproses retur/void.";
-    }
-    if (pos.state.shift()?.status !== "OPEN") {
-      return "Buka shift aktif untuk memproses retur/void.";
-    }
-    return null;
-  };
-
-  const voidReason = () => {
-    const reason = actionReason();
-    if (reason) return reason;
-    if ((selected()?.payments.length ?? 0) > 0) {
-      return "Void hanya untuk transaksi tanpa pembayaran atau retur.";
-    }
-    return null;
-  };
-
-  const selectedHasCash = () =>
-    selected()?.payments.some((payment) => payment.method === "TUNAI") ?? false;
-
   const methodSummary = (sale: PosSale) =>
     paymentMethodLabels[saleMethod(sale)];
-  const printerReady = () => pos.state.settings().printerStatus === "READY";
-
-  const runConfirmedAction = () => {
-    const sale = selected();
-    const action = confirmAction();
-    if (!sale || !action) return;
-
-    if (action === "RETURN") {
-      const amount = Number(refundText().replace(/\D/g, ""));
-      if (!amount || amount <= 0 || amount > sale.total) {
-        setConfirmError(
-          `Jumlah refund harus antara Rp 1 dan ${formatRupiah(sale.total)}.`,
-        );
-        return;
-      }
-      pos.actions.returnSale(sale.id, amount, reasonText());
-      if (pos.state.error()) {
-        setConfirmError(pos.state.error());
-        return;
-      }
-      setReasonText("");
-      setNotice(`Retur ${formatRupiah(amount)} dicatat untuk ditinjau.`);
-    } else {
-      pos.actions.voidSale(sale.id, reasonText());
-      if (pos.state.error()) {
-        setConfirmError(pos.state.error());
-        return;
-      }
-      setReasonText("");
-      setNotice("Void transaksi dicatat.");
-    }
-
-    setConfirmAction(null);
-  };
 
   const resetFilters = () => {
     setQuery("");
@@ -537,34 +441,6 @@ export function HistoryScreen() {
                   </span>
                 </div>
 
-                <Show when={sale().refundedAmount}>
-                  {(amount) => (
-                    <p class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-semibold text-danger">
-                      Refund tercatat {formatRupiah(amount())}.
-                    </p>
-                  )}
-                </Show>
-                <Show when={sale().reversal}>
-                  {(reversal) => (
-                    <div class="mt-2 rounded-[6px] bg-subtle px-2.5 py-1.5 text-sm text-ink-secondary">
-                      <div class="font-bold text-ink">
-                        {reversal().type === "RETURN" ? "Retur" : "Void"} ·{" "}
-                        {reversal().by}
-                      </div>
-                      <div>{reversal().reason}</div>
-                      <div class="text-xs text-ink-muted">
-                        {formatDateTime(reversal().at)}
-                      </div>
-                    </div>
-                  )}
-                </Show>
-                <Show when={sale().status === "PARTIAL_RETURN"}>
-                  <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
-                    {isFullReturn(sale())
-                      ? "Retur penuh dicatat. Seluruh nilai transaksi dikembalikan."
-                      : "Retur sebagian dicatat. Rincian item retur tersedia pada integrasi server."}
-                  </p>
-                </Show>
                 <Show when={sale().status === "VOIDED"}>
                   <p class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-semibold text-danger">
                     Transaksi void. Audit void tersimpan pada log.
@@ -578,7 +454,7 @@ export function HistoryScreen() {
               </div>
 
               <div class="shrink-0 border-t border-line bg-subtle p-3">
-                <div class="grid grid-cols-3 gap-1.5">
+                <div class="grid grid-cols-2 gap-1.5">
                   <Button
                     size="lg"
                     title="Cetak ulang struk"
@@ -586,65 +462,10 @@ export function HistoryScreen() {
                   >
                     <Printer size={14} /> Cetak
                   </Button>
-                  <Button
-                    size="lg"
-                    data-action="return"
-                    disabled={actionReason() !== null}
-                    onClick={() => {
-                      setRefundText(String(selected()?.total ?? ""));
-                      setReasonText("");
-                      setConfirmError(null);
-                      setConfirmAction("RETURN");
-                    }}
-                  >
-                    <RotateCcw size={14} /> Retur
-                  </Button>
-                  <Button
-                    variant="soft-danger"
-                    size="lg"
-                    data-action="void"
-                    disabled={voidReason() !== null}
-                    title={voidReason() ?? "Void transaksi"}
-                    onClick={() => {
-                      setReasonText("");
-                      setConfirmError(null);
-                      setConfirmAction("VOID");
-                    }}
-                  >
-                    <Ban size={14} /> Void
+                  <Button size="lg" onClick={() => pos.actions.go("SELL")}>
+                    Kembali ke Jual
                   </Button>
                 </div>
-
-                <Show when={actionReason()}>
-                  {(reason) => (
-                    <div class="mt-2 flex items-start gap-1.5 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm text-warning">
-                      <ShieldAlert size={13} class="mt-0.5 shrink-0" />
-                      <div class="flex-1">
-                        <p class="font-semibold">{reason()}</p>
-                        <Show
-                          when={
-                            pos.state.connection() === "ONLINE" &&
-                            !canManage() &&
-                            sale().status === "COMPLETED"
-                          }
-                        >
-                          <Show when={demo.build}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                pos.actions.setSessionRole("OWNER");
-                                setNotice(demoOwnerGranted);
-                              }}
-                              class="mt-1 inline-flex h-11 cursor-pointer items-center text-sm font-bold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                            >
-                              {demoOwnerGrant}
-                            </button>
-                          </Show>
-                        </Show>
-                      </div>
-                    </div>
-                  )}
-                </Show>
 
                 <Show when={notice()}>
                   <p
@@ -681,149 +502,20 @@ export function HistoryScreen() {
           <Button
             variant="primary"
             size="lg"
-            disabled={!printerReady()}
-            title={printerReady() ? undefined : "Printer tidak tersedia."}
             onClick={() => {
+              const sale = selected();
               setReprintOpen(false);
-              setNotice("Struk dikirim ke printer.");
-            }}
-          >
-            <Printer size={15} /> Cetak struk
-          </Button>
-          <Show when={!printerReady()}>
-            <p class="text-sm font-bold text-danger">Printer tidak tersedia.</p>
-          </Show>
-        </div>
-      </Modal>
-
-      <Modal
-        open={confirmAction() !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setConfirmAction(null);
-            setReasonText("");
-            setConfirmError(null);
-            pos.actions.clearError();
-          }
-        }}
-        title={
-          confirmAction() === "RETURN" ? "Retur transaksi?" : "Void transaksi?"
-        }
-        description={selected()?.invoice}
-        size="sm"
-        footer={
-          <>
-            <Button size="lg" onClick={() => setConfirmAction(null)}>
-              Batal
-            </Button>
-            <Button
-              variant={confirmAction() === "VOID" ? "soft-danger" : "primary"}
-              size="lg"
-              onClick={runConfirmedAction}
-            >
-              {confirmAction() === "RETURN" ? "Retur" : "Void"}
-            </Button>
-          </>
-        }
-      >
-        <p class="text-sm leading-relaxed text-ink-secondary">
-          {confirmAction() === "RETURN"
-            ? "Tandai transaksi sebagai retur dan catat jumlah refund."
-            : "Void transaksi ini? Tindakan ini tercatat dan tidak dapat dibatalkan."}
-        </p>
-
-        <Show when={confirmAction() === "VOID" && selected()}>
-          {(sale) => (
-            <div class="mt-3 rounded-[6px] bg-subtle px-3 py-2 text-sm leading-relaxed text-ink-secondary">
-              <p>
-                Void hanya tersedia untuk transaksi tanpa pembayaran (hutang).
-                Tidak ada kas fisik yang dikembalikan.
-              </p>
-              <Show when={sale().shiftId !== pos.state.shift()?.id}>
-                <p class="mt-1 font-bold text-warning">
-                  Transaksi dari shift lain; perubahan tercatat pada shift
-                  aktif.
-                </p>
-              </Show>
-            </div>
-          )}
-        </Show>
-
-        <Show when={confirmAction() === "RETURN" && selected()}>
-          {(sale) => (
-            <div class="mt-3">
-              <label
-                for="refund-amount"
-                class="text-sm font-bold text-ink-secondary"
-              >
-                Jumlah refund
-              </label>
-              <div class="relative mt-1">
-                <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-xs font-bold text-ink-muted">
-                  Rp
-                </span>
-                <Input
-                  id="refund-amount"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  value={
-                    refundText()
-                      ? Number(refundText()).toLocaleString("id-ID")
-                      : ""
-                  }
-                  onInput={(event) =>
-                    setRefundText(
-                      event.currentTarget.value.replace(/\D/g, "").slice(0, 12),
-                    )
-                  }
-                  class="pl-9 font-mono"
-                  style={{ height: "44px" }}
-                />
-              </div>
-              <p class="mt-1 text-sm font-semibold text-ink-muted">
-                Maksimal {formatRupiah(sale().total)}.{" "}
-                {selectedHasCash()
-                  ? "Refund tunai mengurangi uang seharusnya saat tutup shift."
-                  : "Refund non-tunai diproses lewat metode asal dan tidak mengurangi kas fisik."}
-              </p>
-              <Show
-                when={
-                  selectedHasCash() && sale().shiftId !== pos.state.shift()?.id
+              if (!sale) return;
+              void pos.actions.loadReceipt(sale.clientOrderId).then((view) => {
+                if (view) {
+                  setNotice("Struk siap dicetak melalui dialog sistem.");
                 }
-              >
-                <p class="mt-1 text-sm font-bold text-warning">
-                  Transaksi dari shift lain; refund tunai dibebankan ke shift
-                  aktif.
-                </p>
-              </Show>
-            </div>
-          )}
-        </Show>
-
-        <div class="mt-3">
-          <label
-            for="reversal-reason"
-            class="text-sm font-bold text-ink-secondary"
-          >
-            {confirmAction() === "RETURN" ? "Alasan retur" : "Alasan void"}
-          </label>
-          <Input
-            id="reversal-reason"
-            autocomplete="off"
-            placeholder="Contoh: barang rusak / salah input"
-            value={reasonText()}
-            onInput={(event) => {
-              setReasonText(event.currentTarget.value);
-              setConfirmError(null);
+              });
             }}
-            class="mt-1"
-            style={{ height: "44px" }}
-          />
+          >
+            <Printer size={15} /> Siapkan struk
+          </Button>
         </div>
-
-        <Show when={confirmError()}>
-          <p class="mt-2 text-sm font-bold text-danger">{confirmError()}</p>
-        </Show>
       </Modal>
     </div>
   );

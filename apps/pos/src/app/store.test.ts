@@ -1,845 +1,707 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 
-import { demoUsers, products } from "../data/mock";
-import { createPosStore } from "./store";
+import type { AppBootstrap } from "../lib/bindings/AppBootstrap";
+import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
+import { IpcError } from "../lib/ipc";
+import { createPosStore, PENDING_ORDER_STORAGE_KEY } from "./store";
+import {
+  createFakeIpc,
+  type FakeIpc,
+  testAuth,
+  testBootstrap,
+  testCustomer,
+  testProduct,
+  testSaleView,
+  testSettings,
+  testShift,
+  testSyncStatus,
+  testUser,
+} from "./testIpc";
 
-const unlockedStore = () => {
-  const store = createPosStore();
-  store.actions.approveDevice();
-  store.actions.unlockPin("4321");
-  store.actions.openShift(500000);
-  return store;
-};
+function unlockedBootstrap(
+  overrides: Partial<AppBootstrap> = {},
+): AppBootstrap {
+  const user = testUser();
+  const shift = testShift();
+  return testBootstrap({
+    auth: testAuth({
+      unlocked: true,
+      userId: "device-1",
+      hasAccess: true,
+      hasRefresh: true,
+      hasOffline: true,
+    }),
+    session: { user, shift },
+    users: [user],
+    connection: "ONLINE",
+    sync: testSyncStatus({ connection: "ONLINE", accepted: 4, pending: 1 }),
+    state: {
+      connection: "ONLINE",
+      posState: "ONLINE",
+      reason: null,
+    },
+    ...overrides,
+  });
+}
 
-describe("device enrollment", () => {
-  it("starts at enrollment and unlocks after device approval", () => {
-    const store = createPosStore();
-    expect(store.state.screen()).toBe("ENROLLMENT");
+function saleRequest(ipc: FakeIpc): SaleRequestView {
+  const call = ipc.calls
+    .filter((entry) => entry.command === "create_sale")
+    .at(-1);
+  expect(call).toBeDefined();
+  return (call!.args as { request: SaleRequestView }).request;
+}
 
-    store.actions.approveDevice();
-    expect(store.state.screen()).toBe("LOCK");
-    expect(store.state.deviceStatus()).toBe("ACTIVE");
+async function sellingStore() {
+  const ipc = createFakeIpc();
+  ipc.setHandler("bootstrap", () => unlockedBootstrap({ users: [testUser()] }));
+  ipc.setHandler("products", () => [testProduct()]);
+  ipc.setHandler("customers", () => [testCustomer()]);
+  const store = createPosStore({ ipc });
+  await store.actions.refresh();
+  store.actions.addProduct("product-1", "unit-1");
+  return { ipc, store };
+}
+
+describe("bootstrap", () => {
+  it("populates device, auth, users, catalog, and sync state from IPC", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        deviceName: "POS-BATAM-01",
+        users: [testUser(), testUser({ id: "user-2", name: "Siti" })],
+        sync: testSyncStatus({
+          accepted: 12,
+          pending: 2,
+          lastSyncAt: "2026-12-11T11:00:00.000Z",
+        }),
+      }),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => [testCustomer()]);
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+
+    expect(store.state.device().name).toBe("POS-BATAM-01");
+    expect(store.state.device().status).toBe("ACTIVE");
+    expect(store.state.authUnlocked()).toBe(true);
+    expect(store.state.session()?.id).toBe("user-1");
+    expect(store.state.users()).toHaveLength(2);
+    expect(store.state.products()[0]?.category).toBe("Sembako");
+    expect(store.state.customers()[0]?.name).toBe("Warung Bu Sari");
+    expect(store.state.queue().accepted).toBe(12);
+    expect(store.state.queue().pending).toBe(2);
+    expect(store.state.screen()).toBe("SELL");
+
+    const commands = ipc.calls.map((call) => call.command);
+    expect(commands).toContain("bootstrap");
+    expect(commands).toContain("products");
+    expect(commands).toContain("customers");
+    expect(commands).not.toContain("pos_users");
   });
 
-  it("returns to enrollment when the device is revoked", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    store.actions.setDeviceStatus("REVOKED");
-    expect(store.state.screen()).toBe("ENROLLMENT");
-    expect(store.state.deviceStatus()).toBe("REVOKED");
-  });
+  it("selects the first local user when bootstrap has none selected", async () => {
+    const ipc = createFakeIpc();
+    const first = testUser();
+    const second = testUser({ id: "user-2", name: "Siti" });
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        session: null,
+        users: [first, second],
+        state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+      }),
+    );
+    ipc.setHandler("select_user", () => first);
+    ipc.setHandler("current_shift", () => null);
 
-  it("expires the PIN lockout after five minutes", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-27T10:00:00+07:00"));
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
 
-    try {
-      const store = createPosStore();
-      store.actions.approveDevice();
+    expect(store.state.session()?.id).toBe("user-1");
+    expect(store.state.screen()).toBe("OPEN_SHIFT");
+    expect(
+      ipc.calls.find((call) => call.command === "select_user")?.args,
+    ).toEqual({ id: "user-1" });
 
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        store.actions.unlockPin("1111");
-      }
-
-      expect(store.state.pinLockedUntil()).not.toBeNull();
-      expect(store.state.screen()).toBe("LOCK");
-
-      vi.advanceTimersByTime(5 * 60_000 + 1_000);
-      store.actions.unlockPin("4321");
-
-      expect(store.state.pinError()).toBeNull();
-      expect(store.state.screen()).toBe("OPEN_SHIFT");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("switches the demo user before unlocking", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    store.actions.selectUser(demoUsers[2]!);
-    store.actions.unlockPin("4321");
-
-    expect(store.state.session()?.role).toBe("OWNER");
-    expect(store.state.session()?.name).toBe("Ko Jojo Halim");
+    ipc.setHandler("select_user", () => second);
+    await store.actions.selectUser("user-2");
+    expect(store.state.session()?.name).toBe("Siti");
   });
 });
 
-describe("PIN unlock", () => {
-  it("rejects a wrong PIN and accepts the demo PIN", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
+describe("auth", () => {
+  it("uses Rust unlock attempts and lockout instead of counting in the webview", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => testBootstrap());
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 3,
+      attemptsRemaining: 7,
+      lockedUntil: null,
+      supportRequired: false,
+    }));
 
-    store.actions.unlockPin("1111");
-    expect(store.state.pinError()).toBe("PIN salah");
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+
+    await store.actions.unlock("1111");
+    await store.actions.unlock("2222");
+
+    expect(store.state.pinAttempts()).toBe(3);
+    expect(store.state.pinError()).toContain("PIN salah");
+    expect(store.state.screen()).toBe("LOCK");
+    expect(ipc.calls.filter((call) => call.command === "unlock")).toHaveLength(
+      2,
+    );
+  });
+
+  it("shows the Rust lockout deadline and support requirement", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => testBootstrap());
+    const until = new Date(Date.now() + 5 * 60_000).toISOString();
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 5,
+      attemptsRemaining: 5,
+      lockedUntil: until,
+      supportRequired: false,
+    }));
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    await store.actions.unlock("0000");
+
+    expect(store.state.pinLockedUntil()).toBe(Date.parse(until));
+    expect(store.state.pinError()).toContain("menit");
+
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 10,
+      attemptsRemaining: 0,
+      lockedUntil: null,
+      supportRequired: true,
+    }));
+    await store.actions.unlock("0000");
+
+    expect(store.state.pinSupportRequired()).toBe(true);
+    expect(store.state.pinError()).toContain("Hubungi admin");
+  });
+
+  it("opens the shift screen after a successful unlock", async () => {
+    const ipc = createFakeIpc();
+    let unlocked = false;
+    ipc.setHandler("bootstrap", () =>
+      unlocked
+        ? unlockedBootstrap({
+            session: { user: testUser(), shift: testShift({ status: "OPEN" }) },
+          })
+        : testBootstrap(),
+    );
+    ipc.setHandler("unlock", () => {
+      unlocked = true;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
     expect(store.state.screen()).toBe("LOCK");
 
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("OPEN_SHIFT");
+    await store.actions.unlock("123456");
+
+    expect(store.state.pinError()).toBeNull();
     expect(store.state.session()?.name).toBe("Dewi Lestari");
-  });
-
-  it("requires the admin password after ten cumulative failures", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-27T10:00:00+07:00"));
-
-    try {
-      const store = createPosStore();
-      store.actions.approveDevice();
-
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        store.actions.unlockPin("0000");
-        vi.advanceTimersByTime(5 * 60_000 + 1_000);
-      }
-
-      expect(store.state.pinAttempts()).toBe(10);
-
-      store.actions.unlockPin("4321");
-      expect(store.state.screen()).toBe("LOCK");
-      expect(store.state.pinError()).toContain("kata sandi admin");
-
-      store.actions.unlockWithPassword("tokojojo");
-      expect(store.state.screen()).toBe("OPEN_SHIFT");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("locks out after five failed attempts", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      store.actions.unlockPin("0000");
-    }
-
-    expect(store.state.pinError()).toContain("5 menit");
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("LOCK");
-  });
-});
-
-describe("idle lock", () => {
-  it("locks after the configured idle timeout", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
-
-    try {
-      const store = unlockedStore();
-      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
-      store.actions.noteActivity();
-      vi.advanceTimersByTime(61_000);
-
-      expect(store.actions.checkIdleLock()).toBe(true);
-      expect(store.state.screen()).toBe("LOCK");
-      expect(store.state.session()).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not idle-lock before the timeout or after fresh activity", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
-
-    try {
-      const store = unlockedStore();
-      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
-      store.actions.noteActivity();
-
-      expect(store.actions.checkIdleLock()).toBe(false);
-      vi.advanceTimersByTime(59_000);
-      expect(store.actions.checkIdleLock()).toBe(false);
-
-      store.actions.noteActivity();
-      vi.advanceTimersByTime(59_000);
-      expect(store.actions.checkIdleLock()).toBe(false);
-      expect(store.state.screen()).toBe("SELL");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("does not idle-lock while the screen is already locked", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-29T10:00:00+07:00"));
-
-    try {
-      const store = unlockedStore();
-      store.actions.saveSettings({ lockTimeoutMinutes: 1 });
-      store.actions.lock();
-      vi.advanceTimersByTime(2 * 60_000);
-
-      expect(store.actions.checkIdleLock()).toBe(false);
-      expect(store.state.screen()).toBe("LOCK");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
-describe("shift and cart", () => {
-  it("opens a shift with the reference cart", () => {
-    const store = unlockedStore();
-    expect(store.state.screen()).toBe("SELL");
-    expect(store.state.shift()?.openingCash).toBe(500000);
-    expect(store.state.totals().total).toBe(166500);
-    expect(store.state.totals().itemCount).toBe(3);
-  });
-
-  it("cannot complete a sale with an empty cart", () => {
-    const store = unlockedStore();
-    const previousSales = store.state.sales().length;
-    store.actions.clearCart();
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    expect(store.state.error()).toContain("Keranjang");
-    expect(store.state.sales()).toHaveLength(previousSales);
-  });
-
-  it("opens a multi-unit product with the selected unit price", () => {
-    const store = unlockedStore();
-    store.actions.clearCart();
-    store.actions.addProduct("PRD-003", "PU-006");
-    expect(store.state.totals().total).toBe(138000);
-    expect(store.state.cart()[0]?.unitName).toBe("Dus");
-  });
-
-  it("holds and recalls a cart", () => {
-    const store = unlockedStore();
-    const total = store.state.totals().total;
-    store.actions.holdCart();
-    expect(store.state.cart()).toHaveLength(0);
-    expect(store.state.heldCarts()).toHaveLength(2);
-
-    const held = store.state.heldCarts().at(-1)!;
-    store.actions.recallCart(held.id);
-    expect(store.state.totals().total).toBe(total);
-  });
-});
-
-describe("session and shift gates", () => {
-  it("requires a session and an open shift before selling", () => {
-    const store = createPosStore();
-    const salesBefore = store.state.sales().length;
-    store.actions.approveDevice();
-
-    store.actions.go("SELL");
-    expect(store.state.screen()).toBe("LOCK");
-    expect(store.state.error()).toContain("Sesi");
-
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("OPEN_SHIFT");
-
-    store.actions.addProduct("PRD-003", "PU-005");
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    expect(store.state.error()).toContain("shift");
-    expect(store.state.sales()).toHaveLength(salesBefore);
-    expect(store.state.screen()).toBe("OPEN_SHIFT");
-
-    store.actions.openShift(500000);
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    expect(store.state.receipt()).not.toBeNull();
-    expect(store.state.receipt()?.shiftId).toBe("SHIFT-02");
-  });
-
-  it("clears transient payment state when locking", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("QRIS");
-    store.actions.setPaymentReference("QRIS-LEAK");
-
-    store.actions.lock();
-
-    expect(store.state.paymentMethod()).toBeNull();
-    expect(store.state.paymentReference()).toBe("");
-    expect(store.state.cashReceived()).toBe(0);
-  });
-
-  it("clears the session as soon as the device hard-locks", () => {
-    const store = unlockedStore();
-    expect(store.state.session()).not.toBeNull();
-
-    store.actions.setConnection("LOCKED");
-
-    expect(store.state.screen()).toBe("HARD_LOCK");
-    expect(store.state.session()).toBeNull();
-  });
-
-  it("routes hard-lock recovery to lock when the session is gone", () => {
-    const store = unlockedStore();
-    store.actions.setConnection("LOCKED");
-    store.actions.lock();
-    expect(store.state.screen()).toBe("HARD_LOCK");
-
-    store.actions.setConnection("ONLINE");
-    expect(store.state.screen()).toBe("LOCK");
-    expect(store.state.session()).toBeNull();
-  });
-
-  it("returns pending and revoked devices to enrollment after hard lock", () => {
-    const store = createPosStore();
-    expect(store.state.device().status).toBe("PENDING");
-
-    store.actions.setConnection("LOCKED");
-    store.actions.setConnection("ONLINE");
-    expect(store.state.screen()).toBe("ENROLLMENT");
-
-    store.actions.setDeviceStatus("REVOKED");
-    store.actions.setConnection("LOCKED");
-    expect(store.state.screen()).toBe("HARD_LOCK");
-    store.actions.setConnection("ONLINE");
-    expect(store.state.screen()).toBe("ENROLLMENT");
-  });
-});
-
-describe("payment and offline behavior", () => {
-  it("blocks non-cash payments while offline and queues the cash sale", () => {
-    const store = unlockedStore();
-    store.actions.setConnection("OFFLINE");
-
-    store.actions.selectPaymentMethod("QRIS");
-    expect(store.state.error()).toContain("hanya tunai");
-
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    expect(store.state.screen()).toBe("RECEIPT");
-    expect(store.state.receipt()?.total).toBe(166500);
-    expect(store.state.queue().pending).toBe(1);
-    expect(store.state.receipt()?.change).toBe(33500);
-  });
-
-  it("rejects cash below the total", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(100000);
-    store.actions.completeSale();
-
-    expect(store.state.error()).toContain("kurang");
     expect(store.state.screen()).toBe("SELL");
   });
 
-  it("keeps a non-cash payment reference on the sale", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("DEBIT");
-    store.actions.setPaymentReference("EDC-7781");
-    store.actions.completeSale();
+  it("clears the session and boots LOCK on lock and logout", async () => {
+    const ipc = createFakeIpc();
+    let locked = false;
+    ipc.setHandler("bootstrap", () =>
+      locked ? testBootstrap({ auth: testAuth() }) : unlockedBootstrap(),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("lock", () => {
+      locked = true;
+      return undefined;
+    });
+    ipc.setHandler("logout", () => {
+      locked = true;
+      return undefined;
+    });
 
-    expect(store.state.receipt()?.payments[0]?.reference).toBe("EDC-7781");
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    expect(store.state.screen()).toBe("SELL");
+
+    await store.actions.lock();
+    expect(ipc.calls.some((call) => call.command === "lock")).toBe(true);
+    expect(store.state.session()).toBeNull();
+    expect(store.state.screen()).toBe("LOCK");
+
+    locked = false;
+    await store.actions.refresh();
+    expect(store.state.screen()).toBe("SELL");
+
+    await store.actions.logout();
+    expect(ipc.calls.some((call) => call.command === "logout")).toBe(true);
+    expect(store.state.session()).toBeNull();
+    expect(store.state.screen()).toBe("LOCK");
   });
+});
 
-  it("requires a reference for non-cash and records the debt customer", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("QRIS");
-    store.actions.completeSale();
+describe("events", () => {
+  it("applies state, sync, catalog, and sale events; cleanup unlistens", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
 
-    expect(store.state.error()).toContain("Referensi");
-    expect(store.state.receipt()).toBeNull();
+    const store = createPosStore({ ipc });
+    const stop = await store.actions.start();
+    expect(store.state.screen()).toBe("SELL");
 
-    store.actions.setPaymentReference("QRIS-9911");
-    store.actions.completeSale();
-    expect(store.state.receipt()?.payments[0]?.reference).toBe("QRIS-9911");
+    ipc.emit("state", {
+      connection: "OFFLINE",
+      posState: "OFFLINE",
+      reason: "network lost",
+    });
+    expect(store.state.connection()).toBe("OFFLINE");
+    expect(store.state.posState()).toBe("OFFLINE");
+    expect(store.state.stateReason()).toBe("network lost");
 
-    const debt = unlockedStore();
-    debt.actions.selectPaymentMethod("HUTANG");
-    debt.actions.setPaymentReference("Warung Bu Sari");
-    debt.actions.completeSale();
+    ipc.emit("sync", {
+      status: testSyncStatus({
+        connection: "ONLINE",
+        pending: 3,
+        quarantine: [{ itemType: "SALE", itemId: "sale-q", reason: "stok" }],
+      }),
+    });
+    expect(store.state.connection()).toBe("ONLINE");
+    expect(store.state.queue().pending).toBe(3);
+    expect(store.state.queue().quarantine[0]?.id).toBe("sale-q");
 
-    expect(debt.state.receipt()?.customer).toBe("Warung Bu Sari");
+    ipc.emit("catalog", {
+      products: 9,
+      customers: 4,
+      syncedAt: "2026-12-11T12:00:00.000Z",
+      applied: true,
+      warnings: ["stok tertunda"],
+    });
+    expect(store.state.catalogInfo().products).toBe(9);
+    expect(store.state.catalogInfo().warnings).toEqual(["stok tertunda"]);
+
+    ipc.emit("sale", {
+      sale: testSaleView({ clientOrderId: "sale-event" }),
+      duplicate: false,
+      synced: true,
+    });
+    expect(store.state.sales()[0]?.clientOrderId).toBe("sale-event");
+
+    ipc.emit("auth", {
+      session: null,
+      auth: testAuth(),
+    });
+    expect(store.state.screen()).toBe("LOCK");
+
+    stop();
+    ipc.emit("state", {
+      connection: "ONLINE",
+      posState: "ONLINE",
+      reason: "ignored",
+    });
+    expect(store.state.connection()).toBe("ONLINE");
   });
+});
 
-  it("records grace shifts as offline", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    store.actions.unlockPin("4321");
-    store.actions.setConnection("GRACE");
-    store.actions.openShift(100000);
+describe("payments", () => {
+  it("maps CASH to a CASH payment with the received amount", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView(),
+      duplicate: false,
+      synced: true,
+    }));
 
-    expect(store.state.shift()?.source).toBe("OFFLINE");
-  });
+    store.actions.selectPaymentMethod("CASH");
+    store.actions.setCashReceived(50000);
+    await store.actions.completeSale();
 
-  it("blocks quantities above available stock", () => {
-    const store = unlockedStore();
-    store.actions.clearCart();
-    const product = products.find((item) => item.id === "PRD-003")!;
-    const unit = product.units[0]!;
-
-    store.actions.addProduct(product.id, unit.id);
-    store.actions.setQuantity("LINE-1", product.stock + 1);
-
-    expect(store.state.cart()[0]?.quantity).toBe(1);
-    expect(store.state.error()).toContain("Stok");
-    expect(store.state.totals().itemCount).toBe(1);
-  });
-
-  it("counts mixed-unit lines against the same product stock", () => {
-    const store = unlockedStore();
-    store.actions.clearCart();
-    const product = products.find((item) => item.id === "PRD-002")!;
-    const pouch = product.units.find((unit) => unit.name === "Pouch")!;
-    const dus = product.units.find((unit) => unit.name === "Dus")!;
-
-    store.actions.addProduct(product.id, dus.id);
-    store.actions.addProduct(product.id, pouch.id);
-    store.actions.setQuantity("LINE-2", product.stock - dus.conversionQty + 1);
-
-    expect(
-      store.state.cart().find((line) => line.unitId === pouch.id)?.quantity,
-    ).toBe(1);
-    expect(store.state.error()).toContain("Stok");
-
-    store.actions.setQuantity("LINE-2", product.stock - dus.conversionQty);
-    expect(
-      store.state.cart().find((line) => line.unitId === pouch.id)?.quantity,
-    ).toBe(product.stock - dus.conversionQty);
-  });
-
-  it("records split tender with cash and non-cash components", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("CAMPURAN");
-    store.actions.setSplitMethod("QRIS");
-    store.actions.setSplitCash(100000);
-    store.actions.setPaymentReference("QRIS-SPLIT-1");
-    store.actions.completeSale();
-
-    const sale = store.state.receipt()!;
-    expect(sale.payments).toEqual([
-      { method: "TUNAI", amount: 100000 },
+    const request = saleRequest(ipc);
+    expect(request.payments).toEqual([
       {
-        method: "QRIS",
-        amount: 66500,
-        reference: "QRIS-SPLIT-1",
+        method: "CASH",
+        amount: "20000",
+        cashReceived: "50000",
+        paymentRef: null,
       },
     ]);
-    expect(sale.change).toBe(0);
-    expect(store.state.shift()?.cashSales).toBe(100000);
+    expect(store.state.receipt()?.change).toBe(0);
   });
 
-  it("records a Hutang sale without treating it as paid", () => {
-    const store = unlockedStore();
+  it("maps HUTANG to a DEBT settlement, never a DEBT payment", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView({
+        settlement: "DEBT",
+        payments: [],
+        outstanding: "20000",
+      }),
+      duplicate: false,
+      synced: true,
+    }));
+
     store.actions.selectPaymentMethod("HUTANG");
-    store.actions.setPaymentReference("Warung Bu Sari");
-    store.actions.completeSale();
+    store.actions.selectCustomer("customer-1");
+    await store.actions.completeSale();
 
-    const sale = store.state.receipt()!;
-    expect(sale.customer).toBe("Warung Bu Sari");
-    expect(sale.outstanding).toBe(166500);
-    expect(sale.payments).toHaveLength(0);
-    expect(store.state.shift()?.cashSales).toBe(0);
+    const request = saleRequest(ipc);
+    expect(request.customerId).toBe("customer-1");
+    expect(request.payments).toEqual([]);
+    expect(store.state.receipt()?.settlement).toBe("DEBT");
+    expect(store.state.receipt()?.outstanding).toBe(20000);
   });
 
-  it("blocks returns on Hutang sales and clears the debt on void", () => {
-    const store = unlockedStore();
-    store.actions.setSessionRole("OWNER");
+  it("supports a partial HUTANG with one CASH payment below the total", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView({
+        settlement: "DEBT",
+        payments: [
+          {
+            method: "CASH",
+            amount: "5000",
+            cashReceived: "5000",
+            change: "0",
+            reference: null,
+            paidAt: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+        outstanding: "15000",
+      }),
+      duplicate: false,
+      synced: true,
+    }));
+
     store.actions.selectPaymentMethod("HUTANG");
-    store.actions.setPaymentReference("Warung Bu Sari");
-    store.actions.completeSale();
+    store.actions.selectCustomer("customer-1");
+    store.actions.setCashReceived(5000);
+    await store.actions.completeSale();
 
-    const sale = store.state.receipt()!;
-    const refundsBefore = store.state.shift()?.refunds ?? 0;
-
-    store.actions.returnSale(sale.id, 10000);
-    expect(store.state.error()).toContain("hutang");
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("COMPLETED");
-    expect(store.state.shift()?.refunds).toBe(refundsBefore);
-
-    store.actions.voidSale(sale.id, "Salah input pelanggan");
-    const voided = store.state.sales().find((item) => item.id === sale.id)!;
-    expect(voided.status).toBe("VOIDED");
-    expect(voided.outstanding).toBe(0);
-    expect(voided.refundedAmount).toBe(0);
-    expect(voided.reversal).toMatchObject({
-      type: "VOID",
-      reason: "Salah input pelanggan",
-    });
+    expect(saleRequest(ipc).payments).toEqual([
+      {
+        method: "CASH",
+        amount: "5000",
+        cashReceived: "5000",
+        paymentRef: null,
+      },
+    ]);
   });
 
-  it("requires and records a reason for paid returns", () => {
-    const store = unlockedStore();
-    store.actions.setSessionRole("OWNER");
-    store.actions.selectPaymentMethod("QRIS");
-    store.actions.setPaymentReference("QRIS-REASON-1");
-    store.actions.completeSale();
+  it("maps CAMPURAN to rail payments only", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView({ settlement: "MIXED" }),
+      duplicate: false,
+      synced: true,
+    }));
 
-    const sale = store.state.receipt()!;
-
-    store.actions.returnSale(sale.id, 10000);
-    expect(store.state.error()).toContain("Alasan");
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.returnSale(sale.id, 10000.5, "Barang rusak");
-    expect(store.state.error()).toContain("bulat");
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.returnSale(sale.id, 10000, "Barang rusak");
-    const returned = store.state.sales().find((item) => item.id === sale.id)!;
-    expect(returned.status).toBe("PARTIAL_RETURN");
-    expect(returned.reversal).toMatchObject({
-      type: "RETURN",
-      reason: "Barang rusak",
-      amount: 10000,
-      by: "Dewi Lestari",
-    });
-  });
-
-  it("caps the cash refund at the cash portion of a split sale", () => {
-    const store = unlockedStore();
-    store.actions.setSessionRole("OWNER");
     store.actions.selectPaymentMethod("CAMPURAN");
-    store.actions.setSplitCash(100000);
+    store.actions.setSplitCash(10000);
     store.actions.setPaymentReference("QRIS-SPLIT-1");
-    store.actions.completeSale();
+    await store.actions.completeSale();
 
-    const sale = store.state.receipt()!;
-    const refundsBefore = store.state.shift()?.refunds ?? 0;
+    const request = saleRequest(ipc);
+    expect(request.payments).toEqual([
+      {
+        method: "CASH",
+        amount: "10000",
+        cashReceived: "10000",
+        paymentRef: null,
+      },
+      {
+        method: "QRIS",
+        amount: "10000",
+        cashReceived: null,
+        paymentRef: "QRIS-SPLIT-1",
+      },
+    ]);
+    expect(
+      (request.payments as Array<{ method: string }>).some(
+        (payment) => payment.method === "DEBT",
+      ),
+    ).toBe(false);
+  });
+});
 
-    store.actions.returnSale(sale.id, 166500, "Uji retur");
+describe("server-first client order ids", () => {
+  it("persists a clientOrderId before invoke, reuses it on retry, and clears it after success", async () => {
+    const { ipc, store } = await sellingStore();
+    let attempt = 0;
+    const seen: Array<string | null> = [];
+    ipc.setHandler("create_sale", (args) => {
+      attempt += 1;
+      const request = (args as { request: SaleRequestView }).request;
+      seen.push(request.clientOrderId);
+      if (attempt === 1) {
+        expect(localStorage.getItem(PENDING_ORDER_STORAGE_KEY)).toContain(
+          request.clientOrderId,
+        );
+        throw new IpcError("API_UNAVAILABLE", "server down", true);
+      }
+      return {
+        sale: testSaleView({
+          settlement: "QRIS",
+          payments: [
+            {
+              method: "QRIS",
+              amount: "20000",
+              cashReceived: null,
+              change: null,
+              reference: "QRIS-1",
+              paidAt: "2026-12-11T10:00:00.000Z",
+            },
+          ],
+        }),
+        duplicate: false,
+        synced: true,
+      };
+    });
 
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-1");
+    await store.actions.completeSale();
+
+    expect(store.state.errorCode()).toBe("API_UNAVAILABLE");
+    const first = seen[0];
+    expect(first).toBeTruthy();
+    expect(localStorage.getItem(PENDING_ORDER_STORAGE_KEY)).toContain(first!);
+
+    await store.actions.completeSale();
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(first);
+    expect(localStorage.getItem(PENDING_ORDER_STORAGE_KEY)).toBeNull();
+    expect(store.state.screen()).toBe("RECEIPT");
+  });
+
+  it("clears the pending id after a definitive rejection", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => {
+      throw new IpcError("SALE_REJECTED", "stok berubah", false);
+    });
+
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-1");
+    await store.actions.completeSale();
+
+    expect(store.state.error()).toBe("stok berubah");
+    expect(store.state.errorCode()).toBe("SALE_REJECTED");
+    expect(localStorage.getItem(PENDING_ORDER_STORAGE_KEY)).toBeNull();
+  });
+
+  it("omits clientOrderId for local-first CASH sales", async () => {
+    const { ipc, store } = await sellingStore();
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView(),
+      duplicate: false,
+      synced: true,
+    }));
+
+    store.actions.selectPaymentMethod("CASH");
+    store.actions.setCashReceived(20000);
+    await store.actions.completeSale();
+
+    expect(saleRequest(ipc).clientOrderId).toBeNull();
+    expect(localStorage.getItem(PENDING_ORDER_STORAGE_KEY)).toBeNull();
+  });
+});
+
+describe("history, customers, sync, and settings", () => {
+  it("maps sales, customers, sync status, and settings from IPC", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => []);
+    ipc.setHandler("customers", () => [testCustomer()]);
+    ipc.setHandler("sales", () => ({
+      items: [
+        testSaleView({
+          clientOrderId: "sale-1",
+          invoiceNo: null,
+          syncState: "PENDING",
+          settlement: "DEBT",
+          outstanding: "20000",
+          payments: [],
+          customerId: "customer-1",
+          customerName: "Warung Bu Sari",
+        }),
+      ],
+      total: 1,
+    }));
+    ipc.setHandler("sync_status", () =>
+      testSyncStatus({
+        connection: "GRACE",
+        pending: 2,
+        quarantine: [{ itemType: "SALE", itemId: "sale-q", reason: "stok" }],
+        rejectedItems: [
+          { itemId: "sale-r", code: "REJECTED", message: "ditolak" },
+        ],
+        deviceStatus: "PENDING",
+      }),
+    );
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    const page = await store.actions.loadSales();
+
+    expect(page?.total).toBe(1);
+    expect(store.state.sales()[0]?.invoice).toBe("sale-1");
+    expect(store.state.sales()[0]?.pending).toBe(true);
+    expect(store.state.sales()[0]?.settlement).toBe("DEBT");
+    expect(store.state.sales()[0]?.customer).toBe("Warung Bu Sari");
+    expect(store.state.customers()[0]?.outstandingReceivable).toBe(0);
+
+    await store.actions.syncStatus();
+    expect(store.state.queue().connection).toBe("GRACE");
+    expect(store.state.queue().pending).toBe(2);
+    expect(store.state.queue().quarantine[0]?.reason).toBe("stok");
+    expect(store.state.queue().rejectedItems[0]?.code).toBe("REJECTED");
+    expect(store.state.device().status).toBe("PENDING");
+
+    ipc.setHandler("update_settings", (args) => {
+      const update = (args as { update: { paperSize: string | null } }).update;
+      return testSettings({
+        paperSize: update.paperSize === "MM58" ? "MM58" : "MM80",
+      });
+    });
+    await store.actions.updateSettings({ paperSize: "MM58" });
+    expect(store.state.settings().paperSize).toBe("MM58");
+    expect(
+      ipc.calls.find((call) => call.command === "update_settings")?.args,
+    ).toEqual({
+      update: {
+        paperSize: "MM58",
+        autoPrint: null,
+        theme: null,
+        textScale: null,
+      },
+    });
+  });
+
+  it("creates a customer through IPC", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => []);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("create_customer", () =>
+      testCustomer({ id: "customer-9", name: "Pak Andi" }),
+    );
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    const customer = await store.actions.createCustomer({
+      name: "Pak Andi",
+      phone: null,
+      address: null,
+      notes: null,
+    });
+
+    expect(customer?.id).toBe("customer-9");
+    expect(store.state.customers()[0]?.name).toBe("Pak Andi");
+    expect(ipc.calls.some((call) => call.command === "create_customer")).toBe(
+      true,
+    );
+  });
+});
+
+describe("errors and shifts", () => {
+  it("keeps IpcError codes and messages", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => {
+      throw new IpcError("DB_QUERY_FAILED", "checkpoint busy", true);
+    });
+    ipc.setHandler("customers", () => []);
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    await store.actions.loadProducts();
+
+    expect(store.state.error()).toBe("checkpoint busy");
+    expect(store.state.errorCode()).toBe("DB_QUERY_FAILED");
+
+    store.actions.clearError();
     expect(store.state.error()).toBeNull();
-    expect(store.state.shift()?.refunds).toBe(refundsBefore + 100000);
+    expect(store.state.errorCode()).toBeNull();
   });
 
-  it("flags grace sales in the sync queue", () => {
-    const store = unlockedStore();
-    const flaggedBefore = store.state.queue().flagged;
-    store.actions.setConnection("GRACE");
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
+  it("opens and closes shifts through IPC with decimal strings", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        session: { user: testUser(), shift: null },
+        state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+      }),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("open_shift", () => testShift({ id: "shift-open" }));
+    ipc.setHandler("close_shift", () =>
+      testShift({
+        id: "shift-open",
+        status: "CLOSED",
+        expectedCash: "150000",
+        actualCash: "150000",
+        difference: "0",
+        closedAt: "2026-12-11T12:00:00.000Z",
+      }),
+    );
 
-    expect(store.state.queue().pending).toBe(1);
-    expect(store.state.queue().flagged).toBe(flaggedBefore + 1);
-    expect(store.state.receipt()?.flaggedForReview).toBe(true);
-  });
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    expect(store.state.screen()).toBe("OPEN_SHIFT");
 
-  it("keeps receipt prices stable when catalogue prices change", () => {
-    const store = unlockedStore();
-    const product = products.find((item) => item.id === "PRD-001")!;
-    const unit = product.units[0]!;
-    const originalPrice = unit.sellingPrice;
+    await store.actions.openShift(100000);
+    expect(
+      ipc.calls.find((call) => call.command === "open_shift")?.args,
+    ).toEqual({ openingCash: "100000" });
+    expect(store.state.screen()).toBe("SELL");
 
-    try {
-      store.actions.selectPaymentMethod("TUNAI");
-      store.actions.setCashReceived(200000);
-      store.actions.completeSale();
-
-      const receipt = store.state.receipt()!;
-      const line = receipt.items.find((item) => item.productId === product.id)!;
-      const receiptPrice = line.unitPrice;
-
-      unit.sellingPrice = 999999;
-
-      expect(
-        store.state
-          .receipt()!
-          .items.find((item) => item.productId === product.id)!.unitPrice,
-      ).toBe(receiptPrice);
-      expect(store.state.receipt()!.total).toBe(receipt.total);
-    } finally {
-      unit.sellingPrice = originalPrice;
-    }
-  });
-
-  it("closes the shift with a zero difference when cash matches", () => {
-    const store = unlockedStore();
-    store.actions.setConnection("OFFLINE");
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-    store.actions.closeShift(666500);
-
+    await store.actions.closeShift(150000);
+    expect(
+      ipc.calls.find((call) => call.command === "close_shift")?.args,
+    ).toEqual({ actualCash: "150000" });
     expect(store.state.shift()?.status).toBe("CLOSED");
     expect(store.state.shift()?.difference).toBe(0);
     expect(store.state.screen()).toBe("LOCK");
   });
-});
 
-describe("sales history actions", () => {
-  it("blocks returns and voids while offline", () => {
-    const store = unlockedStore();
-    const target = store.state
-      .sales()
-      .find((sale) => sale.status === "COMPLETED")!;
-    store.actions.setConnection("OFFLINE");
+  it("locks after five idle minutes", async () => {
+    vi.useFakeTimers();
+    try {
+      const ipc = createFakeIpc();
+      ipc.setHandler("bootstrap", () => unlockedBootstrap());
+      ipc.setHandler("products", () => [testProduct()]);
+      ipc.setHandler("customers", () => []);
+      const store = createPosStore({ ipc });
+      await store.actions.refresh();
+      store.actions.noteActivity();
 
-    store.actions.voidSale(target.id, "Uji void");
-    expect(store.state.error()).toContain("koneksi online");
-    expect(
-      store.state.sales().find((sale) => sale.id === target.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.returnSale(target.id, undefined, "Uji retur");
-    expect(
-      store.state.sales().find((sale) => sale.id === target.id)?.status,
-    ).toBe("COMPLETED");
-  });
-
-  it("rejects voiding a paid sale", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    const sale = store.state.receipt()!;
-    store.actions.setSessionRole("OWNER");
-    store.actions.voidSale(sale.id, "Uji void");
-
-    expect(store.state.error()).toContain("tanpa pembayaran");
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("COMPLETED");
-    expect(store.state.shift()?.refunds).toBe(0);
-  });
-
-  it("charges cross-shift cash refunds to the active shift", () => {
-    const store = unlockedStore();
-    store.actions.setSessionRole("OWNER");
-
-    store.actions.returnSale("SALE-001", 31000, "Uji retur");
-    expect(store.state.shift()?.refunds).toBe(31000);
-    expect(
-      store.state.sales().find((sale) => sale.id === "SALE-001")
-        ?.refundedAmount,
-    ).toBe(31000);
-
-    store.actions.returnSale("SALE-002", 52000, "Uji retur");
-    expect(store.state.shift()?.refunds).toBe(31000);
-    expect(
-      store.state.sales().find((sale) => sale.id === "SALE-002")?.status,
-    ).toBe("PARTIAL_RETURN");
-
-    store.actions.closeShift(469000);
-    const closed = store.state.shift()!;
-    expect(closed.expectedCash).toBe(469000);
-    expect(closed.difference).toBe(0);
-  });
-
-  it("requires an open shift for returns", () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    store.actions.unlockPin("4321");
-    store.actions.setSessionRole("OWNER");
-
-    store.actions.returnSale("SALE-001", 31000, "Uji retur");
-
-    expect(store.state.error()).toContain("Buka shift");
-    expect(
-      store.state.sales().find((sale) => sale.id === "SALE-001")?.status,
-    ).toBe("COMPLETED");
-  });
-
-  it("records partial return refunds in shift cash", () => {
-    const store = unlockedStore();
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-
-    const sale = store.state.receipt()!;
-    store.actions.setSessionRole("OWNER");
-
-    store.actions.returnSale(sale.id, 200000, "Uji retur");
-    expect(store.state.error()).toContain("tidak valid");
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.returnSale(sale.id, 50000, "Uji retur");
-    expect(store.state.shift()?.refunds).toBe(50000);
-    expect(
-      store.state.sales().find((item) => item.id === sale.id)?.status,
-    ).toBe("PARTIAL_RETURN");
-
-    store.actions.closeShift(616500);
-
-    const closed = store.state.shift()!;
-    expect(closed.expectedCash).toBe(616500);
-    expect(closed.difference).toBe(0);
-  });
-
-  it("requires admin or owner and rejects paid voids", () => {
-    const store = unlockedStore();
-    const completed = store.state
-      .sales()
-      .filter((sale) => sale.status === "COMPLETED");
-    const first = completed[0]!;
-    const second = completed[1]!;
-
-    store.actions.voidSale(first.id, "Uji void");
-    expect(store.state.error()).toContain("ADMIN/OWNER");
-    expect(
-      store.state.sales().find((sale) => sale.id === first.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.setSessionRole("OWNER");
-    store.actions.voidSale(first.id, "Uji void");
-    expect(store.state.error()).toContain("tanpa pembayaran");
-    expect(
-      store.state.sales().find((sale) => sale.id === first.id)?.status,
-    ).toBe("COMPLETED");
-
-    store.actions.returnSale(second.id, undefined, "Uji retur");
-    expect(
-      store.state.sales().find((sale) => sale.id === second.id)?.status,
-    ).toBe("PARTIAL_RETURN");
-
-    store.actions.voidSale("SALE-003", "Uji void");
-    expect(store.state.error()).toContain("tidak dapat diubah");
-    expect(
-      store.state.sales().find((sale) => sale.id === "SALE-003")?.status,
-    ).toBe("PARTIAL_RETURN");
-  });
-});
-
-describe("sync quarantine", () => {
-  const signedInStore = () => {
-    const store = createPosStore();
-    store.actions.approveDevice();
-    store.actions.unlockPin("4321");
-    return store;
-  };
-
-  it("re-queues quarantine items for admins only", () => {
-    const store = signedInStore();
-    const item = store.state.queue().quarantine[0]!;
-
-    store.actions.retryQuarantine(item.id);
-    expect(store.state.error()).toContain("admin");
-    expect(store.state.queue().quarantine).toHaveLength(1);
-
-    store.actions.setSessionRole("ADMIN");
-    store.actions.retryQuarantine(item.id);
-
-    expect(store.state.error()).toBeNull();
-    expect(store.state.queue().quarantine).toHaveLength(0);
-    expect(store.state.queue().pending).toBe(1);
-  });
-
-  it("dismisses a quarantine item as rejected", () => {
-    const store = signedInStore();
-    store.actions.setSessionRole("OWNER");
-    const item = store.state.queue().quarantine[0]!;
-    const rejectedBefore = store.state.queue().rejected;
-
-    store.actions.dismissQuarantine(item.id);
-
-    expect(store.state.error()).toBeNull();
-    expect(store.state.queue().quarantine).toHaveLength(0);
-    expect(store.state.queue().rejected).toBe(rejectedBefore + 1);
-    expect(store.state.queue().rejectedItems[0]).toMatchObject({
-      id: item.id,
-      reason: item.reason,
-      by: "Dewi Lestari",
-    });
-  });
-
-  it("requires online before retrying or dismissing quarantine items", () => {
-    const store = signedInStore();
-    store.actions.setSessionRole("ADMIN");
-    store.actions.setConnection("OFFLINE");
-    const item = store.state.queue().quarantine[0]!;
-
-    store.actions.retryQuarantine(item.id);
-    expect(store.state.error()).toContain("online");
-    expect(store.state.queue().quarantine).toHaveLength(1);
-
-    store.actions.dismissQuarantine(item.id);
-    expect(store.state.error()).toContain("online");
-    expect(store.state.queue().quarantine).toHaveLength(1);
-  });
-});
-
-describe("connection states", () => {
-  it("enters hard lock without losing the queued sale", () => {
-    const store = unlockedStore();
-    const previousSales = store.state.sales().length;
-    store.actions.setConnection("LOCKED");
-
-    expect(store.state.screen()).toBe("HARD_LOCK");
-    expect(store.state.paymentMethods()).toEqual([]);
-    store.actions.completeSale();
-    expect(store.state.sales()).toHaveLength(previousSales);
-  });
-
-  it("syncs queued offline sales when online", () => {
-    const store = unlockedStore();
-    const acceptedBefore = store.state.queue().accepted;
-
-    store.actions.setConnection("OFFLINE");
-    store.actions.selectPaymentMethod("TUNAI");
-    store.actions.setCashReceived(200000);
-    store.actions.completeSale();
-    expect(store.state.queue().pending).toBe(1);
-
-    store.actions.syncNow();
-    expect(store.state.error()).toContain("online");
-
-    store.actions.setConnection("ONLINE");
-    store.actions.syncNow();
-
-    expect(store.state.queue().pending).toBe(0);
-    expect(store.state.queue().accepted).toBe(acceptedBefore + 1);
-    expect(store.state.queue().lastSync).toContain("WIB");
-  });
-
-  it("keeps history available under hard lock without allowing sales", () => {
-    const store = unlockedStore();
-    const salesBefore = store.state.sales().length;
-
-    store.actions.setConnection("LOCKED");
-    expect(store.state.screen()).toBe("HARD_LOCK");
-
-    store.actions.go("HISTORY");
-    expect(store.state.screen()).toBe("HISTORY");
-
-    store.actions.completeSale();
-    expect(store.state.sales()).toHaveLength(salesBefore);
-
-    store.actions.lock();
-    expect(store.state.screen()).toBe("HARD_LOCK");
-
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("HARD_LOCK");
-
-    store.actions.setConnection("ONLINE");
-    expect(store.state.screen()).toBe("LOCK");
-
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("SELL");
-  });
-
-  it("requires PIN re-authentication after online recovery", () => {
-    const store = unlockedStore();
-    store.actions.setConnection("LOCKED");
-    store.actions.setConnection("ONLINE");
-
-    expect(store.state.screen()).toBe("LOCK");
-
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("SELL");
-  });
-
-  it("does not leave hard lock for grace or offline states", () => {
-    const store = unlockedStore();
-    store.actions.setConnection("LOCKED");
-    store.actions.setConnection("OFFLINE");
-    expect(store.state.screen()).toBe("HARD_LOCK");
-
-    store.actions.setConnection("LOCKED");
-    store.actions.setConnection("GRACE");
-    expect(store.state.screen()).toBe("HARD_LOCK");
+      vi.advanceTimersByTime(5 * 60_000 + 1_000);
+      expect(store.actions.checkIdleLock()).toBe(true);
+      expect(store.state.screen()).toBe("LOCK");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

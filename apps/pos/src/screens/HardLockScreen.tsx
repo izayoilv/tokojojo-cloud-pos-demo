@@ -2,6 +2,7 @@ import { Button } from "@tokojojo/ui";
 import { History, LockKeyhole, Wifi } from "lucide-solid";
 
 import { usePos } from "../app/PosProvider";
+import { formatDateTime } from "../lib/format";
 
 export function HardLockScreen() {
   const pos = usePos();
@@ -23,7 +24,11 @@ export function HardLockScreen() {
         <dl class="mt-5 space-y-1.5 rounded-[8px] border border-line bg-subtle px-3 py-2.5 text-left text-sm">
           <div class="flex justify-between gap-3">
             <dt class="text-ink-muted">Sinkronisasi terakhir</dt>
-            <dd class="font-semibold text-ink">{queue().lastSync}</dd>
+            <dd class="font-semibold text-ink">
+              {queue().lastSyncAt
+                ? formatDateTime(queue().lastSyncAt!)
+                : "Belum pernah"}
+            </dd>
           </div>
           <div class="flex justify-between gap-3">
             <dt class="text-ink-muted">Antrean</dt>
@@ -33,7 +38,9 @@ export function HardLockScreen() {
           </div>
           <div class="flex justify-between gap-3">
             <dt class="text-ink-muted">Perangkat</dt>
-            <dd class="font-semibold text-ink">{pos.state.device().name}</dd>
+            <dd class="font-semibold text-ink">
+              {pos.state.device().name ?? "Belum terdaftar"}
+            </dd>
           </div>
         </dl>
 
@@ -46,7 +53,7 @@ export function HardLockScreen() {
             variant="primary"
             size="lg"
             data-action="hard-lock-online"
-            onClick={() => pos.actions.setConnection("ONLINE")}
+            onClick={() => void pos.actions.refresh()}
           >
             <Wifi size={16} /> Coba online
           </Button>

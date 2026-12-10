@@ -2,6 +2,7 @@ import { ChevronRight, Clock3, WifiOff } from "lucide-solid";
 import { Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
+import { formatDateTime } from "../lib/format";
 
 export function ConnectionBanner() {
   const pos = usePos();
@@ -35,8 +36,16 @@ export function ConnectionBanner() {
           </div>
           <div class="text-sm font-semibold text-ink-secondary">
             {pos.state.connection() === "OFFLINE"
-              ? `Sinkronisasi terakhir ${pos.state.queue().lastSync}. Pembayaran tunai tetap tersedia.`
-              : `Penjualan tunai ditandai untuk ditinjau. Sinkronisasi terakhir ${pos.state.queue().lastSync}.`}
+              ? `Sinkronisasi terakhir ${
+                  pos.state.queue().lastSyncAt
+                    ? formatDateTime(pos.state.queue().lastSyncAt!)
+                    : "belum pernah"
+                }. Pembayaran tunai tetap tersedia.`
+              : `Penjualan tunai ditandai untuk ditinjau. Sinkronisasi terakhir ${
+                  pos.state.queue().lastSyncAt
+                    ? formatDateTime(pos.state.queue().lastSyncAt!)
+                    : "belum pernah"
+                }.`}
           </div>
         </div>
         <button

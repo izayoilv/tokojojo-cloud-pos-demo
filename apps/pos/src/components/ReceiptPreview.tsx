@@ -1,22 +1,18 @@
 import { For, Show } from "solid-js";
 
-import type { PosSale } from "../data/types";
+import type { PaperSize, PosSale } from "../data/types";
 import { formatDate, formatTime } from "../lib/format";
-import { isFullReturn } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
 import { formatRupiah } from "../lib/posCalc";
 
-export function ReceiptPreview(props: {
-  sale: PosSale;
-  paperSize: "58mm" | "80mm";
-}) {
+export function ReceiptPreview(props: { sale: PosSale; paperSize: PaperSize }) {
   const lineTotal = (quantity: number, unitPrice: number, discount: number) =>
     quantity * unitPrice - discount;
 
   return (
     <div
       class={`border border-dashed border-line-strong bg-surface px-3 py-3 font-mono text-xs leading-relaxed text-ink shadow-dropdown ${
-        props.paperSize === "58mm" ? "w-[224px]" : "w-[300px]"
+        props.paperSize === "MM58" ? "w-[224px]" : "w-[300px]"
       }`}
       aria-label={`Pratinjau struk ${props.paperSize}`}
     >
@@ -30,13 +26,9 @@ export function ReceiptPreview(props: {
         <span class="text-xs text-ink-muted">Batam Centre · 0778-468899</span>
       </div>
 
-      <Show when={props.sale.status !== "COMPLETED"}>
+      <Show when={props.sale.status === "VOIDED"}>
         <div class="my-1.5 border-2 border-danger py-1 text-center text-xs font-extrabold tracking-[0.08em] text-danger uppercase">
-          {props.sale.status === "VOIDED"
-            ? "VOID · STRUK TIDAK SAH"
-            : isFullReturn(props.sale)
-              ? "RETUR PENUH"
-              : "RETUR SEBAGIAN"}
+          VOID · STRUK TIDAK SAH
         </div>
       </Show>
 
@@ -120,14 +112,6 @@ export function ReceiptPreview(props: {
             <span>Kembalian</span>
             <span class="tabular-nums">{formatRupiah(props.sale.change)}</span>
           </div>
-        </Show>
-        <Show when={props.sale.refundedAmount}>
-          {(amount) => (
-            <div class="flex justify-between gap-2 text-danger">
-              <span>Refund</span>
-              <span class="tabular-nums">{formatRupiah(amount())}</span>
-            </div>
-          )}
         </Show>
       </div>
 

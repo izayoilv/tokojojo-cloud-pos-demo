@@ -29,7 +29,7 @@ export function PaymentScreen() {
 
   const totals = () => pos.state.totals();
   const method = () => pos.state.paymentMethod();
-  const isCash = () => method() === "TUNAI";
+  const isCash = () => method() === "CASH";
   const change = () => changeDue(totals().total, pos.state.cashReceived());
 
   const notice = createMemo<Notice | null>(() => {
@@ -83,7 +83,7 @@ export function PaymentScreen() {
     if (!method()) return false;
     if (!pos.state.paymentMethods().includes(method()!)) return false;
     const reference = pos.state.paymentReference().trim();
-    if (method() === "TUNAI") {
+    if (method() === "CASH") {
       return pos.state.cashReceived() >= totals().total;
     }
     if (method() === "CAMPURAN") {
@@ -101,7 +101,7 @@ export function PaymentScreen() {
     if (!method()) return null;
     const reference = pos.state.paymentReference().trim();
 
-    if (method() === "TUNAI") {
+    if (method() === "CASH") {
       return pos.state.cashReceived() >= totals().total
         ? null
         : "Uang diterima kurang dari total.";
@@ -134,7 +134,7 @@ export function PaymentScreen() {
     const allowed = pos.state.paymentMethods();
     const current = pos.state.paymentMethod();
     if (allowed.length > 0 && (!current || !allowed.includes(current))) {
-      pos.actions.selectPaymentMethod("TUNAI");
+      pos.actions.selectPaymentMethod("CASH");
     }
   });
 

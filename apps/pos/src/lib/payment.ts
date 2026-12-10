@@ -1,7 +1,7 @@
-import type { PaymentMethod } from "../data/types";
+import type { PaymentMode } from "../data/types";
 
-export const paymentMethodLabels: Record<PaymentMethod, string> = {
-  TUNAI: "Tunai",
+export const paymentMethodLabels: Record<PaymentMode, string> = {
+  CASH: "Tunai",
   QRIS: "QRIS",
   DEBIT: "Debit",
   TRANSFER: "Transfer",
@@ -9,8 +9,8 @@ export const paymentMethodLabels: Record<PaymentMethod, string> = {
   HUTANG: "Hutang",
 };
 
-export const paymentMethodHints: Record<PaymentMethod, string> = {
-  TUNAI: "Uang fisik",
+export const paymentMethodHints: Record<PaymentMode, string> = {
+  CASH: "Uang fisik",
   QRIS: "Pindai",
   DEBIT: "Kartu EDC",
   TRANSFER: "Transfer bank",
@@ -18,8 +18,8 @@ export const paymentMethodHints: Record<PaymentMethod, string> = {
   HUTANG: "Pelanggan",
 };
 
-export const paymentReferenceLabels: Record<PaymentMethod, string> = {
-  TUNAI: "Uang diterima",
+export const paymentReferenceLabels: Record<PaymentMode, string> = {
+  CASH: "Uang diterima",
   QRIS: "ID transaksi QRIS",
   DEBIT: "Nomor referensi EDC",
   TRANSFER: "ID transfer bank",
@@ -27,6 +27,6 @@ export const paymentReferenceLabels: Record<PaymentMethod, string> = {
   HUTANG: "Nama pelanggan",
 };
 
-export function paymentMethodLabel(method: PaymentMethod | null): string {
+export function paymentMethodLabel(method: PaymentMode | null): string {
   return method ? paymentMethodLabels[method] : "—";
 }

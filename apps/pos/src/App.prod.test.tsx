@@ -1,25 +1,51 @@
 // @vitest-environment happy-dom
 import { PreferencesProvider, ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { demo } from "./app/demo";
 import { PosProvider } from "./app/PosProvider";
 import { createPosStore } from "./app/store";
+import {
+  createFakeIpc,
+  type FakeIpc,
+  testAuth,
+  testBootstrap,
+  testSaleView,
+  testShift,
+  testUser,
+} from "./app/testIpc";
+
+const click = (element: Element) => {
+  element.dispatchEvent(
+    new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+  );
+};
 
 const findButton = (root: HTMLElement, label: string) =>
   [...root.querySelectorAll("button")].find((button) =>
     button.textContent?.includes(label),
   );
 
-let dispose: (() => void) | undefined;
-let originalDemoBuild = demo.build;
+const pressPin = (root: HTMLElement, pin: string) => {
+  for (const digit of pin) {
+    const button = root.querySelector<HTMLButtonElement>(
+      `[data-pin-digit="${digit}"]`,
+    );
+    expect(button).not.toBeNull();
+    click(button!);
+  }
+  const submit = findButton(root, "Buka");
+  expect(submit).toBeDefined();
+  click(submit!);
+};
 
-function mount() {
+let dispose: (() => void) | undefined;
+
+function mount(ipc: FakeIpc) {
   const root = document.createElement("div");
   document.body.append(root);
-  const store = createPosStore();
+  const store = createPosStore({ ipc });
 
   dispose = render(
     () => (
@@ -37,54 +63,126 @@ function mount() {
   return { root, store };
 }
 
-beforeEach(() => {
-  originalDemoBuild = demo.build;
-  demo.build = false;
-});
-
 afterEach(() => {
-  demo.build = originalDemoBuild;
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
   window.localStorage.clear();
 });
 
-describe("production demo boundary", () => {
-  it("hides demo controls and credentials", () => {
-    const { root } = mount();
+describe("production IPC boundary", () => {
+  it("bootstraps and unlocks through IPC with no demo controls or credentials", async () => {
+    const ipc = createFakeIpc();
+    const user = testUser();
+    let unlocked = false;
+    ipc.setHandler("bootstrap", () =>
+      unlocked
+        ? testBootstrap({
+            auth: testAuth({ unlocked: true, userId: "device-1" }),
+            session: { user, shift: testShift() },
+            users: [user],
+            connection: "ONLINE",
+            state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+          })
+        : testBootstrap(),
+    );
+    ipc.setHandler("unlock", () => {
+      unlocked = true;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+    ipc.setHandler("products", () => []);
+    ipc.setHandler("customers", () => []);
 
-    expect(findButton(root, "Aktifkan perangkat")).toBeUndefined();
-    expect(findButton(root, "Setujui perangkat")).toBeUndefined();
-    expect(root.textContent).not.toContain("Kontrol demo");
-    expect(root.textContent).not.toContain("Ganti pengguna");
+    const { root, store } = mount(ipc);
+
+    await vi.waitFor(() => expect(store.state.screen()).toBe("LOCK"));
+    expect(root.textContent).toContain("Masukkan PIN");
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-pin-digit="1"]')?.disabled,
+    ).toBe(false);
+
+    for (const forbidden of [
+      "Kontrol demo",
+      "Hanya untuk demo",
+      "Ganti pengguna",
+      "Setujui perangkat",
+      "Aktifkan perangkat",
+      "#8",
+      "4321",
+      "tokojojo",
+    ]) {
+      expect(root.textContent).not.toContain(forbidden);
+    }
+
+    pressPin(root, "1234");
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+
+    expect(ipc.calls.find((call) => call.command === "unlock")?.args).toEqual({
+      pin: "1234",
+    });
     expect(root.textContent).not.toContain("Hanya untuk demo");
   });
 
-  it("does not accept the demo PIN or password in production", () => {
-    const { root, store } = mount();
+  it("shows the enrollment screen from bootstrap without demo approval buttons", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-BARU",
+        deviceStatus: "PENDING",
+        state: { connection: "LOCKED", posState: "ENROLLMENT", reason: null },
+      }),
+    );
 
-    expect(store.state.screen()).toBe("LOCK");
-    expect(root.textContent).toContain("Build produksi belum memiliki login");
-    expect(root.textContent).not.toContain("4321");
-    expect(root.textContent).not.toContain("tokojojo");
-    expect(findButton(root, "Masuk dengan kata sandi")).toBeUndefined();
-    expect(
-      root.querySelector<HTMLButtonElement>('[data-pin-digit="4"]')?.disabled,
-    ).toBe(true);
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
 
-    store.actions.unlockPin("4321");
-    expect(store.state.screen()).toBe("LOCK");
-    expect(store.state.session()).toBeNull();
-    expect(store.state.pinError()).toContain("#8");
+    expect(root.textContent).toContain("Aktifkan perangkat");
+    expect(findButton(root, "Setujui perangkat")).toBeUndefined();
+    expect(findButton(root, "Aktifkan perangkat")).toBeUndefined();
+    expect(findButton(root, "Cek status")).toBeDefined();
+    for (const forbidden of ["Hanya untuk demo", "#8", "Kontrol demo"]) {
+      expect(root.textContent).not.toContain(forbidden);
+    }
+  });
 
-    store.actions.unlockWithPassword("tokojojo");
-    expect(store.state.screen()).toBe("LOCK");
-    expect(store.state.session()).toBeNull();
-    expect(store.state.pinError()).toContain("#8");
+  it("keeps history free of mock return, void, and role actions", async () => {
+    const ipc = createFakeIpc();
+    const user = testUser({ role: "OWNER" });
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        session: { user, shift: testShift() },
+        users: [user],
+        connection: "ONLINE",
+        state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+      }),
+    );
+    ipc.setHandler("products", () => []);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("sales", () => ({
+      items: [testSaleView({ clientOrderId: "sale-prod" })],
+      total: 1,
+    }));
 
-    store.actions.go("SETTINGS");
-    expect(store.state.screen()).toBe("SETTINGS");
-    expect(findButton(root, "Ubah PIN")).toBeUndefined();
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+
+    store.actions.go("HISTORY");
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Riwayat Transaksi"),
+    );
+    await vi.waitFor(() => expect(root.textContent).toContain("INV/"));
+
+    expect(findButton(root, "Retur")).toBeUndefined();
+    expect(findButton(root, "Void")).toBeUndefined();
+    expect(findButton(root, "Aktifkan izin demo OWNER")).toBeUndefined();
+    expect(root.textContent).not.toContain("Hanya untuk demo");
+    expect(root.textContent).not.toContain("#8");
   });
 });

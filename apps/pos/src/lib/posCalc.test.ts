@@ -26,8 +26,11 @@ const product = (overrides: Partial<PosProduct> = {}): PosProduct => ({
   sku: "MIE-IND-003",
   barcode: "089686010947",
   name: "Indomie Mi Instan Goreng Spesial 85g",
+  categoryId: "CAT-MIE",
   category: "Mie instan",
+  baseUnit: "Pcs",
   stock: 405,
+  isActive: true,
   units: [
     {
       id: "PU-005",
@@ -94,19 +97,19 @@ describe("changeDue", () => {
 });
 
 describe("expectedCash", () => {
-  it("adds cash sales and subtracts refunds", () => {
-    expect(expectedCash(500000, 450000, 50000)).toBe(900000);
+  it("adds cash sales to the opening cash", () => {
+    expect(expectedCash(500000, 450000)).toBe(950000);
   });
 
-  it("allows a negative expected cash value", () => {
-    expect(expectedCash(500000, 100000, 700000)).toBe(-100000);
+  it("keeps zero opening cash", () => {
+    expect(expectedCash(0, 100000)).toBe(100000);
   });
 });
 
 describe("paymentMethodsFor", () => {
-  it("only allows cash offline and during grace", () => {
-    expect(paymentMethodsFor("OFFLINE")).toEqual(["TUNAI"]);
-    expect(paymentMethodsFor("GRACE")).toEqual(["TUNAI"]);
+  it("allows CASH and HUTANG offline and during grace", () => {
+    expect(paymentMethodsFor("OFFLINE")).toEqual(["CASH", "HUTANG"]);
+    expect(paymentMethodsFor("GRACE")).toEqual(["CASH", "HUTANG"]);
   });
 
   it("blocks all methods when locked", () => {
@@ -126,6 +129,7 @@ describe("filterProducts", () => {
       sku: "SMB-BRS-001",
       barcode: "8992761110012",
       name: "Beras Setra Ramos 5kg",
+      categoryId: "CAT-SMB",
       category: "Sembako",
     }),
   ];

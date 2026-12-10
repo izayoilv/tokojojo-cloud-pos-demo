@@ -1,4 +1,35 @@
-export type PosConnection = "ONLINE" | "OFFLINE" | "GRACE" | "LOCKED";
+import type { ConnectionState } from "../lib/bindings/ConnectionState";
+import type { DeviceStatus } from "../lib/bindings/DeviceStatus";
+import type { PaperSize } from "../lib/bindings/PaperSize";
+import type { PaymentMethod } from "../lib/bindings/PaymentMethod";
+import type { PosStateView } from "../lib/bindings/PosStateView";
+import type { Role } from "../lib/bindings/Role";
+import type { SaleSettlement } from "../lib/bindings/SaleSettlement";
+import type { SaleSource } from "../lib/bindings/SaleSource";
+import type { SaleStatus } from "../lib/bindings/SaleStatus";
+import type { ShiftSource } from "../lib/bindings/ShiftSource";
+import type { ShiftStatus } from "../lib/bindings/ShiftStatus";
+import type { SyncState } from "../lib/bindings/SyncState";
+import type { TextScale } from "../lib/bindings/TextScale";
+import type { Theme } from "../lib/bindings/Theme";
+
+export type {
+  DeviceStatus,
+  PaperSize,
+  PaymentMethod,
+  PosStateView,
+  Role,
+  SaleSettlement,
+  SaleSource,
+  SaleStatus,
+  ShiftSource,
+  ShiftStatus,
+  SyncState,
+  TextScale,
+  Theme,
+};
+
+export type PosConnection = ConnectionState;
 
 export type PosScreen =
   | "ENROLLMENT"
@@ -13,26 +44,29 @@ export type PosScreen =
   | "SETTINGS"
   | "HARD_LOCK";
 
-export type DeviceStatus = "PENDING" | "ACTIVE" | "REVOKED";
-
 export type PosDevice = {
-  name: string;
-  platform: "TAURI";
-  status: DeviceStatus;
-  enrolledBy?: string;
-  requestedAt: string;
-  lastCheck: string;
+  name: string | null;
+  status: DeviceStatus | null;
 };
 
-export type PaymentMethod =
-  "TUNAI" | "QRIS" | "DEBIT" | "TRANSFER" | "CAMPURAN" | "HUTANG";
+export type UserSession = {
+  id: string;
+  username: string;
+  name: string;
+  role: Role;
+};
+
+export type PaymentRail = PaymentMethod;
+
+/** UI payment modes; `HUTANG` is a DEBT settlement, never a wire payment. */
+export type PaymentMode = PaymentRail | "HUTANG" | "CAMPURAN";
 
 export type PosProductUnit = {
   id: string;
   name: string;
   conversionQty: number;
   sellingPrice: number;
-  barcode: string;
+  barcode: string | null;
 };
 
 export type PosProduct = {
@@ -40,9 +74,24 @@ export type PosProduct = {
   sku: string;
   barcode: string;
   name: string;
+  categoryId: string;
   category: string;
+  baseUnit: string;
   stock: number;
+  isActive: boolean;
   units: PosProductUnit[];
+};
+
+export type Customer = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  notes: string | null;
+  isActive: boolean;
+  outstandingReceivable: number;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type CartLine = {
@@ -64,27 +113,22 @@ export type CartTotals = {
 };
 
 export type Payment = {
-  method: PaymentMethod;
+  method: PaymentRail;
   amount: number;
   reference?: string;
 };
 
-export type SaleStatus = "COMPLETED" | "PARTIAL_RETURN" | "VOIDED";
-
-export type SaleReversal = {
-  type: "RETURN" | "VOID";
-  reason: string;
-  at: string;
-  by: string;
-  amount?: number;
-};
-
 export type PosSale = {
   id: string;
+  clientOrderId: string;
+  serverId?: string;
   invoice: string;
   time: string;
   cashier: string;
+  userId: string;
   shiftId: string;
+  customerId?: string;
+  customer?: string;
   items: CartLine[];
   subtotal: number;
   discount: number;
@@ -92,27 +136,31 @@ export type PosSale = {
   payments: Payment[];
   change: number;
   status: SaleStatus;
-  customer?: string;
+  settlement: SaleSettlement;
+  source: SaleSource;
+  syncState: SyncState;
+  pending: boolean;
   outstanding?: number;
   flaggedForReview?: boolean;
-  refundedAmount?: number;
-  reversal?: SaleReversal;
+  syncError?: { code: string | null; message: string | null };
 };
 
 export type Shift = {
   id: string;
+  serverId?: string;
   userId: string;
+  username: string;
   userName: string;
-  openedAt: string;
+  status: ShiftStatus;
+  source: ShiftSource;
   openingCash: number;
-  source: "ONLINE" | "OFFLINE";
-  status: "OPEN" | "CLOSED";
-  closedAt?: string;
-  cashSales: number;
-  refunds: number;
   expectedCash?: number;
   actualCash?: number;
   difference?: number;
+  openedAt: string;
+  closedAt?: string;
+  syncState: SyncState;
+  pending: boolean;
 };
 
 export type HeldCart = {
@@ -122,27 +170,39 @@ export type HeldCart = {
   createdAt: string;
 };
 
+export type QuarantineEntry = {
+  id: string;
+  itemType: string;
+  reason: string;
+};
+
+export type RejectedEntry = {
+  id: string;
+  code: string | null;
+  message: string | null;
+};
+
 export type SyncSnapshot = {
-  lastSync: string;
+  connection: PosConnection;
+  lastSyncAt: string | null;
   pending: number;
   accepted: number;
   duplicate: number;
   flagged: number;
   rejected: number;
-  quarantine: Array<{ id: string; reason: string }>;
-  rejectedItems: Array<{ id: string; reason: string; by: string; at: string }>;
+  quarantine: QuarantineEntry[];
+  rejectedItems: RejectedEntry[];
+  queueWarning: boolean;
+  queueBlocked: boolean;
+  deviceStatus: DeviceStatus | null;
+  serverTime: string | null;
+  offlineExpiresAt: string | null;
+  graceUntil: string | null;
 };
 
 export type PosSettings = {
-  paperSize: "58mm" | "80mm";
+  paperSize: PaperSize;
   autoPrint: boolean;
-  printerStatus: "READY" | "UNAVAILABLE";
-  localPin: string | null;
-  lockTimeoutMinutes: number;
-};
-
-export type UserSession = {
-  username: string;
-  name: string;
-  role: "CASHIER" | "ADMIN" | "OWNER";
+  theme: Theme;
+  textScale: TextScale;
 };

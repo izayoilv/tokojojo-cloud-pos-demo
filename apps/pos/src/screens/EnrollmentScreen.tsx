@@ -10,11 +10,8 @@ import {
 import { Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
-import { demo } from "../app/demo";
-import { demoDeviceHeading, demoDeviceNote } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import type { DeviceStatus } from "../data/types";
-import { formatDateTime } from "../lib/format";
 
 const statusMeta: Record<
   DeviceStatus,
@@ -49,16 +46,10 @@ const statusMeta: Record<
   },
 };
 
-const demoStates: Array<[DeviceStatus, string]> = [
-  ["PENDING", "Menunggu"],
-  ["ACTIVE", "Setujui perangkat"],
-  ["REVOKED", "Cabut"],
-];
-
 export function EnrollmentScreen() {
   const pos = usePos();
 
-  const status = () => pos.state.device().status;
+  const status = (): DeviceStatus => pos.state.device().status ?? "PENDING";
   const meta = () => statusMeta[status()];
 
   return (
@@ -108,45 +99,23 @@ export function EnrollmentScreen() {
 
           <dl class="mt-4 grid grid-cols-[132px_1fr] gap-x-4 gap-y-2 text-sm">
             <dt class="text-ink-muted">Nama perangkat</dt>
-            <dd class="font-bold text-ink">{pos.state.device().name}</dd>
-            <dt class="text-ink-muted">Platform</dt>
-            <dd class="font-mono text-xs font-semibold text-ink">
-              {pos.state.device().platform}
+            <dd class="font-bold text-ink">
+              {pos.state.device().name ?? "Belum terdaftar"}
             </dd>
-            <dt class="text-ink-muted">Diminta</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {formatDateTime(pos.state.device().requestedAt)}
-            </dd>
-            <dt class="text-ink-muted">Terakhir diperiksa</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {formatDateTime(pos.state.device().lastCheck)}
-            </dd>
-            <dt class="text-ink-muted">Disetujui oleh</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {pos.state.device().enrolledBy ?? "—"}
-            </dd>
+            <dt class="text-ink-muted">Status</dt>
+            <dd class="font-semibold text-ink-secondary">{meta().label}</dd>
           </dl>
 
-          <div class="mt-5 flex flex-wrap items-center gap-2">
-            <Show when={status() === "PENDING"}>
-              <Show when={demo.build}>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  onClick={() => pos.actions.approveDevice()}
-                >
-                  Aktifkan perangkat
-                </Button>
-              </Show>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={() => pos.actions.setDeviceStatus("PENDING")}
-              >
-                <RefreshCw size={15} /> Coba lagi
-              </Button>
-            </Show>
+          <Show when={pos.state.error()}>
+            <p
+              role="alert"
+              class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
+            >
+              {pos.state.error()}
+            </p>
+          </Show>
 
+          <div class="mt-5 flex flex-wrap items-center gap-2">
             <Show when={status() === "ACTIVE"}>
               <Button
                 variant="primary"
@@ -155,61 +124,29 @@ export function EnrollmentScreen() {
               >
                 Lanjutkan ke PIN <ArrowRight size={16} />
               </Button>
-              <Show when={demo.build}>
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  onClick={() => pos.actions.setDeviceStatus("REVOKED")}
-                >
-                  Cabut perangkat
-                </Button>
-              </Show>
             </Show>
 
-            <Show when={status() === "REVOKED"}>
+            <Show when={status() !== "ACTIVE"}>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="lg"
-                onClick={() => pos.actions.setDeviceStatus("PENDING")}
+                onClick={() => void pos.actions.refresh()}
               >
-                <RefreshCw size={15} /> Coba lagi
+                <RefreshCw size={15} /> Cek status
               </Button>
             </Show>
 
-            <a
-              href="mailto:admin@tokojojo.local"
-              class="inline-flex h-12 items-center justify-center gap-2 rounded-[6px] px-4 text-sm font-semibold text-ink-secondary transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-              Hubungi admin
-            </a>
+            <Show when={pos.state.supportPhone()}>
+              {(phone) => (
+                <a
+                  href={`tel:${phone()}`}
+                  class="inline-flex h-12 items-center justify-center gap-2 rounded-[6px] px-4 text-sm font-semibold text-ink-secondary transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                >
+                  Hubungi admin · {phone()}
+                </a>
+              )}
+            </Show>
           </div>
-
-          <Show when={demo.build}>
-            <div class="mt-4 rounded-[8px] border border-dashed border-line-strong bg-subtle/60 px-3 py-2.5">
-              <div class="mb-2 text-sm font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-                {demoDeviceHeading}
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                {demoStates.map(([value, label]) => (
-                  <button
-                    type="button"
-                    aria-pressed={status() === value}
-                    onClick={() => pos.actions.setDeviceStatus(value)}
-                    class={`inline-flex h-11 cursor-pointer items-center rounded-[5px] border px-3 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
-                      status() === value
-                        ? "border-primary bg-primary-soft text-primary"
-                        : "border-line-control bg-surface text-ink-secondary hover:bg-hover"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p class="mt-2 text-sm font-semibold text-ink-muted">
-                {demoDeviceNote}
-              </p>
-            </div>
-          </Show>
         </div>
       </div>
     </div>
