@@ -199,6 +199,33 @@ impl OutboxRepository {
         .await
     }
 
+    /// Next page of PENDING rows of one type after a queue id cursor.
+    ///
+    /// Batch building pages sales so it can skip rows waiting for an unselected
+    /// shift without losing rows that are already batchable.
+    pub async fn list_pending_type_after(
+        &self,
+        item_type: SyncItemType,
+        after_id: i64,
+        limit: i64,
+    ) -> Result<Vec<OutboxItem>, PosError> {
+        let limit = limit.max(0);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(
+                "SELECT id, item_type, item_id, status, attempts, next_attempt_at,
+                        last_attempt_at, last_error_code, last_error_message, batch_id,
+                        created_at, updated_at
+                 FROM sync_queue
+                 WHERE status = 'PENDING' AND item_type = ?1 AND id > ?2
+                 ORDER BY id LIMIT ?3",
+            )?;
+            let rows =
+                statement.query_map(params![item_type.as_str(), after_id, limit], row_to_item)?;
+            rows.collect()
+        })
+        .await
+    }
+
     pub async fn find_unfinished_batch(&self) -> Result<Option<StoredSyncBatch>, PosError> {
         call(&self.connection, |connection| {
             connection

@@ -1959,6 +1959,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queued_online_cash_sale_batches_with_a_later_offline_sale() {
+        const OFFLINE_ORDER_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e70";
+
+        let server = MockServer::start().await;
+        mount_http_status(&server, 503).await;
+        let mut shift = local_shift(Some(SERVER_SHIFT), ShiftStatus::Open);
+        shift.client_shift_id = SERVER_SHIFT.to_owned();
+        let fixture = fixture_with(&server, Some(ACCESS_TOKEN), Some(shift), true).await;
+
+        let online = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
+        )
+        .await
+        .expect("online cash sale falls back locally");
+        assert!(!online.synced);
+
+        let offline = crate::sales::offline::OfflineSaleService::create_sale(
+            &fixture.manager,
+            &selected(),
+            &request(Some(OFFLINE_ORDER_ID), "1", "5000"),
+            SaleSource::Offline,
+        )
+        .await
+        .expect("later offline sale");
+        assert!(!offline.synced);
+
+        let batch = crate::outbox::OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("skipping no rows must not abort the build")
+            .expect("a batch exists");
+        assert_eq!(batch.shift_count, 0);
+        assert_eq!(batch.order_count, 2);
+
+        let payload: Value = serde_json::from_str(&batch.payload_json).expect("payload");
+        assert_eq!(payload["orders"][0]["clientOrderId"], ORDER_ID);
+        assert_eq!(payload["orders"][0]["shiftId"], SERVER_SHIFT);
+        assert_eq!(payload["orders"][1]["clientOrderId"], OFFLINE_ORDER_ID);
+        assert_eq!(payload["orders"][1]["shiftId"], SERVER_SHIFT);
+
+        let repositories = Repositories::new(&fixture.database);
+        let sale = repositories
+            .sales
+            .get_sale(ORDER_ID)
+            .await
+            .expect("get online sale")
+            .expect("online sale row");
+        assert_eq!(sale.source, SaleSource::Online);
+        let items = repositories
+            .sales
+            .list_sale_items(ORDER_ID)
+            .await
+            .expect("items");
+        let payments = repositories
+            .sales
+            .list_sale_payments(ORDER_ID)
+            .await
+            .expect("payments");
+        let item_inputs: Vec<OrderItem<'_>> = items
+            .iter()
+            .map(|item| OrderItem {
+                product_id: &item.product_id,
+                product_unit_id: &item.product_unit_id,
+                qty: &item.qty,
+                unit_price: &item.unit_price,
+            })
+            .collect();
+        let payment_inputs: Vec<OrderPayment<'_>> = payments
+            .iter()
+            .map(|payment| OrderPayment {
+                method: payment.method,
+                amount: &payment.amount,
+                cash_received: payment.cash_received.as_deref(),
+                payment_ref: payment.payment_ref.as_deref(),
+            })
+            .collect();
+        let canonical = canonical_order(&OrderSigning {
+            client_order_id: &sale.client_order_id,
+            client_seq: &sale.client_seq.to_string(),
+            client_created_at: &sale.client_created_at,
+            shift_id: &sale.shift_id,
+            customer_id: None,
+            items: &item_inputs,
+            payments: &payment_inputs,
+            user_id: CASHIER_ID,
+        })
+        .expect("api canonical");
+        let signature = sale.signature.expect("online signature");
+        let (_, signature_b64) = signature.split_once(':').expect("version");
+        let (_, signature_b64) = signature_b64.split_once(':').expect("key id");
+        let verifying_key =
+            crate::crypto::verifying_key_from_b64(&fixture.public_key).expect("public key");
+        crate::crypto::verify_ed25519(&verifying_key, &canonical, signature_b64)
+            .expect("the stored online signature matches the batch shiftId");
+
+        let pending = repositories
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("pending queue");
+        assert!(pending.is_empty(), "both sales joined the batch");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn cash_sale_keeps_pending_outbox_on_a_client_error() {
         let server = MockServer::start().await;
         mount_graphql_error(&server, "VALIDATION_FAILED").await;

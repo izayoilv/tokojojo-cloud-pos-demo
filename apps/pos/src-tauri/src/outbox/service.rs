@@ -5,6 +5,8 @@
 //! `batchHash`; new queue rows wait for the next batch. Result application
 //! belongs to reconciliation, not this service.
 
+use std::collections::HashSet;
+
 use uuid::Uuid;
 
 use crate::api::error::{
@@ -17,8 +19,12 @@ use crate::db::repos::Repositories;
 use crate::db::repos::outbox::{
     NewSyncBatch, NewSyncBatchItem, StoredSyncBatch, SyncBatchStatus, SyncItemType,
 };
+use crate::db::repos::sales::SaleSource;
 use crate::error::{DB_QUERY_FAILED, PosError};
 use crate::sync::batch::{self, WireBatch};
+
+/// PENDING sale rows read per page while filling one batch.
+const SALE_SCAN_PAGE: i64 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedBatch {
@@ -63,46 +69,147 @@ impl OutboxService {
             .outbox
             .list_pending_type(SyncItemType::Shift, shift_limit as i64)
             .await?;
-        let sale_rows = repositories
-            .outbox
-            .list_pending_type(SyncItemType::Sale, order_limit as i64)
-            .await?;
-        if shift_rows.is_empty() && sale_rows.is_empty() {
-            return Ok(None);
-        }
 
         let mut shifts = Vec::with_capacity(shift_rows.len());
-        for row in &shift_rows {
-            let shift = repositories
-                .shifts
-                .get_shift(&row.item_id)
-                .await?
-                .ok_or_else(|| missing_row("shift", &row.item_id))?;
-            shifts.push(batch::shift_from_local(&shift)?);
+        let mut included_shift_rows = Vec::with_capacity(shift_rows.len());
+        let mut selected_shift_ids = HashSet::with_capacity(shift_rows.len());
+        for row in shift_rows {
+            let shift = match repositories.shifts.get_shift(&row.item_id).await {
+                Ok(Some(shift)) => shift,
+                Ok(None) => {
+                    record_skip(
+                        SyncItemType::Shift,
+                        &row.item_id,
+                        missing_row("shift", &row.item_id),
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    record_skip(SyncItemType::Shift, &row.item_id, error);
+                    continue;
+                }
+            };
+            match batch::shift_from_local(&shift) {
+                Ok(wire) => {
+                    selected_shift_ids.insert(shift.client_shift_id.clone());
+                    included_shift_rows.push(row);
+                    shifts.push(wire);
+                }
+                Err(error) => record_skip(SyncItemType::Shift, &row.item_id, error),
+            }
         }
 
-        let mut orders = Vec::with_capacity(sale_rows.len());
-        for row in &sale_rows {
-            let sale = repositories
-                .sales
-                .get_sale(&row.item_id)
-                .await?
-                .ok_or_else(|| missing_row("sale", &row.item_id))?;
-            let items = repositories.sales.list_sale_items(&row.item_id).await?;
-            let payments = repositories.sales.list_sale_payments(&row.item_id).await?;
-            orders.push(batch::order_from_local(&sale, &items, &payments)?);
+        let mut orders = Vec::new();
+        let mut included_sale_rows = Vec::new();
+        let mut cursor = 0i64;
+        while orders.len() < order_limit {
+            let rows = repositories
+                .outbox
+                .list_pending_type_after(SyncItemType::Sale, cursor, SALE_SCAN_PAGE)
+                .await?;
+            let Some(last) = rows.last() else {
+                break;
+            };
+            cursor = last.id;
+            for row in rows {
+                if orders.len() >= order_limit {
+                    break;
+                }
+                let sale = match repositories.sales.get_sale(&row.item_id).await {
+                    Ok(Some(sale)) => sale,
+                    Ok(None) => {
+                        record_skip(
+                            SyncItemType::Sale,
+                            &row.item_id,
+                            missing_row("sale", &row.item_id),
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        record_skip(SyncItemType::Sale, &row.item_id, error);
+                        continue;
+                    }
+                };
+                let shift = match repositories.shifts.get_shift(&sale.shift_id).await {
+                    Ok(Some(shift)) => shift,
+                    Ok(None) => {
+                        record_skip(
+                            SyncItemType::Sale,
+                            &row.item_id,
+                            format!("sale shift {} is missing", sale.shift_id),
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        record_skip(SyncItemType::Sale, &row.item_id, error);
+                        continue;
+                    }
+                };
+                // Orders may only join a batch when their shift is in this
+                // batch or already created on the server.
+                if !selected_shift_ids.contains(&shift.client_shift_id) && shift.server_id.is_none()
+                {
+                    tracing::debug!(
+                        item_id = %row.item_id,
+                        shift_id = %sale.shift_id,
+                        "sale waits for its shift to be selected in a later batch"
+                    );
+                    continue;
+                }
+                // An ONLINE row signs `shiftId` with the server shift id while
+                // the batch carries the local id; they must be the same row.
+                if sale.source == SaleSource::Online
+                    && let Some(server_id) = shift.server_id.as_deref()
+                    && server_id != sale.shift_id
+                {
+                    record_skip(
+                        SyncItemType::Sale,
+                        &row.item_id,
+                        format!(
+                            "online sale shift {} does not match the server shift {server_id}",
+                            sale.shift_id
+                        ),
+                    );
+                    continue;
+                }
+                let items = match repositories.sales.list_sale_items(&row.item_id).await {
+                    Ok(items) => items,
+                    Err(error) => {
+                        record_skip(SyncItemType::Sale, &row.item_id, error);
+                        continue;
+                    }
+                };
+                let payments = match repositories.sales.list_sale_payments(&row.item_id).await {
+                    Ok(payments) => payments,
+                    Err(error) => {
+                        record_skip(SyncItemType::Sale, &row.item_id, error);
+                        continue;
+                    }
+                };
+                match batch::order_from_local(&sale, &items, &payments) {
+                    Ok(order) => {
+                        included_sale_rows.push(row);
+                        orders.push(order);
+                    }
+                    Err(error) => record_skip(SyncItemType::Sale, &row.item_id, error),
+                }
+            }
+        }
+
+        if shifts.is_empty() && orders.is_empty() {
+            return Ok(None);
         }
 
         let wire = WireBatch::new(Uuid::now_v7().to_string(), shifts, orders)?;
         let payload_json = wire.payload_json()?;
         let now = session.now_rfc3339();
-        let items = shift_rows
+        let items = included_shift_rows
             .iter()
             .map(|row| NewSyncBatchItem {
                 item_type: SyncItemType::Shift,
                 item_id: row.item_id.clone(),
             })
-            .chain(sale_rows.iter().map(|row| NewSyncBatchItem {
+            .chain(included_sale_rows.iter().map(|row| NewSyncBatchItem {
                 item_type: SyncItemType::Sale,
                 item_id: row.item_id.clone(),
             }))
@@ -331,6 +438,15 @@ fn missing_row(kind: &str, id: &str) -> PosError {
         SYNC_REJECTED,
         format!("the sync queue references a missing {kind} {id}"),
     )
+}
+
+fn record_skip(item_type: SyncItemType, item_id: &str, reason: impl std::fmt::Display) {
+    tracing::warn!(
+        item_type = item_type.as_str(),
+        item_id,
+        reason = %reason,
+        "skipping an unbatchable sync row; it stays PENDING for a later batch"
+    );
 }
 
 #[cfg(test)]
@@ -1305,6 +1421,220 @@ mod tests {
             2,
             "one shift and one sale wait for the next batch"
         );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unbatchable_sales_are_skipped_without_aborting_the_batch() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        seed_shift(
+            &fixture,
+            &local_shift(SHIFT_ID, CASHIER_ID, ShiftStatus::Open),
+        )
+        .await;
+        seed_full_debt(&fixture, order_ids()[0], 7).await;
+
+        let mut unsigned = sale_write(
+            order_ids()[1],
+            8,
+            None,
+            SaleSettlement::Cash,
+            vec![("10000", None, None)],
+        );
+        unsigned.sale.signature = None;
+        seed_sale(&fixture, &unsigned).await;
+
+        fixture
+            .repositories()
+            .outbox
+            .insert_outbox_item(&crate::db::repos::outbox::NewOutboxItem {
+                item_type: SyncItemType::Sale,
+                item_id: order_ids()[2].to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("queue a sale row without a stored sale");
+
+        let batch = OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("skipped rows must not abort the build")
+            .expect("a batch exists");
+        assert_eq!(batch.shift_count, 1);
+        assert_eq!(batch.order_count, 1);
+        let payload: Value = serde_json::from_str(&batch.payload_json).expect("payload");
+        assert_eq!(payload["orders"][0]["clientOrderId"], order_ids()[0]);
+
+        let pending = fixture
+            .repositories()
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("pending queue");
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].item_id, order_ids()[1]);
+        assert_eq!(pending[1].item_id, order_ids()[2]);
+        let sale = fixture
+            .repositories()
+            .sales
+            .get_sale(order_ids()[1])
+            .await
+            .expect("get unsigned sale")
+            .expect("unsigned sale row");
+        assert_eq!(sale.sync_state, SyncState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn online_sale_with_a_mismatched_server_shift_is_skipped() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        let mut shift = local_shift(SHIFT_ID, CASHIER_ID, ShiftStatus::Open);
+        shift.server_id = Some("01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5efe".to_owned());
+        shift.source = ShiftSource::Online;
+        fixture
+            .repositories()
+            .shifts
+            .save_shift(&shift)
+            .await
+            .expect("save online shift");
+
+        let mut online = sale_write(
+            order_ids()[0],
+            7,
+            None,
+            SaleSettlement::Cash,
+            vec![("10000", None, None)],
+        );
+        online.sale.source = SaleSource::Online;
+        seed_sale(&fixture, &online).await;
+
+        let batch = OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("a mismatched online row must not abort the build");
+        assert!(batch.is_none());
+
+        let sale = fixture
+            .repositories()
+            .sales
+            .get_sale(order_ids()[0])
+            .await
+            .expect("get online sale")
+            .expect("online sale row");
+        assert_eq!(sale.sync_state, SyncState::Pending);
+        let pending = fixture
+            .repositories()
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("pending queue");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].item_id, order_ids()[0]);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn sales_wait_for_their_unselected_shift_until_the_next_batch() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server).await;
+        let repositories = fixture.repositories();
+
+        for index in 0..51 {
+            let id = format!("01939a4c-6a5b-7c3d-8e4f-{index:012x}");
+            let user = format!("cashier-{index}");
+            let shift = local_shift(&id, &user, ShiftStatus::Closed);
+            repositories
+                .shifts
+                .save_shift(&shift)
+                .await
+                .expect("save shift");
+            let id_for_queue = id.clone();
+            fixture
+                .database
+                .connection()
+                .call(move |connection| {
+                    crate::db::repos::outbox::requeue_in(
+                        connection,
+                        SyncItemType::Shift,
+                        &id_for_queue,
+                        TIMESTAMP,
+                        TIMESTAMP,
+                    )
+                })
+                .await
+                .expect("queue shift");
+        }
+
+        let last_shift = format!("01939a4c-6a5b-7c3d-8e4f-{:012x}", 50);
+        let sale_id = order_ids()[0];
+        let mut sale = sale_write(
+            sale_id,
+            7,
+            None,
+            SaleSettlement::Cash,
+            vec![("10000", None, None)],
+        );
+        sale.sale.shift_id = last_shift.clone();
+        for payment in &mut sale.payments {
+            payment.shift_id = Some(last_shift.clone());
+        }
+        seed_sale(&fixture, &sale).await;
+
+        let first = OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("build first batch")
+            .expect("a batch exists");
+        assert_eq!(first.shift_count, 50);
+        assert_eq!(first.order_count, 0, "the sale's shift is not selected yet");
+
+        let sale = repositories
+            .sales
+            .get_sale(sale_id)
+            .await
+            .expect("get sale")
+            .expect("sale row");
+        assert_eq!(sale.sync_state, SyncState::Pending);
+        let pending = repositories
+            .outbox
+            .list_pending(200)
+            .await
+            .expect("pending queue");
+        assert_eq!(pending.len(), 2, "the 51st shift and its sale wait");
+        assert!(pending.iter().any(|row| row.item_id == sale_id));
+
+        let completed_batch = first.client_batch_id.clone();
+        fixture
+            .database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sync_batches SET status = 'COMPLETED' WHERE client_batch_id = ?1",
+                    rusqlite::params![completed_batch],
+                )
+            })
+            .await
+            .expect("complete first batch");
+
+        let second = OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("build second batch")
+            .expect("a batch exists");
+        assert_eq!(second.shift_count, 1);
+        assert_eq!(second.order_count, 1);
+        let payload: Value = serde_json::from_str(&second.payload_json).expect("payload");
+        assert_eq!(payload["shifts"][0]["id"], last_shift);
+        assert_eq!(payload["orders"][0]["clientOrderId"], sale_id);
+
+        let pending = repositories
+            .outbox
+            .list_pending(200)
+            .await
+            .expect("pending queue");
+        assert!(pending.is_empty(), "the second batch drains the queue");
 
         fixture.shutdown().await;
     }

@@ -317,8 +317,10 @@ pub fn order_from_local(
 }
 
 fn validate_sale(sale: &LocalSale) -> Result<(), PosError> {
-    if !matches!(sale.source, SaleSource::Offline | SaleSource::Grace) {
-        return Err(invalid_row("only OFFLINE or GRACE sales can be batched"));
+    match sale.source {
+        // ONLINE sales are local-first CASH/DEBT rows queued after a retryable
+        // createSale failure; they carry the same order signature shape.
+        SaleSource::Online | SaleSource::Offline | SaleSource::Grace => {}
     }
     if sale.sync_state != SyncState::Pending {
         return Err(invalid_row("only PENDING sales can be batched"));
@@ -655,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn order_reuses_the_stored_signature_and_rejects_invalid_rows() {
+    fn order_reuses_the_stored_signature_and_accepts_online_source() {
         let sale = local_sale(
             ORDER_ONE,
             7,
@@ -664,34 +666,32 @@ mod tests {
             SaleSource::Offline,
             SyncState::Pending,
         );
-        let wire = order_from_local(
-            &sale,
-            &[item(1, PRODUCT, "1", "5000")],
-            &[payment(1, "5000", None)],
-        )
-        .expect("order");
-        assert_eq!(wire.signature, sale.signature.clone().unwrap());
-
-        for (source, sync_state, expected) in [
-            (SaleSource::Online, SyncState::Pending, "OFFLINE or GRACE"),
-            (SaleSource::Offline, SyncState::Synced, "PENDING sales"),
-        ] {
-            let mut invalid = sale.clone();
-            invalid.source = source;
-            invalid.sync_state = sync_state;
-            let error = order_from_local(
-                &invalid,
+        for source in [SaleSource::Online, SaleSource::Offline, SaleSource::Grace] {
+            let mut candidate = sale.clone();
+            candidate.source = source;
+            let wire = order_from_local(
+                &candidate,
                 &[item(1, PRODUCT, "1", "5000")],
                 &[payment(1, "5000", None)],
             )
-            .expect_err("invalid sale must not be batched");
-            assert_eq!(error.code, SYNC_REJECTED);
-            assert!(
-                error.message.contains(expected),
-                "message: {}",
-                error.message
-            );
+            .expect("every local sale source is batchable");
+            assert_eq!(wire.signature, sale.signature.clone().unwrap());
         }
+
+        let mut synced = sale;
+        synced.sync_state = SyncState::Synced;
+        let error = order_from_local(
+            &synced,
+            &[item(1, PRODUCT, "1", "5000")],
+            &[payment(1, "5000", None)],
+        )
+        .expect_err("only pending rows can be batched");
+        assert_eq!(error.code, SYNC_REJECTED);
+        assert!(
+            error.message.contains("PENDING sales"),
+            "message: {}",
+            error.message
+        );
     }
 
     #[test]
