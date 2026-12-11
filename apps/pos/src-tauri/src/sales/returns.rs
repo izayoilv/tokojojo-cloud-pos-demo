@@ -225,11 +225,15 @@ impl ReturnService {
             }
         }
 
-        if let Err(error) =
-            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
-        {
-            warnings.push(format!("Stok belum diperbarui: {}", error.message));
-        }
+        mark_stock_refresh_failure(
+            session,
+            &repositories,
+            &sale.client_order_id,
+            applied,
+            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await,
+            &mut warnings,
+        )
+        .await;
 
         let view = load_sale_view(&repositories, &sale.client_order_id).await?;
         Ok(SaleMutationOutcome {
@@ -345,11 +349,15 @@ impl ReturnService {
             }
         }
 
-        if let Err(error) =
-            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
-        {
-            warnings.push(format!("Stok belum diperbarui: {}", error.message));
-        }
+        mark_stock_refresh_failure(
+            session,
+            &repositories,
+            &sale.client_order_id,
+            applied,
+            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await,
+            &mut warnings,
+        )
+        .await;
 
         let view = load_sale_view(&repositories, &sale.client_order_id).await?;
         Ok(SaleMutationOutcome {
@@ -374,7 +382,7 @@ impl ReturnService {
             .list_mirror_refresh_pending(limit)
             .await?;
 
-        let mut refreshed = 0u32;
+        let mut refreshed = Vec::new();
         for sale in pending {
             let Some(server_id) = sale.server_id.clone() else {
                 continue;
@@ -392,7 +400,7 @@ impl ReturnService {
                 }
             };
             match apply_remote_mirror(session, &repositories, &sale, &remote).await {
-                Ok(()) => refreshed = refreshed.saturating_add(1),
+                Ok(()) => refreshed.push(sale.client_order_id),
                 Err(error) => tracing::debug!(
                     code = error.code,
                     client_order_id = %sale.client_order_id,
@@ -401,13 +409,20 @@ impl ReturnService {
             }
         }
 
-        if refreshed > 0
+        if !refreshed.is_empty()
             && let Err(error) =
                 CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
         {
             tracing::debug!(code = error.code, "stock refresh after mirror retry failed");
+            let updated_at = session.now_rfc3339();
+            for client_order_id in &refreshed {
+                let _ = repositories
+                    .sales
+                    .mark_mirror_refresh_pending(client_order_id, &updated_at)
+                    .await;
+            }
         }
-        Ok(refreshed)
+        Ok(u32::try_from(refreshed.len()).unwrap_or(u32::MAX))
     }
 }
 
@@ -466,6 +481,33 @@ async fn load_sale_view(
 
 fn join_warnings(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join(" "))
+}
+
+/// Keeps a retry marker when the mirror is current but the stock snapshot is
+/// not. The next History load retries both and refreshes stock again.
+async fn mark_stock_refresh_failure(
+    session: &SessionManager,
+    repositories: &Repositories,
+    client_order_id: &str,
+    mirror_applied: bool,
+    stock_result: Result<usize, PosError>,
+    warnings: &mut Vec<String>,
+) {
+    let Err(error) = stock_result else {
+        return;
+    };
+    warnings.push(format!("Stok belum diperbarui: {}", error.message));
+    if mirror_applied
+        && let Err(marker_error) = repositories
+            .sales
+            .mark_mirror_refresh_pending(client_order_id, &session.now_rfc3339())
+            .await
+    {
+        warnings.push(format!(
+            "Penanda muat ulang stok gagal disimpan: {}",
+            marker_error.message
+        ));
+    }
 }
 
 struct ItemMapping {

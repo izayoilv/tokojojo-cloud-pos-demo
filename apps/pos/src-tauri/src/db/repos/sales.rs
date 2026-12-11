@@ -369,6 +369,28 @@ impl SalesRepository {
         .await
     }
 
+    /// Marks one sale for a later server mirror/stock refresh.
+    pub async fn mark_mirror_refresh_pending(
+        &self,
+        client_order_id: &str,
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let client_order_id = client_order_id.to_owned();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sales SET mirror_refresh_pending = 1, updated_at = ?2
+                 WHERE client_order_id = ?1",
+                params![client_order_id, updated_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Synced sales whose return/void mirror still needs a server refresh.
     pub async fn list_mirror_refresh_pending(
         &self,

@@ -5194,6 +5194,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_stock_refresh_keeps_a_retry_marker() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        seed_catalog(&fixture.database).await;
+        seed_stock(&fixture, "10").await;
+        seed_user(&fixture, &local_user("owner-1", "Owner", UserRole::Owner)).await;
+        select_user(&fixture, "owner-1").await;
+        seed_shift(
+            &fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "owner-1"),
+        )
+        .await;
+        let order_id = seed_return_sale(
+            &fixture,
+            "sale-return-1",
+            &[Some("server-item-1")],
+            true,
+            Some("server-sale-1"),
+        )
+        .await;
+
+        mount_return_mutation(&server, return_summary_json()).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([return_summary_json()]),
+                None,
+                None,
+            ),
+        )
+        .await;
+
+        let outcome = create_sale_return_impl(
+            &fixture.state,
+            &return_request(&order_id, &format!("{order_id}-item-1")),
+        )
+        .await
+        .expect("return succeeds without stock");
+        assert!(outcome.sale.mirror_refresh_pending);
+        assert!(
+            outcome
+                .warning
+                .as_deref()
+                .is_some_and(|warning| warning.contains("Stok belum diperbarui"))
+        );
+
+        mount_stock_refresh(&server).await;
+        sales_impl(&fixture.state, None)
+            .await
+            .expect("history retries stock");
+        let stored = Repositories::new(&fixture.database)
+            .sales
+            .get_sale(&order_id)
+            .await
+            .expect("sale")
+            .expect("sale row");
+        assert!(!stored.mirror_refresh_pending);
+        let balance = Repositories::new(&fixture.database)
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("stock")
+            .expect("store balance");
+        assert_eq!(balance.qty, "8");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn void_rejects_unsynced_sales_and_cashiers() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, true).await;
