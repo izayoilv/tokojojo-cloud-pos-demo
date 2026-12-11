@@ -24,6 +24,7 @@ import {
 } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
 import { formatRupiah } from "../lib/posCalc";
+import { printReceiptHtml } from "../lib/print";
 
 const methodOptions: SaleMethodFilter[] = [
   "ALL",
@@ -508,7 +509,9 @@ export function HistoryScreen() {
               if (!sale) return;
               void pos.actions.loadReceipt(sale.clientOrderId).then((view) => {
                 if (view) {
-                  setNotice("Struk siap dicetak melalui dialog sistem.");
+                  void printReceiptHtml(view.document.html).then(() =>
+                    setNotice("Struk dikirim ke dialog cetak sistem."),
+                  );
                 }
               });
             }}

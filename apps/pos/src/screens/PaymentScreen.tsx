@@ -11,6 +11,7 @@ import { Dynamic } from "solid-js/web";
 
 import { usePos } from "../app/PosProvider";
 import { useShortcuts } from "../app/useShortcuts";
+import { DebtCustomerPicker } from "../components/DebtCustomerPicker";
 import { PaymentMethodSelector } from "../components/PaymentMethodSelector";
 import { paymentMethodLabel, paymentReferenceLabels } from "../lib/payment";
 import { changeDue, formatRupiah } from "../lib/posCalc";
@@ -31,20 +32,26 @@ export function PaymentScreen() {
   const method = () => pos.state.paymentMethod();
   const isCash = () => method() === "CASH";
   const change = () => changeDue(totals().total, pos.state.cashReceived());
+  const selectedCustomer = () =>
+    pos.state
+      .customers()
+      .find((customer) => customer.id === pos.state.selectedCustomerId());
+  const outstanding = () =>
+    Math.max(0, totals().total - pos.state.cashReceived());
 
   const notice = createMemo<Notice | null>(() => {
     switch (pos.state.connection()) {
       case "OFFLINE":
         return {
-          title: "Offline: hanya pembayaran tunai yang tersedia.",
-          body: "Transaksi tunai masuk antrean dan disinkronkan saat online.",
+          title: "Offline: hanya tunai dan hutang yang tersedia.",
+          body: "Transaksi tunai dan hutang masuk antrean dan disinkronkan saat online.",
           icon: CloudOff,
           tone: "warning",
         };
       case "GRACE":
         return {
-          title: "Masa tenggang: hanya pembayaran tunai yang tersedia.",
-          body: "Transaksi tunai ditandai untuk ditinjau saat perangkat kembali online.",
+          title: "Masa tenggang: hanya tunai dan hutang yang tersedia.",
+          body: "Transaksi tunai dan hutang ditandai untuk ditinjau saat perangkat kembali online.",
           icon: Clock3,
           tone: "warning",
         };
@@ -90,7 +97,13 @@ export function PaymentScreen() {
       const cash = pos.state.splitCash();
       return cash > 0 && cash < totals().total && reference.length > 0;
     }
-    if (method() === "HUTANG") return reference.length > 0;
+    if (method() === "HUTANG") {
+      return (
+        selectedCustomer() !== undefined &&
+        pos.state.cashReceived() >= 0 &&
+        pos.state.cashReceived() < totals().total
+      );
+    }
     return reference.length > 0;
   };
 
@@ -118,7 +131,11 @@ export function PaymentScreen() {
     }
 
     if (method() === "HUTANG") {
-      return reference ? null : "Isi nama pelanggan untuk transaksi hutang.";
+      if (!selectedCustomer()) return "Pilih pelanggan terdaftar.";
+      if (pos.state.cashReceived() >= totals().total) {
+        return "Uang muka harus kurang dari total.";
+      }
+      return null;
     }
 
     return reference ? null : "Isi referensi pembayaran.";
@@ -207,6 +224,7 @@ export function PaymentScreen() {
                         </label>
                         <Input
                           id="payment-reference"
+                          aria-label="Referensi pembayaran"
                           autocomplete="off"
                           placeholder="Masukkan referensi pembayaran"
                           value={pos.state.paymentReference()}
@@ -231,34 +249,61 @@ export function PaymentScreen() {
                       </div>
                     }
                   >
-                    <div>
-                      <label
-                        for="payment-reference"
-                        class="text-sm font-bold text-ink-secondary"
-                      >
-                        Nama pelanggan
-                      </label>
-                      <Input
-                        id="payment-reference"
-                        autocomplete="off"
-                        placeholder="Contoh: Warung Bu Sari"
-                        value={pos.state.paymentReference()}
-                        onInput={(event) =>
-                          pos.actions.setPaymentReference(
-                            event.currentTarget.value,
-                          )
-                        }
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            complete();
-                          }
-                        }}
-                        autofocus
-                        class="mt-1.5"
-                        style={{ height: "44px" }}
-                      />
-                      <p class="mt-1 text-sm font-semibold text-ink-muted">
+                    <div class="space-y-3">
+                      <DebtCustomerPicker />
+                      <div class="grid grid-cols-[1fr_auto] items-end gap-3 border-t border-line pt-3">
+                        <div>
+                          <label
+                            for="debt-down-payment"
+                            class="text-sm font-bold text-ink-secondary"
+                          >
+                            Uang muka
+                          </label>
+                          <div class="relative mt-1.5">
+                            <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-sm font-bold text-ink-muted">
+                              Rp
+                            </span>
+                            <Input
+                              id="debt-down-payment"
+                              aria-label="Uang muka"
+                              inputmode="numeric"
+                              autocomplete="off"
+                              placeholder="0"
+                              value={
+                                pos.state.cashReceived() > 0
+                                  ? pos.state
+                                      .cashReceived()
+                                      .toLocaleString("id-ID")
+                                  : ""
+                              }
+                              onInput={(event) =>
+                                pos.actions.setCashReceived(
+                                  Number(
+                                    event.currentTarget.value.replace(
+                                      /\D/g,
+                                      "",
+                                    ),
+                                  ),
+                                )
+                              }
+                              class="pl-10 font-mono text-lg font-bold tabular-nums"
+                              style={{ height: "44px" }}
+                            />
+                          </div>
+                          <p class="mt-1 text-sm font-semibold text-ink-muted">
+                            Kosongkan untuk hutang penuh.
+                          </p>
+                        </div>
+                        <div class="text-right">
+                          <div class="text-sm font-extrabold tracking-[0.08em] text-ink-muted uppercase">
+                            Sisa hutang
+                          </div>
+                          <div class="font-mono text-2xl font-extrabold text-danger tabular-nums">
+                            {formatRupiah(outstanding())}
+                          </div>
+                        </div>
+                      </div>
+                      <p class="text-sm font-semibold text-ink-muted">
                         Hutang dicatat sebagai piutang pelanggan, bukan
                         pembayaran tunai.
                       </p>
@@ -346,6 +391,7 @@ export function PaymentScreen() {
                     </label>
                     <Input
                       id="payment-reference"
+                      aria-label="Referensi pembayaran"
                       autocomplete="off"
                       placeholder="ID transaksi / nomor referensi"
                       value={pos.state.paymentReference()}
@@ -434,12 +480,24 @@ export function PaymentScreen() {
         </Show>
 
         <Show when={pos.state.error()}>
-          <p
-            role="alert"
-            class="rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
-          >
-            {pos.state.error()}
-          </p>
+          <div class="rounded-[6px] bg-danger-soft px-3 py-2">
+            <p role="alert" class="text-sm font-bold text-danger">
+              {pos.state.error()}
+            </p>
+            <Show when={pos.state.errorCode() === "PENDING_ORDER_CONFLICT"}>
+              <Button
+                variant="soft-danger"
+                size="lg"
+                class="mt-2"
+                onClick={() => {
+                  pos.actions.discardPendingOrder();
+                  pos.actions.clearError();
+                }}
+              >
+                Batalkan transaksi tertunda
+              </Button>
+            </Show>
+          </div>
         </Show>
 
         <div class="flex flex-wrap items-center gap-2">

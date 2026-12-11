@@ -1,13 +1,43 @@
 import { For, Show } from "solid-js";
 
 import type { PaperSize, PosSale } from "../data/types";
+import type { Receipt } from "../lib/bindings/Receipt";
 import { formatDate, formatTime } from "../lib/format";
 import { paymentMethodLabels } from "../lib/payment";
 import { formatRupiah } from "../lib/posCalc";
 
-export function ReceiptPreview(props: { sale: PosSale; paperSize: PaperSize }) {
+export function ReceiptPreview(props: {
+  sale: PosSale;
+  paperSize: PaperSize;
+  receipt?: Receipt | null;
+}) {
   const lineTotal = (quantity: number, unitPrice: number, discount: number) =>
     quantity * unitPrice - discount;
+
+  const localNo = () => props.receipt?.localNo ?? props.sale.invoice;
+  const invoiceNo = () => props.receipt?.invoiceNo ?? null;
+  const subtotal = () =>
+    props.receipt ? Number(props.receipt.subtotal) : props.sale.subtotal;
+  const discount = () =>
+    props.receipt ? Number(props.receipt.discount) : props.sale.discount;
+  const total = () =>
+    props.receipt ? Number(props.receipt.totalAmount) : props.sale.total;
+  const change = () =>
+    props.receipt ? Number(props.receipt.change) : props.sale.change;
+  const outstanding = () =>
+    props.receipt
+      ? Number(props.receipt.outstanding ?? 0)
+      : (props.sale.outstanding ?? 0);
+  const customer = () =>
+    props.receipt?.customerName ?? props.sale.customer ?? "—";
+  const payments = () =>
+    props.receipt
+      ? props.receipt.payments.map((payment) => ({
+          method: payment.method,
+          amount: Number(payment.amount),
+          reference: payment.reference ?? undefined,
+        }))
+      : props.sale.payments;
 
   return (
     <div
@@ -33,7 +63,10 @@ export function ReceiptPreview(props: { sale: PosSale; paperSize: PaperSize }) {
       </Show>
 
       <div class="flex flex-col gap-0.5 border-b border-dashed border-line py-2 text-xs text-ink-muted">
-        <span>{props.sale.invoice}</span>
+        <span>No. Lokal: {localNo()}</span>
+        <Show when={invoiceNo()}>
+          {(invoice) => <span>Invoice: {invoice()}</span>}
+        </Show>
         <span>
           {formatDate(props.sale.time)} {formatTime(props.sale.time)} WIB
         </span>
@@ -65,23 +98,23 @@ export function ReceiptPreview(props: { sale: PosSale; paperSize: PaperSize }) {
 
       <div class="flex justify-between gap-2 border-t border-dashed border-line pt-1.5">
         <span>Subtotal</span>
-        <span class="tabular-nums">{formatRupiah(props.sale.subtotal)}</span>
+        <span class="tabular-nums">{formatRupiah(subtotal())}</span>
       </div>
 
-      <Show when={props.sale.discount > 0}>
+      <Show when={discount() > 0}>
         <div class="flex justify-between gap-2">
           <span>Diskon</span>
-          <span class="tabular-nums">-{formatRupiah(props.sale.discount)}</span>
+          <span class="tabular-nums">-{formatRupiah(discount())}</span>
         </div>
       </Show>
 
       <div class="mt-1 flex justify-between gap-2 border-t border-dashed border-line pt-2 font-bold">
         <span>TOTAL</span>
-        <span class="tabular-nums">{formatRupiah(props.sale.total)}</span>
+        <span class="tabular-nums">{formatRupiah(total())}</span>
       </div>
 
       <div class="mt-1.5 border-t border-dashed border-line pt-1.5">
-        <For each={props.sale.payments}>
+        <For each={payments()}>
           {(payment) => (
             <div>
               <div class="flex justify-between gap-2">
@@ -96,21 +129,19 @@ export function ReceiptPreview(props: { sale: PosSale; paperSize: PaperSize }) {
             </div>
           )}
         </For>
-        <Show when={(props.sale.outstanding ?? 0) > 0}>
+        <Show when={outstanding() > 0}>
           <div class="flex justify-between gap-2 text-danger">
-            <span>Hutang</span>
-            <span class="tabular-nums">
-              {formatRupiah(props.sale.outstanding ?? 0)}
-            </span>
+            <span>Sisa hutang</span>
+            <span class="tabular-nums">{formatRupiah(outstanding())}</span>
           </div>
           <div class="break-words text-xs text-ink-muted">
-            Pelanggan: {props.sale.customer ?? "—"}
+            Pelanggan: {customer()}
           </div>
         </Show>
-        <Show when={props.sale.change > 0}>
+        <Show when={change() > 0}>
           <div class="flex justify-between gap-2">
             <span>Kembalian</span>
-            <span class="tabular-nums">{formatRupiah(props.sale.change)}</span>
+            <span class="tabular-nums">{formatRupiah(change())}</span>
           </div>
         </Show>
       </div>

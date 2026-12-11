@@ -5,30 +5,57 @@ import { createSignal, onMount, Show } from "solid-js";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PaperSize } from "../data/types";
+import { printReceiptHtml } from "../lib/print";
 
 export function ReceiptScreen() {
   const pos = usePos();
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
+  const [printing, setPrinting] = createSignal(false);
 
-  onMount(() => {
-    if (pos.state.settings().autoPrint) {
-      setPrintNotice("Auto-print aktif: struk disiapkan untuk dialog sistem.");
+  const paperSize = (): PaperSize =>
+    pos.state.receiptPrint()?.receipt.receiptSettings.paperSize ??
+    pos.state.settings().paperSize;
+
+  const loadReceipt = async (autoPrint: boolean) => {
+    const sale = pos.state.receipt();
+    if (!sale) return null;
+    const view =
+      pos.state.receiptPrint() ??
+      (await pos.actions.loadReceipt(sale.clientOrderId));
+    if (!view) {
+      setPrintNotice("Struk belum dapat dimuat.");
+      return null;
     }
-  });
+    if (
+      autoPrint &&
+      (view.document.autoPrint || pos.state.settings().autoPrint)
+    ) {
+      setPrinting(true);
+      await printReceiptHtml(view.document.html);
+      setPrinting(false);
+      setPrintNotice("Struk dikirim ke dialog cetak sistem.");
+    }
+    return view;
+  };
+
+  const printReceipt = async () => {
+    if (printing()) return;
+    setPrintNotice(null);
+    const view = await loadReceipt(false);
+    if (!view) return;
+    setPrinting(true);
+    await printReceiptHtml(view.document.html);
+    setPrinting(false);
+    setPrintNotice("Struk dikirim ke dialog cetak sistem.");
+  };
 
   const setPaperSize = (paperSize: PaperSize) => {
     void pos.actions.updateSettings({ paperSize });
   };
 
-  const prepareReceipt = () => {
-    const sale = pos.state.receipt();
-    if (!sale) return;
-    void pos.actions.loadReceipt(sale.clientOrderId).then((view) => {
-      if (view) {
-        setPrintNotice("Struk siap dicetak melalui dialog sistem.");
-      }
-    });
-  };
+  onMount(() => {
+    void loadReceipt(true);
+  });
 
   return (
     <div class="flex h-full min-h-0 flex-col bg-canvas">
@@ -48,7 +75,8 @@ export function ReceiptScreen() {
             {(sale) => (
               <ReceiptPreview
                 sale={sale()}
-                paperSize={pos.state.settings().paperSize}
+                receipt={pos.state.receiptPrint()?.receipt}
+                paperSize={paperSize()}
               />
             )}
           </Show>
@@ -58,8 +86,13 @@ export function ReceiptScreen() {
       <div class="shrink-0 border-t border-line bg-surface px-4 py-2">
         <div class="mx-auto flex w-full max-w-[520px] flex-col items-center gap-1.5">
           <div class="flex flex-wrap items-center justify-center gap-2">
-            <Button variant="primary" size="lg" onClick={prepareReceipt}>
-              <Printer size={16} /> Siapkan Struk
+            <Button
+              variant="primary"
+              size="lg"
+              disabled={printing()}
+              onClick={() => void printReceipt()}
+            >
+              <Printer size={16} /> {printing() ? "Mencetak…" : "Cetak Struk"}
             </Button>
             <Button
               variant="secondary"
@@ -97,9 +130,9 @@ export function ReceiptScreen() {
           </div>
 
           <p class="text-center text-sm font-semibold text-ink-muted">
-            Pratinjau {pos.state.settings().paperSize}. Auto-print{" "}
-            {pos.state.settings().autoPrint ? "aktif" : "mati"} dan pengaturan
-            printer ada di Pengaturan.
+            Pratinjau {paperSize()}. Auto-print{" "}
+            {pos.state.settings().autoPrint ? "aktif" : "mati"}. Cetak melalui
+            dialog sistem perangkat.
           </p>
         </div>
       </div>
