@@ -324,6 +324,7 @@ SaleReturnRef.implement({
     id: t.exposeID("id", { nullable: false }),
     returnNo: t.exposeString("returnNo", { nullable: false }),
     saleId: t.exposeID("saleId", { nullable: false }),
+    clientReturnId: t.exposeString("clientReturnId"),
     createdBy: t.field({
       type: UserRef,
       nullable: false,

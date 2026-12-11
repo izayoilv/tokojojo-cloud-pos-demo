@@ -137,6 +137,7 @@ export interface SaleReturnView {
   id: string;
   returnNo: string;
   saleId: string;
+  clientReturnId: string | null;
   createdBy: ContextUser;
   reason: string;
   totalRefund: string;
@@ -1249,11 +1250,12 @@ export async function getSale(
 
   const returnRows = (await client`
     select
-      id, return_no, created_by, reason, total_refund, cash_refund,
-      refund_method, refunded_at, shift_id, created_at
+      id, return_no, client_return_id, created_by, reason, total_refund,
+      cash_refund, refund_method, refunded_at, shift_id, created_at
     from sale_returns where sale_id = ${id} order by created_at, id`) as Array<{
     id: string;
     return_no: string;
+    client_return_id: string | null;
     created_by: string;
     reason: string;
     total_refund: string;
@@ -1293,6 +1295,7 @@ export async function getSale(
       id: row.id,
       returnNo: row.return_no,
       saleId: id,
+      clientReturnId: row.client_return_id,
       createdBy: userRowToContextUser(creator, null),
       reason: row.reason,
       totalRefund: money(row.total_refund),
@@ -1792,12 +1795,14 @@ async function getSaleReturn(id: string): Promise<SaleReturnView | null> {
   const client = await getSqlClient();
   const [row] = (await client`
     select
-      id, return_no, sale_id, created_by, reason, total_refund, cash_refund,
-      refund_method, refunded_at, shift_id, created_at
+      id, return_no, sale_id, client_return_id, created_by, reason,
+      total_refund, cash_refund, refund_method, refunded_at, shift_id,
+      created_at
     from sale_returns where id = ${id} limit 1`) as Array<{
     id: string;
     return_no: string;
     sale_id: string;
+    client_return_id: string | null;
     created_by: string;
     reason: string;
     total_refund: string;
@@ -1838,6 +1843,7 @@ async function getSaleReturn(id: string): Promise<SaleReturnView | null> {
     id: row.id,
     returnNo: row.return_no,
     saleId: row.sale_id,
+    clientReturnId: row.client_return_id,
     createdBy: userRowToContextUser(creator, null),
     reason: row.reason,
     totalRefund: money(row.total_refund),

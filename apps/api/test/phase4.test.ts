@@ -1734,6 +1734,41 @@ test("returns replay the same clientReturnId without duplicate refunds", async (
     };
     assert.notEqual(noKeyFirstReturn.id, noKeySecondReturn.id);
     assert.notEqual(noKeyFirstReturn.returnNo, noKeySecondReturn.returnNo);
+
+    const exposed = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          sale(id: $id) {
+            returns {
+              id
+              clientReturnId
+            }
+          }
+        }
+      `,
+      { variables: { id: saleData.id }, headers: auth.headers },
+    );
+    assert.equal(exposed.body.errors, undefined, JSON.stringify(exposed.body));
+    const exposedReturns = (
+      exposed.body.data?.sale as {
+        returns: Array<{ id: string; clientReturnId: string | null }>;
+      }
+    ).returns;
+    assert.equal(
+      exposedReturns.find((item) => item.id === firstReturn.id)?.clientReturnId,
+      clientReturnId,
+    );
+    assert.equal(
+      exposedReturns.find((item) => item.id === noKeyFirstReturn.id)
+        ?.clientReturnId,
+      null,
+    );
+    assert.equal(
+      exposedReturns.find((item) => item.id === noKeySecondReturn.id)
+        ?.clientReturnId,
+      null,
+    );
   } finally {
     await server.close();
   }
