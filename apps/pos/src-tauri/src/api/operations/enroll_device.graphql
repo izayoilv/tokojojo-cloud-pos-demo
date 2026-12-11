@@ -1,0 +1,26 @@
+mutation EnrollDevice($input: EnrollDeviceInput!) {
+  enrollDevice(input: $input) {
+    accessToken
+    refreshToken
+    offlineToken
+    serverTime
+    keySet {
+      alg
+      kid
+      publicKey
+    }
+    user {
+      id
+      username
+      name
+      role
+      isActive
+    }
+    device {
+      id
+      name
+      platform
+      status
+    }
+  }
+}

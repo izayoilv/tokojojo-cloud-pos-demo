@@ -1,0 +1,9 @@
+query ReceiptSettings {
+  receiptSettings {
+    paperSize
+    showPrice
+    footerText
+    autoPrint
+    updatedAt
+  }
+}

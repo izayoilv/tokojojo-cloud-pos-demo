@@ -1,0 +1,13 @@
+query StoreSettings {
+  storeSettings {
+    storeName
+    tagline
+    address
+    city
+    phone
+    npwp
+    defaultLocation
+    lowStockGuidance
+    updatedAt
+  }
+}

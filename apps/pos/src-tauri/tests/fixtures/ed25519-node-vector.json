@@ -1,0 +1,9 @@
+{
+  "source": "node:crypto Ed25519 over PKCS#8 seed",
+  "seed_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "key_id": "kid-node-vector",
+  "public_key_b64": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "message": "tokojojo-device-key-v1",
+  "output_encoding": "base64url Ed25519 signature",
+  "expected_output": "TpCxY64NCw_ePc5lZAfi_M_Mo3-I5Yw3ZQHIAMJ4PpXgjQKPT3kmydfvcJrZgMMSUBt4OuGVSa1ksOmQ8OpWDA"
+}

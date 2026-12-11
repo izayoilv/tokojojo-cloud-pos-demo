@@ -1,0 +1,23 @@
+mutation OpenShift($input: OpenShiftInput!) {
+  openShift(input: $input) {
+    id
+    userId
+    openingCash
+    expectedCash
+    actualCash
+    openedAt
+    openedAtClient
+    closedAt
+    closedAtClient
+    source
+    status
+    receivedAt
+    createdAt
+    updatedAt
+    user {
+      id
+      username
+      name
+    }
+  }
+}
