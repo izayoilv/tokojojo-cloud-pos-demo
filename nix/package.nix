@@ -14,7 +14,6 @@
   glib,
   glib-networking,
   openssl,
-  sqlcipher,
   librsvg,
   gdk-pixbuf,
   cairo,
@@ -56,25 +55,48 @@ rustPlatform.buildRustPackage {
     glib
     glib-networking
     openssl
-    sqlcipher
     librsvg
     gdk-pixbuf
     cairo
     pango
   ];
 
-  # Use the Nix SQLCipher 4.20.0 (the same amalgamation version as the Rust
-  # feature) so the binary links system SQLCipher and Nix OpenSSL.
+  # Bundled SQLCipher 4.20.0 uses the Nix system OpenSSL 3.5.9 instead of
+  # vendoring one.
   OPENSSL_NO_VENDOR = "1";
   OPENSSL_DIR = "${openssl.dev}";
   OPENSSL_LIB_DIR = "${openssl.out}/lib";
-  LIBSQLITE3_SYS_USE_PKG_CONFIG = "1";
 
   doCheck = false;
 
   preBuild = ''
+    # Some Nix build environments export this to force a system SQLCipher.
+    # Remove it so libsqlite3-sys builds the bundled 4.20.0 amalgamation.
+    unset LIBSQLITE3_SYS_USE_PKG_CONFIG
+
     pnpm --filter @tokojojo/pos build
     pnpm --filter @tokojojo/pos check:demo-bundle
+
+    # The Tauri link does not carry libsqlite3-sys's native search path for
+    # the bundled SQLCipher archive. Add every dependency output directory at
+    # link time, after the archive has been built.
+    cat > sqlcipher-linker.sh <<'EOF'
+#!${stdenv.shell}
+set -eu
+build_root=$(cd "$(dirname "$0")" && pwd)
+build_dir="$build_root/target/${stdenv.hostPlatform.config}/release/build"
+if [ -d "$build_dir" ]; then
+  for dir in "$build_dir"/libsqlite3-sys/*/out; do
+    if [ -d "$dir" ]; then
+      echo "sqlcipher-linker: -L$dir" >&2
+      set -- "$@" "-L$dir"
+    fi
+  done
+fi
+exec cc "$@"
+EOF
+    chmod +x sqlcipher-linker.sh
+    export RUSTFLAGS="''${RUSTFLAGS:-} -C linker=$PWD/sqlcipher-linker.sh"
   '';
 
   installPhase = ''
