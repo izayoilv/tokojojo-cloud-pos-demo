@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppBootstrap } from "../lib/bindings/AppBootstrap";
 import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
@@ -18,6 +18,10 @@ import {
   testSyncStatus,
   testUser,
 } from "./testIpc";
+
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 function unlockedBootstrap(
   overrides: Partial<AppBootstrap> = {},
@@ -1278,5 +1282,360 @@ describe("review: cleanup and retry", () => {
     });
     expect(store.state.posState()).toBe("OFFLINE");
     restarted();
+  });
+});
+
+describe("review 2: cashier switch clears sale state", () => {
+  it("clears A's cart, customer, payment, and receipt when selecting B", async () => {
+    const { ipc, store } = await sellingStore();
+    const stop = await store.actions.start();
+    const userB = testUser({ id: "user-2", name: "Siti" });
+    const shiftB = testShift({ userId: "user-2", userName: "Siti" });
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView({ settlement: "DEBT" }),
+      duplicate: false,
+      synced: true,
+    }));
+    ipc.setHandler("select_user", () => {
+      ipc.emit("auth", {
+        session: { user: userB, shift: shiftB },
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+      });
+      return userB;
+    });
+    ipc.setHandler("current_shift", () => shiftB);
+
+    store.actions.selectPaymentMethod("HUTANG");
+    store.actions.selectCustomer("customer-1");
+    await store.actions.completeSale();
+    expect(store.state.receipt()).not.toBeNull();
+
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("HUTANG");
+    store.actions.selectCustomer("customer-1");
+
+    await store.actions.selectUser("user-2");
+
+    expect(store.state.session()?.id).toBe("user-2");
+    expect(store.state.screen()).toBe("SELL");
+    expect(store.state.cart()).toHaveLength(0);
+    expect(store.state.selectedCustomerId()).toBeNull();
+    expect(store.state.paymentMethod()).toBeNull();
+    expect(store.state.receipt()).toBeNull();
+    stop();
+  });
+});
+
+describe("review 2: hard lock and refresh gating", () => {
+  it("does not apply a delayed sale after hard lock", async () => {
+    const ipc = createFakeIpc();
+    let resolveSale: (value: unknown) => void = () => undefined;
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler(
+      "create_sale",
+      () =>
+        new Promise((resolve) => {
+          resolveSale = resolve;
+        }),
+    );
+
+    const store = createPosStore({ ipc });
+    const stop = await store.actions.start();
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("CASH");
+    store.actions.setCashReceived(20000);
+
+    const sale = store.actions.completeSale();
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "create_sale")).toBe(
+        true,
+      ),
+    );
+
+    ipc.emit("state", {
+      connection: "LOCKED",
+      posState: "HARD_LOCK",
+      reason: "offline authorization expired",
+    });
+    resolveSale({
+      sale: testSaleView(),
+      duplicate: false,
+      synced: true,
+    });
+    await sale;
+
+    expect(store.state.screen()).toBe("HARD_LOCK");
+    expect(store.state.receipt()).toBeNull();
+    stop();
+  });
+
+  it("discards a bootstrap snapshot that resolves after lock", async () => {
+    const { ipc, store } = await sellingStore();
+    let calls = 0;
+    let resolveBootstrap: (value: unknown) => void = () => undefined;
+    ipc.setHandler("bootstrap", () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveBootstrap = resolve;
+        });
+      }
+      return testBootstrap({ auth: testAuth({ unlocked: true }) });
+    });
+    ipc.setHandler("lock", () => undefined);
+
+    const delayedRefresh = store.actions.refresh();
+    await vi.waitFor(() => expect(resolveBootstrap).toBeDefined());
+
+    await store.actions.lock();
+    resolveBootstrap(unlockedBootstrap());
+    await delayedRefresh;
+
+    expect(store.state.session()).toBeNull();
+    expect(store.state.screen()).toBe("LOCK");
+  });
+});
+
+describe("review 2: pending order conflicts", () => {
+  it("refuses a different server-first cart until the pending sale is retried", async () => {
+    const { ipc, store } = await sellingStore();
+    const key = pendingOrderStorageKey("user-1", "shift-1");
+    let attempts = 0;
+    const ids: Array<string | null> = [];
+    ipc.setHandler("create_sale", (args) => {
+      const request = (args as { request: SaleRequestView }).request;
+      ids.push(request.clientOrderId);
+      attempts += 1;
+      if (attempts === 1) {
+        throw new IpcError("API_UNAVAILABLE", "lost response", true);
+      }
+      return {
+        sale: testSaleView({ settlement: "QRIS" }),
+        duplicate: false,
+        synced: true,
+      };
+    });
+
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-A");
+    await store.actions.completeSale();
+    const pendingId = JSON.parse(localStorage.getItem(key) ?? "{}")
+      .clientOrderId as string;
+    expect(store.state.pendingOrder()?.clientOrderId).toBe(pendingId);
+
+    store.actions.setPaymentReference("QRIS-B");
+    await store.actions.completeSale();
+    expect(store.state.errorCode()).toBe("PENDING_ORDER_CONFLICT");
+    expect(attempts).toBe(1);
+    expect(store.state.pendingOrder()?.clientOrderId).toBe(pendingId);
+    expect(JSON.parse(localStorage.getItem(key) ?? "{}").clientOrderId).toBe(
+      pendingId,
+    );
+
+    store.actions.setPaymentReference("QRIS-A");
+    await store.actions.completeSale();
+    expect(ids[1]).toBe(pendingId);
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(store.state.pendingOrder()).toBeNull();
+  });
+
+  it("allows a new cart after explicitly discarding the pending sale", async () => {
+    const { ipc, store } = await sellingStore();
+    const key = pendingOrderStorageKey("user-1", "shift-1");
+    let attempts = 0;
+    const ids: Array<string | null> = [];
+    ipc.setHandler("create_sale", (args) => {
+      const request = (args as { request: SaleRequestView }).request;
+      ids.push(request.clientOrderId);
+      attempts += 1;
+      if (attempts === 1) {
+        throw new IpcError("API_UNAVAILABLE", "lost response", true);
+      }
+      return {
+        sale: testSaleView({ settlement: "QRIS" }),
+        duplicate: false,
+        synced: true,
+      };
+    });
+
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-A");
+    await store.actions.completeSale();
+    const pendingId = JSON.parse(localStorage.getItem(key) ?? "{}")
+      .clientOrderId as string;
+
+    store.actions.discardPendingOrder();
+    expect(store.state.pendingOrder()).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+
+    store.actions.setPaymentReference("QRIS-B");
+    await store.actions.completeSale();
+    expect(store.state.error()).toBeNull();
+    expect(ids[1]).toBeTruthy();
+    expect(ids[1]).not.toBe(pendingId);
+  });
+});
+
+describe("review 2: pending storage memory and removal failures", () => {
+  it("prefers memory after a write failure and ignores stale stored ids", async () => {
+    const ipc = createFakeIpc();
+    const user = testUser({ id: "user-mem2" });
+    const shift = testShift({ id: "shift-mem2", userId: "user-mem2" });
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        session: { user, shift },
+        users: [user],
+      }),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    const ids: Array<string | null> = [];
+    let attempts = 0;
+    ipc.setHandler("create_sale", (args) => {
+      const request = (args as { request: SaleRequestView }).request;
+      ids.push(request.clientOrderId);
+      attempts += 1;
+      if (attempts <= 2) {
+        throw new IpcError("API_UNAVAILABLE", "lost response", true);
+      }
+      return {
+        sale: testSaleView(),
+        duplicate: false,
+        synced: true,
+      };
+    });
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("QRIS");
+    store.actions.setPaymentReference("QRIS-A");
+    await store.actions.completeSale();
+
+    const key = pendingOrderStorageKey("user-mem2", "shift-mem2");
+    const storedX = localStorage.getItem(key);
+    const brokenStorage = {
+      getItem: (name: string) => (name === key ? storedX : null),
+      setItem: () => {
+        throw new Error("quota exceeded");
+      },
+      removeItem: () => {
+        throw new Error("quota exceeded");
+      },
+    } as unknown as Storage;
+    vi.stubGlobal("localStorage", brokenStorage);
+
+    try {
+      store.actions.discardPendingOrder();
+      store.actions.setPaymentReference("QRIS-B");
+      await store.actions.completeSale();
+      await store.actions.completeSale();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const idB = ids[1];
+    expect(idB).toBeTruthy();
+    expect(idB).not.toBe(JSON.parse(storedX ?? "{}").clientOrderId);
+    expect(ids[2]).toBe(idB);
+  });
+});
+
+describe("review 2: lock preserves sale state", () => {
+  it("keeps cart, receipt, and customer across lock and unlock", async () => {
+    const ipc = createFakeIpc();
+    let locked = false;
+    ipc.setHandler("bootstrap", () =>
+      locked ? testBootstrap() : unlockedBootstrap(),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => [testCustomer()]);
+    ipc.setHandler("create_sale", () => ({
+      sale: testSaleView(),
+      duplicate: false,
+      synced: true,
+    }));
+    ipc.setHandler("lock", () => {
+      locked = true;
+      return undefined;
+    });
+    ipc.setHandler("unlock", () => {
+      locked = false;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("CASH");
+    store.actions.setCashReceived(20000);
+    await store.actions.completeSale();
+    expect(store.state.receipt()).not.toBeNull();
+
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("HUTANG");
+    store.actions.selectCustomer("customer-1");
+
+    await store.actions.lock();
+    expect(store.state.screen()).toBe("LOCK");
+    expect(store.state.cart()).toHaveLength(1);
+    expect(store.state.selectedCustomerId()).toBe("customer-1");
+    expect(store.state.receipt()).not.toBeNull();
+
+    await store.actions.unlock("1234");
+    expect(store.state.screen()).toBe("SELL");
+    expect(store.state.cart()).toHaveLength(1);
+    expect(store.state.selectedCustomerId()).toBe("customer-1");
+    expect(store.state.receipt()).not.toBeNull();
+  });
+});
+
+describe("review 2: duplicate customer names", () => {
+  it("uses the selected customer id when names collide and clears the reference", async () => {
+    const ipc = createFakeIpc();
+    const first = testCustomer({ id: "customer-1", name: "Sama" });
+    const second = testCustomer({ id: "customer-2", name: "Sama" });
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => [first, second]);
+    let lastCustomerId: string | null = null;
+    ipc.setHandler("create_sale", (args) => {
+      lastCustomerId = (args as { request: SaleRequestView }).request
+        .customerId;
+      return {
+        sale: testSaleView({ settlement: "DEBT" }),
+        duplicate: false,
+        synced: true,
+      };
+    });
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    store.actions.addProduct("product-1", "unit-1");
+    store.actions.selectPaymentMethod("HUTANG");
+    store.actions.selectCustomer("customer-2");
+    await store.actions.completeSale();
+
+    expect(lastCustomerId).toBe("customer-2");
+
+    store.actions.selectCustomer("customer-1");
+    expect(store.state.paymentReference()).toBe("Sama");
+    store.actions.selectCustomer(null);
+    expect(store.state.selectedCustomerId()).toBeNull();
+    expect(store.state.paymentReference()).toBe("");
+
+    store.actions.selectCustomer("customer-1");
+    store.actions.setPaymentReference("Berbeda");
+    expect(store.state.selectedCustomerId()).toBeNull();
   });
 });

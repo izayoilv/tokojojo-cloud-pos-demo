@@ -22,6 +22,7 @@ import type { CustomerInputView } from "../lib/bindings/CustomerInputView";
 import type { EnrollmentView } from "../lib/bindings/EnrollmentView";
 import type { LocalSettingsUpdateView } from "../lib/bindings/LocalSettingsUpdateView";
 import type { PosStateView } from "../lib/bindings/PosStateView";
+import type { PosUserView } from "../lib/bindings/PosUserView";
 import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
 import type { SaleEvent } from "../lib/bindings/SaleEvent";
 import type { SaleItemRequestView } from "../lib/bindings/SaleItemRequestView";
@@ -29,6 +30,7 @@ import type { SaleOutcome } from "../lib/bindings/SaleOutcome";
 import type { SalePaymentRequestView } from "../lib/bindings/SalePaymentRequestView";
 import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
 import type { SalesFilterView } from "../lib/bindings/SalesFilterView";
+import type { ShiftView } from "../lib/bindings/ShiftView";
 import type { SyncStatusView } from "../lib/bindings/SyncStatusView";
 import type { UnlockOutcome } from "../lib/bindings/UnlockOutcome";
 import { createTauriIpc, IpcError, type PosIpc, toIpcError } from "../lib/ipc";
@@ -89,16 +91,18 @@ const storage = (): Storage | null => {
 
 const memoryPendingOrders = new Map<string, PendingOrder>();
 const memoryOnlyOrderKeys = new Set<string>();
+const clearedOrderKeys = new Set<string>();
 
 const readPendingOrder = (key: string): PendingOrder | null => {
   const memory = memoryPendingOrders.get(key) ?? null;
+  if (memoryOnlyOrderKeys.has(key)) return memory;
+  if (clearedOrderKeys.has(key)) return null;
+
   const store = storage();
   if (!store) return memory;
   try {
     const raw = store.getItem(key);
-    if (!raw) {
-      return memoryOnlyOrderKeys.has(key) ? memory : null;
-    }
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingOrder>;
     if (
       typeof parsed.clientOrderId !== "string" ||
@@ -106,7 +110,7 @@ const readPendingOrder = (key: string): PendingOrder | null => {
       typeof parsed.userId !== "string" ||
       typeof parsed.shiftId !== "string"
     ) {
-      return memoryOnlyOrderKeys.has(key) ? memory : null;
+      return null;
     }
     return {
       clientOrderId: parsed.clientOrderId,
@@ -121,6 +125,7 @@ const readPendingOrder = (key: string): PendingOrder | null => {
 
 const writePendingOrder = (key: string, order: PendingOrder) => {
   memoryPendingOrders.set(key, order);
+  clearedOrderKeys.delete(key);
   const store = storage();
   if (!store) {
     memoryOnlyOrderKeys.add(key);
@@ -137,12 +142,14 @@ const writePendingOrder = (key: string, order: PendingOrder) => {
 const clearPendingOrder = (key: string) => {
   memoryPendingOrders.delete(key);
   memoryOnlyOrderKeys.delete(key);
+  clearedOrderKeys.add(key);
   const store = storage();
   if (!store) return;
   try {
     store.removeItem(key);
+    clearedOrderKeys.delete(key);
   } catch {
-    // Ignore an unavailable storage backend.
+    // Keep the tombstone so a stale stored value cannot be resurrected.
   }
 };
 
@@ -176,7 +183,10 @@ const blocksSession = (state: PosStateView): boolean =>
   state === "PENDING" ||
   state === "LOCK" ||
   state === "AUTH_REQUIRED" ||
+  state === "HARD_LOCK" ||
   state === "BLOCKED";
+
+const clearsSaleState = (state: PosStateView): boolean => state !== "LOCK";
 
 const screenFromState = (
   state: PosStateView,
@@ -293,14 +303,39 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   });
   const [supportPhone, setSupportPhone] = createSignal<string | null>(null);
   const [supportQr, setSupportQr] = createSignal<string | null>(null);
+  const [pendingOrder, setPendingOrder] = createSignal<PendingOrder | null>(
+    null,
+  );
   const [error, setError] = createSignal<string | null>(null);
   const [errorCode, setErrorCode] = createSignal<string | null>(null);
 
   let lineSequence = 1;
   let heldSequence = 1;
   let sessionEpoch = 0;
+  let pendingSelectionId: string | null = null;
+  let lockTransition = false;
   let startPromise: Promise<() => void> | null = null;
   let unlisteners: Array<() => void> = [];
+
+  const currentPendingKey = (): string | null => {
+    const user = session();
+    const currentShift = shift();
+    return user && currentShift
+      ? pendingOrderStorageKey(user.id, currentShift.id)
+      : null;
+  };
+
+  const syncPendingOrderState = () => {
+    const key = currentPendingKey();
+    setPendingOrder(key ? readPendingOrder(key) : null);
+  };
+
+  const clearSaleScopedState = () => {
+    setCart([]);
+    setReceipt(null);
+    setReceiptPrint(null);
+    clearTransientPayment();
+  };
 
   const fail = (cause: unknown, pin = false): IpcError => {
     const ipcError = toIpcError(cause);
@@ -316,6 +351,12 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const clearError = () => {
     setError(null);
     setErrorCode(null);
+  };
+
+  const discardPendingOrder = () => {
+    const key = currentPendingKey();
+    if (key) clearPendingOrder(key);
+    setPendingOrder(null);
   };
 
   const noteActivity = () => setLastActivityAt(Date.now());
@@ -341,6 +382,13 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     const shiftOpen = mappedShift?.status === "OPEN";
 
     if (blocked) sessionEpoch += 1;
+    if (
+      bootstrap.state.posState === "AUTH_REQUIRED" ||
+      bootstrap.state.posState === "BLOCKED" ||
+      bootstrap.state.posState === "HARD_LOCK"
+    ) {
+      lockTransition = false;
+    }
 
     batch(() => {
       setDevice({
@@ -358,11 +406,8 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setSupportQr(bootstrap.supportQr);
       applySyncStatus(bootstrap.sync, false);
       setConnectionSignal(bootstrap.connection);
-      if (blocked) {
-        setCart([]);
-        clearTransientPayment();
-        setReceipt(null);
-        setReceiptPrint(null);
+      if (blocked && clearsSaleState(bootstrap.state.posState)) {
+        clearSaleScopedState();
       }
       setScreen(
         screenFromState(
@@ -373,6 +418,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       );
     });
 
+    syncPendingOrderState();
     return mappedUsers;
   };
 
@@ -418,31 +464,46 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   };
 
   const selectUserInternal = async (id: string) => {
+    lockTransition = false;
+    const previousSessionId = session()?.id ?? null;
+    clearSaleScopedState();
     sessionEpoch += 1;
     const epoch = sessionEpoch;
-    const view = await ipc.invoke("select_user", { id });
-    const current = await ipc.invoke("current_shift");
-    if (epoch !== sessionEpoch) return null;
+    pendingSelectionId = id;
+    let view: PosUserView;
+    let current: ShiftView | null;
+    try {
+      view = await ipc.invoke("select_user", { id });
+      current = await ipc.invoke("current_shift");
+    } finally {
+      if (pendingSelectionId === id) pendingSelectionId = null;
+    }
+    const currentUserId = session()?.id ?? null;
+    if (
+      epoch !== sessionEpoch ||
+      (currentUserId !== view.id && currentUserId !== previousSessionId)
+    ) {
+      return null;
+    }
     const user = mapUser(view);
     const mapped = current ? mapShift(current) : null;
     batch(() => {
       setSelectedUser(user);
       setSession(user);
       setShift(mapped);
-      setCart([]);
-      setReceipt(null);
-      setReceiptPrint(null);
-      clearTransientPayment();
       setError(null);
       setErrorCode(null);
       setScreen(mapped?.status === "OPEN" ? "SELL" : "OPEN_SHIFT");
     });
+    syncPendingOrderState();
     return user;
   };
 
   const refresh = async (): Promise<AppBootstrap | null> => {
     try {
+      const epoch = sessionEpoch;
       const bootstrap = await ipc.invoke("bootstrap");
+      if (epoch !== sessionEpoch) return null;
       const mappedUsers = applyBootstrap(bootstrap);
       if (bootstrap.auth.unlocked && !blocksSession(bootstrap.state.posState)) {
         if (!bootstrap.session && mappedUsers[0]) {
@@ -468,6 +529,13 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     const previousConnection = connection();
     const blocked = blocksSession(event.posState);
     if (blocked) sessionEpoch += 1;
+    if (
+      event.posState === "AUTH_REQUIRED" ||
+      event.posState === "BLOCKED" ||
+      event.posState === "HARD_LOCK"
+    ) {
+      lockTransition = false;
+    }
 
     batch(() => {
       setConnectionSignal(event.connection);
@@ -478,10 +546,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         setSession(null);
         setShift(null);
         setSelectedUser(null);
-        setCart([]);
-        setReceipt(null);
-        setReceiptPrint(null);
-        clearTransientPayment();
+        if (clearsSaleState(event.posState)) {
+          clearSaleScopedState();
+        }
       }
 
       if (event.posState === "HARD_LOCK" || event.posState === "BLOCKED") {
@@ -503,6 +570,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         );
       }
     });
+    syncPendingOrderState();
   };
 
   const applyAuthEvent = (event: AuthEvent) => {
@@ -511,8 +579,12 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     const user = blocked ? null : incoming;
     const mappedShift =
       !blocked && event.session?.shift ? mapShift(event.session.shift) : null;
+    const previousUserId = session()?.id ?? null;
+    const userChanged = previousUserId !== (user?.id ?? null);
+    const internalSelection =
+      incoming?.id != null && incoming.id === pendingSelectionId;
 
-    if ((session()?.id ?? null) !== (user?.id ?? null)) {
+    if (userChanged && !internalSelection && !lockTransition) {
       sessionEpoch += 1;
     }
 
@@ -523,12 +595,15 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setShift(mappedShift);
 
       if (blocked) {
-        setCart([]);
-        clearTransientPayment();
-        setReceipt(null);
-        setReceiptPrint(null);
+        if (clearsSaleState(posState()) && !lockTransition) {
+          clearSaleScopedState();
+        }
         setScreen(screenFromState(posState(), false, false));
         return;
+      }
+
+      if (userChanged && !lockTransition) {
+        clearSaleScopedState();
       }
 
       if (user) {
@@ -536,17 +611,16 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
           setScreen(mappedShift?.status === "OPEN" ? "SELL" : "OPEN_SHIFT");
         }
       } else if (
+        !lockTransition &&
         screen() !== "LOCK" &&
         screen() !== "ENROLLMENT" &&
         screen() !== "HARD_LOCK"
       ) {
-        setCart([]);
-        clearTransientPayment();
-        setReceipt(null);
-        setReceiptPrint(null);
+        clearSaleScopedState();
         setScreen("LOCK");
       }
     });
+    syncPendingOrderState();
   };
 
   const applySaleEvent = (event: SaleEvent) => {
@@ -657,6 +731,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         }
         return outcome;
       }
+      lockTransition = false;
       clearError();
       await refresh();
       noteActivity();
@@ -676,21 +751,30 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     setSelectedCustomerId(null);
   };
 
+  const clearLockedSession = () => {
+    sessionEpoch += 1;
+    batch(() => {
+      setSession(null);
+      setShift(null);
+      setScreen("LOCK");
+    });
+    setPendingOrder(null);
+  };
+
   const clearSessionState = () => {
     sessionEpoch += 1;
     batch(() => {
       setSession(null);
       setShift(null);
-      setCart([]);
-      setReceipt(null);
-      setReceiptPrint(null);
-      clearTransientPayment();
+      clearSaleScopedState();
       setScreen("LOCK");
     });
+    setPendingOrder(null);
   };
 
   const lock = async () => {
-    clearSessionState();
+    lockTransition = true;
+    clearLockedSession();
     noteActivity();
     try {
       await ipc.invoke("lock");
@@ -701,6 +785,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   };
 
   const logout = async () => {
+    lockTransition = false;
     clearSessionState();
     try {
       await ipc.invoke("logout");
@@ -1149,27 +1234,38 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
 
   const selectCustomer = (id: string | null) => {
     setSelectedCustomerId(id);
-    if (!id) return;
+    if (!id) {
+      setPaymentReferenceSignal("");
+      return;
+    }
     const customer = customers().find((item) => item.id === id);
     if (customer) {
       setPaymentReferenceSignal(customer.name);
     }
   };
 
+  const matchesCustomer = (
+    customer: ReturnType<typeof customers>[number],
+    reference: string,
+  ) =>
+    customer.name.toLowerCase() === reference.toLowerCase() ||
+    customer.phone === reference;
+
   const resolveCustomer = () => {
     const reference = paymentReference().trim();
-    if (reference) {
-      return (
-        customers().find(
-          (customer) =>
-            customer.name.toLowerCase() === reference.toLowerCase() ||
-            customer.phone === reference,
-        ) ?? null
-      );
+    const selected = customers().find(
+      (customer) => customer.id === selectedCustomerId(),
+    );
+    if (selected) {
+      if (!reference || matchesCustomer(selected, reference)) {
+        return selected;
+      }
     }
-    const selected = selectedCustomerId();
-    if (!selected) return null;
-    return customers().find((customer) => customer.id === selected) ?? null;
+    if (!reference) return null;
+    return (
+      customers().find((customer) => matchesCustomer(customer, reference)) ??
+      null
+    );
   };
 
   const buildSaleRequest = (
@@ -1298,12 +1394,23 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
           ownerShift.id,
         );
         const pending = readPendingOrder(key);
+        setPendingOrder(pending);
         const reusable =
           pending?.fingerprint === fingerprint &&
           pending.userId === ownerSession.id &&
           pending.shiftId === ownerShift.id
             ? pending
             : null;
+        if (pending && !reusable) {
+          fail(
+            new IpcError(
+              "PENDING_ORDER_CONFLICT",
+              "Selesaikan atau batalkan transaksi server-first yang tertunda sebelum membuat transaksi baru.",
+              false,
+            ),
+          );
+          return null;
+        }
         const clientOrderId = reusable?.clientOrderId ?? newClientOrderId();
         if (!reusable) {
           writePendingOrder(key, {
@@ -1312,6 +1419,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
             userId: ownerSession.id,
             shiftId: ownerShift.id,
           });
+          setPendingOrder(readPendingOrder(key));
         }
         request.clientOrderId = clientOrderId;
         pendingKey = key;
@@ -1325,6 +1433,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         const ipcError = toIpcError(cause);
         if (pendingKey && submittedOrderId && !ipcError.retryable) {
           clearPendingOrderIfOwned(pendingKey, submittedOrderId);
+          syncPendingOrderState();
         }
         if (epoch !== sessionEpoch || session()?.id !== ownerSession.id) {
           return null;
@@ -1339,6 +1448,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
 
       if (pendingKey && submittedOrderId) {
         clearPendingOrderIfOwned(pendingKey, submittedOrderId);
+        syncPendingOrderState();
       }
       if (
         epoch !== sessionEpoch ||
@@ -1536,6 +1646,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       catalogInfo,
       supportPhone,
       supportQr,
+      pendingOrder,
       error,
       errorCode,
       totals,
@@ -1585,6 +1696,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       noteActivity,
       checkIdleLock,
       clearError,
+      discardPendingOrder,
     },
   };
 }
