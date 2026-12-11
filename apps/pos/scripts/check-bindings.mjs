@@ -7,6 +7,7 @@ const bindingsDir = fileURLToPath(
 
 const required = [
   "AppBootstrap",
+  "PinLockoutView",
   "AuthSessionView",
   "SessionView",
   "PosUserView",

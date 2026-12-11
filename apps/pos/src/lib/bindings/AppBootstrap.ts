@@ -2,9 +2,10 @@
 import type { AuthSessionView } from "./AuthSessionView";
 import type { ConnectionState } from "./ConnectionState";
 import type { DeviceStatus } from "./DeviceStatus";
+import type { PinLockoutView } from "./PinLockoutView";
 import type { PosUserView } from "./PosUserView";
 import type { SessionView } from "./SessionView";
 import type { StateEvent } from "./StateEvent";
 import type { SyncStatusView } from "./SyncStatusView";
 
-export type AppBootstrap = { deviceName: string | null, deviceStatus: DeviceStatus | null, session: SessionView | null, auth: AuthSessionView, users: Array<PosUserView>, connection: ConnectionState, sync: SyncStatusView, supportPhone: string | null, supportQr: string | null, state: StateEvent, };
+export type AppBootstrap = { deviceName: string | null, deviceStatus: DeviceStatus | null, session: SessionView | null, auth: AuthSessionView, users: Array<PosUserView>, connection: ConnectionState, sync: SyncStatusView, supportPhone: string | null, supportQr: string | null, pinLockout: PinLockoutView, state: StateEvent, };

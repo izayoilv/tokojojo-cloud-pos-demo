@@ -2,6 +2,7 @@ import type { AppBootstrap } from "../lib/bindings/AppBootstrap";
 import type { AuthSessionView } from "../lib/bindings/AuthSessionView";
 import type { CustomerView } from "../lib/bindings/CustomerView";
 import type { LocalSettingsView } from "../lib/bindings/LocalSettingsView";
+import type { PinLockoutView } from "../lib/bindings/PinLockoutView";
 import type { PosUserView } from "../lib/bindings/PosUserView";
 import type { ProductView } from "../lib/bindings/ProductView";
 import type { SaleView } from "../lib/bindings/SaleView";
@@ -50,6 +51,18 @@ export function testAuth(
   };
 }
 
+export function testPinLockout(
+  overrides: Partial<PinLockoutView> = {},
+): PinLockoutView {
+  return {
+    failedAttempts: 0,
+    attemptsRemaining: 10,
+    lockedUntil: null,
+    supportRequired: false,
+    ...overrides,
+  };
+}
+
 export function testSyncStatus(
   overrides: Partial<SyncStatusView> = {},
 ): SyncStatusView {
@@ -86,6 +99,7 @@ export function testBootstrap(
     sync: testSyncStatus({ connection: "LOCKED" }),
     supportPhone: null,
     supportQr: null,
+    pinLockout: testPinLockout(),
     state: {
       connection: "LOCKED",
       posState: "LOCK",

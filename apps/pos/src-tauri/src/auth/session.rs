@@ -45,7 +45,7 @@ use crate::error::{
     LOCK_STATE_INVALID, LOGOUT_PENDING, PIN_LOCKED, PosError, REKEY_FAILED, SESSION_LOCKED,
     STORAGE_FAILED,
 };
-use crate::ipc::dto::DeviceStatus as DeviceStatusView;
+use crate::ipc::dto::{DeviceStatus as DeviceStatusView, PinLockoutView};
 use crate::metadata::{
     DbMeta, LockState, cleanup_db_meta_next, db_meta_next_path, db_meta_path, lock_state_path,
     promote_db_meta_next, read_db_meta, read_lock_state, verify_db_meta, verify_lock_state,
@@ -410,6 +410,26 @@ impl SessionManager {
 
     pub async fn is_unlocked(&self) -> bool {
         self.inner.lock().await.is_some()
+    }
+
+    /// Reads the persisted, MAC-verified PIN lockout without unlocking the DB.
+    ///
+    /// Missing, unreadable, or tampered lock state degrades to defaults; this
+    /// is display state only and never grants access.
+    pub fn pin_lockout_view(&self) -> PinLockoutView {
+        let state = read_lock_state(&lock_state_path(&self.data_dir))
+            .ok()
+            .filter(|state| verify_lock_state(state, &self.pepper).is_ok())
+            .unwrap_or_default();
+        let outcome = outcome_from_state(&state, false);
+        PinLockoutView {
+            failed_attempts: outcome.failed_attempts,
+            attempts_remaining: outcome.attempts_remaining,
+            locked_until: outcome
+                .locked_until
+                .map(|until| until.to_rfc3339_opts(SecondsFormat::Millis, true)),
+            support_required: outcome.support_required,
+        }
     }
 
     /// Changes the PIN for an unlocked terminal through a crash-safe journal.

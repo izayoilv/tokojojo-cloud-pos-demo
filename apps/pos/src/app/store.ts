@@ -431,6 +431,14 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setStateReason(bootstrap.state.reason);
       setSupportPhone(bootstrap.supportPhone);
       setSupportQr(bootstrap.supportQr);
+      setPinAttempts(bootstrap.pinLockout.failedAttempts);
+      setPinAttemptsRemaining(bootstrap.pinLockout.attemptsRemaining);
+      setPinLockedUntil(
+        bootstrap.pinLockout.lockedUntil
+          ? Date.parse(bootstrap.pinLockout.lockedUntil)
+          : null,
+      );
+      setPinSupportRequired(bootstrap.pinLockout.supportRequired);
       if (!blocksSession(bootstrap.state.posState)) {
         applySyncStatus(bootstrap.sync, false);
       }

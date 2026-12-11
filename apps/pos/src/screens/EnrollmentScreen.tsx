@@ -60,8 +60,15 @@ export function EnrollmentScreen() {
   const [busy, setBusy] = createSignal(false);
 
   const status = () => pos.state.device().status;
-  const meta = () => (status() ? statusMeta[status()!] : null);
-  const notEnrolled = () => status() === null;
+  const pendingWithoutStatus = () =>
+    status() === null && pos.state.posState() === "PENDING";
+  const effectiveStatus = () =>
+    status() ?? (pendingWithoutStatus() ? "PENDING" : null);
+  const meta = () =>
+    effectiveStatus() ? statusMeta[effectiveStatus()!] : null;
+  const notEnrolled = () => status() === null && !pendingWithoutStatus();
+  const displayDeviceName = () =>
+    pos.state.device().name ?? (deviceName().trim() || "Belum terdaftar");
   const canProceedToPin = () =>
     status() === "ACTIVE" &&
     pos.state.posState() !== "BLOCKED" &&
@@ -297,9 +304,7 @@ export function EnrollmentScreen() {
           <Show when={!notEnrolled()}>
             <dl class="mt-4 grid grid-cols-[132px_1fr] gap-x-4 gap-y-2 text-sm">
               <dt class="text-ink-muted">Nama perangkat</dt>
-              <dd class="font-bold text-ink">
-                {pos.state.device().name ?? "Belum terdaftar"}
-              </dd>
+              <dd class="font-bold text-ink">{displayDeviceName()}</dd>
               <dt class="text-ink-muted">Status</dt>
               <dd class="font-semibold text-ink-secondary">
                 {meta()?.label ?? "—"}

@@ -472,6 +472,27 @@ pub struct LocalSettingsUpdateView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "bindings/")]
+pub struct PinLockoutView {
+    pub failed_attempts: u32,
+    pub attempts_remaining: u32,
+    pub locked_until: Option<String>,
+    pub support_required: bool,
+}
+
+impl Default for PinLockoutView {
+    fn default() -> Self {
+        Self {
+            failed_attempts: 0,
+            attempts_remaining: 10,
+            locked_until: None,
+            support_required: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct AppBootstrap {
     pub device_name: Option<String>,
     pub device_status: Option<DeviceStatus>,
@@ -482,6 +503,7 @@ pub struct AppBootstrap {
     pub sync: SyncStatusView,
     pub support_phone: Option<String>,
     pub support_qr: Option<String>,
+    pub pin_lockout: PinLockoutView,
     pub state: crate::ipc::events::StateEvent,
 }
 
@@ -523,8 +545,9 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 38] = [
+    const REQUIRED_BINDINGS: [&str; 39] = [
         "AppBootstrap",
+        "PinLockoutView",
         "AuthSessionView",
         "SessionView",
         "PosUserView",
@@ -609,6 +632,7 @@ mod tests {
 
     fn export_all(config: &ts_rs::Config) {
         AppBootstrap::export_all(config).expect("export AppBootstrap");
+        PinLockoutView::export_all(config).expect("export PinLockoutView");
         AuthSessionView::export_all(config).expect("export AuthSessionView");
         SessionView::export_all(config).expect("export SessionView");
         PosUserView::export_all(config).expect("export PosUserView");

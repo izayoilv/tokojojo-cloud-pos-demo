@@ -88,6 +88,7 @@ pub async fn bootstrap_impl(state: &AppState) -> Result<AppBootstrap, PosError> 
         sync,
         support_phone: state.config().support_phone.clone(),
         support_qr: state.config().support_qr.clone(),
+        pin_lockout: state.session().pin_lockout_view(),
         state: events::state_event(state),
     })
 }
@@ -1217,7 +1218,7 @@ pub async fn retry_quarantine(
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, Duration, TimeZone, Utc};
+    use chrono::{DateTime, Duration, SecondsFormat, TimeZone, Utc};
     use serde_json::{Value, json};
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1244,9 +1245,12 @@ mod tests {
     use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
     use crate::db::repos::test_support::{TIMESTAMP, open_migrated, seed_catalog, temp_db};
     use crate::db::repos::users::{LocalUser, UserRole};
-    use crate::ipc::dto::{SaleItemRequestView, SalePaymentRequestView};
+    use crate::ipc::dto::{PinLockoutView, SaleItemRequestView, SalePaymentRequestView};
     use crate::ipc::events;
-    use crate::metadata::{DbMeta, db_meta_path, write_db_meta_atomic};
+    use crate::metadata::{
+        DbMeta, LockState, db_meta_path, lock_state_path, write_db_meta_atomic,
+        write_lock_state_atomic,
+    };
 
     const DEVICE_USER: &str = "device-user";
     const ACCESS_TOKEN: &str = "access-token";
@@ -2336,6 +2340,99 @@ mod tests {
             "local preferences must not rewrite the cached server document"
         );
 
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_defaults_pin_lockout_without_persisted_state() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, false).await;
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("bootstrap without lock state");
+
+        assert_eq!(bootstrap.pin_lockout, PinLockoutView::default());
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_defaults_pin_lockout_for_invalid_state() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, false).await;
+        std::fs::write(
+            lock_state_path(fixture._directory.path()),
+            br#"{"failed_attempts":10,"locked_until":null,"mac_b64":"invalid"}"#,
+        )
+        .expect("write invalid lock state");
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("bootstrap with invalid lock state");
+
+        assert_eq!(bootstrap.pin_lockout, PinLockoutView::default());
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_reports_five_failures_and_locked_until() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, false).await;
+        let pepper = Zeroizing::new([0x42; 32]);
+        let locked_until = fixed_now() + Duration::minutes(5);
+        let mut lock_state = LockState {
+            failed_attempts: 5,
+            locked_until: Some(locked_until),
+            mac_b64: String::new(),
+        };
+        lock_state.sign_mac(&pepper).expect("sign lock state");
+        write_lock_state_atomic(
+            &lock_state_path(fixture._directory.path()),
+            &lock_state,
+            &pepper,
+        )
+        .expect("write lock state");
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("bootstrap with lockout");
+
+        assert_eq!(bootstrap.pin_lockout.failed_attempts, 5);
+        assert_eq!(bootstrap.pin_lockout.attempts_remaining, 5);
+        assert!(!bootstrap.pin_lockout.support_required);
+        assert_eq!(
+            bootstrap.pin_lockout.locked_until,
+            Some(locked_until.to_rfc3339_opts(SecondsFormat::Millis, true))
+        );
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_reports_support_after_ten_failures() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, false).await;
+        let pepper = Zeroizing::new([0x42; 32]);
+        let mut lock_state = LockState {
+            failed_attempts: 10,
+            locked_until: None,
+            mac_b64: String::new(),
+        };
+        lock_state.sign_mac(&pepper).expect("sign lock state");
+        write_lock_state_atomic(
+            &lock_state_path(fixture._directory.path()),
+            &lock_state,
+            &pepper,
+        )
+        .expect("write lock state");
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("bootstrap with support lock");
+
+        assert_eq!(bootstrap.pin_lockout.failed_attempts, 10);
+        assert_eq!(bootstrap.pin_lockout.attempts_remaining, 0);
+        assert!(bootstrap.pin_lockout.support_required);
+        assert!(bootstrap.pin_lockout.locked_until.is_none());
         fixture.shutdown().await;
     }
 
