@@ -10,7 +10,9 @@ use std::str::FromStr;
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ts_rs::TS;
+use uuid::Uuid;
 
 use crate::api::ApiClient;
 use crate::api::error::{
@@ -22,15 +24,18 @@ use crate::api::operations::{
 use crate::auth::acting::ActingUser;
 use crate::auth::session::SessionManager;
 use crate::catalog::{CatalogService, CatalogSyncOptions};
+use crate::crypto::jcs_canonicalize;
 use crate::db::repos::Repositories;
 use crate::db::repos::SyncState;
+use crate::db::repos::returns::PendingReturnRow;
 use crate::db::repos::sales::{
     LocalSale, LocalSaleItem, PaymentMethod, SaleMirrorUpdate, SaleStatus,
 };
 use crate::db::repos::users::LocalUser;
-use crate::error::{BLOCKED, DB_QUERY_FAILED, PosError, SALE_BLOCKED};
+use crate::error::{BLOCKED, DB_QUERY_FAILED, PENDING_RETURN_CONFLICT, PosError, SALE_BLOCKED};
 use crate::ipc::dto::{
-    PaymentMethod as PaymentMethodView, SaleReturnItemSummary, SaleReturnSummary, SaleView,
+    PaymentMethod as PaymentMethodView, PendingReturnItemView, PendingReturnView,
+    SaleReturnItemSummary, SaleReturnSummary, SaleView,
 };
 use crate::sales::service::sale_view;
 use crate::sales::totals;
@@ -57,8 +62,23 @@ pub struct SaleReturnRequest {
     pub items: Vec<SaleReturnItemRequest>,
     pub reason: String,
     pub refund_method: Option<PaymentMethod>,
-    /// Stable key for retrying this return attempt without a second refund.
-    pub client_return_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingReturnPayload {
+    sale_id: String,
+    items: Vec<PendingReturnItem>,
+    reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refund_method: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingReturnItem {
+    sale_item_id: String,
+    qty: String,
 }
 
 /// Successful return/void plus non-fatal refresh warnings.
@@ -100,6 +120,10 @@ impl ReturnService {
         let repositories = Repositories::new(&database);
         let sale = load_synced_sale(&repositories, &request.client_order_id).await?;
         if sale.status == SaleStatus::Voided {
+            let _ = repositories
+                .returns
+                .delete_pending(&sale.client_order_id)
+                .await;
             return Err(PosError::new(CONFLICT, "the sale is already void"));
         }
         let local_items = repositories
@@ -113,7 +137,7 @@ impl ReturnService {
             .is_some();
         let acting = ActingUser::for_return(selected, shift_open)?;
         let context = session.request_context(Some(&acting)).await?;
-        let server_id = sale.server_id.as_deref().ok_or_else(sync_required)?;
+        let server_id = sale.server_id.clone().ok_or_else(sync_required)?;
 
         let local_by_id: HashMap<&str, &LocalSaleItem> = local_items
             .iter()
@@ -144,105 +168,235 @@ impl ReturnService {
             }
         }
 
-        let mapping =
-            resolve_server_items(client, session, &repositories, &sale, &local_items).await?;
-        let sale = repositories
-            .sales
-            .get_sale(&sale.client_order_id)
-            .await?
-            .ok_or_else(|| PosError::new(NOT_FOUND, "the sale disappeared"))?;
-        if sale.status == SaleStatus::Voided {
-            return Err(PosError::new(CONFLICT, "the sale is already void"));
-        }
-        let server_item_ids: HashMap<&str, &str> = mapping
-            .iter()
-            .map(|mapping| (mapping.local_id.as_str(), mapping.server_id.as_str()))
-            .collect();
-
-        let input_items = request
-            .items
-            .iter()
-            .map(|item| {
-                Ok(create_sale_return::CreateSaleReturnItemInput {
-                    sale_item_id: server_item_ids
-                        .get(item.sale_item_id.as_str())
-                        .ok_or_else(|| {
-                            PosError::new(
-                                API_INVALID_RESPONSE,
-                                "the server sale did not contain every local item",
-                            )
-                        })?
-                        .to_string(),
+        let payload = PendingReturnPayload {
+            sale_id: sale.client_order_id.clone(),
+            items: request
+                .items
+                .iter()
+                .map(|item| PendingReturnItem {
+                    sale_item_id: item.sale_item_id.clone(),
                     qty: item.qty.trim().to_owned(),
                 })
-            })
-            .collect::<Result<Vec<_>, PosError>>()?;
-
-        let variables = create_sale_return::Variables {
-            input: create_sale_return::CreateSaleReturnInput {
-                sale_id: server_id.to_owned(),
-                reason: reason.to_owned(),
-                items: input_items,
-                refund_method: request.refund_method.map(wire_payment_method),
-                client_return_id: request.client_return_id.clone(),
-            },
+                .collect(),
+            reason: reason.to_owned(),
+            refund_method: request
+                .refund_method
+                .map(|method| method.as_str().to_owned()),
         };
-        let (_, raw) = client
-            .graphql_with_raw::<CreateSaleReturn>(&context, variables)
-            .await?;
-        let return_summary = parse_created_return(raw)?;
-        if return_summary.sale_id != server_id {
-            return Err(invalid_response(
-                "the return response belongs to a different sale",
-            ));
-        }
+        let payload_json = serde_json::to_string(&payload).map_err(|error| {
+            PosError::new(
+                DB_QUERY_FAILED,
+                format!("return payload could not be serialized: {error}"),
+            )
+        })?;
+        let fingerprint = pending_return_fingerprint(&payload)?;
+        let client_return_id = resolve_pending_return(
+            session,
+            &repositories,
+            &payload,
+            &payload_json,
+            &fingerprint,
+        )
+        .await?;
 
-        let mut warnings = Vec::new();
-        let applied = match fetch_remote_sale(client, session, server_id).await {
-            Ok(remote) => match apply_remote_mirror(session, &repositories, &sale, &remote).await {
-                Ok(()) => true,
+        let result = async {
+            let mapping =
+                resolve_server_items(client, session, &repositories, &sale, &local_items).await?;
+            let sale = repositories
+                .sales
+                .get_sale(&sale.client_order_id)
+                .await?
+                .ok_or_else(|| PosError::new(NOT_FOUND, "the sale disappeared"))?;
+            if sale.status == SaleStatus::Voided {
+                return Err(PosError::new(CONFLICT, "the sale is already void"));
+            }
+            let server_item_ids: HashMap<&str, &str> = mapping
+                .iter()
+                .map(|mapping| (mapping.local_id.as_str(), mapping.server_id.as_str()))
+                .collect();
+
+            let input_items = request
+                .items
+                .iter()
+                .map(|item| {
+                    Ok(create_sale_return::CreateSaleReturnItemInput {
+                        sale_item_id: server_item_ids
+                            .get(item.sale_item_id.as_str())
+                            .ok_or_else(|| {
+                                PosError::new(
+                                    API_INVALID_RESPONSE,
+                                    "the server sale did not contain every local item",
+                                )
+                            })?
+                            .to_string(),
+                        qty: item.qty.trim().to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, PosError>>()?;
+
+            let variables = create_sale_return::Variables {
+                input: create_sale_return::CreateSaleReturnInput {
+                    sale_id: server_id.clone(),
+                    reason: reason.to_owned(),
+                    items: input_items,
+                    refund_method: request.refund_method.map(wire_payment_method),
+                    client_return_id: Some(client_return_id.clone()),
+                },
+            };
+            let (_, raw) = client
+                .graphql_with_raw::<CreateSaleReturn>(&context, variables)
+                .await?;
+            let return_summary = parse_created_return(raw)?;
+            if return_summary.sale_id != server_id {
+                return Err(invalid_response(
+                    "the return response belongs to a different sale",
+                ));
+            }
+
+            let mut warnings = Vec::new();
+            let applied = match fetch_remote_sale(client, session, &server_id).await {
+                Ok(remote) => {
+                    match apply_remote_mirror(session, &repositories, &sale, &remote).await {
+                        Ok(()) => true,
+                        Err(error) => {
+                            warnings.push(format!(
+                                "Retur tersimpan di server tetapi mirror lokal gagal diperbarui: {}",
+                                error.message
+                            ));
+                            false
+                        }
+                    }
+                }
                 Err(error) => {
                     warnings.push(format!(
-                        "Retur tersimpan di server tetapi mirror lokal gagal diperbarui: {}",
+                        "Retur tersimpan di server tetapi data penjualan belum dimuat ulang: {}",
                         error.message
                     ));
                     false
                 }
-            },
-            Err(error) => {
-                warnings.push(format!(
-                    "Retur tersimpan di server tetapi data penjualan belum dimuat ulang: {}",
-                    error.message
-                ));
-                false
-            }
-        };
+            };
 
-        if !applied {
-            let minimal = minimal_return_update(session, &sale, &return_summary.summary, &mapping)?;
-            if let Err(error) = repositories.sales.apply_mirror(&minimal).await {
-                warnings.push(format!(
-                    "Mirror retur lokal gagal disimpan: {}",
-                    error.message
-                ));
+            if !applied {
+                let minimal =
+                    minimal_return_update(session, &sale, &return_summary.summary, &mapping)?;
+                if let Err(error) = repositories.sales.apply_mirror(&minimal).await {
+                    warnings.push(format!(
+                        "Mirror retur lokal gagal disimpan: {}",
+                        error.message
+                    ));
+                }
+            }
+
+            mark_stock_refresh_failure(
+                session,
+                &repositories,
+                &sale.client_order_id,
+                applied,
+                CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await,
+                &mut warnings,
+            )
+            .await;
+
+            let view = load_sale_view(&repositories, &sale.client_order_id).await?;
+            Ok(SaleMutationOutcome {
+                sale: view,
+                warning: join_warnings(warnings),
+            })
+        }
+        .await;
+
+        match result {
+            Ok(mut outcome) => {
+                if let Err(error) = repositories
+                    .returns
+                    .delete_pending(&sale.client_order_id)
+                    .await
+                {
+                    outcome = with_warning(
+                        outcome,
+                        format!("Pending retur gagal dibersihkan: {}", error.message),
+                    );
+                }
+                Ok(outcome)
+            }
+            Err(error) => {
+                if !error.retryable
+                    && let Err(cleanup) = repositories
+                        .returns
+                        .delete_pending(&sale.client_order_id)
+                        .await
+                {
+                    tracing::warn!(
+                        code = cleanup.code,
+                        sale_id = %sale.client_order_id,
+                        "failed to clear a pending return after a definitive error"
+                    );
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Returns the persisted return attempt for one sale, without its key.
+    pub async fn pending_return(
+        session: &SessionManager,
+        sale_id: &str,
+    ) -> Result<Option<PendingReturnView>, PosError> {
+        let database = session.database().await?;
+        let repositories = Repositories::new(&database);
+        let Some(row) = repositories.returns.load_pending(sale_id).await? else {
+            return Ok(None);
+        };
+        let payload = parse_pending_payload(&row)?;
+        pending_view(&row, payload).map(Some)
+    }
+
+    /// Fetches the server sale as the device account and refreshes the mirror.
+    ///
+    /// When the server already contains the pending return, the pending row is
+    /// cleared so History can show the applied refund instead of a retry.
+    pub async fn refresh_sale(
+        client: &ApiClient,
+        session: &SessionManager,
+        sale_id: &str,
+    ) -> Result<SaleView, PosError> {
+        let database = session.database().await?;
+        let repositories = Repositories::new(&database);
+        let sale = repositories
+            .sales
+            .get_sale(sale_id)
+            .await?
+            .ok_or_else(|| PosError::new(NOT_FOUND, "the sale was not found"))?;
+        if sale.sync_state != SyncState::Synced || sale.server_id.is_none() {
+            return Err(sync_required());
+        }
+        let server_id = sale.server_id.clone().ok_or_else(sync_required)?;
+        let remote = fetch_remote_sale(client, session, &server_id).await?;
+        apply_remote_mirror(session, &repositories, &sale, &remote).await?;
+
+        if let Some(pending) = repositories.returns.load_pending(sale_id).await? {
+            let applied = remote.returns.iter().any(|sale_return| {
+                sale_return.client_return_id.as_deref() == Some(pending.client_return_id.as_str())
+            });
+            if applied && let Err(error) = repositories.returns.delete_pending(sale_id).await {
+                tracing::warn!(
+                    code = error.code,
+                    sale_id,
+                    "failed to clear a pending return after refresh"
+                );
             }
         }
 
-        mark_stock_refresh_failure(
-            session,
-            &repositories,
-            &sale.client_order_id,
-            applied,
-            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await,
-            &mut warnings,
-        )
-        .await;
-
-        let view = load_sale_view(&repositories, &sale.client_order_id).await?;
-        Ok(SaleMutationOutcome {
-            sale: view,
-            warning: join_warnings(warnings),
-        })
+        if let Err(error) =
+            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
+        {
+            tracing::warn!(
+                code = error.code,
+                sale_id,
+                "stock refresh after sale refresh failed"
+            );
+        }
+        load_sale_view(&repositories, sale_id).await
     }
 
     /// Voids a sale on the server and mirrors the resulting status.
@@ -484,6 +638,110 @@ async fn load_sale_view(
 
 fn join_warnings(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join(" "))
+}
+
+fn with_warning(mut outcome: SaleMutationOutcome, warning: String) -> SaleMutationOutcome {
+    outcome.warning = Some(match outcome.warning {
+        Some(existing) => format!("{existing} {warning}"),
+        None => warning,
+    });
+    outcome
+}
+
+fn pending_conflict() -> PosError {
+    PosError::new(
+        PENDING_RETURN_CONFLICT,
+        "Ada retur tertunda dengan data berbeda. Selesaikan atau muat ulang retur tersebut.",
+    )
+}
+
+fn parse_pending_payload(row: &PendingReturnRow) -> Result<PendingReturnPayload, PosError> {
+    let payload: PendingReturnPayload =
+        serde_json::from_str(&row.payload_json).map_err(|error| {
+            PosError::new(
+                DB_QUERY_FAILED,
+                format!("stored pending return payload is invalid: {error}"),
+            )
+        })?;
+    if payload.sale_id != row.sale_id {
+        return Err(PosError::new(
+            DB_QUERY_FAILED,
+            "stored pending return payload belongs to a different sale",
+        ));
+    }
+    Ok(payload)
+}
+
+fn pending_return_fingerprint(payload: &PendingReturnPayload) -> Result<String, PosError> {
+    let canonical = jcs_canonicalize(payload)?;
+    Ok(hex::encode(Sha256::digest(canonical)))
+}
+
+fn pending_view(
+    row: &PendingReturnRow,
+    payload: PendingReturnPayload,
+) -> Result<PendingReturnView, PosError> {
+    let refund_method = payload
+        .refund_method
+        .as_deref()
+        .map(parse_payment_method)
+        .transpose()?;
+    Ok(PendingReturnView {
+        sale_id: row.sale_id.clone(),
+        items: payload
+            .items
+            .into_iter()
+            .map(|item| PendingReturnItemView {
+                sale_item_id: item.sale_item_id,
+                qty: item.qty,
+            })
+            .collect(),
+        reason: payload.reason,
+        refund_method: refund_method.map(payment_method_view),
+        created_at: row.created_at.clone(),
+    })
+}
+
+async fn resolve_pending_return(
+    session: &SessionManager,
+    repositories: &Repositories,
+    payload: &PendingReturnPayload,
+    payload_json: &str,
+    fingerprint: &str,
+) -> Result<String, PosError> {
+    if let Some(row) = repositories.returns.load_pending(&payload.sale_id).await? {
+        let existing = parse_pending_payload(&row)?;
+        if pending_return_fingerprint(&existing)? == fingerprint {
+            return Ok(row.client_return_id);
+        }
+        return Err(pending_conflict());
+    }
+
+    let now = session.now_rfc3339();
+    let key = Uuid::now_v7().to_string();
+    let row = PendingReturnRow {
+        sale_id: payload.sale_id.clone(),
+        client_return_id: key.clone(),
+        payload_json: payload_json.to_owned(),
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    if repositories.returns.insert_pending(&row).await? {
+        return Ok(key);
+    }
+
+    let Some(existing) = repositories.returns.load_pending(&payload.sale_id).await? else {
+        return Err(PosError::new(
+            DB_QUERY_FAILED,
+            "the pending return disappeared after a conflicting insert",
+        ));
+    };
+    let existing_payload = parse_pending_payload(&existing)?;
+    if pending_return_fingerprint(&existing_payload)? == fingerprint {
+        Ok(existing.client_return_id)
+    } else {
+        Err(pending_conflict())
+    }
 }
 
 /// Keeps a retry marker when the mirror is current but the stock snapshot is
@@ -740,6 +998,7 @@ fn summary_from_raw_return(raw: RawReturn) -> Result<SaleReturnSummary, PosError
     Ok(SaleReturnSummary {
         id: raw.id,
         return_no: raw.return_no,
+        client_return_id: raw.client_return_id,
         reason: raw.reason,
         total_refund: raw.total_refund,
         cash_refund: raw.cash_refund,
@@ -910,6 +1169,7 @@ struct RawReturn {
     id: String,
     return_no: String,
     sale_id: String,
+    client_return_id: Option<String>,
     reason: String,
     total_refund: String,
     cash_refund: String,

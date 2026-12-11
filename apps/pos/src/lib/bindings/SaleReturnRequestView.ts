@@ -8,8 +8,4 @@ import type { SaleReturnItemRequestView } from "./SaleReturnItemRequestView";
  * Unknown fields are rejected so a compromised or buggy UI cannot smuggle in
  * prices, totals, or a different acting user.
  */
-export type SaleReturnRequestView = { clientOrderId: string, items: Array<SaleReturnItemRequestView>, reason: string, refundMethod: PaymentMethod | null,
-/**
- * Stable key for retrying this return attempt without a second refund.
- */
-clientReturnId: string | null, };
+export type SaleReturnRequestView = { clientOrderId: string, items: Array<SaleReturnItemRequestView>, reason: string, refundMethod: PaymentMethod | null, };

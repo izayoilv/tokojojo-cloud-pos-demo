@@ -27,6 +27,8 @@ const required = [
   "SaleReturnSummary",
   "SaleReturnItemSummary",
   "SaleMutationOutcome",
+  "PendingReturnView",
+  "PendingReturnItemView",
   "SalesFilterView",
   "SalesPageView",
   "StateEvent",

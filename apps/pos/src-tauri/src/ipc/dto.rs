@@ -273,6 +273,7 @@ pub struct SaleReturnItemSummary {
 pub struct SaleReturnSummary {
     pub id: String,
     pub return_no: String,
+    pub client_return_id: Option<String>,
     pub reason: String,
     pub total_refund: String,
     pub cash_refund: String,
@@ -382,8 +383,27 @@ pub struct SaleReturnRequestView {
     pub items: Vec<SaleReturnItemRequestView>,
     pub reason: String,
     pub refund_method: Option<PaymentMethod>,
-    /// Stable key for retrying this return attempt without a second refund.
-    pub client_return_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct PendingReturnItemView {
+    /// Local `sale_items.id`.
+    pub sale_item_id: String,
+    pub qty: String,
+}
+
+/// The persisted return attempt, without its server idempotency key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct PendingReturnView {
+    pub sale_id: String,
+    pub items: Vec<PendingReturnItemView>,
+    pub reason: String,
+    pub refund_method: Option<PaymentMethod>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -610,7 +630,7 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 44] = [
+    const REQUIRED_BINDINGS: [&str; 46] = [
         "AppBootstrap",
         "PinLockoutView",
         "AuthSessionView",
@@ -632,6 +652,8 @@ mod tests {
         "SaleReturnSummary",
         "SaleReturnItemSummary",
         "SaleMutationOutcome",
+        "PendingReturnView",
+        "PendingReturnItemView",
         "SalesFilterView",
         "SalesPageView",
         "StateEvent",
@@ -657,7 +679,7 @@ mod tests {
         "RotatedKey",
     ];
 
-    const COMMAND_BINDINGS: [&str; 24] = [
+    const COMMAND_BINDINGS: [&str; 25] = [
         "AppBootstrap",
         "EnrollmentView",
         "AuthOutcome",
@@ -674,6 +696,7 @@ mod tests {
         "SaleRequestView",
         "SaleReturnRequestView",
         "SaleMutationOutcome",
+        "PendingReturnView",
         "SaleOutcome",
         "ReceiptPrintView",
         "SalesFilterView",
@@ -725,6 +748,8 @@ mod tests {
         SaleReturnItemSummary::export_all(config).expect("export SaleReturnItemSummary");
         crate::sales::returns::SaleMutationOutcome::export_all(config)
             .expect("export SaleMutationOutcome");
+        PendingReturnView::export_all(config).expect("export PendingReturnView");
+        PendingReturnItemView::export_all(config).expect("export PendingReturnItemView");
         SalesFilterView::export_all(config).expect("export SalesFilterView");
         SalesPageView::export_all(config).expect("export SalesPageView");
         crate::ipc::events::StateEvent::export_all(config).expect("export StateEvent");

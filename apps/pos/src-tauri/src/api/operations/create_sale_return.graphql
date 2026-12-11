@@ -3,6 +3,7 @@ mutation CreateSaleReturn($input: CreateSaleReturnInput!) {
     id
     returnNo
     saleId
+    clientReturnId
     reason
     totalRefund
     cashRefund

@@ -2,4 +2,4 @@
 import type { PaymentMethod } from "./PaymentMethod";
 import type { SaleReturnItemSummary } from "./SaleReturnItemSummary";
 
-export type SaleReturnSummary = { id: string, returnNo: string, reason: string, totalRefund: string, cashRefund: string, refundMethod: PaymentMethod | null, refundedAt: string | null, createdAt: string, items: Array<SaleReturnItemSummary>, };
+export type SaleReturnSummary = { id: string, returnNo: string, clientReturnId: string | null, reason: string, totalRefund: string, cashRefund: string, refundMethod: PaymentMethod | null, refundedAt: string | null, createdAt: string, items: Array<SaleReturnItemSummary>, };

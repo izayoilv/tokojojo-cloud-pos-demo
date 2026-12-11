@@ -33,9 +33,10 @@ use crate::error::{AUTH_REQUIRED, BLOCKED, PosError, SALE_BLOCKED, SESSION_LOCKE
 use crate::ipc::AppState;
 use crate::ipc::dto::{
     AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
-    LocalSettingsUpdateView, LocalSettingsView, PaymentMethod as PaymentMethodView, PosErrorView,
-    PosUserView, ProductUnitView, ProductView, SaleRequestView, SaleReturnRequestView,
-    SalesFilterView, SalesPageView, ShiftView, SyncStatusView, TextScale, Theme,
+    LocalSettingsUpdateView, LocalSettingsView, PaymentMethod as PaymentMethodView,
+    PendingReturnView, PosErrorView, PosUserView, ProductUnitView, ProductView, SaleRequestView,
+    SaleReturnRequestView, SaleView, SalesFilterView, SalesPageView, ShiftView, SyncStatusView,
+    TextScale, Theme,
 };
 use crate::ipc::events;
 use crate::printing::{PaperSize, ReceiptPrinter, SystemDialogPrinter};
@@ -593,6 +594,31 @@ fn return_gates(state: &AppState, auth: &crate::ipc::dto::AuthSessionView) -> Re
     }
 }
 
+pub async fn pending_return_impl(
+    state: &AppState,
+    sale_id: &str,
+) -> Result<Option<PendingReturnView>, PosError> {
+    let selected = selected_user(state).await?;
+    crate::auth::acting::ActingUser::for_return_read(&selected)?;
+    ReturnService::pending_return(state.session(), sale_id).await
+}
+
+pub async fn refresh_sale_impl(state: &AppState, sale_id: &str) -> Result<SaleView, PosError> {
+    let selected = selected_user(state).await?;
+    crate::auth::acting::ActingUser::for_return_read(&selected)?;
+    let auth = state.auth_view().await;
+    if !return_gates(state, &auth).online {
+        return Err(PosError::new(
+            SALE_BLOCKED,
+            "sale refresh requires an online terminal",
+        ));
+    }
+    match ReturnService::refresh_sale(state.client(), state.session(), sale_id).await {
+        Ok(sale) => Ok(sale),
+        Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
+    }
+}
+
 pub async fn create_sale_return_impl(
     state: &AppState,
     request: &SaleReturnRequestView,
@@ -611,7 +637,6 @@ pub async fn create_sale_return_impl(
             .collect(),
         reason: request.reason.clone(),
         refund_method: request.refund_method.map(payment_method_from_view),
-        client_return_id: request.client_return_id.clone(),
     };
     match ReturnService::create_return(
         state.client(),
@@ -1272,6 +1297,40 @@ pub async fn create_sale_return(
 }
 
 #[tauri::command]
+pub async fn pending_return(
+    state: State<'_, AppState>,
+    sale_id: String,
+) -> Result<Option<PendingReturnView>, PosErrorView> {
+    pending_return_impl(state.inner(), &sale_id)
+        .await
+        .map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn refresh_sale(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sale_id: String,
+) -> Result<SaleView, PosErrorView> {
+    let result = refresh_sale_impl(state.inner(), &sale_id).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    if let Ok(sale) = &result {
+        events::emit_sale(
+            &app,
+            &SaleOutcome {
+                sale: sale.clone(),
+                duplicate: false,
+                synced: true,
+            },
+        );
+        events::emit_store_catalog(&app, state.inner()).await;
+    }
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
 pub async fn void_sale(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1371,8 +1430,8 @@ mod tests {
     use crate::api::ApiClient;
     use crate::auth::device::DeviceKey;
     use crate::auth::enroll::{
-        DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore, enrollment_complete,
-        write_enrollment_marker,
+        DATABASE_FILE_NAME, DEVICE_NAME_KEY, EnrollmentMarker, EnrollmentStore,
+        enrollment_complete, write_enrollment_marker,
     };
     use crate::auth::local_users::LAST_LOCAL_USER_KEY;
     use crate::auth::session::SessionManager;
@@ -1383,6 +1442,7 @@ mod tests {
     use crate::db::repos::SyncState;
     use crate::db::repos::auth::AuthState;
     use crate::db::repos::meta::DeviceStatus;
+    use crate::db::repos::returns::PendingReturnRow;
     use crate::db::repos::sales::{LocalSale, LocalSaleItem, LocalSalePayment, SaleWrite};
     use crate::db::repos::shifts::{LocalShift, ShiftSource, ShiftStatus};
     use crate::db::repos::stock::{StockBalance, StockLocation, StockStatus};
@@ -1474,6 +1534,42 @@ mod tests {
         }
         Fixture {
             _directory: directory,
+            state,
+            database,
+        }
+    }
+
+    /// Closes the current database/session and reopens the same data directory,
+    /// as a process restart would.
+    async fn reopen_fixture(fixture: Fixture, server: &MockServer) -> Fixture {
+        let Fixture {
+            _directory,
+            state,
+            database,
+        } = fixture;
+        let _ = state.session().lock().await;
+        database.close().await.expect("close database");
+        drop(state);
+
+        let path = _directory.path().join(DATABASE_FILE_NAME);
+        let database = PosDatabase::open_existing(&path, &crate::db::repos::test_support::TEST_KEY)
+            .await
+            .expect("reopen database");
+        let config = runtime_config(server);
+        let client = ApiClient::new(config.clone()).expect("client");
+        let manager = SessionManager::new_with_clock(
+            client.clone(),
+            _directory.path(),
+            Zeroizing::new([0x42; 32]),
+            Arc::new(fixed_now),
+        );
+        manager
+            .install_test_session(database.clone(), Some(DEVICE_USER), Some(ACCESS_TOKEN))
+            .await;
+        let state = app_state_for(&_directory, client, manager, config);
+        state.set_state(PosState::Online, None);
+        Fixture {
+            _directory,
             state,
             database,
         }
@@ -1887,6 +1983,26 @@ mod tests {
             .expect("seed sale");
     }
 
+    async fn seed_return_ready(fixture: &Fixture, order_id: &str) -> String {
+        seed_catalog(&fixture.database).await;
+        seed_stock(fixture, "10").await;
+        seed_user(fixture, &local_user("owner-1", "Owner", UserRole::Owner)).await;
+        select_user(fixture, "owner-1").await;
+        seed_shift(
+            fixture,
+            &local_shift("shift-1", Some("server-shift-1"), "owner-1"),
+        )
+        .await;
+        seed_return_sale(
+            fixture,
+            order_id,
+            &[Some("server-item-1")],
+            true,
+            Some("server-sale-1"),
+        )
+        .await
+    }
+
     async fn seed_return_sale(
         fixture: &Fixture,
         order_id: &str,
@@ -2079,6 +2195,7 @@ mod tests {
             "id": "return-1",
             "returnNo": "RET-1",
             "saleId": "server-sale-1",
+            "clientReturnId": null,
             "reason": "rusak",
             "totalRefund": "5000",
             "cashRefund": "5000",
@@ -2095,6 +2212,50 @@ mod tests {
         })
     }
 
+    fn keyed_return_summary_json(client_return_id: &str) -> Value {
+        let mut summary = return_summary_json();
+        summary["clientReturnId"] = json!(client_return_id);
+        summary
+    }
+
+    fn pending_payload_json(sale_id: &str, sale_item_id: &str, qty: &str, reason: &str) -> String {
+        json!({
+            "saleId": sale_id,
+            "items": [{"saleItemId": sale_item_id, "qty": qty}],
+            "reason": reason,
+            "refundMethod": "CASH",
+        })
+        .to_string()
+    }
+
+    async fn seed_pending_return(
+        fixture: &Fixture,
+        sale_id: &str,
+        client_return_id: &str,
+        payload_json: &str,
+    ) {
+        Repositories::new(&fixture.database)
+            .returns
+            .insert_pending(&PendingReturnRow {
+                sale_id: sale_id.to_owned(),
+                client_return_id: client_return_id.to_owned(),
+                payload_json: payload_json.to_owned(),
+                created_at: TIMESTAMP.to_owned(),
+                updated_at: TIMESTAMP.to_owned(),
+            })
+            .await
+            .expect("seed pending return");
+    }
+
+    async fn pending_return_key(fixture: &Fixture, sale_id: &str) -> Option<String> {
+        Repositories::new(&fixture.database)
+            .returns
+            .load_pending(sale_id)
+            .await
+            .expect("load pending return")
+            .map(|row| row.client_return_id)
+    }
+
     fn return_request(client_order_id: &str, sale_item_id: &str) -> SaleReturnRequestView {
         SaleReturnRequestView {
             client_order_id: client_order_id.to_owned(),
@@ -2104,7 +2265,6 @@ mod tests {
             }],
             reason: "rusak".to_owned(),
             refund_method: Some(PaymentMethodView::Cash),
-            client_return_id: Some("018f5a2e-0000-7000-8000-0000000000aa".to_owned()),
         }
     }
 
@@ -5003,11 +5163,6 @@ mod tests {
             Some("CASH")
         );
         assert_eq!(
-            body.pointer("/variables/input/clientReturnId")
-                .and_then(Value::as_str),
-            Some("018f5a2e-0000-7000-8000-0000000000aa")
-        );
-        assert_eq!(
             header(request, "x-acting-user-id"),
             "owner-1",
             "the return acts as the selected manager"
@@ -5196,6 +5351,275 @@ mod tests {
         assert!(!stored.mirror_refresh_pending);
         assert_eq!(stored.invoice_no.as_deref(), Some("INV-RET-1"));
         assert_eq!(stored.refunded_amount, "5000");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pending_return_survives_restart_and_reuses_its_key_on_retry() {
+        let server = MockServer::start().await;
+        let mut fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-1").await;
+        let item_id = format!("{order_id}-item-1");
+
+        mount_graphql_status(&server, "mutation CreateSaleReturn", 500).await;
+        let first = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect_err("lost response");
+        assert_eq!(first.code, crate::api::error::API_UNAVAILABLE);
+        let key = pending_return_key(&fixture, &order_id)
+            .await
+            .expect("pending key survives a retryable failure");
+
+        fixture = reopen_fixture(fixture, &server).await;
+        assert_eq!(
+            pending_return_key(&fixture, &order_id).await,
+            Some(key.clone()),
+            "the pending key is in SQLCipher, not process memory"
+        );
+
+        server.reset().await;
+        mount_return_mutation(&server, keyed_return_summary_json(&key)).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(&key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        let outcome = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect("same-payload retry succeeds");
+        let requests = server.received_requests().await.expect("requests");
+        let request = request_with_body(&requests, "mutation CreateSaleReturn");
+        let body: Value = serde_json::from_slice(&request.body).expect("return body");
+        assert_eq!(
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str),
+            Some(key.as_str()),
+            "the retry reuses the persisted key"
+        );
+        assert_eq!(outcome.sale.returns.len(), 1);
+        assert_eq!(outcome.sale.refunded_amount, "5000");
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_new_return_attempt_generates_a_new_key() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-6").await;
+        let item_id = format!("{order_id}-item-1");
+        mount_return_mutation(&server, return_summary_json()).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(&order_id, "COMPLETED", json!([]), None, None),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        let request = return_request(&order_id, &item_id);
+        create_sale_return_impl(&fixture.state, &request)
+            .await
+            .expect("first return");
+        let first_key = {
+            let requests = server.received_requests().await.expect("requests");
+            let request = request_with_body(&requests, "mutation CreateSaleReturn");
+            let body: Value = serde_json::from_slice(&request.body).expect("first body");
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str)
+                .expect("first key")
+                .to_owned()
+        };
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        create_sale_return_impl(&fixture.state, &request)
+            .await
+            .expect("second return");
+        let second_key = {
+            let requests = server.received_requests().await.expect("requests");
+            let body = requests
+                .iter()
+                .rfind(|request| {
+                    String::from_utf8_lossy(&request.body).contains("mutation CreateSaleReturn")
+                })
+                .and_then(|request| serde_json::from_slice::<Value>(&request.body).ok())
+                .expect("second body");
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str)
+                .expect("second key")
+                .to_owned()
+        };
+        assert_ne!(second_key, first_key);
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn editing_a_pending_return_payload_conflicts_without_api_calls() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-2").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000aa";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+
+        let mut edited = return_request(&order_id, &item_id);
+        edited.items[0].qty = "2".to_owned();
+        let error = create_sale_return_impl(&fixture.state, &edited)
+            .await
+            .expect_err("edited payload is refused");
+        assert_eq!(error.code, crate::error::PENDING_RETURN_CONFLICT);
+        assert_eq!(
+            pending_return_key(&fixture, &order_id).await.as_deref(),
+            Some(key),
+            "the original pending payload is not overwritten"
+        );
+        let requests = server.received_requests().await.unwrap_or_default();
+        assert!(
+            requests
+                .iter()
+                .all(|request| !String::from_utf8_lossy(&request.body)
+                    .contains("mutation CreateSaleReturn")),
+            "the edited payload never reaches the API"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn definitive_return_errors_clear_the_pending_row() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-3").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000bb";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+        mount_graphql_error(&server, "mutation CreateSaleReturn", "VALIDATION_FAILED").await;
+
+        let error = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect_err("definitive failure");
+        assert_eq!(error.code, crate::api::error::VALIDATION_FAILED);
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pending_return_view_exposes_the_payload_without_the_key() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-4").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000cc";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+
+        let pending = pending_return_impl(&fixture.state, &order_id)
+            .await
+            .expect("pending view")
+            .expect("pending row");
+        assert_eq!(pending.sale_id, order_id);
+        assert_eq!(pending.items.len(), 1);
+        assert_eq!(pending.items[0].sale_item_id, item_id);
+        assert_eq!(pending.items[0].qty, "1");
+        assert_eq!(pending.reason, "rusak");
+        assert_eq!(pending.refund_method, Some(PaymentMethodView::Cash));
+        assert_eq!(pending.created_at, TIMESTAMP);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn refresh_sale_clears_a_pending_return_only_when_the_key_matches() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-5").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000dd";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        let sale = refresh_sale_impl(&fixture.state, &order_id)
+            .await
+            .expect("refresh applies the return");
+        assert_eq!(sale.returns.len(), 1);
+        assert_eq!(sale.returns[0].client_return_id.as_deref(), Some(key));
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        server.reset().await;
+        let other_key = "018f5a2e-0000-7000-8000-0000000000ee";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            other_key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+        refresh_sale_impl(&fixture.state, &order_id)
+            .await
+            .expect("refresh without a matching key");
+        assert_eq!(
+            pending_return_key(&fixture, &order_id).await.as_deref(),
+            Some(other_key),
+            "a different server return leaves the pending row intact"
+        );
 
         fixture.shutdown().await;
     }

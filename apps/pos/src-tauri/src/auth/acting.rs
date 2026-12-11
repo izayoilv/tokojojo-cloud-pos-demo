@@ -52,6 +52,15 @@ impl ActingUser {
         Self::for_return_manager(selected, shift_open)
     }
 
+    /// Reading or refreshing a pending return needs an active manager, but not
+    /// an open shift; the mutating return still enforces the shift.
+    pub fn for_return_read(selected: &LocalUser) -> Result<Self, PosError> {
+        validate_return_manager(selected)?;
+        Ok(Self {
+            user_id: selected.id.clone(),
+        })
+    }
+
     fn for_return_manager(selected: &LocalUser, shift_open: bool) -> Result<Self, PosError> {
         validate_return_manager(selected)?;
         if !shift_open {

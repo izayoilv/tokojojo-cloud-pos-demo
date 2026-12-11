@@ -1,6 +1,6 @@
 use rusqlite_migration::{M, Migrations};
 
-pub const MIGRATION_COUNT: usize = 2;
+pub const MIGRATION_COUNT: usize = 3;
 pub const SUPPORTED_SCHEMA_VERSION: i64 = MIGRATION_COUNT as i64;
 
 // Money and quantities are decimal TEXT, never REAL. Timestamps are RFC 3339
@@ -378,6 +378,24 @@ CREATE UNIQUE INDEX sale_items_server_item_idx
     ON sale_items (server_item_id) WHERE server_item_id IS NOT NULL;
 "#;
 
+// A return attempt that is about to call the API, or whose response was lost.
+// The key lets the server replay the same return; the payload lets the POS
+// reject an edited retry instead of reporting the wrong refund as success.
+const PENDING_RETURNS_SCHEMA: &str = r#"
+CREATE TABLE pending_returns (
+    sale_id TEXT PRIMARY KEY NOT NULL
+        REFERENCES sales(client_order_id) ON DELETE CASCADE,
+    client_return_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT;
+"#;
+
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(INITIAL_SCHEMA), M::up(RETURN_MIRROR_SCHEMA)])
+    Migrations::new(vec![
+        M::up(INITIAL_SCHEMA),
+        M::up(RETURN_MIRROR_SCHEMA),
+        M::up(PENDING_RETURNS_SCHEMA),
+    ])
 }

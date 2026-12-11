@@ -920,6 +920,32 @@ mod tests {
         database.close().await.expect("close database");
     }
 
+    #[tokio::test]
+    async fn forward_migrates_pending_returns() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        let columns = database
+            .connection()
+            .call(|connection| -> rusqlite::Result<Vec<String>> {
+                table_columns(connection, "pending_returns")
+            })
+            .await
+            .expect("pending_returns table");
+        for column in [
+            "sale_id",
+            "client_return_id",
+            "payload_json",
+            "created_at",
+            "updated_at",
+        ] {
+            assert!(
+                columns.iter().any(|name| name == column),
+                "missing pending_returns.{column}"
+            );
+        }
+        database.close().await.expect("close database");
+    }
+
     fn table_columns(
         connection: &rusqlite::Connection,
         table: &str,

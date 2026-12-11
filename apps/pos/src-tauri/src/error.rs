@@ -35,6 +35,7 @@ pub const LOGOUT_PENDING: &str = "LOGOUT_PENDING";
 pub const BLOCKED: &str = "BLOCKED";
 pub const SYNC_UNAVAILABLE: &str = "SYNC_UNAVAILABLE";
 pub const SALE_BLOCKED: &str = "SALE_BLOCKED";
+pub const PENDING_RETURN_CONFLICT: &str = "PENDING_RETURN_CONFLICT";
 pub const SHIFT_BLOCKED: &str = "SHIFT_BLOCKED";
 pub const QUEUE_LIMIT: &str = "QUEUE_LIMIT";
 pub const STORAGE_LOW: &str = "STORAGE_LOW";
