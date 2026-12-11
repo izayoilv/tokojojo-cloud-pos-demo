@@ -611,6 +611,7 @@ pub async fn create_sale_return_impl(
             .collect(),
         reason: request.reason.clone(),
         refund_method: request.refund_method.map(payment_method_from_view),
+        client_return_id: request.client_return_id.clone(),
     };
     match ReturnService::create_return(
         state.client(),
@@ -2103,6 +2104,7 @@ mod tests {
             }],
             reason: "rusak".to_owned(),
             refund_method: Some(PaymentMethodView::Cash),
+            client_return_id: Some("018f5a2e-0000-7000-8000-0000000000aa".to_owned()),
         }
     }
 
@@ -4999,6 +5001,11 @@ mod tests {
             body.pointer("/variables/input/refundMethod")
                 .and_then(Value::as_str),
             Some("CASH")
+        );
+        assert_eq!(
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str),
+            Some("018f5a2e-0000-7000-8000-0000000000aa")
         );
         assert_eq!(
             header(request, "x-acting-user-id"),

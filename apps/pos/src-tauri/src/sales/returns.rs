@@ -57,6 +57,8 @@ pub struct SaleReturnRequest {
     pub items: Vec<SaleReturnItemRequest>,
     pub reason: String,
     pub refund_method: Option<PaymentMethod>,
+    /// Stable key for retrying this return attempt without a second refund.
+    pub client_return_id: Option<String>,
 }
 
 /// Successful return/void plus non-fatal refresh warnings.
@@ -182,6 +184,7 @@ impl ReturnService {
                 reason: reason.to_owned(),
                 items: input_items,
                 refund_method: request.refund_method.map(wire_payment_method),
+                client_return_id: request.client_return_id.clone(),
             },
         };
         let (_, raw) = client

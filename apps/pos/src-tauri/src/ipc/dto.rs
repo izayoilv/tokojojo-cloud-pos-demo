@@ -382,6 +382,8 @@ pub struct SaleReturnRequestView {
     pub items: Vec<SaleReturnItemRequestView>,
     pub reason: String,
     pub refund_method: Option<PaymentMethod>,
+    /// Stable key for retrying this return attempt without a second refund.
+    pub client_return_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
