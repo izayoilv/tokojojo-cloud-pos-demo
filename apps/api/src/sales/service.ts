@@ -636,6 +636,7 @@ interface PreparedSaleItem {
   discount: number;
   unitCost: number;
   subtotal: number;
+  lineDiscount: number;
 }
 
 interface PreparedPayment {
@@ -644,6 +645,20 @@ interface PreparedPayment {
   cashReceived: number;
   change: number;
   paymentRef: string | null;
+}
+
+function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
+  return (numerator * 2n + denominator) / (denominator * 2n);
+}
+
+function positiveMilli(value: string, label: string): bigint {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw validationFailed(`${label} harus lebih dari 0.`);
+  }
+  const milli = BigInt(Math.round(parsed * 1000));
+  if (milli <= 0n) throw validationFailed(`${label} harus lebih dari 0.`);
+  return milli;
 }
 
 async function prepareSaleItems(
@@ -686,31 +701,36 @@ async function prepareSaleItems(
     if (!unit || unit.product_id !== item.productId) {
       throw validationFailed("productUnitId tidak sesuai dengan produk.");
     }
-    const qty = Number(item.qty);
+    const qtyMilli = positiveMilli(item.qty, "qty");
+    const conversionMilli = positiveMilli(
+      unit.conversion_qty,
+      "conversion_qty",
+    );
     const unitPrice = Number(item.unitPrice);
     const discount =
       item.discount === undefined || item.discount === null
         ? 0
         : Number(item.discount);
-    if (!(qty > 0)) throw validationFailed("qty harus lebih dari 0.");
     if (!Number.isInteger(unitPrice) || unitPrice < 0) {
       throw validationFailed("unitPrice harus rupiah bulat non-negatif.");
     }
     if (!Number.isInteger(discount) || discount < 0 || discount > unitPrice) {
       throw validationFailed("discount tidak valid.");
     }
+    const qtyBaseMilli = roundHalfUp(qtyMilli * conversionMilli, 1000n);
     return {
       productId: item.productId,
       productUnitId: item.productUnitId,
       productName: unit.product_name,
       unitName: unit.unit_name,
-      qty: toQuantity(qty),
-      qtyBase: toQuantity(qty * Number(unit.conversion_qty)),
+      qty: (Number(qtyMilli) / 1000).toFixed(3),
+      qtyBase: (Number(qtyBaseMilli) / 1000).toFixed(3),
       unitPrice,
       serverUnitPrice: Number(unit.selling_price),
       discount,
       unitCost: Number(unit.avg_cost),
-      subtotal: toMoney(qty * unitPrice),
+      subtotal: Number(roundHalfUp(qtyMilli * BigInt(unitPrice), 1000n)),
+      lineDiscount: Number(roundHalfUp(qtyMilli * BigInt(discount), 1000n)),
     };
   });
 }
@@ -927,11 +947,15 @@ export async function createSale(
         throw forbidden("Kasir hanya dapat menjual pada shift sendiri.");
       }
 
-      const customer = input.customerId
-        ? await getCustomer(input.customerId)
-        : null;
-      if (input.customerId && !customer)
-        throw notFound("Customer tidak ditemukan.");
+      let customer: { id: string; is_active: boolean } | null = null;
+      if (input.customerId) {
+        const [row] = (await transaction`
+          select id, is_active from customers
+          where id = ${input.customerId}
+          for update`) as Array<{ id: string; is_active: boolean }>;
+        if (!row) throw notFound("Customer tidak ditemukan.");
+        customer = row;
+      }
 
       const items = await prepareSaleItems(transaction, input.items);
       const priceVariance =
@@ -947,16 +971,16 @@ export async function createSale(
           : 0;
       const payments = preparePayments(input.payments);
       const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
-      const discount = items.reduce(
-        (sum, item) => sum + toMoney(Number(item.qty) * item.discount),
-        0,
-      );
+      const discount = items.reduce((sum, item) => sum + item.lineDiscount, 0);
       const total = subtotal - discount;
       const paid = payments.reduce((sum, payment) => sum + payment.amount, 0);
       if (paid > total) throw validationFailed("Pembayaran melebihi total.");
       const settlement = settlementFor(total, payments);
-      if (settlement === "DEBT" && !customer) {
-        throw validationFailed("Penjualan DEBT memerlukan customer.");
+      if (settlement === "DEBT") {
+        if (!customer) {
+          throw validationFailed("Penjualan DEBT memerlukan customer.");
+        }
+        if (!customer.is_active) throw apiError("CUSTOMER_INACTIVE");
       }
 
       const seq =

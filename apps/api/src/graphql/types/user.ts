@@ -1,4 +1,6 @@
 import type { Role } from "../../auth/permissions.ts";
+import type { PosUserView } from "../../users/service.ts";
+import { listPosUsers } from "../../users/service.ts";
 import { builder } from "../builder.ts";
 import type { ContextUser } from "../context.ts";
 import { unauthenticated } from "../errors.ts";
@@ -45,6 +47,21 @@ UserRef.implement({
   }),
 });
 
+export const PosUserRef = builder.objectRef<PosUserView>("PosUser");
+
+PosUserRef.implement({
+  fields: (t) => ({
+    id: t.exposeID("id", { nullable: false }),
+    username: t.exposeString("username", { nullable: false }),
+    name: t.exposeString("name", { nullable: false }),
+    role: t.field({
+      type: UserRoleEnum,
+      nullable: false,
+      resolve: (user): Role => user.role,
+    }),
+  }),
+});
+
 builder.queryType({
   fields: (t) => ({
     /**
@@ -59,6 +76,11 @@ builder.queryType({
         if (!context.user) throw unauthenticated();
         return context.user;
       },
+    }),
+    posUsers: t.field({
+      type: [PosUserRef],
+      nullable: false,
+      resolve: () => listPosUsers(),
     }),
   }),
 });

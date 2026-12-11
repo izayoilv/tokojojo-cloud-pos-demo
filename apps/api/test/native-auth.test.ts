@@ -4,6 +4,7 @@ import {
   createPublicKey,
   generateKeyPairSync,
   type KeyObject,
+  randomUUID,
   sign as cryptoSign,
   verify as cryptoVerify,
 } from "node:crypto";
@@ -12,13 +13,24 @@ import { after, test } from "node:test";
 
 import { createApp, type CreateAppOptions } from "../src/app.ts";
 import { purgeExpiredAuthArtifacts } from "../src/auth/cleanup.ts";
+import { loginNative } from "../src/auth/native.ts";
 import { createPasetoService } from "../src/auth/paseto.ts";
 import {
   getPepper,
   hashPassword,
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
-import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { findUserById } from "../src/auth/repository.ts";
+import { type AuthServices, createAuthServices } from "../src/auth/services.ts";
+import {
+  CSRF_COOKIE,
+  generateRefreshToken,
+  hashToken,
+} from "../src/auth/tokens.ts";
+import { upgradeOfflineSession } from "../src/auth/upgrade.ts";
+import { userRowToContextUser } from "../src/auth/user-mapper.ts";
+import { logoutWeb } from "../src/auth/web.ts";
+import type { RequestContext } from "../src/graphql/context.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -183,6 +195,9 @@ const REFRESH_MUTATION = `
       refreshToken
       accessExpiresAt
       refreshExpiresAt
+      offlineToken
+      offlineExpiresAt
+      graceUntil
       user { id username role }
       device { id status }
     }
@@ -319,6 +334,57 @@ function nativeHeaders(
   };
 }
 
+function nativeServiceContext(input: {
+  auth: AuthServices;
+  device: ActiveDevice;
+  headers: Record<string, string>;
+  offlineToken?: string | null;
+}): RequestContext {
+  return {
+    requestId: randomUUID(),
+    user: null,
+    role: null,
+    device: null,
+    session: null,
+    authKind: null,
+    authFailure: null,
+    origin: null,
+    originAllowed: false,
+    clientPlatform: "TAURI",
+    csrfToken: null,
+    deviceId: input.device.id,
+    deviceKeyId: input.device.key.keyId,
+    nonce: input.headers["x-nonce"] ?? null,
+    clientTime: input.headers["x-client-time"] ?? null,
+    deviceSignature: input.headers["x-device-signature"] ?? null,
+    offlineToken: input.offlineToken ?? null,
+    actingUserId: null,
+    actingUserBound: true,
+    tokenSubjectId: null,
+    tokenSubjectRole: null,
+    ip: null,
+    userAgent: null,
+    auth: input.auth,
+    setCookie: () => {},
+    clearAuthCookies: () => {},
+  };
+}
+
+async function waitingLockQuery(): Promise<string | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await sharedSql`
+      select query from pg_stat_activity
+      where state = 'active'
+        and wait_event_type = 'Lock'
+        and pid <> pg_backend_pid()
+        and query not ilike '%pg_stat_activity%'
+      limit 1`;
+    if (row?.query) return String(row.query);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
+}
+
 async function nativeLogin(
   server: TestServer,
   user: TestUser,
@@ -347,12 +413,13 @@ async function refresh(
   server: TestServer,
   device: ActiveDevice,
   refreshToken: string,
+  platform: "ANDROID" | "TAURI" = "ANDROID",
 ) {
   return graphql(server, REFRESH_MUTATION, {
     variables: { input: { refreshToken } },
     headers: nativeHeaders(
       device,
-      "ANDROID",
+      platform,
       await signedHeaders({
         server,
         device,
@@ -389,6 +456,14 @@ async function webLogin(server: TestServer, user: TestUser) {
     csrfToken: cookieValue(cookies, CSRF_COOKIE),
     userId: (result.body.data?.login as { user: { id: string } }).user.id,
   };
+}
+
+function offlineTokenClaims(token: string): Record<string, unknown> {
+  const body = Buffer.from(token.split(".")[2] ?? "", "base64url");
+  return JSON.parse(body.subarray(0, -64).toString("utf8")) as Record<
+    string,
+    unknown
+  >;
 }
 
 function verifyPasetoToken(token: string, publicKey: string): boolean {
@@ -785,6 +860,629 @@ test("refresh rotates tokens and reuse revokes the family", async () => {
         and device_id = ${device.id}`;
     assert.ok(audit);
   } finally {
+    await server.close();
+  }
+});
+
+test("TAURI refresh rotates the offline token", async () => {
+  const user = await createTestUser("OWNER");
+  let now = new Date();
+  const server = await startServer({ auth: { now: () => now } });
+
+  try {
+    const device = await activeDeviceFor(server, user, "TAURI");
+    const login = await nativeLogin(server, user, device, "TAURI");
+    const first = login.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string;
+      offlineExpiresAt: string;
+      graceUntil: string;
+    };
+    assert.ok(first.offlineToken);
+    assert.ok(first.offlineExpiresAt);
+    assert.ok(first.graceUntil);
+
+    now = new Date(now.getTime() + 5_000);
+    const refreshed = await refresh(
+      server,
+      device,
+      first.refreshToken,
+      "TAURI",
+    );
+    assert.equal(
+      refreshed.body.errors,
+      undefined,
+      JSON.stringify(refreshed.body.errors),
+    );
+    const second = refreshed.body.data?.refresh as {
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    const rotatedToken = second.offlineToken;
+    const rotatedExpiry = second.offlineExpiresAt;
+    const rotatedGrace = second.graceUntil;
+    assert.ok(rotatedToken);
+    assert.notEqual(rotatedToken, first.offlineToken);
+    assert.ok(rotatedExpiry);
+    assert.ok(Date.parse(rotatedExpiry) > Date.parse(first.offlineExpiresAt));
+    assert.ok(rotatedGrace);
+    assert.ok(Date.parse(rotatedGrace) > Date.parse(rotatedExpiry));
+
+    const rows = await testSql`
+      select jti, expires_at, grace_until, rotated_at, revoked_at
+      from offline_tokens
+      where device_id = ${device.id}
+      order by issued_at desc, jti desc`;
+    assert.equal(rows.length, 2);
+
+    const claims = offlineTokenClaims(rotatedToken);
+    const active = rows.filter(
+      (row) => row.rotated_at === null && row.revoked_at === null,
+    );
+    assert.equal(active.length, 1);
+    assert.equal(active[0]?.jti, claims.jti);
+    assert.equal(new Date(active[0]!.expires_at).toISOString(), rotatedExpiry);
+    assert.equal(new Date(active[0]!.grace_until).toISOString(), rotatedGrace);
+
+    const previous = rows.find((row) => row.jti !== active[0]?.jti);
+    assert.ok(previous?.revoked_at instanceof Date);
+    assert.equal(previous?.rotated_at, null);
+  } finally {
+    await server.close();
+  }
+});
+
+test("Android refresh keeps offline fields null", async () => {
+  const user = await createTestUser();
+  const server = await startServer();
+
+  try {
+    const device = await activeDeviceFor(server, user, "ANDROID");
+    const login = await nativeLogin(server, user, device, "ANDROID");
+    const first = login.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    assert.equal(first.offlineToken, null);
+    assert.equal(first.offlineExpiresAt, null);
+    assert.equal(first.graceUntil, null);
+
+    const refreshed = await refresh(server, device, first.refreshToken);
+    assert.equal(
+      refreshed.body.errors,
+      undefined,
+      JSON.stringify(refreshed.body.errors),
+    );
+    const second = refreshed.body.data?.refresh as {
+      offlineToken: string | null;
+      offlineExpiresAt: string | null;
+      graceUntil: string | null;
+    };
+    assert.equal(second.offlineToken, null);
+    assert.equal(second.offlineExpiresAt, null);
+    assert.equal(second.graceUntil, null);
+
+    const [count] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}`;
+    assert.equal(count.total, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("TAURI login and refresh are bound to the enrolling account", async () => {
+  const enrolling = await createTestUser("OWNER");
+  const otherAdmin = await createTestUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const device = await activeDeviceFor(server, enrolling, "TAURI");
+
+    const denied = await nativeLogin(server, otherAdmin, device, "TAURI");
+    assert.equal(errorCode(denied.body), "FORBIDDEN");
+    assert.equal(denied.body.data, null);
+    assert.equal(denied.body.errors?.[0]?.message, "Login tidak diizinkan.");
+    const [loginAudit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${otherAdmin.id}
+        and event_type = 'AUTH_LOGIN_FAILED'
+        and metadata->>'reason' = 'DEVICE_OWNER_MISMATCH'
+        and metadata->>'deviceId' = ${device.id}`;
+    assert.equal(loginAudit.total, 1);
+    const [issued] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${device.id}`;
+    assert.equal(issued.total, 0);
+
+    const accepted = await nativeLogin(server, enrolling, device, "TAURI");
+    assert.equal(
+      accepted.body.errors,
+      undefined,
+      JSON.stringify(accepted.body.errors),
+    );
+    const acceptedPayload = accepted.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string;
+    };
+    assert.ok(acceptedPayload.refreshToken);
+    assert.ok(acceptedPayload.offlineToken);
+
+    const [other] = await testSql`
+      select credential_version from users where id = ${otherAdmin.id}`;
+    const familyId = randomUUID();
+    const legacyRefresh = generateRefreshToken(
+      otherAdmin.id,
+      Number(other.credential_version),
+    );
+    await testSql`
+      insert into refresh_tokens (
+        device_id, user_id, token_hash, family_id, expires_at
+      )
+      values (
+        ${device.id}, ${otherAdmin.id}, ${hashToken(legacyRefresh)},
+        ${familyId}, now() + interval '1 day'
+      )`;
+    const deniedRefresh = await refresh(server, device, legacyRefresh, "TAURI");
+    assert.equal(errorCode(deniedRefresh.body), "UNAUTHENTICATED");
+    const [refreshAudit] = await testSql`
+      select count(*)::int as total from audit_events
+      where actor_user_id = ${otherAdmin.id}
+        and device_id = ${device.id}
+        and event_type = 'AUTH_REFRESH_REJECTED'
+        and metadata->>'reason' = 'DEVICE_OWNER_MISMATCH'`;
+    assert.equal(refreshAudit.total, 1);
+    const [family] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where family_id = ${familyId} and revoked_at is null`;
+    assert.equal(family.total, 0);
+
+    const [activeOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(activeOffline.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("TAURI logout revokes only that device's offline tokens", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const first = await activeDeviceFor(server, owner, "TAURI");
+    const second = await activeDeviceFor(server, owner, "TAURI");
+    const firstLogin = await nativeLogin(server, owner, first, "TAURI");
+    await nativeLogin(server, owner, second, "TAURI");
+    const accessToken = (firstLogin.body.data?.login as { accessToken: string })
+      .accessToken;
+    assert.ok(accessToken);
+
+    const logout = await graphql(server, "mutation { logout }", {
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "x-client-platform": "TAURI",
+      },
+    });
+    assert.equal(logout.body.errors, undefined, JSON.stringify(logout.body));
+    assert.equal(logout.body.data?.logout, true);
+
+    const [firstActive] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${first.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(firstActive.total, 0);
+    const [secondActive] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${second.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(secondActive.total, 1);
+
+    const [refreshActive] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${first.id} and revoked_at is null`;
+    assert.equal(refreshActive.total, 0);
+
+    const [audit] = await testSql`
+      select metadata from audit_events
+      where event_type = 'OFFLINE_TOKENS_REVOKED'
+        and device_id = ${first.id}
+        and metadata->>'reason' = 'LOGOUT'
+      order by created_at desc limit 1`;
+    assert.ok(audit);
+    assert.equal(Number(audit.metadata.count), 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("TAURI refresh revokes every active offline row", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const login = await nativeLogin(server, owner, device, "TAURI");
+    const loginPayload = login.body.data?.login as {
+      refreshToken: string;
+      offlineToken: string;
+    };
+    const [userRow] = await testSql`
+      select credential_version from users where id = ${owner.id}`;
+    await testSql`
+      insert into offline_tokens (
+        jti, device_id, issued_to_user_id, credential_version, scope,
+        issued_at, expires_at, grace_until
+      )
+      values (
+        ${randomUUID()}, ${device.id}, ${owner.id},
+        ${Number(userRow.credential_version)},
+        ${["sales:create", "catalog:read", "inventory:read"]}::text[],
+        now(), now() + interval '1 day', now() + interval '2 days'
+      )`;
+    const [before] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(before.total, 2);
+
+    const refreshed = await refresh(
+      server,
+      device,
+      loginPayload.refreshToken,
+      "TAURI",
+    );
+    assert.equal(
+      refreshed.body.errors,
+      undefined,
+      JSON.stringify(refreshed.body.errors),
+    );
+    const refreshedPayload = refreshed.body.data?.refresh as {
+      offlineToken: string;
+    };
+    const active = await testSql`
+      select jti from offline_tokens
+      where device_id = ${device.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(active.length, 1);
+    assert.equal(
+      offlineTokenClaims(refreshedPayload.offlineToken).jti,
+      active[0]?.jti,
+    );
+
+    const [audit] = await testSql`
+      select count(*)::int as total from audit_events
+      where device_id = ${device.id}
+        and event_type = 'OFFLINE_TOKENS_REVOKED'
+        and metadata->>'reason' = 'REFRESH_ROTATION'`;
+    assert.ok(audit.total >= 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("concurrent TAURI refreshes leave one active offline token", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const first = await nativeLogin(server, owner, device, "TAURI");
+      const second = await nativeLogin(server, owner, device, "TAURI");
+      const firstToken = (first.body.data?.login as { refreshToken: string })
+        .refreshToken;
+      const secondToken = (second.body.data?.login as { refreshToken: string })
+        .refreshToken;
+
+      const [resultA, resultB] = await Promise.all([
+        refresh(server, device, firstToken, "TAURI"),
+        refresh(server, device, secondToken, "TAURI"),
+      ]);
+      assert.equal(
+        resultA.body.errors,
+        undefined,
+        `attempt ${attempt} A: ${JSON.stringify(resultA.body.errors)}`,
+      );
+      assert.equal(
+        resultB.body.errors,
+        undefined,
+        `attempt ${attempt} B: ${JSON.stringify(resultB.body.errors)}`,
+      );
+
+      const active = await testSql`
+        select jti from offline_tokens
+        where device_id = ${device.id}
+          and rotated_at is null and revoked_at is null`;
+      assert.equal(active.length, 1, `attempt ${attempt}`);
+      const activeJti = String(active[0]?.jti);
+      const returned = [resultA, resultB].map(
+        (result) =>
+          (result.body.data?.refresh as { offlineToken: string }).offlineToken,
+      );
+      assert.equal(
+        returned.filter((token) => offlineTokenClaims(token).jti === activeJti)
+          .length,
+        1,
+        `attempt ${attempt}`,
+      );
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("native logout waits for an in-flight offline rotation", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  let auth: ReturnType<typeof createAuthServices> | undefined;
+  let releaseHold: (() => void) | undefined;
+  let rotation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const otherDevice = await activeDeviceFor(server, owner, "TAURI");
+    await nativeLogin(server, owner, device, "TAURI");
+    await nativeLogin(server, owner, otherDevice, "TAURI");
+    const ownerRow = await findUserById(owner.id);
+    assert.ok(ownerRow);
+    const [userRow] = await testSql`
+      select credential_version from users where id = ${owner.id}`;
+    const credentialVersion = Number(userRow.credential_version);
+    auth = createAuthServices();
+    const context: RequestContext = {
+      requestId: randomUUID(),
+      user: userRowToContextUser(ownerRow, null),
+      role: "OWNER",
+      device: { id: device.id, platform: "TAURI", status: "ACTIVE" },
+      session: null,
+      authKind: "native",
+      authFailure: null,
+      origin: null,
+      originAllowed: false,
+      clientPlatform: "TAURI",
+      csrfToken: null,
+      deviceId: device.id,
+      deviceKeyId: device.key.keyId,
+      nonce: null,
+      clientTime: null,
+      deviceSignature: null,
+      offlineToken: null,
+      actingUserId: null,
+      actingUserBound: true,
+      tokenSubjectId: owner.id,
+      tokenSubjectRole: "OWNER",
+      ip: null,
+      userAgent: null,
+      auth,
+      setCookie: () => {},
+      clearAuthCookies: () => {},
+    };
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    rotation = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      const pendingRefresh = generateRefreshToken(owner.id, credentialVersion);
+      await transaction`
+        insert into refresh_tokens (
+          device_id, user_id, token_hash, family_id, expires_at
+        )
+        values (
+          ${device.id}, ${owner.id}, ${hashToken(pendingRefresh)},
+          ${randomUUID()}, now() + interval '1 day'
+        )`;
+      await transaction`
+        insert into offline_tokens (
+          jti, device_id, issued_to_user_id, credential_version, scope,
+          issued_at, expires_at, grace_until
+        )
+        values (
+          ${randomUUID()}, ${device.id}, ${owner.id}, ${credentialVersion},
+          ${["sales:create", "catalog:read", "inventory:read"]}::text[],
+          now(), now() + interval '1 day', now() + interval '2 days'
+        )`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    const logoutPromise = logoutWeb(context);
+    let waitingForDeviceLock = false;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const [waiting] = await sharedSql`
+        select count(*)::int as total
+        from pg_stat_activity
+        where state = 'active'
+          and wait_event_type = 'Lock'
+          and query ilike '%from devices%for update%'
+          and pid <> pg_backend_pid()`;
+      if (waiting.total > 0) {
+        waitingForDeviceLock = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(
+      waitingForDeviceLock,
+      true,
+      "logout must wait for the device row lock",
+    );
+
+    releaseHold?.();
+    releaseHold = undefined;
+    await rotation;
+    rotation = undefined;
+
+    assert.equal(await logoutPromise, true);
+
+    const [activeRefresh] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${device.id} and revoked_at is null`;
+    assert.equal(activeRefresh.total, 0);
+    const [activeOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${device.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(activeOffline.total, 0);
+
+    const [otherRefresh] = await testSql`
+      select count(*)::int as total from refresh_tokens
+      where device_id = ${otherDevice.id} and revoked_at is null`;
+    assert.equal(otherRefresh.total, 1);
+    const [otherOffline] = await testSql`
+      select count(*)::int as total from offline_tokens
+      where device_id = ${otherDevice.id}
+        and rotated_at is null and revoked_at is null`;
+    assert.equal(otherOffline.total, 1);
+  } finally {
+    releaseHold?.();
+    await rotation?.catch(() => {});
+    auth?.stop();
+    await server.close();
+  }
+});
+
+test("native login locks the device row before rotating offline tokens", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  const auth = createAuthServices();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const initial = await nativeLogin(server, owner, device, "TAURI");
+    assert.equal(initial.body.errors, undefined, JSON.stringify(initial.body));
+    const headers = await signedHeaders({
+      server,
+      device,
+      operation: "login",
+      payload: owner.username,
+    });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      await transaction`
+        select jti from offline_tokens
+        where device_id = ${device.id}
+          and rotated_at is null and revoked_at is null
+        for update`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = loginNative(nativeServiceContext({ auth, device, headers }), {
+      username: owner.username,
+      password: owner.password,
+    });
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from devices[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const result = (await operation) as Awaited<ReturnType<typeof loginNative>>;
+    operation = undefined;
+    assert.ok(result.refreshToken);
+    assert.ok(result.offlineToken);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
+    auth.stop();
+    await server.close();
+  }
+});
+
+test("offline upgrade locks the device row before rotating offline tokens", async () => {
+  const owner = await createTestUser("OWNER");
+  const server = await startServer();
+  const auth = createAuthServices();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<unknown> | undefined;
+
+  try {
+    const device = await activeDeviceFor(server, owner, "TAURI");
+    const initial = await nativeLogin(server, owner, device, "TAURI");
+    assert.equal(initial.body.errors, undefined, JSON.stringify(initial.body));
+    const offlineToken = (initial.body.data?.login as { offlineToken: string })
+      .offlineToken;
+    const headers = await signedHeaders({
+      server,
+      device,
+      operation: "upgradeOfflineSession",
+      payload: offlineToken,
+    });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        select id from devices where id = ${device.id} for update`;
+      await transaction`
+        select jti from offline_tokens
+        where device_id = ${device.id}
+          and rotated_at is null and revoked_at is null
+        for update`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = upgradeOfflineSession(
+      nativeServiceContext({ auth, device, headers, offlineToken }),
+      { username: owner.username, password: owner.password },
+    );
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from devices[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const result = (await operation) as Awaited<
+      ReturnType<typeof upgradeOfflineSession>
+    >;
+    operation = undefined;
+    assert.ok(result.accessToken);
+    assert.ok(result.refreshToken);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
+    auth.stop();
     await server.close();
   }
 });

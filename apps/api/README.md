@@ -296,7 +296,7 @@ lacks access, never `0` or the real value.
 - `SaleItem.unitCost` is not exposed. The sale still snapshots the real cost in
   `sale_items.unit_cost`, so stored COGS and report totals are unchanged.
 - Web and TAURI user-scoped reads evaluate the effective acting user. TAURI
-  terminal reads (`catalogSync`, `products`, `product`, `categories`,
+  terminal reads (`me`, `catalogSync`, `products`, `product`, `categories`,
   `storeSettings`, `receiptSettings`, and own `device`) run as the token subject
   without an acting user, so their cost fields stay `null` even for an
   OWNER-enrolled token.
@@ -350,6 +350,13 @@ TAURI CASHIER login is unaffected by this rule.
 Android refresh applies the same CASHIER rejection after device proof, revokes
 the refresh family, writes `AUTH_REFRESH_REJECTED`, and issues no tokens. TAURI
 CASHIER refresh is unaffected.
+
+TAURI login, refresh, and upgrade are bound to the enrolling account
+(`users.id = devices.enrolled_by_user_id`). A different OWNER/ADMIN cannot take
+over the terminal: login and upgrade return `FORBIDDEN`, refresh returns
+`UNAUTHENTICATED` and revokes the refresh family, each with an
+`AUTH_LOGIN_FAILED`/`AUTH_REFRESH_REJECTED` reason `DEVICE_OWNER_MISMATCH`.
+Recovery requires revoke plus explicit re-enrollment, never a token takeover.
 
 Native access tokens carry the user's `credential_version`; offline PASETO tokens
 carry it in claims and stored metadata, and opaque refresh tokens encode it.
@@ -423,11 +430,31 @@ The token is PASETO v4.public with `typ=offline`, `sub`, `device_id`,
 token is never persisted or logged.
 
 `login` and `upgradeOfflineSession` issue a new token and mark the previous active
-one `rotated_at`. An expired token inside grace upgrades to an access/refresh
-session without issuing another offline token; past `grace_until`, the user must
-log in again. Sync resolves the offline token that covered each order's
-`clientCreatedAt`, so orders made during grace stay `source=GRACE` even if they sync
-after a re-auth. Grace orders are flagged and audited.
+one `rotated_at`. TAURI `refresh` revokes every active offline row for the device
+inside the same transaction and then issues exactly one new token; the response
+returns `offlineToken`, `offlineExpiresAt`, and `graceUntil`, and the transaction
+records `OFFLINE_TOKENS_REVOKED` with reason `REFRESH_ROTATION`. Android never
+receives an offline token. An expired token inside grace upgrades to an
+access/refresh session without issuing another offline token; past `grace_until`,
+the user must log in again. Sync resolves the offline token that covered each
+order's `clientCreatedAt`, so orders made during grace stay `source=GRACE` even
+if they sync after a re-auth. Grace orders are flagged and audited.
+
+Login, upgrade, refresh, and native logout take the device-row `FOR UPDATE` lock
+before touching refresh or offline rows. Every token writer therefore follows
+the same device → refresh → offline lock order, so concurrent login/upgrade
+cannot deadlock with logout.
+
+Sync validates the offline row against the device account
+(`issued_to_user_id`, active user, and current credential version), not the shift
+cashier. A cashier password reset therefore does not invalidate queued orders;
+resetting the device account still does, because its offline tokens are revoked.
+
+Native `logout` takes the device-row lock, then revokes the current device's
+refresh tokens and active offline tokens in one transaction and writes
+`AUTH_LOGOUT` plus `OFFLINE_TOKENS_REVOKED` with reason `LOGOUT`. An in-flight
+refresh therefore cannot commit new tokens after logout returns, and another
+device on the same account is untouched.
 
 ### Batch integrity
 
@@ -457,11 +484,12 @@ order; keep money, quantity, and sequence values as strings.
   first-shift bootstrap where the acting user opens or reads their own shift.
   Every user-scoped operation requires the acting header. Device-level `login`,
   `logout`, `refresh`, `rotateDeviceKey`, `upgradeOfflineSession`,
-  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads
-  (`catalogSync`, `products`, `product`, `categories`, `storeSettings`,
-  `receiptSettings`, and own `device`) may omit the header and run as the token
-  subject with no acting user: cost stays `null` and `catalogSync.suppliers` is
-  empty. `suppliers`/`supplier` and `stockSummary` are not terminal-scoped.
+  `syncOfflineBatch`, and `syncStatus` are header-free. Terminal reads (`me` as the
+  device identity probe, `catalogSync`, `products`, `product`, `categories`,
+  `storeSettings`, `receiptSettings`, and own `device`) may omit the header and run
+  as the token subject with no acting user: cost stays `null` and
+  `catalogSync.suppliers` is empty. `suppliers`/`supplier` and `stockSummary` are
+  not terminal-scoped.
   The `openShift` bootstrap applies only when the target equals the validated
   acting user. Cross-user `openShift`/`currentShift` require the effective
   principal to be the target or OWNER/ADMIN, plus a TAURI device. CASHIER shift
@@ -525,6 +553,15 @@ under an existing `clientOrderId` is `REJECTED` with code `CONFLICT`. A duplicat
 outside the viewer's shift scope still returns the generic `CONFLICT` and does not
 disclose the sale. A sale with a client order key but no stored fingerprint is
 treated as a mismatch; there is no legacy compatibility or backfill.
+
+### Inactive customers
+
+`createSale` requires the customer to exist whenever `customerId` is supplied.
+The active-state check applies only when the settlement is `DEBT`: a DEBT sale
+with an inactive customer returns `CUSTOMER_INACTIVE` and writes nothing, while
+a paid sale carrying the same customer is still accepted. The customer row is
+locked on the sale transaction, so a concurrent deactivation serializes against
+the sale. Sync rejects and quarantines the order with the same code.
 
 ### Store and receipt settings
 

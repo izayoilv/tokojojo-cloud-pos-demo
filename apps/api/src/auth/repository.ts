@@ -519,6 +519,20 @@ export async function findDeviceById(
   return row ? mapDeviceRow(row) : null;
 }
 
+export async function lockDeviceById(
+  client: DbClient,
+  deviceId: string,
+): Promise<DeviceRow | null> {
+  const [row] = await client`
+    select
+      id, name, platform, status, enrolled_by_user_id, enrolled_at,
+      last_seen_at, revoked_at, created_at, updated_at
+    from devices
+    where id = ${deviceId}
+    for update`;
+  return row ? mapDeviceRow(row) : null;
+}
+
 export async function findDevicesByIds(
   deviceIds: string[],
   client?: DbClient,
@@ -936,6 +950,21 @@ export async function revokeOfflineTokensForUser(
     update offline_tokens
     set revoked_at = now()
     where issued_to_user_id = ${userId} and revoked_at is null
+    returning jti`;
+  return rows.length;
+}
+
+export async function revokeActiveOfflineTokensForDevice(
+  client: DbClient,
+  deviceId: string,
+  now: Date,
+): Promise<number> {
+  const rows = await client`
+    update offline_tokens
+    set revoked_at = ${now.toISOString()}::timestamptz
+    where device_id = ${deviceId}
+      and rotated_at is null
+      and revoked_at is null
     returning jti`;
   return rows.length;
 }

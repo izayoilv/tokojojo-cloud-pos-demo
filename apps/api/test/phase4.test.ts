@@ -87,6 +87,21 @@ function errorCode(body: GraphQLBody): string | undefined {
   return body.errors?.[0]?.extensions?.code;
 }
 
+async function waitingLockQuery(): Promise<string | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await sharedSql`
+      select query from pg_stat_activity
+      where state = 'active'
+        and wait_event_type = 'Lock'
+        and pid <> pg_backend_pid()
+        and query not ilike '%pg_stat_activity%'
+      limit 1`;
+    if (row?.query) return String(row.query);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
+}
+
 async function createUser(role: TestUser["role"] = "OWNER"): Promise<TestUser> {
   const suffix = randomSuffix();
   const username = `phase4-${suffix}`;
@@ -924,6 +939,269 @@ test("sales support cash, partial DEBT, idempotency, discounts, and void rules",
         and reference_id in (${firstSale.sale.id}, ${concurrentSales[0]?.sale.id})`;
     assert.equal(movementCount.total, 2);
   } finally {
+    await server.close();
+  }
+});
+
+test("sale lines use exact decimal half-up rounding", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    async function sell(input: {
+      unitName: "pcs" | "dus";
+      qty: string;
+      unitPrice: string;
+      discount?: string;
+      amount: string;
+    }) {
+      const result = await createSale(server, auth.headers, {
+        shiftId: shift.id,
+        items: [
+          {
+            productId: product.id,
+            productUnitId: unit(product, input.unitName).id,
+            qty: input.qty,
+            unitPrice: input.unitPrice,
+            ...(input.discount ? { discount: input.discount } : {}),
+          },
+        ],
+        payments: [
+          { method: "CASH", amount: input.amount, cashReceived: input.amount },
+        ],
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (
+        result.body.data?.createSale as {
+          sale: {
+            subtotal: string;
+            discount: string;
+            totalAmount: string;
+            items: Array<{
+              qty: string;
+              qtyBase: string;
+              unitPrice: string;
+              discount: string;
+              subtotal: string;
+            }>;
+          };
+        }
+      ).sale;
+    }
+
+    const atHalf = await sell({
+      unitName: "pcs",
+      qty: "1.005",
+      unitPrice: "100",
+      amount: "101",
+    });
+    assert.equal(atHalf.items[0]?.qty, "1.005");
+    assert.equal(atHalf.items[0]?.subtotal, "101");
+    assert.equal(atHalf.subtotal, "101");
+    assert.equal(atHalf.totalAmount, "101");
+
+    const aboveHalf = await sell({
+      unitName: "pcs",
+      qty: "1.015",
+      unitPrice: "100",
+      amount: "102",
+    });
+    assert.equal(aboveHalf.items[0]?.subtotal, "102");
+    assert.equal(aboveHalf.subtotal, "102");
+
+    const roundedQty = await sell({
+      unitName: "pcs",
+      qty: "1.2345",
+      unitPrice: "100",
+      amount: "124",
+    });
+    assert.equal(roundedQty.items[0]?.qty, "1.235");
+    assert.equal(roundedQty.items[0]?.qtyBase, "1.235");
+    assert.equal(roundedQty.items[0]?.subtotal, "124");
+
+    const convertedQty = await sell({
+      unitName: "dus",
+      qty: "1.2345",
+      unitPrice: "120000",
+      amount: "148200",
+    });
+    assert.equal(convertedQty.items[0]?.qtyBase, "14.820");
+    assert.equal(convertedQty.items[0]?.subtotal, "148200");
+
+    const halfDiscount = await sell({
+      unitName: "pcs",
+      qty: "1.5",
+      unitPrice: "100",
+      discount: "1",
+      amount: "148",
+    });
+    assert.equal(halfDiscount.items[0]?.unitPrice, "100");
+    assert.equal(halfDiscount.items[0]?.discount, "1");
+    assert.equal(halfDiscount.items[0]?.subtotal, "150");
+    assert.equal(halfDiscount.subtotal, "150");
+    assert.equal(halfDiscount.discount, "2");
+    assert.equal(halfDiscount.totalAmount, "148");
+  } finally {
+    await server.close();
+  }
+});
+
+test("DEBT sales reject inactive customers while cash sales still work", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    const deactivated = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          setCustomerActive(id: $id, active: false) {
+            id
+            isActive
+          }
+        }
+      `,
+      { variables: { id: customer.id }, headers: auth.headers },
+    );
+    assert.equal(
+      deactivated.body.errors,
+      undefined,
+      JSON.stringify(deactivated.body),
+    );
+    assert.equal(
+      (deactivated.body.data?.setCustomerActive as { isActive: boolean })
+        .isActive,
+      false,
+    );
+
+    const debtSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+
+    const cashSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(
+      cashSale.body.errors,
+      undefined,
+      JSON.stringify(cashSale.body),
+    );
+    const cashPayload = cashSale.body.data?.createSale as {
+      sale: { id: string; settlementMethod: string; customer: { id: string } };
+    };
+    assert.equal(cashPayload.sale.settlementMethod, "CASH");
+    assert.equal(cashPayload.sale.customer.id, customer.id);
+
+    const [cashRow] = await testSql`
+      select customer_id, settlement_method from sales
+      where id = ${cashPayload.sale.id}`;
+    assert.equal(cashRow.customer_id, customer.id);
+    assert.equal(cashRow.settlement_method, "CASH");
+  } finally {
+    await server.close();
+  }
+});
+
+test("DEBT customer gate waits for a concurrent customer deactivation", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<{ response: Response; body: GraphQLBody }> | undefined;
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        update customers
+        set is_active = false, updated_at = now()
+        where id = ${customer.id}`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from customers[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const debtSale = await operation;
+    operation = undefined;
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
     await server.close();
   }
 });

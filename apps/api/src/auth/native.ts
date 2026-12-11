@@ -25,6 +25,8 @@ import {
   getSqlClient,
   insertAuditEvent,
   insertRefreshToken,
+  lockDeviceById,
+  revokeActiveOfflineTokensForDevice,
   revokeRefreshTokenFamily,
   rotateRefreshToken,
   touchDevice,
@@ -120,6 +122,16 @@ export async function loginNative(
     );
     throw forbidden("Login tidak diizinkan.");
   }
+  if (platform === "TAURI" && user.id !== proof.device.enrolledByUserId) {
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "DEVICE_OWNER_MISMATCH",
+      { platform, deviceId: proof.device.id },
+    );
+    throw forbidden("Login tidak diizinkan.");
+  }
   const now = context.auth.now();
   const sql = await getSqlClient();
 
@@ -188,6 +200,8 @@ export async function loginNative(
   const offlineHolder: { value: OfflineTokenView | null } = { value: null };
 
   await sql.begin(async (transaction) => {
+    await lockDeviceById(transaction, proof.device.id);
+
     if (rehashedPassword && rehashedPepperVersion) {
       await updateUserPasswordHash(transaction, {
         userId: user.id,
@@ -325,6 +339,21 @@ async function completeRefresh(
     throw forbidden("Login tidak diizinkan.");
   }
 
+  if (platform === "TAURI" && user.id !== proof.device.enrolledByUserId) {
+    const sql = await getSqlClient();
+    await sql.begin(async (transaction) => {
+      await revokeRefreshTokenFamily(transaction, token.familyId);
+      await insertAuditEvent(transaction, {
+        eventType: "AUTH_REFRESH_REJECTED",
+        actorUserId: user.id,
+        deviceId: proof.device.id,
+        entityType: "refresh_token_family",
+        metadata: { reason: "DEVICE_OWNER_MISMATCH", platform },
+      });
+    });
+    throw unauthenticated("Refresh token tidak valid.");
+  }
+
   const now = context.auth.now();
   const device = await loadDeviceView(proof.device.id);
 
@@ -399,7 +428,11 @@ async function completeRefresh(
 
   const sql = await getSqlClient();
   let rotated = false;
+  const offlineHolder: { value: OfflineTokenView | null } = { value: null };
   await sql.begin(async (transaction) => {
+    const locked = await lockDeviceById(transaction, proof.device.id);
+    if (!locked) throw unauthenticated("Refresh token tidak valid.");
+
     rotated = await rotateRefreshToken(transaction, token.id);
     if (!rotated) return;
 
@@ -410,6 +443,29 @@ async function completeRefresh(
       familyId: token.familyId,
       expiresAt: nextRefreshExpiresAt,
     });
+
+    if (platform === "TAURI") {
+      const revokedOffline = await revokeActiveOfflineTokensForDevice(
+        transaction,
+        proof.device.id,
+        now,
+      );
+      if (revokedOffline > 0) {
+        await insertAuditEvent(transaction, {
+          eventType: "OFFLINE_TOKENS_REVOKED",
+          actorUserId: user.id,
+          deviceId: proof.device.id,
+          entityType: "device",
+          entityId: proof.device.id,
+          metadata: { reason: "REFRESH_ROTATION", count: revokedOffline },
+        });
+      }
+      offlineHolder.value = await issueOfflineToken(transaction, context, {
+        user,
+        device: proof.device,
+        deviceKeyId: proof.key.keyId,
+      });
+    }
 
     await touchDevice(transaction, proof.device.id, now);
 
@@ -444,9 +500,9 @@ async function completeRefresh(
     accessExpiresAt: access.expiresAt,
     refreshToken: nextRefreshToken,
     refreshExpiresAt: nextRefreshExpiresAt,
-    offlineToken: null,
-    offlineExpiresAt: null,
-    graceUntil: null,
+    offlineToken: offlineHolder.value?.token ?? null,
+    offlineExpiresAt: offlineHolder.value?.expiresAt ?? null,
+    graceUntil: offlineHolder.value?.graceUntil ?? null,
     serverTime: now,
     keySet: context.auth.paseto.keySet,
   };
