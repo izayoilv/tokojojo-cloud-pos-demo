@@ -224,6 +224,33 @@ impl SalesRepository {
         .await
     }
 
+    /// CASH payment amounts for completed sales in one shift, used by the
+    /// offline close expected-cash rule. Partial DEBT contributes only its CASH
+    /// part; DEBT is never stored as a payment method.
+    /// Returns whether the shift still has SALE rows waiting in the outbox or
+    /// quarantined for support.
+    ///
+    /// A server close would exclude those local sales from expected cash, so
+    /// the command routes such shifts through the local close instead.
+    pub async fn has_pending_sales_for_shift(&self, shift_id: &str) -> Result<bool, PosError> {
+        let shift_id = shift_id.to_owned();
+        call(&self.connection, move |connection| {
+            let pending: i64 = connection.query_row(
+                "SELECT EXISTS (
+                    SELECT 1 FROM sync_queue q
+                    JOIN sales s ON s.client_order_id = q.item_id
+                    WHERE q.item_type = 'SALE'
+                      AND q.status IN ('PENDING', 'BATCHED', 'QUARANTINED')
+                      AND s.shift_id = ?1
+                 )",
+                params![shift_id],
+                |row| row.get(0),
+            )?;
+            Ok(pending != 0)
+        })
+        .await
+    }
+
     pub async fn mark_sale_synced(&self, update: &SaleSyncUpdate) -> Result<(), PosError> {
         let update = update.clone();
         call(&self.connection, move |connection| {
@@ -281,6 +308,57 @@ impl SalesRepository {
                     row_to_sale,
                 )
                 .optional()
+        })
+        .await
+    }
+
+    /// Synced sales whose server invoice has not been fetched yet, oldest first.
+    pub async fn list_synced_sales_missing_invoice(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<LocalSale>, PosError> {
+        let limit = limit.max(0);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT {SALE_COLUMNS}
+                 FROM sales
+                 WHERE sync_state = 'SYNCED'
+                   AND server_id IS NOT NULL
+                   AND (invoice_no IS NULL OR invoice_no = '')
+                 ORDER BY created_at, client_order_id
+                 LIMIT ?1"
+            ))?;
+            let rows = statement.query_map(params![limit], row_to_sale)?;
+            rows.collect()
+        })
+        .await
+    }
+
+    /// Stores the server invoice and the server receive time for one sale.
+    pub async fn set_sale_invoice(
+        &self,
+        client_order_id: &str,
+        invoice_no: &str,
+        server_received_at: &str,
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let client_order_id = client_order_id.to_owned();
+        let invoice_no = invoice_no.to_owned();
+        let server_received_at = server_received_at.to_owned();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sales SET
+                    invoice_no = ?2,
+                    server_received_at = ?3,
+                    updated_at = ?4
+                 WHERE client_order_id = ?1",
+                params![client_order_id, invoice_no, server_received_at, updated_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
         })
         .await
     }
@@ -660,6 +738,11 @@ fn row_to_payment(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSalePayment>
     })
 }
 
+const SALE_COLUMNS: &str = "client_order_id, server_id, invoice_no, client_seq, shift_id,
+    user_id, username, user_name, customer_id, customer_name, settlement, source,
+    status, subtotal, discount, total_amount, signature, sync_state, sync_error_code,
+    sync_error_message, client_created_at, created_at, server_received_at, updated_at";
+
 fn row_to_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSale> {
     Ok(LocalSale {
         client_order_id: row.get(0)?,
@@ -948,6 +1031,72 @@ mod tests {
         );
 
         database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn detects_pending_sales_for_a_shift() {
+        let (_directory, path) = temp_db();
+        let database = open_migrated(&path).await;
+        setup(&database).await;
+        let repositories = Repositories::new(&database);
+        repositories
+            .sales
+            .insert_sale_with_items_and_outbox(&write(1))
+            .await
+            .expect("insert queued sale");
+
+        assert!(
+            repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("pending sales"),
+            "a PENDING SALE row belongs to the shift"
+        );
+        assert!(
+            !repositories
+                .sales
+                .has_pending_sales_for_shift("shift-other")
+                .await
+                .expect("other shift"),
+            "other shifts must not match"
+        );
+
+        set_queue_status(&database, "sale-1", "BATCHED").await;
+        assert!(
+            repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("batched sales"),
+            "an in-flight BATCHED sale still blocks the server close"
+        );
+
+        set_queue_status(&database, "sale-1", "SYNCED").await;
+        assert!(
+            !repositories
+                .sales
+                .has_pending_sales_for_shift("shift-1")
+                .await
+                .expect("synced sales")
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    async fn set_queue_status(database: &crate::db::PosDatabase, item_id: &str, status: &str) {
+        let item_id = item_id.to_owned();
+        let status = status.to_owned();
+        database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sync_queue SET status = ?1 WHERE item_id = ?2",
+                    rusqlite::params![status, item_id],
+                )
+            })
+            .await
+            .expect("set queue status");
     }
 
     #[tokio::test]

@@ -537,6 +537,10 @@ impl SessionManager {
         }
     }
 
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub async fn database(&self) -> Result<PosDatabase, PosError> {
         let session = self.inner.lock().await;
         session
@@ -590,6 +594,37 @@ impl SessionManager {
         Ok(identity.key.sign(canonical))
     }
 
+    /// Builds the device request context for one signed offline batch.
+    ///
+    /// `syncOfflineBatch` proves the device itself: the context carries the
+    /// nonce proof only and never a bearer or acting-user header.
+    pub(crate) async fn batch_context(
+        &self,
+        batch_hash: &str,
+    ) -> Result<crate::api::RequestContext, PosError> {
+        let mut session = self.inner.lock().await;
+        let inner = session.as_mut().ok_or_else(session_locked)?;
+        let identity = load_identity(&inner.database).await?;
+        let proof = match nonce::sign_request(
+            &self.client,
+            &identity.key,
+            &identity.device_id,
+            DeviceOperation::SyncOfflineBatch,
+            batch_hash,
+            self.now(),
+        )
+        .await
+        {
+            Ok(proof) => proof,
+            Err(error) => return Err(self.api_error(inner, error).await),
+        };
+        Ok(proof.context(None, None, &identity.device_id, identity.key.key_id()))
+    }
+
+    pub(crate) fn api_client(&self) -> &ApiClient {
+        &self.client
+    }
+
     /// Selects and persists the active cashier for this terminal.
     pub async fn select_local_user(&self, id: &str) -> Result<LocalUser, PosError> {
         let updated_at = self.now_rfc3339();
@@ -623,8 +658,38 @@ impl SessionManager {
         });
     }
 
+    /// Test-only offline-token window install for command routing tests.
     #[cfg(test)]
-    async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
+    pub(crate) async fn install_test_offline_window(
+        &self,
+        offline_expires_at: &str,
+        grace_until: &str,
+    ) {
+        let mut session = self.inner.lock().await;
+        if let Some(inner) = session.as_mut() {
+            inner.auth = Some(AuthState {
+                user_id: inner.auth.as_ref().and_then(|auth| auth.user_id.clone()),
+                offline_token: Some(Zeroizing::new("offline-test-token".to_owned())),
+                offline_expires_at: Some(offline_expires_at.to_owned()),
+                grace_until: Some(grace_until.to_owned()),
+                updated_at: now_rfc3339(self.now()),
+                ..AuthState::default()
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_test_auth(&self, auth: AuthState, access_token: Option<&str>) {
+        let access_token = access_token.map(|token| Zeroizing::new(token.to_owned()));
+        let mut session = self.inner.lock().await;
+        if let Some(inner) = session.as_mut() {
+            inner.auth = Some(auth);
+            inner.access_token = access_token;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn auth_state(&self) -> Result<Option<AuthState>, PosError> {
         let session = self.inner.lock().await;
         session
             .as_ref()
@@ -1116,7 +1181,7 @@ impl SessionManager {
         verify_offline_token(token, &auth.key_set, &device_id, self.now()).map(Some)
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         (self.clock)()
     }
 

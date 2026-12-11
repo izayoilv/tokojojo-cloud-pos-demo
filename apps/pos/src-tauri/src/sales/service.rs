@@ -105,7 +105,7 @@ pub struct PreparedSale {
     pub client_seq: i64,
     pub client_created_at: String,
     pub shift_id: String,
-    pub server_shift_id: String,
+    pub server_shift_id: Option<String>,
     pub user: LocalUser,
     pub customer: Option<Customer>,
     pub lines: Vec<PreparedLine>,
@@ -139,6 +139,7 @@ impl SaleService {
         request: &SaleRequest,
     ) -> Result<PreparedSale, PosError> {
         let context = load_cart(session, selected, request).await?;
+        context.require_server_shift()?;
         let now = session.now_rfc3339();
         let client_order_id = resolve_order_id(request.client_order_id.as_deref())?;
         let database = session.database().await?;
@@ -150,7 +151,6 @@ impl SaleService {
         prepared.signature = sign_prepared(session, &prepared).await?;
         Ok(prepared)
     }
-
     /// Creates a sale. Zero-discount CASH/DEBT commits locally first;
     /// discounted CASH/DEBT and electronic payments only persist after the
     /// server accepts them.
@@ -200,6 +200,7 @@ impl SaleService {
         }
 
         let context = load_cart(session, selected, request).await?;
+        context.require_server_shift()?;
         let server_first = requires_server_first(&context);
         if server_first && !gates.online {
             return Err(PosError::new(
@@ -270,7 +271,7 @@ fn lines_have_discount(lines: &[PreparedLine]) -> bool {
 /// Compares a synced sale with the raw retry request without loading mutable
 /// cart/auth state. Ids, quantities, prices, discounts, and payments must all
 /// match the stored payload before a replay is acknowledged.
-fn request_matches_stored(
+pub(crate) fn request_matches_stored(
     existing: &LocalSale,
     stored_items: &[LocalSaleItem],
     stored_payments: &[LocalSalePayment],
@@ -361,24 +362,51 @@ async fn stored_outcome(
     })
 }
 
-struct CartContext {
-    user: LocalUser,
-    shift: LocalShift,
-    server_shift_id: String,
-    customer: Option<Customer>,
-    lines: Vec<PreparedLine>,
-    payments: Vec<PreparedPayment>,
-    subtotal: String,
-    discount: String,
-    total_amount: String,
-    paid: String,
-    change: String,
-    settlement: SaleSettlement,
+pub(crate) struct CartContext {
+    pub(crate) user: LocalUser,
+    pub(crate) shift: LocalShift,
+    pub(crate) server_shift_id: Option<String>,
+    pub(crate) customer: Option<Customer>,
+    pub(crate) lines: Vec<PreparedLine>,
+    pub(crate) payments: Vec<PreparedPayment>,
+    pub(crate) subtotal: String,
+    pub(crate) discount: String,
+    pub(crate) total_amount: String,
+    pub(crate) paid: String,
+    pub(crate) change: String,
+    pub(crate) settlement: SaleSettlement,
 }
 
 impl CartContext {
+    fn require_server_shift(&self) -> Result<(), PosError> {
+        if self.server_shift_id.is_none() {
+            return Err(PosError::new(
+                SHIFT_SYNC_REQUIRED,
+                "the open shift must sync before it can sell online",
+            ));
+        }
+        Ok(())
+    }
+
     fn into_prepared(
         self,
+        client_order_id: String,
+        client_seq: i64,
+        client_created_at: String,
+        signature: String,
+    ) -> PreparedSale {
+        self.into_prepared_for(
+            SaleSource::Online,
+            client_order_id,
+            client_seq,
+            client_created_at,
+            signature,
+        )
+    }
+
+    pub(crate) fn into_prepared_for(
+        self,
+        source: SaleSource,
         client_order_id: String,
         client_seq: i64,
         client_created_at: String,
@@ -400,13 +428,13 @@ impl CartContext {
             paid: self.paid,
             change: self.change,
             settlement: self.settlement,
-            source: SaleSource::Online,
+            source,
             signature,
         }
     }
 }
 
-async fn load_cart(
+pub(crate) async fn load_cart(
     session: &SessionManager,
     selected: &LocalUser,
     request: &SaleRequest,
@@ -435,12 +463,7 @@ async fn load_cart(
                 format!("{} has no open local shift", user.name),
             )
         })?;
-    let server_shift_id = shift.server_id.clone().ok_or_else(|| {
-        PosError::new(
-            SHIFT_SYNC_REQUIRED,
-            "the open shift must sync before it can sell online",
-        )
-    })?;
+    let server_shift_id = shift.server_id.clone();
 
     let customer = match request.customer_id.as_deref() {
         Some(customer_id) => Some(
@@ -583,7 +606,7 @@ async fn sign_prepared(
     session.sign_order(&prepared.canonical()?).await
 }
 
-fn resolve_order_id(requested: Option<&str>) -> Result<String, PosError> {
+pub(crate) fn resolve_order_id(requested: Option<&str>) -> Result<String, PosError> {
     match requested {
         Some(id) => {
             validate_order_id(id)?;
@@ -593,7 +616,7 @@ fn resolve_order_id(requested: Option<&str>) -> Result<String, PosError> {
     }
 }
 
-fn validate_order_id(id: &str) -> Result<(), PosError> {
+pub(crate) fn validate_order_id(id: &str) -> Result<(), PosError> {
     Uuid::parse_str(id)
         .map(|_| ())
         .map_err(|_| PosError::new(VALIDATION_FAILED, "clientOrderId must be a UUID"))
@@ -865,7 +888,12 @@ async fn call_create_sale(
                 payment_ref: payment.payment_ref.clone(),
             })
             .collect(),
-        shift_id: prepared.server_shift_id.clone(),
+        shift_id: prepared.server_shift_id.clone().ok_or_else(|| {
+            PosError::new(
+                SHIFT_SYNC_REQUIRED,
+                "the open shift must sync before it can sell online",
+            )
+        })?,
         signature: (!prepared.signature.is_empty()).then(|| prepared.signature.clone()),
     };
     let response = client
@@ -884,7 +912,7 @@ fn wire_payment_method(method: PaymentMethod) -> create_sale::PaymentMethod {
 }
 
 #[derive(Debug, Clone)]
-struct ServerSale {
+pub(crate) struct ServerSale {
     id: String,
     invoice_no: String,
     subtotal: String,
@@ -983,7 +1011,7 @@ fn server_status(value: create_sale::SaleStatus) -> Result<SaleStatus, PosError>
     }
 }
 
-fn prepared_write(
+pub(crate) fn prepared_write(
     prepared: &PreparedSale,
     sync_state: SyncState,
     server: Option<&ServerSale>,
@@ -1105,7 +1133,7 @@ fn prepared_write(
     }
 }
 
-async fn load_view(
+pub(crate) async fn load_view(
     repositories: &Repositories,
     client_order_id: &str,
 ) -> Result<SaleView, PosError> {
@@ -1258,6 +1286,23 @@ fn contract_drift(label: &str, value: &str) -> PosError {
 
 impl PreparedSale {
     fn canonical(&self) -> Result<Vec<u8>, PosError> {
+        let shift_id = self.server_shift_id.as_deref().ok_or_else(|| {
+            PosError::new(
+                SHIFT_SYNC_REQUIRED,
+                "the open shift must sync before it can sell online",
+            )
+        })?;
+        self.canonical_for(shift_id)
+    }
+
+    /// Offline orders sign the API `syncOfflineBatch` shape, where `shiftId` is
+    /// the client shift UUID the shift batch creates on the server. The online
+    /// canonical keeps the server shift id unchanged.
+    pub(crate) fn canonical_offline(&self) -> Result<Vec<u8>, PosError> {
+        self.canonical_for(&self.shift_id)
+    }
+
+    fn canonical_for(&self, shift_id: &str) -> Result<Vec<u8>, PosError> {
         let items: Vec<OrderItem<'_>> = self
             .lines
             .iter()
@@ -1282,7 +1327,7 @@ impl PreparedSale {
             client_order_id: &self.client_order_id,
             client_seq: &self.client_seq.to_string(),
             client_created_at: &self.client_created_at,
-            shift_id: &self.server_shift_id,
+            shift_id,
             customer_id: self.customer.as_ref().map(|customer| customer.id.as_str()),
             items: &items,
             payments: &payments,
@@ -1730,7 +1775,7 @@ mod tests {
         assert_eq!(prepared.client_seq, 1);
         assert_eq!(prepared.client_created_at, CLOCK_TIMESTAMP);
         assert_eq!(prepared.shift_id, LOCAL_SHIFT);
-        assert_eq!(prepared.server_shift_id, SERVER_SHIFT);
+        assert_eq!(prepared.server_shift_id.as_deref(), Some(SERVER_SHIFT));
         assert_eq!(prepared.user.id, CASHIER_ID);
         assert_eq!(prepared.lines[0].sku, "SKU-1");
         assert_eq!(prepared.lines[0].product_name, "Teh");
@@ -1909,6 +1954,115 @@ mod tests {
             1
         );
         assert_eq!(stock_qty(&fixture.database).await, "9");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queued_online_cash_sale_batches_with_a_later_offline_sale() {
+        const OFFLINE_ORDER_ID: &str = "01939a4c-6a5b-7c3d-8e4f-1a2b3c4d5e70";
+
+        let server = MockServer::start().await;
+        mount_http_status(&server, 503).await;
+        let mut shift = local_shift(Some(SERVER_SHIFT), ShiftStatus::Open);
+        shift.client_shift_id = SERVER_SHIFT.to_owned();
+        let fixture = fixture_with(&server, Some(ACCESS_TOKEN), Some(shift), true).await;
+
+        let online = SaleService::create_sale(
+            &client_for(&server),
+            &fixture.manager,
+            &selected(),
+            &request(Some(ORDER_ID), "1", "5000"),
+            gates(),
+        )
+        .await
+        .expect("online cash sale falls back locally");
+        assert!(!online.synced);
+
+        let offline = crate::sales::offline::OfflineSaleService::create_sale(
+            &fixture.manager,
+            &selected(),
+            &request(Some(OFFLINE_ORDER_ID), "1", "5000"),
+            SaleSource::Offline,
+        )
+        .await
+        .expect("later offline sale");
+        assert!(!offline.synced);
+
+        let batch = crate::outbox::OutboxService::build_or_resume(&fixture.manager, 50)
+            .await
+            .expect("skipping no rows must not abort the build")
+            .expect("a batch exists");
+        assert_eq!(batch.shift_count, 0);
+        assert_eq!(batch.order_count, 2);
+
+        let payload: Value = serde_json::from_str(&batch.payload_json).expect("payload");
+        assert_eq!(payload["orders"][0]["clientOrderId"], ORDER_ID);
+        assert_eq!(payload["orders"][0]["shiftId"], SERVER_SHIFT);
+        assert_eq!(payload["orders"][1]["clientOrderId"], OFFLINE_ORDER_ID);
+        assert_eq!(payload["orders"][1]["shiftId"], SERVER_SHIFT);
+
+        let repositories = Repositories::new(&fixture.database);
+        let sale = repositories
+            .sales
+            .get_sale(ORDER_ID)
+            .await
+            .expect("get online sale")
+            .expect("online sale row");
+        assert_eq!(sale.source, SaleSource::Online);
+        let items = repositories
+            .sales
+            .list_sale_items(ORDER_ID)
+            .await
+            .expect("items");
+        let payments = repositories
+            .sales
+            .list_sale_payments(ORDER_ID)
+            .await
+            .expect("payments");
+        let item_inputs: Vec<OrderItem<'_>> = items
+            .iter()
+            .map(|item| OrderItem {
+                product_id: &item.product_id,
+                product_unit_id: &item.product_unit_id,
+                qty: &item.qty,
+                unit_price: &item.unit_price,
+            })
+            .collect();
+        let payment_inputs: Vec<OrderPayment<'_>> = payments
+            .iter()
+            .map(|payment| OrderPayment {
+                method: payment.method,
+                amount: &payment.amount,
+                cash_received: payment.cash_received.as_deref(),
+                payment_ref: payment.payment_ref.as_deref(),
+            })
+            .collect();
+        let canonical = canonical_order(&OrderSigning {
+            client_order_id: &sale.client_order_id,
+            client_seq: &sale.client_seq.to_string(),
+            client_created_at: &sale.client_created_at,
+            shift_id: &sale.shift_id,
+            customer_id: None,
+            items: &item_inputs,
+            payments: &payment_inputs,
+            user_id: CASHIER_ID,
+        })
+        .expect("api canonical");
+        let signature = sale.signature.expect("online signature");
+        let (_, signature_b64) = signature.split_once(':').expect("version");
+        let (_, signature_b64) = signature_b64.split_once(':').expect("key id");
+        let verifying_key =
+            crate::crypto::verifying_key_from_b64(&fixture.public_key).expect("public key");
+        crate::crypto::verify_ed25519(&verifying_key, &canonical, signature_b64)
+            .expect("the stored online signature matches the batch shiftId");
+
+        let pending = repositories
+            .outbox
+            .list_pending(10)
+            .await
+            .expect("pending queue");
+        assert!(pending.is_empty(), "both sales joined the batch");
 
         fixture.shutdown().await;
     }

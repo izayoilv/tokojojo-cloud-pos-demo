@@ -151,6 +151,26 @@ pub struct CloseShift;
 )]
 pub struct CreateSale;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/sale.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct Sale;
+
+// The stored `sync_batches.payload_json` is exactly this operation's input, so
+// the variables are deserialized from persisted bytes on every retry.
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/sync_offline_batch.graphql",
+    variables_derives = "Debug, Clone, PartialEq, Eq, Deserialize",
+    response_derives = "Debug, Clone, PartialEq, Eq",
+    skip_serializing_none
+)]
+pub struct SyncOfflineBatch;
+
 #[cfg(test)]
 mod tests {
     fn operation_attribute(source: &str, marker: &str) -> String {

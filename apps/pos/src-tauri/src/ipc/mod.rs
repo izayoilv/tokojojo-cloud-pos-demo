@@ -41,6 +41,9 @@ pub struct AppState {
     data_dir: PathBuf,
     config: RuntimeConfig,
     terminal: Mutex<TerminalState>,
+    sync_wake: tokio::sync::Notify,
+    sync_serial: tokio::sync::Mutex<()>,
+    sync_backoff: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl AppState {
@@ -63,6 +66,52 @@ impl AppState {
                 pos_state,
                 reason: initial_reason(pos_state).map(str::to_owned),
             }),
+            sync_wake: tokio::sync::Notify::new(),
+            sync_serial: tokio::sync::Mutex::new(()),
+            sync_backoff: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// Wakes the background sync task after an unlock, login, or manual sync.
+    ///
+    /// `notify_one` stores one permit when the task is not sleeping yet, so a
+    /// wake that races the loop is not lost.
+    pub(crate) fn notify_sync(&self) {
+        self.sync_wake.notify_one();
+    }
+
+    pub(crate) async fn wait_for_sync_wake(&self) {
+        self.sync_wake.notified().await;
+    }
+
+    /// Serializes manual and background sync passes. Held only while a pass
+    /// runs, never while waiting for one.
+    pub(crate) async fn sync_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.sync_serial.lock().await
+    }
+
+    /// Delays the next background sync pass after an application-level
+    /// backpressure response. Transport failures are owned by the health
+    /// monitor instead.
+    pub(crate) async fn record_sync_backoff(&self, delay: std::time::Duration) {
+        let mut backoff = self.sync_backoff.lock().await;
+        *backoff = Some(tokio::time::Instant::now() + delay);
+    }
+
+    pub(crate) async fn clear_sync_backoff(&self) {
+        *self.sync_backoff.lock().await = None;
+    }
+
+    /// Returns the remaining backoff, clearing an expired deadline.
+    pub(crate) async fn sync_backoff_remaining(&self) -> Option<std::time::Duration> {
+        let mut backoff = self.sync_backoff.lock().await;
+        let deadline = backoff.as_ref()?;
+        let now = tokio::time::Instant::now();
+        if *deadline > now {
+            Some(*deadline - now)
+        } else {
+            *backoff = None;
+            None
         }
     }
 
@@ -188,6 +237,8 @@ impl AppState {
             rejected: 0,
             quarantine: Vec::new(),
             rejected_items: Vec::new(),
+            queue_warning: false,
+            queue_blocked: false,
             device_status: auth.device_status,
             server_time: auth.server_time,
             offline_expires_at: auth.offline_expires_at,
@@ -225,6 +276,9 @@ impl AppState {
                 message: issue.message,
             })
             .collect();
+        let limits = crate::outbox::limits::check(&repositories, self.data_dir()).await?;
+        status.queue_warning = limits.warn;
+        status.queue_blocked = limits.blocked;
         Ok(status)
     }
 }
