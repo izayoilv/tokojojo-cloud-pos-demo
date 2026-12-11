@@ -50,6 +50,7 @@ import {
 import { cartTotals, paymentMethodsFor } from "../lib/posCalc";
 
 export const PENDING_ORDER_STORAGE_KEY = "pos.pendingClientOrderId";
+const PENDING_ORDER_TOMBSTONE = "tombstone";
 
 export const pendingOrderStorageKey = (userId: string, shiftId: string) =>
   `${PENDING_ORDER_STORAGE_KEY}.${userId}.${shiftId}`;
@@ -96,13 +97,32 @@ const clearedOrderKeys = new Set<string>();
 const readPendingOrder = (key: string): PendingOrder | null => {
   const memory = memoryPendingOrders.get(key) ?? null;
   if (memoryOnlyOrderKeys.has(key)) return memory;
-  if (clearedOrderKeys.has(key)) return null;
 
   const store = storage();
+  if (clearedOrderKeys.has(key)) {
+    if (store) {
+      try {
+        store.removeItem(key);
+        clearedOrderKeys.delete(key);
+      } catch {
+        // Keep the in-memory tombstone when storage refuses the removal.
+      }
+    }
+    return null;
+  }
+
   if (!store) return memory;
   try {
     const raw = store.getItem(key);
     if (!raw) return null;
+    if (raw === PENDING_ORDER_TOMBSTONE) {
+      try {
+        store.removeItem(key);
+      } catch {
+        clearedOrderKeys.add(key);
+      }
+      return null;
+    }
     const parsed = JSON.parse(raw) as Partial<PendingOrder>;
     if (
       typeof parsed.clientOrderId !== "string" ||
@@ -149,7 +169,12 @@ const clearPendingOrder = (key: string) => {
     store.removeItem(key);
     clearedOrderKeys.delete(key);
   } catch {
-    // Keep the tombstone so a stale stored value cannot be resurrected.
+    try {
+      store.setItem(key, PENDING_ORDER_TOMBSTONE);
+    } catch {
+      // Both storage operations failed; the in-memory tombstone is the last
+      // resort for this process.
+    }
   }
 };
 
@@ -353,6 +378,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     setErrorCode(null);
   };
 
+  /// Clears the surfaced unresolved server-first order after the cashier
+  /// confirms it should be abandoned. `pendingOrder` is the conflict surface;
+  /// the payment screen owns the confirmation control.
   const discardPendingOrder = () => {
     const key = currentPendingKey();
     if (key) clearPendingOrder(key);
@@ -464,10 +492,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   };
 
   const selectUserInternal = async (id: string) => {
+    if (id === session()?.id) return session();
     lockTransition = false;
     const previousSessionId = session()?.id ?? null;
-    clearSaleScopedState();
-    sessionEpoch += 1;
     const epoch = sessionEpoch;
     pendingSelectionId = id;
     let view: PosUserView;
@@ -487,6 +514,10 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     }
     const user = mapUser(view);
     const mapped = current ? mapShift(current) : null;
+    if (previousSessionId !== user.id) {
+      sessionEpoch += 1;
+      clearSaleScopedState();
+    }
     batch(() => {
       setSelectedUser(user);
       setSession(user);
@@ -1450,39 +1481,47 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         clearPendingOrderIfOwned(pendingKey, submittedOrderId);
         syncPendingOrderState();
       }
-      if (
-        epoch !== sessionEpoch ||
-        session()?.id !== ownerSession.id ||
-        shift()?.id !== ownerShift.id
-      ) {
-        return null;
-      }
 
       const sale = mapSale(outcome.sale);
-      batch(() => {
+      const ownerStillActive =
+        session()?.id === ownerSession.id && shift()?.id === ownerShift.id;
+      const terminalLocked = session() === null;
+
+      if (!ownerStillActive && !terminalLocked) {
         setSales((current) => [
           sale,
           ...current.filter(
             (item) => item.clientOrderId !== sale.clientOrderId,
           ),
         ]);
-        setReceipt(sale);
-        setReceiptPrint(null);
-        setCart([]);
-        clearTransientPayment();
-        setError(null);
-        setErrorCode(null);
-        setScreen("RECEIPT");
-        setShift((current) =>
-          current
-            ? {
-                ...current,
-                expectedCash:
-                  (current.expectedCash ?? current.openingCash) + cashPaid,
-              }
-            : current,
-        );
-      });
+      } else {
+        batch(() => {
+          setSales((current) => [
+            sale,
+            ...current.filter(
+              (item) => item.clientOrderId !== sale.clientOrderId,
+            ),
+          ]);
+          setReceipt(sale);
+          setReceiptPrint(null);
+          setCart([]);
+          clearTransientPayment();
+          setError(null);
+          setErrorCode(null);
+          if (ownerStillActive) {
+            setScreen("RECEIPT");
+          }
+          setShift((current) =>
+            current
+              ? {
+                  ...current,
+                  expectedCash:
+                    (current.expectedCash ?? current.openingCash) + cashPaid,
+                }
+              : current,
+          );
+        });
+      }
 
       try {
         await loadProductsInternal();
