@@ -8,6 +8,7 @@ import type { CatalogEvent } from "./bindings/CatalogEvent";
 import type { CatalogSyncOutcome } from "./bindings/CatalogSyncOutcome";
 import type { CustomerInputView } from "./bindings/CustomerInputView";
 import type { CustomerView } from "./bindings/CustomerView";
+import type { DiscardPendingReturnView } from "./bindings/DiscardPendingReturnView";
 import type { EnrollmentView } from "./bindings/EnrollmentView";
 import type { LocalSettingsUpdateView } from "./bindings/LocalSettingsUpdateView";
 import type { LocalSettingsView } from "./bindings/LocalSettingsView";
@@ -78,6 +79,7 @@ export type IpcCommandArgs = {
   create_sale_return: { request: SaleReturnRequestView };
   pending_return: { saleId: string };
   refresh_sale: { saleId: string };
+  discard_pending_return: { saleId: string };
   void_sale: { clientOrderId: string; reason: string };
   receipt: { clientOrderId: string };
   sales: { filter?: SalesFilterView };
@@ -111,6 +113,7 @@ export type IpcCommandResults = {
   create_sale_return: SaleMutationOutcome;
   pending_return: PendingReturnView | null;
   refresh_sale: SaleView;
+  discard_pending_return: DiscardPendingReturnView;
   void_sale: SaleMutationOutcome;
   receipt: ReceiptPrintView;
   sales: SalesPageView;

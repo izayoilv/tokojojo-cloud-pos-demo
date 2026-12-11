@@ -57,7 +57,10 @@ export function HistoryScreen() {
   const [returnMethod, setReturnMethod] = createSignal<PaymentRail>("CASH");
   const [pendingReturnView, setPendingReturnView] =
     createSignal<PendingReturnView | null>(null);
+  const [detailPending, setDetailPending] =
+    createSignal<PendingReturnView | null>(null);
   const [pendingLoading, setPendingLoading] = createSignal(false);
+  const [abandonOpen, setAbandonOpen] = createSignal(false);
   const [voidReason, setVoidReason] = createSignal("");
   const [actionNotice, setActionNotice] = createSignal<string | null>(null);
   const [actionError, setActionError] = createSignal<string | null>(null);
@@ -170,6 +173,20 @@ export function HistoryScreen() {
         (item.serverItemId ? returnedQty(sale, item.serverItemId) : 0),
     );
 
+  createEffect(() => {
+    const sale = selected();
+    const manager = isManager();
+    const saleId = sale?.clientOrderId ?? null;
+    setDetailPending(null);
+    if (!saleId || !manager) return;
+    void (async () => {
+      const pending = await pos.actions.pendingReturn(saleId);
+      if (selected()?.clientOrderId === saleId) {
+        setDetailPending(pending);
+      }
+    })();
+  });
+
   const typedActionError = () => {
     const message = actionError() ?? pos.state.error();
     if (!message) return null;
@@ -186,11 +203,12 @@ export function HistoryScreen() {
     setReturnReason(pending.reason);
     setReturnMethod(pending.refundMethod ?? "QRIS");
     setPendingReturnView(pending);
+    setDetailPending(pending);
   };
 
   const openReturn = async () => {
     const sale = selected();
-    if (!sale || !canAct(sale)) return;
+    if (!sale) return;
     setPendingLoading(true);
     setActionError(null);
     setActionNotice(null);
@@ -202,13 +220,17 @@ export function HistoryScreen() {
     }
     if (pending) {
       applyPendingReturn(sale, pending);
-    } else {
+    } else if (canAct(sale)) {
       const defaults: Record<string, string> = {};
       for (const item of sale.items) defaults[item.id] = "0";
       setReturnQty(defaults);
       setReturnReason("");
       setReturnMethod(hasOpenShift() ? "CASH" : "QRIS");
       setPendingReturnView(null);
+      setDetailPending(null);
+    } else {
+      setPendingLoading(false);
+      return;
     }
     setPendingLoading(false);
     setReturnOpen(true);
@@ -264,10 +286,12 @@ export function HistoryScreen() {
         applyPendingReturn(sale, current);
       } else {
         setPendingReturnView(null);
+        setDetailPending(null);
       }
       return;
     }
     setPendingReturnView(null);
+    setDetailPending(null);
     setReturnOpen(false);
     setActionNotice(outcome.warning ?? "Retur berhasil disimpan.");
   };
@@ -289,8 +313,36 @@ export function HistoryScreen() {
       return;
     }
     setPendingReturnView(null);
+    setDetailPending(null);
     setReturnOpen(false);
     setActionNotice("Retur sudah ada di server. Riwayat dan stok diperbarui.");
+  };
+
+  const openAbandon = () => {
+    if (!detailPending() && !pendingReturnView()) return;
+    setActionError(null);
+    setActionNotice(null);
+    pos.actions.clearError();
+    setAbandonOpen(true);
+  };
+
+  const confirmAbandon = async () => {
+    const sale = selected();
+    if (!sale) return;
+    const outcome = await pos.actions.discardPendingReturn(sale.clientOrderId);
+    if (!outcome) {
+      setActionError(pos.state.error() ?? "Abandon retur gagal.");
+      return;
+    }
+    setAbandonOpen(false);
+    setReturnOpen(false);
+    setPendingReturnView(null);
+    setDetailPending(null);
+    setActionNotice(
+      outcome.applied
+        ? "Retur sudah ada di server. Riwayat dan stok diperbarui."
+        : "Retur tertunda dibuang. Upaya sebelumnya mungkin masih diproses server.",
+    );
   };
 
   const openVoid = () => {
@@ -619,6 +671,39 @@ export function HistoryScreen() {
               </div>
 
               <div class="min-h-0 flex-1 overflow-y-auto p-3">
+                <Show when={detailPending()}>
+                  {(pending) => (
+                    <div class="mb-3 rounded-[6px] border border-warning/30 bg-warning-soft px-2.5 py-2">
+                      <p class="text-sm font-bold text-warning">
+                        Retur tertunda tersimpan
+                      </p>
+                      <p class="text-sm text-warning">
+                        {pending().reason} · {pending().items.length} item. Form
+                        akan dibekukan agar retry memakai payload yang sama.
+                      </p>
+                      <div class="mt-2 flex flex-wrap gap-1.5">
+                        <Button size="lg" onClick={() => void openReturn()}>
+                          Retry pending
+                        </Button>
+                        <Button
+                          size="lg"
+                          onClick={() => void refreshPendingReturn()}
+                          disabled={pos.state.busy()}
+                        >
+                          Refresh sale
+                        </Button>
+                        <Button
+                          size="lg"
+                          variant="soft-danger"
+                          onClick={openAbandon}
+                          disabled={pos.state.busy()}
+                        >
+                          Abandon pending
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </Show>
                 <div class="text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                   Item
                 </div>
@@ -977,6 +1062,14 @@ export function HistoryScreen() {
                   >
                     Refresh sale
                   </Button>
+                  <Button
+                    size="lg"
+                    variant="soft-danger"
+                    onClick={openAbandon}
+                    disabled={pos.state.busy()}
+                  >
+                    Abandon pending
+                  </Button>
                 </Show>
                 <Button
                   type="submit"
@@ -994,6 +1087,51 @@ export function HistoryScreen() {
             </form>
           )}
         </Show>
+      </Modal>
+
+      <Modal
+        open={abandonOpen()}
+        onOpenChange={(open) => {
+          setAbandonOpen(open);
+          if (!open) {
+            setActionError(null);
+            pos.actions.clearError();
+          }
+        }}
+        title="Abandon pending return"
+        description={selected()?.invoiceNo ?? selected()?.localNo}
+        size="sm"
+      >
+        <p class="rounded-[6px] bg-danger-soft px-2.5 py-2 text-sm font-semibold text-danger">
+          Peringatan: upaya retur sebelumnya mungkin masih diproses server.
+          Abandon hanya membuang retur tertunda di perangkat ini dan dapat
+          membuat refund ganda jika upaya sebelumnya tetap berhasil.
+        </p>
+        <Show when={typedActionError()}>
+          <p
+            role="alert"
+            class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-bold text-danger"
+          >
+            {typedActionError()}
+          </p>
+        </Show>
+        <div class="mt-4 flex justify-end gap-1.5">
+          <Button
+            size="lg"
+            onClick={() => setAbandonOpen(false)}
+            disabled={pos.state.busy()}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="danger"
+            size="lg"
+            onClick={() => void confirmAbandon()}
+            disabled={pos.state.busy()}
+          >
+            Abandon pending
+          </Button>
+        </div>
       </Modal>
 
       <Modal

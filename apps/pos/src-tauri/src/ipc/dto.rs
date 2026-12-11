@@ -394,6 +394,16 @@ pub struct PendingReturnItemView {
     pub qty: String,
 }
 
+/// Result of explicitly abandoning a local return attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct DiscardPendingReturnView {
+    /// True when the server already contains the pending return.
+    pub applied: bool,
+    pub sale: SaleView,
+}
+
 /// The persisted return attempt, without its server idempotency key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -630,7 +640,7 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 46] = [
+    const REQUIRED_BINDINGS: [&str; 47] = [
         "AppBootstrap",
         "PinLockoutView",
         "AuthSessionView",
@@ -654,6 +664,7 @@ mod tests {
         "SaleMutationOutcome",
         "PendingReturnView",
         "PendingReturnItemView",
+        "DiscardPendingReturnView",
         "SalesFilterView",
         "SalesPageView",
         "StateEvent",
@@ -679,7 +690,7 @@ mod tests {
         "RotatedKey",
     ];
 
-    const COMMAND_BINDINGS: [&str; 25] = [
+    const COMMAND_BINDINGS: [&str; 26] = [
         "AppBootstrap",
         "EnrollmentView",
         "AuthOutcome",
@@ -697,6 +708,7 @@ mod tests {
         "SaleReturnRequestView",
         "SaleMutationOutcome",
         "PendingReturnView",
+        "DiscardPendingReturnView",
         "SaleOutcome",
         "ReceiptPrintView",
         "SalesFilterView",
@@ -750,6 +762,7 @@ mod tests {
             .expect("export SaleMutationOutcome");
         PendingReturnView::export_all(config).expect("export PendingReturnView");
         PendingReturnItemView::export_all(config).expect("export PendingReturnItemView");
+        DiscardPendingReturnView::export_all(config).expect("export DiscardPendingReturnView");
         SalesFilterView::export_all(config).expect("export SalesFilterView");
         SalesPageView::export_all(config).expect("export SalesPageView");
         crate::ipc::events::StateEvent::export_all(config).expect("export StateEvent");

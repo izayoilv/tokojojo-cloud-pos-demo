@@ -19,6 +19,7 @@ import type { AuthOutcome } from "../lib/bindings/AuthOutcome";
 import type { CatalogEvent } from "../lib/bindings/CatalogEvent";
 import type { CatalogSyncOutcome } from "../lib/bindings/CatalogSyncOutcome";
 import type { CustomerInputView } from "../lib/bindings/CustomerInputView";
+import type { DiscardPendingReturnView } from "../lib/bindings/DiscardPendingReturnView";
 import type { EnrollmentView } from "../lib/bindings/EnrollmentView";
 import type { LocalSettingsUpdateView } from "../lib/bindings/LocalSettingsUpdateView";
 import type { PendingReturnView } from "../lib/bindings/PendingReturnView";
@@ -1672,6 +1673,24 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     }
   };
 
+  const discardPendingReturn = async (
+    saleId: string,
+  ): Promise<DiscardPendingReturnView | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const outcome = await ipc.invoke("discard_pending_return", { saleId });
+      applySaleView(outcome.sale);
+      await loadProductsInternal().catch(() => undefined);
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const voidSale = async (
     clientOrderId: string,
     reason: string,
@@ -1851,6 +1870,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       createSaleReturn,
       pendingReturn,
       refreshSale,
+      discardPendingReturn,
       voidSale,
       syncNow,
       retryQuarantine,

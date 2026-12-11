@@ -32,8 +32,8 @@ use crate::db::repos::users::LocalUser;
 use crate::error::{AUTH_REQUIRED, BLOCKED, PosError, SALE_BLOCKED, SESSION_LOCKED, SHIFT_BLOCKED};
 use crate::ipc::AppState;
 use crate::ipc::dto::{
-    AppBootstrap, ConnectionState, CustomerInputView, CustomerView, EnrollmentView,
-    LocalSettingsUpdateView, LocalSettingsView, PaymentMethod as PaymentMethodView,
+    AppBootstrap, ConnectionState, CustomerInputView, CustomerView, DiscardPendingReturnView,
+    EnrollmentView, LocalSettingsUpdateView, LocalSettingsView, PaymentMethod as PaymentMethodView,
     PendingReturnView, PosErrorView, PosUserView, ProductUnitView, ProductView, SaleRequestView,
     SaleReturnRequestView, SaleView, SalesFilterView, SalesPageView, ShiftView, SyncStatusView,
     TextScale, Theme,
@@ -615,6 +615,25 @@ pub async fn refresh_sale_impl(state: &AppState, sale_id: &str) -> Result<SaleVi
     }
     match ReturnService::refresh_sale(state.client(), state.session(), sale_id).await {
         Ok(sale) => Ok(sale),
+        Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
+    }
+}
+
+pub async fn discard_pending_return_impl(
+    state: &AppState,
+    sale_id: &str,
+) -> Result<DiscardPendingReturnView, PosError> {
+    let selected = selected_user(state).await?;
+    crate::auth::acting::ActingUser::for_return_read(&selected)?;
+    let auth = state.auth_view().await;
+    if !return_gates(state, &auth).online {
+        return Err(PosError::new(
+            SALE_BLOCKED,
+            "discarding a pending return requires an online terminal",
+        ));
+    }
+    match ReturnService::discard_pending_return(state.client(), state.session(), sale_id).await {
+        Ok(outcome) => Ok(outcome),
         Err(error) => Err(map_cashier_api_error(state, &selected, error).await),
     }
 }
@@ -1321,6 +1340,30 @@ pub async fn refresh_sale(
             &app,
             &SaleOutcome {
                 sale: sale.clone(),
+                duplicate: false,
+                synced: true,
+            },
+        );
+        events::emit_store_catalog(&app, state.inner()).await;
+    }
+    result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn discard_pending_return(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sale_id: String,
+) -> Result<DiscardPendingReturnView, PosErrorView> {
+    let result = discard_pending_return_impl(state.inner(), &sale_id).await;
+    events::emit_state(&app, state.inner());
+    events::emit_auth(&app, state.inner()).await;
+    events::emit_sync(&app, state.inner()).await;
+    if let Ok(outcome) = &result {
+        events::emit_sale(
+            &app,
+            &SaleOutcome {
+                sale: outcome.sale.clone(),
                 duplicate: false,
                 synced: true,
             },
@@ -5528,6 +5571,130 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ambiguous_response_keeps_pending_and_retry_reuses_the_key() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-7").await;
+        let item_id = format!("{order_id}-item-1");
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation CreateSaleReturn"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"createSaleReturn": {"id": "return-1"}}
+            })))
+            .mount(&server)
+            .await;
+        let first = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect_err("unreadable success response");
+        assert_eq!(first.code, crate::api::error::API_INVALID_RESPONSE);
+        let key = pending_return_key(&fixture, &order_id)
+            .await
+            .expect("ambiguous error keeps the pending key");
+
+        server.reset().await;
+        mount_return_mutation(&server, keyed_return_summary_json(&key)).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(&key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        let outcome = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect("same-payload retry");
+        let requests = server.received_requests().await.expect("requests");
+        let request = request_with_body(&requests, "mutation CreateSaleReturn");
+        let body: Value = serde_json::from_slice(&request.body).expect("return body");
+        assert_eq!(
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str),
+            Some(key.as_str())
+        );
+        assert_eq!(outcome.sale.returns.len(), 1);
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn local_mirror_failure_after_the_mutation_keeps_pending() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-pending-8").await;
+        let item_id = format!("{order_id}-item-1");
+        let update_order = order_id.clone();
+        fixture
+            .database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sales SET returns_json = ?1 WHERE client_order_id = ?2",
+                    rusqlite::params![r#"{"bad":true}"#, update_order],
+                )
+            })
+            .await
+            .expect("corrupt returns_json");
+        mount_return_mutation(&server, return_summary_json()).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("query Sale"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let first = create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect_err("local mirror parse failure");
+        assert_eq!(first.code, crate::error::DB_QUERY_FAILED);
+        let key = pending_return_key(&fixture, &order_id)
+            .await
+            .expect("mirror failure keeps the pending key");
+
+        server.reset().await;
+        let fix_order = order_id.clone();
+        fixture
+            .database
+            .connection()
+            .call(move |connection| {
+                connection.execute(
+                    "UPDATE sales SET returns_json = '[]' WHERE client_order_id = ?1",
+                    rusqlite::params![fix_order],
+                )
+            })
+            .await
+            .expect("repair returns_json");
+        mount_return_mutation(&server, keyed_return_summary_json(&key)).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(&key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect("same-payload retry");
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn pending_return_view_exposes_the_payload_without_the_key() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, true).await;
@@ -5625,26 +5792,93 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_stock_refresh_keeps_a_retry_marker() {
+    async fn discard_pending_return_reports_applied_and_clears_the_key() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, true).await;
-        seed_catalog(&fixture.database).await;
-        seed_stock(&fixture, "10").await;
-        seed_user(&fixture, &local_user("owner-1", "Owner", UserRole::Owner)).await;
-        select_user(&fixture, "owner-1").await;
-        seed_shift(
+        let order_id = seed_return_ready(&fixture, "sale-discard-1").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000f1";
+        seed_pending_return(
             &fixture,
-            &local_shift("shift-1", Some("server-shift-1"), "owner-1"),
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
         )
         .await;
-        let order_id = seed_return_sale(
-            &fixture,
-            "sale-return-1",
-            &[Some("server-item-1")],
-            true,
-            Some("server-sale-1"),
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(key)]),
+                None,
+                None,
+            ),
         )
         .await;
+        mount_stock_refresh(&server).await;
+
+        let outcome = discard_pending_return_impl(&fixture.state, &order_id)
+            .await
+            .expect("discard applied pending");
+        assert!(outcome.applied);
+        assert_eq!(outcome.sale.returns.len(), 1);
+        assert_eq!(outcome.sale.refunded_amount, "5000");
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+        let balance = Repositories::new(&fixture.database)
+            .stock
+            .get_stock_balance("product-1", StockLocation::Store)
+            .await
+            .expect("stock")
+            .expect("store balance");
+        assert_eq!(balance.qty, "8");
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn discard_pending_return_uncommitted_clears_and_allows_voided_sales() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-discard-2").await;
+        let item_id = format!("{order_id}-item-1");
+        let key = "018f5a2e-0000-7000-8000-0000000000f2";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "VOIDED",
+                json!([]),
+                Some(SERVER_TIME),
+                Some("salah input"),
+            ),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+
+        let outcome = discard_pending_return_impl(&fixture.state, &order_id)
+            .await
+            .expect("discard uncommitted pending on a voided sale");
+        assert!(!outcome.applied);
+        assert_eq!(outcome.sale.status, crate::ipc::dto::SaleStatus::Voided);
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stock_refresh_failure_keeps_pending_and_retry_reuses_key() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-return-1").await;
+        let item_id = format!("{order_id}-item-1");
 
         mount_return_mutation(&server, return_summary_json()).await;
         mount_sale_query(
@@ -5659,31 +5893,40 @@ mod tests {
         )
         .await;
 
-        let outcome = create_sale_return_impl(
-            &fixture.state,
-            &return_request(&order_id, &format!("{order_id}-item-1")),
-        )
-        .await
-        .expect("return succeeds without stock");
-        assert!(outcome.sale.mirror_refresh_pending);
-        assert!(
-            outcome
-                .warning
-                .as_deref()
-                .is_some_and(|warning| warning.contains("Stok belum diperbarui"))
-        );
+        create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect_err("stock refresh failure is ambiguous");
+        let key = pending_return_key(&fixture, &order_id)
+            .await
+            .expect("stock failure keeps the pending key");
 
+        server.reset().await;
+        mount_return_mutation(&server, keyed_return_summary_json(&key)).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(
+                &order_id,
+                "COMPLETED",
+                json!([keyed_return_summary_json(&key)]),
+                None,
+                None,
+            ),
+        )
+        .await;
         mount_stock_refresh(&server).await;
-        sales_impl(&fixture.state, None)
+
+        create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
             .await
-            .expect("history retries stock");
-        let stored = Repositories::new(&fixture.database)
-            .sales
-            .get_sale(&order_id)
-            .await
-            .expect("sale")
-            .expect("sale row");
-        assert!(!stored.mirror_refresh_pending);
+            .expect("retry after stock recovers");
+        let requests = server.received_requests().await.expect("requests");
+        let request = request_with_body(&requests, "mutation CreateSaleReturn");
+        let body: Value = serde_json::from_slice(&request.body).expect("return body");
+        assert_eq!(
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str),
+            Some(key.as_str())
+        );
+        assert_eq!(pending_return_key(&fixture, &order_id).await, None);
         let balance = Repositories::new(&fixture.database)
             .stock
             .get_stock_balance("product-1", StockLocation::Store)

@@ -560,6 +560,139 @@ describe("online returns and voids", () => {
     expect(findButton(document.body, "Simpan retur")).toBeDefined();
   });
 
+  it("offers pending actions on a voided sale", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("pending_return", () => pendingReturnView());
+    const sale = returnableSale({
+      status: "VOIDED",
+      voidedAt: "2026-12-11T10:06:00.000Z",
+      voidReason: "salah input",
+    });
+    const { root } = await openHistory(ipc, sale);
+
+    click(root.querySelector('[data-sale-id="sale-1"]')!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Retur tertunda tersimpan"),
+    );
+    expect(findButton(root, "Retry pending")).toBeDefined();
+    expect(findButton(root, "Refresh sale")).toBeDefined();
+    expect(findButton(root, "Abandon pending")).toBeDefined();
+  });
+
+  it("requires confirmation before abandoning and reports an applied return", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = pendingReturnView();
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("discard_pending_return", () => {
+      pending = null;
+      return { applied: true, sale: partiallyReturnedSale() };
+    });
+    const { root, store } = await openHistory(ipc, returnableSale());
+
+    click(root.querySelector('[data-sale-id="sale-1"]')!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Retur tertunda tersimpan"),
+    );
+    click(findButton(root, "Abandon pending")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "upaya retur sebelumnya mungkin masih diproses server",
+      ),
+    );
+    expect(
+      ipc.calls.filter((entry) => entry.command === "discard_pending_return"),
+    ).toHaveLength(0);
+
+    const dialog = document.querySelector('[role="dialog"]')!;
+    click(findButton(dialog, "Abandon pending")!);
+    await vi.waitFor(() => {
+      const call = ipc.calls
+        .filter((entry) => entry.command === "discard_pending_return")
+        .at(-1);
+      expect(call?.args).toEqual({ saleId: "sale-1" });
+    });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Retur sudah ada di server. Riwayat dan stok diperbarui.",
+      ),
+    );
+    expect(store.state.sales()).toHaveLength(1);
+    expect(store.state.sales()[0]?.refundedAmount).toBe(20000);
+    expect(store.state.sales()[0]?.returns).toHaveLength(1);
+    expect(root.textContent).not.toContain("Retur tertunda tersimpan");
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(findButton(document.body, "Simpan retur")).toBeDefined();
+  });
+
+  it("abandons an uncommitted pending return and allows a new return", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = pendingReturnView();
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("discard_pending_return", () => {
+      pending = null;
+      return { applied: false, sale: returnableSale() };
+    });
+    ipc.setHandler("create_sale_return", () => ({
+      sale: partiallyReturnedSale(),
+      warning: null,
+    }));
+    const { root, store } = await openHistory(ipc, returnableSale());
+
+    click(root.querySelector('[data-sale-id="sale-1"]')!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Retur tertunda tersimpan"),
+    );
+    click(findButton(root, "Abandon pending")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("mungkin masih diproses"),
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    click(findButton(dialog, "Abandon pending")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Retur tertunda dibuang. Upaya sebelumnya mungkin masih diproses server.",
+      ),
+    );
+    expect(pending).toBeNull();
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
+    );
+    setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "1");
+    setTextarea(
+      document.body.querySelector('[aria-label="Alasan retur"]')!,
+      "retur baru",
+    );
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() => {
+      const call = ipc.calls
+        .filter((entry) => entry.command === "create_sale_return")
+        .at(-1);
+      expect(call?.args).toEqual({
+        request: {
+          clientOrderId: "sale-1",
+          items: [{ saleItemId: "item-1", qty: "1" }],
+          reason: "retur baru",
+          refundMethod: "CASH",
+        },
+      });
+    });
+    await vi.waitFor(() =>
+      expect(store.state.sales()[0]?.refundedAmount).toBe(20000),
+    );
+  });
+
   it("subtracts prior returns from the remaining quantity", async () => {
     const ipc = createFakeIpc();
     const sale = returnableSale({

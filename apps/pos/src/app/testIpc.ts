@@ -274,6 +274,10 @@ export function createFakeIpc(): FakeIpc {
     }),
     pending_return: () => null,
     refresh_sale: () => testSaleView(),
+    discard_pending_return: () => ({
+      applied: false,
+      sale: testSaleView(),
+    }),
     void_sale: () => ({
       sale: testSaleView({ status: "VOIDED" }),
       warning: null,

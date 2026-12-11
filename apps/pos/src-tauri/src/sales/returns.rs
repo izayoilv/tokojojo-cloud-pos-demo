@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use crate::api::ApiClient;
 use crate::api::error::{
-    API_INVALID_RESPONSE, CONFLICT, NOT_FOUND, SYNC_REQUIRED, VALIDATION_FAILED,
+    API_INVALID_RESPONSE, CONFLICT, FORBIDDEN, NOT_FOUND, SHIFT_NOT_FOUND, SYNC_REQUIRED,
+    UNAUTHENTICATED, VALIDATION_FAILED,
 };
 use crate::api::operations::{
     CreateSaleReturn, Sale as SaleQuery, VoidSale, create_sale_return, sale, void_sale,
@@ -199,6 +200,7 @@ impl ReturnService {
         )
         .await?;
 
+        let mut mutation_committed = false;
         let result = async {
             let mapping =
                 resolve_server_items(client, session, &repositories, &sale, &local_items).await?;
@@ -246,6 +248,7 @@ impl ReturnService {
             let (_, raw) = client
                 .graphql_with_raw::<CreateSaleReturn>(&context, variables)
                 .await?;
+            mutation_committed = true;
             let return_summary = parse_created_return(raw)?;
             if return_summary.sale_id != server_id {
                 return Err(invalid_response(
@@ -279,23 +282,10 @@ impl ReturnService {
             if !applied {
                 let minimal =
                     minimal_return_update(session, &sale, &return_summary.summary, &mapping)?;
-                if let Err(error) = repositories.sales.apply_mirror(&minimal).await {
-                    warnings.push(format!(
-                        "Mirror retur lokal gagal disimpan: {}",
-                        error.message
-                    ));
-                }
+                repositories.sales.apply_mirror(&minimal).await?;
             }
 
-            mark_stock_refresh_failure(
-                session,
-                &repositories,
-                &sale.client_order_id,
-                applied,
-                CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await,
-                &mut warnings,
-            )
-            .await;
+            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await?;
 
             let view = load_sale_view(&repositories, &sale.client_order_id).await?;
             Ok(SaleMutationOutcome {
@@ -320,7 +310,8 @@ impl ReturnService {
                 Ok(outcome)
             }
             Err(error) => {
-                if !error.retryable
+                if !mutation_committed
+                    && pending_cleanup_is_definitive(&error)
                     && let Err(cleanup) = repositories
                         .returns
                         .delete_pending(&sale.client_order_id)
@@ -397,6 +388,56 @@ impl ReturnService {
             );
         }
         load_sale_view(&repositories, sale_id).await
+    }
+
+    /// Explicitly discards a pending return after refreshing the server state.
+    ///
+    /// The operator accepts that an earlier POST may still be processing, so
+    /// the local key is always dropped. `applied` reports whether the server
+    /// already contained that return; the sale mirror is updated either way.
+    pub async fn discard_pending_return(
+        client: &ApiClient,
+        session: &SessionManager,
+        sale_id: &str,
+    ) -> Result<crate::ipc::dto::DiscardPendingReturnView, PosError> {
+        let database = session.database().await?;
+        let repositories = Repositories::new(&database);
+        let sale = repositories
+            .sales
+            .get_sale(sale_id)
+            .await?
+            .ok_or_else(|| PosError::new(NOT_FOUND, "the sale was not found"))?;
+        if sale.sync_state != SyncState::Synced || sale.server_id.is_none() {
+            return Err(sync_required());
+        }
+        let server_id = sale.server_id.clone().ok_or_else(sync_required)?;
+        let remote = fetch_remote_sale(client, session, &server_id).await?;
+        apply_remote_mirror(session, &repositories, &sale, &remote).await?;
+
+        let pending = repositories.returns.load_pending(sale_id).await?;
+        let applied = pending.as_ref().is_some_and(|pending| {
+            remote.returns.iter().any(|sale_return| {
+                sale_return.client_return_id.as_deref() == Some(pending.client_return_id.as_str())
+            })
+        });
+        if pending.is_some() {
+            repositories.returns.delete_pending(sale_id).await?;
+        }
+
+        if let Err(error) =
+            CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
+        {
+            tracing::warn!(
+                code = error.code,
+                sale_id,
+                "stock refresh after discarding a pending return failed"
+            );
+        }
+        let view = load_sale_view(&repositories, sale_id).await?;
+        Ok(crate::ipc::dto::DiscardPendingReturnView {
+            applied,
+            sale: view,
+        })
     }
 
     /// Voids a sale on the server and mirrors the resulting status.
@@ -646,6 +687,23 @@ fn with_warning(mut outcome: SaleMutationOutcome, warning: String) -> SaleMutati
         None => warning,
     });
     outcome
+}
+
+/// Only a rejection that proves the server did not commit the return may clear
+/// the pending key. Everything else stays retryable because a POST may have
+/// committed before its response was lost or locally applied.
+fn pending_cleanup_is_definitive(error: &PosError) -> bool {
+    matches!(
+        error.code,
+        VALIDATION_FAILED
+            | CONFLICT
+            | NOT_FOUND
+            | FORBIDDEN
+            | UNAUTHENTICATED
+            | SHIFT_NOT_FOUND
+            | SALE_BLOCKED
+            | PENDING_RETURN_CONFLICT
+    )
 }
 
 fn pending_conflict() -> PosError {
