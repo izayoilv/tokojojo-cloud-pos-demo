@@ -225,12 +225,11 @@ const screenFromState = (
     case "PENDING":
       return "ENROLLMENT";
     case "BLOCKED":
-      return "HARD_LOCK";
-    case "LOCK":
     case "AUTH_REQUIRED":
-      return "LOCK";
     case "HARD_LOCK":
       return "HARD_LOCK";
+    case "LOCK":
+      return "LOCK";
     case "ONLINE":
     case "ONLINE_SYNCING":
     case "OFFLINE":
@@ -539,12 +538,17 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       if (epoch !== sessionEpoch) return null;
       const mappedUsers = applyBootstrap(bootstrap);
       if (bootstrap.auth.unlocked && !blocksSession(bootstrap.state.posState)) {
-        if (!bootstrap.session && mappedUsers[0]) {
-          await selectUserInternal(mappedUsers[0].id);
-        }
         await loadSettingsInternal();
         await loadProductsInternal();
         await loadCustomersInternal();
+
+        const views = await ipc.invoke("pos_users");
+        const mapped = views.map(mapUser);
+        const available = mapped.length > 0 ? mapped : mappedUsers;
+        if (available.length > 0) setUsers(available);
+        if (!bootstrap.session && available.length === 1) {
+          await selectUserInternal(available[0]!.id);
+        }
       }
       clearError();
       return bootstrap;
@@ -592,7 +596,11 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         setScreen("ENROLLMENT");
         return;
       }
-      if (event.posState === "LOCK" || event.posState === "AUTH_REQUIRED") {
+      if (event.posState === "AUTH_REQUIRED") {
+        setScreen("HARD_LOCK");
+        return;
+      }
+      if (event.posState === "LOCK") {
         setScreen("LOCK");
         return;
       }

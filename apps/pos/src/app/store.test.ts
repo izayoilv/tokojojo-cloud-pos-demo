@@ -103,10 +103,10 @@ describe("bootstrap", () => {
     expect(commands).toContain("bootstrap");
     expect(commands).toContain("products");
     expect(commands).toContain("customers");
-    expect(commands).not.toContain("pos_users");
+    expect(commands).toContain("pos_users");
   });
 
-  it("selects the first local user when bootstrap has none selected", async () => {
+  it("shows the cashier picker when bootstrap has no persisted user", async () => {
     const ipc = createFakeIpc();
     const first = testUser();
     const second = testUser({ id: "user-2", name: "Siti" });
@@ -123,11 +123,12 @@ describe("bootstrap", () => {
     const store = createPosStore({ ipc });
     await store.actions.refresh();
 
-    expect(store.state.session()?.id).toBe("user-1");
-    expect(store.state.screen()).toBe("OPEN_SHIFT");
-    expect(
-      ipc.calls.find((call) => call.command === "select_user")?.args,
-    ).toEqual({ id: "user-1" });
+    expect(store.state.session()).toBeNull();
+    expect(store.state.users()).toHaveLength(2);
+    expect(store.state.screen()).toBe("LOCK");
+    expect(ipc.calls.some((call) => call.command === "select_user")).toBe(
+      false,
+    );
 
     ipc.setHandler("select_user", () => second);
     await store.actions.selectUser("user-2");
@@ -830,7 +831,7 @@ describe("review: session epoch and logout shape", () => {
     await store.actions.refresh();
 
     expect(store.state.session()).toBeNull();
-    expect(store.state.screen()).toBe("LOCK");
+    expect(store.state.screen()).toBe("HARD_LOCK");
 
     ipc.emit("auth", {
       session: { user, shift },
@@ -838,7 +839,7 @@ describe("review: session epoch and logout shape", () => {
     });
 
     expect(store.state.session()).toBeNull();
-    expect(store.state.screen()).toBe("LOCK");
+    expect(store.state.screen()).toBe("HARD_LOCK");
   });
 
   it("does not apply a delayed sale after lock", async () => {

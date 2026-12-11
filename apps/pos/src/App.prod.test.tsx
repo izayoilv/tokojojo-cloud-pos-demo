@@ -142,7 +142,7 @@ describe("production IPC boundary", () => {
     const { root, store } = mount(ipc);
     await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
 
-    expect(root.textContent).toContain("Aktifkan perangkat");
+    expect(root.textContent).toContain("Aktivasi perangkat");
     expect(findButton(root, "Setujui perangkat")).toBeUndefined();
     expect(findButton(root, "Aktifkan perangkat")).toBeUndefined();
     expect(findButton(root, "Cek status")).toBeDefined();

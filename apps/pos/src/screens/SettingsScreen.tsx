@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  Input,
   Select,
   Switch,
   type TextSize,
@@ -17,10 +18,11 @@ import {
   Wifi,
 } from "lucide-solid";
 import type { JSX } from "solid-js";
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
+import { SupportContact } from "../components/SupportContact";
 import type { DeviceStatus, PaperSize } from "../data/types";
 import { formatDateTime } from "../lib/format";
 
@@ -59,12 +61,46 @@ const statusLabel: Record<DeviceStatus, string> = {
 export function SettingsScreen() {
   const pos = usePos();
   const preferences = usePreferences();
+  const [oldPin, setOldPin] = createSignal("");
+  const [newPin, setNewPin] = createSignal("");
+  const [confirmPin, setConfirmPin] = createSignal("");
+  const [pinNotice, setPinNotice] = createSignal<string | null>(null);
+  const [pinError, setPinError] = createSignal<string | null>(null);
+  const [pinBusy, setPinBusy] = createSignal(false);
 
   const deviceStatus = () => pos.state.device().status;
   const lastSync = () =>
     pos.state.queue().lastSyncAt
       ? formatDateTime(pos.state.queue().lastSyncAt!)
       : "Belum pernah";
+
+  const savePin = async () => {
+    setPinNotice(null);
+    setPinError(null);
+    if (!/^\d{4,6}$/.test(oldPin())) {
+      setPinError("PIN saat ini harus 4–6 digit angka.");
+      return;
+    }
+    if (!/^\d{4,6}$/.test(newPin())) {
+      setPinError("PIN baru harus 4–6 digit angka.");
+      return;
+    }
+    if (newPin() !== confirmPin()) {
+      setPinError("Konfirmasi PIN tidak cocok.");
+      return;
+    }
+    setPinBusy(true);
+    const changed = await pos.actions.changePin(oldPin(), newPin());
+    setPinBusy(false);
+    if (!changed) {
+      setPinError(pos.state.error() ?? "PIN gagal diubah.");
+      return;
+    }
+    setOldPin("");
+    setNewPin("");
+    setConfirmPin("");
+    setPinNotice("PIN berhasil diubah.");
+  };
 
   return (
     <div class="h-full overflow-y-auto bg-canvas p-4">
@@ -205,10 +241,102 @@ export function SettingsScreen() {
                 <div class="text-sm font-semibold text-ink-muted">
                   {pos.state.pinSupportRequired()
                     ? "Terkunci: hubungi admin."
-                    : "Dikelola oleh perangkat ini."}
+                    : "4–6 digit, dienkripsi SQLCipher di perangkat ini."}
                 </div>
               </div>
             </div>
+
+            <div class="mt-2 space-y-2">
+              <div>
+                <label
+                  for="settings-old-pin"
+                  class="text-sm font-bold text-ink-secondary"
+                >
+                  PIN saat ini
+                </label>
+                <Input
+                  id="settings-old-pin"
+                  aria-label="PIN saat ini"
+                  type="password"
+                  inputmode="numeric"
+                  autocomplete="current-password"
+                  maxLength={6}
+                  value={oldPin()}
+                  onInput={(event) =>
+                    setOldPin(event.currentTarget.value.replace(/\D/g, ""))
+                  }
+                  class="mt-1 font-mono"
+                  style={{ height: "44px" }}
+                />
+              </div>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="settings-new-pin"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    PIN baru
+                  </label>
+                  <Input
+                    id="settings-new-pin"
+                    aria-label="PIN baru"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={newPin()}
+                    onInput={(event) =>
+                      setNewPin(event.currentTarget.value.replace(/\D/g, ""))
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+                <div>
+                  <label
+                    for="settings-confirm-pin"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    Konfirmasi PIN baru
+                  </label>
+                  <Input
+                    id="settings-confirm-pin"
+                    aria-label="Konfirmasi PIN baru"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={confirmPin()}
+                    onInput={(event) =>
+                      setConfirmPin(
+                        event.currentTarget.value.replace(/\D/g, ""),
+                      )
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                size="lg"
+                disabled={pinBusy()}
+                onClick={() => void savePin()}
+              >
+                {pinBusy() ? "Menyimpan…" : "Ubah PIN"}
+              </Button>
+              <Show when={pinNotice()}>
+                <p role="status" class="text-sm font-bold text-success">
+                  {pinNotice()}
+                </p>
+              </Show>
+              <Show when={pinError()}>
+                <p role="alert" class="text-sm font-bold text-danger">
+                  {pinError()}
+                </p>
+              </Show>
+            </div>
+
             <div class="mt-2">
               <FieldLabel text="Kunci otomatis" />
               <Select
@@ -223,7 +351,6 @@ export function SettingsScreen() {
             </div>
             <p class="mt-2 text-sm font-semibold text-ink-muted">
               PIN lokal hanya membuka sesi perangkat, bukan kredensial server.
-              Perubahan PIN tersedia di alur keamanan perangkat.
             </p>
           </Section>
 
@@ -258,7 +385,22 @@ export function SettingsScreen() {
                 mono
               />
               <Row label="Token offline" value="Tidak ditampilkan" />
+              <Show when={pos.state.queue().queueWarning}>
+                <p class="rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                  Antrean sinkronisasi mendekati batas.
+                </p>
+              </Show>
+              <Show when={pos.state.queue().queueBlocked}>
+                <p class="rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-semibold text-danger">
+                  Antrean penuh: transaksi baru diblokir sampai sinkronisasi.
+                </p>
+              </Show>
             </div>
+            <SupportContact
+              class="mt-2"
+              phone={pos.state.supportPhone()}
+              qr={pos.state.supportQr()}
+            />
             <Button
               variant="secondary"
               size="lg"
@@ -281,7 +423,7 @@ export function SettingsScreen() {
                 Design system Pandan/Kunyit · Plus Jakarta Sans + IBM Plex Mono.
               </p>
               <p class="font-semibold text-ink-muted">
-                Perangkat menyimpan transaksi lokal dan menyinkronkannya ke
+                Database lokal terenkripsi SQLCipher. Transaksi disinkronkan ke
                 server melalui antrean offline.
               </p>
             </div>
