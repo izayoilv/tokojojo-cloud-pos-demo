@@ -580,7 +580,7 @@ describe("history, customers, sync, and settings", () => {
     const page = await store.actions.loadSales();
 
     expect(page?.total).toBe(1);
-    expect(store.state.sales()[0]?.invoice).toBe("sale-1");
+    expect(store.state.sales()[0]?.invoice).toBe("POS-7");
     expect(store.state.sales()[0]?.pending).toBe(true);
     expect(store.state.sales()[0]?.settlement).toBe("DEBT");
     expect(store.state.sales()[0]?.customer).toBe("Warung Bu Sari");

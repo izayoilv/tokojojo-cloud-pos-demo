@@ -28,7 +28,7 @@ const statusMeta: Record<
     label: "Menunggu persetujuan",
     tone: "warning",
     title: "Perangkat menunggu persetujuan admin.",
-    note: "Penjualan offline baru aktif setelah perangkat disetujui dan token offline diterbitkan.",
+    note: "Penjualan offline baru aktif setelah perangkat disetujui dan masa berlaku offline diterbitkan.",
     icon: TriangleAlert,
   },
   ACTIVE: {

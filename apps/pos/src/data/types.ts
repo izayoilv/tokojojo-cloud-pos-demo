@@ -121,7 +121,9 @@ export type Payment = {
 export type PosSale = {
   id: string;
   clientOrderId: string;
+  localNo: string;
   serverId?: string;
+  invoiceNo: string | null;
   invoice: string;
   time: string;
   cashier: string;

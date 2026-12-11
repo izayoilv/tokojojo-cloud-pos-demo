@@ -142,6 +142,7 @@ export function testShift(overrides: Partial<ShiftView> = {}): ShiftView {
 export function testSaleView(overrides: Partial<SaleView> = {}): SaleView {
   return {
     clientOrderId: "018f5a2e-0000-7000-8000-000000000001",
+    localNo: "POS-7",
     serverId: "server-sale-1",
     invoiceNo: "INV/2026/12/00001",
     shiftId: "shift-1",

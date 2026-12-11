@@ -69,6 +69,14 @@ export function SettingsScreen() {
   const [pinBusy, setPinBusy] = createSignal(false);
 
   const deviceStatus = () => pos.state.device().status;
+  const themeValue = () =>
+    pos.state.settings().theme === "LIGHT"
+      ? "light"
+      : pos.state.settings().theme === "DARK"
+        ? "dark"
+        : "system";
+  const textValue = () =>
+    pos.state.settings().textScale === "LARGE" ? "large" : "normal";
   const lastSync = () =>
     pos.state.queue().lastSyncAt
       ? formatDateTime(pos.state.queue().lastSyncAt!)
@@ -149,15 +157,25 @@ export function SettingsScreen() {
             <FieldLabel text="Tema" />
             <Segment
               options={themes}
-              value={preferences.theme()}
-              onChange={(value) => preferences.setTheme(value as ThemeMode)}
+              value={themeValue()}
+              onChange={(value) => {
+                preferences.setTheme(value as ThemeMode);
+                void pos.actions.updateSettings({
+                  theme: value.toUpperCase() as "SYSTEM" | "LIGHT" | "DARK",
+                });
+              }}
             />
             <div class="mt-3">
               <FieldLabel text="Ukuran teks" />
               <Segment
                 options={textSizes}
-                value={preferences.textSize()}
-                onChange={(value) => preferences.setTextSize(value as TextSize)}
+                value={textValue()}
+                onChange={(value) => {
+                  preferences.setTextSize(value as TextSize);
+                  void pos.actions.updateSettings({
+                    textScale: value === "large" ? "LARGE" : "NORMAL",
+                  });
+                }}
               />
             </div>
             <p class="mt-2 rounded-[6px] bg-subtle px-2.5 py-1.5 text-sm font-semibold text-ink-secondary">
@@ -357,7 +375,7 @@ export function SettingsScreen() {
           <Section
             title="Perangkat & Sinkronisasi"
             icon={<Wifi size={17} />}
-            description="Diagnostik tanpa menampilkan token."
+            description="Diagnostik perangkat, antrean, dan dukungan."
           >
             <div class="space-y-1.5 text-sm">
               <Row
@@ -384,7 +402,14 @@ export function SettingsScreen() {
                 value={`${pos.state.queue().pending} transaksi`}
                 mono
               />
-              <Row label="Token offline" value="Tidak ditampilkan" />
+              <Row
+                label="Masa berlaku offline"
+                value={
+                  pos.state.queue().offlineExpiresAt
+                    ? formatDateTime(pos.state.queue().offlineExpiresAt!)
+                    : "Tidak tersedia"
+                }
+              />
               <Show when={pos.state.queue().queueWarning}>
                 <p class="rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
                   Antrean sinkronisasi mendekati batas.

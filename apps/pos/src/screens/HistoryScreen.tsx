@@ -1,73 +1,54 @@
-import {
-  Badge,
-  Button,
-  EmptyState,
-  Modal,
-  SearchInput,
-  Select,
-} from "@tokojojo/ui";
+import { Badge, Button, EmptyState, Modal, SearchInput } from "@tokojojo/ui";
 import { CloudOff, Printer, ReceiptText, X } from "lucide-solid";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
-import type { PosSale } from "../data/types";
+import type { SyncState } from "../data/types";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
-  filterSales,
-  saleMethod,
-  type SaleMethodFilter,
-  type SaleStatusFilter,
-  saleStatusLabel,
   saleStatusText,
   saleStatusTone,
+  settlementLabel,
+  sourceLabel,
+  syncStateLabel,
 } from "../lib/history";
 import { paymentMethodLabels } from "../lib/payment";
 import { formatRupiah } from "../lib/posCalc";
 import { printReceiptHtml } from "../lib/print";
 
-const methodOptions: SaleMethodFilter[] = [
-  "ALL",
-  "CASH",
-  "QRIS",
-  "DEBIT",
-  "TRANSFER",
-  "CAMPURAN",
-  "HUTANG",
-];
+const PAGE_SIZE = 20;
 
-const statusOptions: SaleStatusFilter[] = ["ALL", "COMPLETED", "VOIDED"];
-
-const statusFilterLabel = (status: SaleStatusFilter) =>
-  status === "ALL" ? "Semua status" : saleStatusLabel(status);
+const syncTone: Record<SyncState, "success" | "warning" | "danger"> = {
+  PENDING: "warning",
+  SYNCED: "success",
+  QUARANTINED: "danger",
+};
 
 const headerGrid =
-  "grid grid-cols-[1.3fr_1fr_1fr_0.85fr_1fr_auto] items-center gap-2";
+  "grid grid-cols-[1.5fr_1fr_0.9fr_0.8fr_0.8fr_auto] items-center gap-2";
 
 export function HistoryScreen() {
   const pos = usePos();
   const [query, setQuery] = createSignal("");
-  const [method, setMethod] = createSignal<SaleMethodFilter>("ALL");
-  const [status, setStatus] = createSignal<SaleStatusFilter>("ALL");
   const [fromDate, setFromDate] = createSignal("");
   const [toDate, setToDate] = createSignal("");
+  const [offset, setOffset] = createSignal(0);
+  const [loading, setLoading] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [reprintOpen, setReprintOpen] = createSignal(false);
   const [notice, setNotice] = createSignal<string | null>(null);
 
-  const filtered = createMemo(() =>
-    filterSales(pos.state.sales(), query(), method(), status(), {
-      from: fromDate() || undefined,
-      to: toDate() || undefined,
-    }),
-  );
+  const sales = () => pos.state.sales();
+  const total = () => pos.state.salesTotal();
+  const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
+  const pageCount = () => Math.max(1, Math.ceil(total() / PAGE_SIZE));
 
-  const selected = createMemo(
-    () => pos.state.sales().find((sale) => sale.id === selectedId()) ?? null,
-  );
+  const selected = () =>
+    sales().find((sale) => sale.id === selectedId()) ?? null;
 
   createEffect(() => {
-    const list = filtered();
+    const list = sales();
     setSelectedId((current) =>
       list.some((sale) => sale.id === current)
         ? current
@@ -75,16 +56,43 @@ export function HistoryScreen() {
     );
   });
 
-  const methodSummary = (sale: PosSale) =>
-    paymentMethodLabels[saleMethod(sale)];
+  const runQuery = async (nextOffset: number) => {
+    setLoading(true);
+    const result = await pos.actions.loadSales({
+      search: query().trim() || null,
+      from: fromDate() || null,
+      to: toDate() || null,
+      limit: PAGE_SIZE,
+      offset: nextOffset,
+    });
+    setLoading(false);
+    if (result) setOffset(nextOffset);
+  };
+
+  const applyFilters = () => {
+    void runQuery(0);
+  };
 
   const resetFilters = () => {
     setQuery("");
-    setMethod("ALL");
-    setStatus("ALL");
     setFromDate("");
     setToDate("");
+    void runQuery(0);
   };
+
+  const printSelected = async () => {
+    const sale = selected();
+    if (!sale) return;
+    setReprintOpen(false);
+    const view = await pos.actions.loadReceipt(sale.clientOrderId);
+    if (!view) return;
+    await printReceiptHtml(view.document.html);
+    setNotice("Struk dikirim ke dialog cetak sistem.");
+  };
+
+  onMount(() => {
+    void runQuery(0);
+  });
 
   return (
     <div class="flex h-full min-h-0">
@@ -93,7 +101,7 @@ export function HistoryScreen() {
           <div class="flex items-center gap-2">
             <h1 class="text-sm font-extrabold text-ink">Riwayat Transaksi</h1>
             <span class="text-sm font-semibold text-ink-muted">
-              {filtered().length} dari {pos.state.sales().length}
+              {sales().length} dari {total()}
             </span>
             <div class="ml-auto flex items-center gap-1">
               <Show when={pos.state.connection() === "LOCKED"}>
@@ -122,46 +130,10 @@ export function HistoryScreen() {
               placeholder="Cari invoice, kasir, pelanggan…"
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") applyFilters();
+              }}
             />
-            <div class="w-[152px] shrink-0">
-              <Select
-                aria-label="Filter metode pembayaran"
-                style={{ height: "44px" }}
-                value={method()}
-                onChange={(event) =>
-                  setMethod(event.currentTarget.value as SaleMethodFilter)
-                }
-              >
-                <For each={methodOptions}>
-                  {(option) => (
-                    <option value={option}>
-                      {option === "ALL"
-                        ? "Semua metode"
-                        : paymentMethodLabels[option]}
-                    </option>
-                  )}
-                </For>
-              </Select>
-            </div>
-            <div class="w-[142px] shrink-0">
-              <Select
-                aria-label="Filter status transaksi"
-                style={{ height: "44px" }}
-                value={status()}
-                onChange={(event) =>
-                  setStatus(event.currentTarget.value as SaleStatusFilter)
-                }
-              >
-                <For each={statusOptions}>
-                  {(option) => (
-                    <option value={option}>{statusFilterLabel(option)}</option>
-                  )}
-                </For>
-              </Select>
-            </div>
-          </div>
-
-          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
             <label
               for="history-from"
               class="text-sm font-semibold text-ink-muted"
@@ -190,18 +162,9 @@ export function HistoryScreen() {
               onInput={(event) => setToDate(event.currentTarget.value)}
               class="h-11 rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
-            <Show when={fromDate() || toDate()}>
-              <button
-                type="button"
-                onClick={() => {
-                  setFromDate("");
-                  setToDate("");
-                }}
-                class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-ink-secondary hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              >
-                Hapus tanggal
-              </button>
-            </Show>
+            <Button size="lg" disabled={loading()} onClick={applyFilters}>
+              Terapkan filter
+            </Button>
           </div>
 
           <Show when={pos.state.connection() !== "ONLINE"}>
@@ -210,7 +173,6 @@ export function HistoryScreen() {
               <p>
                 <span class="font-bold">Riwayat lokal</span> ·{" "}
                 {pos.state.queue().pending} transaksi menunggu sinkron.
-                Retur/void membutuhkan koneksi online.
               </p>
             </div>
           </Show>
@@ -228,17 +190,17 @@ export function HistoryScreen() {
         <div
           class={`${headerGrid} shrink-0 border-b border-line bg-subtle px-3 py-1.5 text-xs font-extrabold tracking-[0.08em] text-ink-muted uppercase`}
         >
-          <span>Invoice</span>
+          <span>Nomor</span>
           <span>Waktu</span>
           <span>Kasir</span>
-          <span>Metode</span>
+          <span>Sumber</span>
           <span class="text-right">Total</span>
           <span>Status</span>
         </div>
 
         <div class="min-h-0 flex-1 overflow-y-auto">
           <Show
-            when={filtered().length > 0}
+            when={sales().length > 0}
             fallback={
               <EmptyState
                 icon={<ReceiptText size={34} stroke-width={1.6} />}
@@ -252,7 +214,7 @@ export function HistoryScreen() {
               />
             }
           >
-            <For each={filtered()}>
+            <For each={sales()}>
               {(sale) => (
                 <button
                   type="button"
@@ -265,8 +227,13 @@ export function HistoryScreen() {
                       : "bg-surface"
                   }`}
                 >
-                  <span class="truncate font-mono text-sm font-semibold text-ink">
-                    {sale.invoice}
+                  <span class="min-w-0">
+                    <span class="block truncate font-mono text-sm font-semibold text-ink">
+                      {sale.invoiceNo ?? sale.localNo}
+                    </span>
+                    <span class="block truncate font-mono text-xs text-ink-muted">
+                      {sale.invoiceNo ? sale.localNo : "Lokal"}
+                    </span>
                   </span>
                   <span class="min-w-0">
                     <span class="block truncate text-sm font-semibold text-ink-secondary">
@@ -280,18 +247,47 @@ export function HistoryScreen() {
                     {sale.cashier}
                   </span>
                   <span class="truncate text-sm text-ink-secondary">
-                    {methodSummary(sale)}
+                    {sale.source}
                   </span>
                   <span class="text-right font-mono text-sm font-bold text-ink tabular-nums">
                     {formatRupiah(sale.total)}
                   </span>
-                  <Badge tone={saleStatusTone(sale.status)}>
-                    {saleStatusText(sale)}
-                  </Badge>
+                  <span class="flex flex-col items-end gap-1">
+                    <Badge tone={syncTone[sale.syncState]}>
+                      {syncStateLabel(sale.syncState)}
+                    </Badge>
+                    <Show when={sale.outstanding !== undefined}>
+                      <span class="text-xs font-bold text-danger">
+                        {formatRupiah(sale.outstanding ?? 0)}
+                      </span>
+                    </Show>
+                  </span>
                 </button>
               )}
             </For>
           </Show>
+        </div>
+
+        <div class="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-surface px-3 py-2 text-sm">
+          <span class="font-semibold text-ink-muted">
+            Halaman {page()} dari {pageCount()}
+          </span>
+          <div class="flex gap-1">
+            <Button
+              size="lg"
+              disabled={offset() === 0 || loading()}
+              onClick={() => void runQuery(Math.max(0, offset() - PAGE_SIZE))}
+            >
+              Sebelumnya
+            </Button>
+            <Button
+              size="lg"
+              disabled={offset() + PAGE_SIZE >= total() || loading()}
+              onClick={() => void runQuery(offset() + PAGE_SIZE)}
+            >
+              Berikutnya
+            </Button>
+          </div>
         </div>
       </section>
 
@@ -303,7 +299,7 @@ export function HistoryScreen() {
               class="my-auto"
               icon={<ReceiptText size={34} stroke-width={1.6} />}
               title="Pilih transaksi"
-              description="Klik salah satu transaksi untuk melihat item, pembayaran, dan aksi."
+              description="Klik salah satu transaksi untuk melihat item, pembayaran, dan status."
             />
           }
         >
@@ -313,7 +309,10 @@ export function HistoryScreen() {
                 <div class="flex items-start gap-2">
                   <div class="min-w-0">
                     <div class="truncate font-mono text-sm font-bold text-ink">
-                      {sale().invoice}
+                      {sale().invoiceNo ?? sale().localNo}
+                    </div>
+                    <div class="truncate font-mono text-sm text-ink-muted">
+                      No. Lokal: {sale().localNo}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
                       {formatDateTime(sale().time)}
@@ -357,9 +356,23 @@ export function HistoryScreen() {
                     </dd>
                   </div>
                   <div>
-                    <dt class="font-bold text-ink-muted uppercase">Metode</dt>
+                    <dt class="font-bold text-ink-muted uppercase">Sumber</dt>
                     <dd class="truncate font-semibold text-ink">
-                      {methodSummary(sale())}
+                      {sourceLabel(sale().source)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="font-bold text-ink-muted uppercase">
+                      Settlement
+                    </dt>
+                    <dd class="truncate font-semibold text-ink">
+                      {settlementLabel(sale().settlement)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="font-bold text-ink-muted uppercase">Sinkron</dt>
+                    <dd class="truncate font-semibold text-ink">
+                      {syncStateLabel(sale().syncState)}
                     </dd>
                   </div>
                 </dl>
@@ -486,7 +499,7 @@ export function HistoryScreen() {
         open={reprintOpen()}
         onOpenChange={setReprintOpen}
         title="Cetak ulang struk"
-        description={selected()?.invoice}
+        description={selected()?.invoiceNo ?? selected()?.localNo}
         size="sm"
       >
         <div class="flex justify-center">
@@ -503,18 +516,7 @@ export function HistoryScreen() {
           <Button
             variant="primary"
             size="lg"
-            onClick={() => {
-              const sale = selected();
-              setReprintOpen(false);
-              if (!sale) return;
-              void pos.actions.loadReceipt(sale.clientOrderId).then((view) => {
-                if (view) {
-                  void printReceiptHtml(view.document.html).then(() =>
-                    setNotice("Struk dikirim ke dialog cetak sistem."),
-                  );
-                }
-              });
-            }}
+            onClick={() => void printSelected()}
           >
             <Printer size={15} /> Siapkan struk
           </Button>

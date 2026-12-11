@@ -102,8 +102,10 @@ export function mapSale(view: SaleView): PosSale {
   return {
     id: view.clientOrderId,
     clientOrderId: view.clientOrderId,
+    localNo: view.localNo,
     serverId: view.serverId ?? undefined,
-    invoice: view.invoiceNo ?? view.clientOrderId,
+    invoiceNo: view.invoiceNo,
+    invoice: view.invoiceNo ?? view.localNo,
     time: view.createdAt || view.clientCreatedAt,
     cashier: view.userName,
     userId: view.userId,

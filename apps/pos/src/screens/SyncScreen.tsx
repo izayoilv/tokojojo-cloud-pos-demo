@@ -21,17 +21,9 @@ export function SyncScreen() {
 
   const queue = () => pos.state.queue();
   const canSync = () => pos.state.connection() === "ONLINE";
-  const isAdmin = () => {
-    const role = pos.state.session()?.role;
-    return role === "ADMIN" || role === "OWNER";
-  };
-  const reviewReason = () => {
-    if (!isAdmin()) return "Minta admin";
-    if (pos.state.connection() !== "ONLINE") return "Butuh koneksi online";
-    return null;
-  };
 
   const retryQuarantine = async () => {
+    setNotice(null);
     await pos.actions.retryQuarantine();
     if (!pos.state.error()) {
       setNotice("Transaksi karantina dikembalikan ke antrean sinkronisasi.");
@@ -40,9 +32,9 @@ export function SyncScreen() {
 
   const syncNow = async () => {
     const acceptedBefore = queue().accepted;
+    setNotice(null);
     await pos.actions.syncNow();
     if (pos.state.error()) {
-      setNotice(null);
       return;
     }
 
@@ -91,6 +83,42 @@ export function SyncScreen() {
           <Stat label="Duplikat" value={queue().duplicate} tone="warning" />
           <Stat label="Ditandai" value={queue().flagged} tone="info" />
           <Stat label="Ditolak" value={queue().rejected} tone="danger" />
+        </div>
+
+        <Show when={queue().queueWarning}>
+          <div class="rounded-[8px] border border-warning/30 bg-warning-soft px-3 py-2 text-sm font-semibold text-warning">
+            Antrean sinkronisasi mendekati batas (500 baris).
+          </div>
+        </Show>
+        <Show when={queue().queueBlocked}>
+          <div class="rounded-[8px] border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger">
+            Antrean penuh: penulisan transaksi baru diblokir sampai antrean
+            tersinkronisasi.
+          </div>
+        </Show>
+
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div class="rounded-[8px] border border-line bg-surface px-3 py-2 text-sm">
+            <div class="font-bold text-ink-muted">Sinkronisasi terakhir</div>
+            <div class="font-semibold text-ink">
+              {queue().lastSyncAt
+                ? formatDateTime(queue().lastSyncAt!)
+                : "Belum pernah"}
+            </div>
+          </div>
+          <div class="rounded-[8px] border border-line bg-surface px-3 py-2 text-sm">
+            <div class="font-bold text-ink-muted">Masa berlaku offline</div>
+            <div class="font-semibold text-ink">
+              {queue().offlineExpiresAt
+                ? `Perpanjangan offline ${formatDateTime(queue().offlineExpiresAt!)}`
+                : "Tidak tersedia"}
+            </div>
+            <div class="text-sm font-semibold text-ink-muted">
+              {queue().graceUntil
+                ? `Masa tenggang ${formatDateTime(queue().graceUntil!)}`
+                : "Tanpa masa tenggang"}
+            </div>
+          </div>
         </div>
 
         <div class="rounded-[10px] border border-line bg-surface p-3">
@@ -148,7 +176,7 @@ export function SyncScreen() {
               {queue().quarantine.length}
             </span>
             <span class="ml-auto text-sm font-semibold text-ink-muted">
-              Butuh tinjauan admin
+              Perlu tindakan
             </span>
           </div>
           <Show
@@ -168,7 +196,7 @@ export function SyncScreen() {
                       {item.id}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
-                      {item.reason}
+                      {item.itemType} · {item.reason}
                     </div>
                   </div>
                   <div class="flex shrink-0 flex-col items-end gap-1">
@@ -178,8 +206,8 @@ export function SyncScreen() {
                     <div class="flex gap-1">
                       <button
                         type="button"
-                        disabled={reviewReason() !== null}
-                        title={reviewReason() ?? undefined}
+                        disabled={!canSync()}
+                        title={canSync() ? undefined : "Butuh koneksi online"}
                         onClick={() => void retryQuarantine()}
                         class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
                       >

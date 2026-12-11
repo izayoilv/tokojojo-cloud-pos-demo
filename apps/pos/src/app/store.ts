@@ -295,6 +295,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const [cart, setCart] = createSignal<CartLine[]>([]);
   const [heldCarts, setHeldCarts] = createSignal<HeldCart[]>([]);
   const [sales, setSales] = createSignal<PosSale[]>([]);
+  const [salesTotal, setSalesTotal] = createSignal(0);
   const [products, setProducts] = createSignal<PosProduct[]>([]);
   const [customers, setCustomers] = createSignal<
     ReturnType<typeof mapCustomer>[]
@@ -497,6 +498,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       },
     });
     setSales(page.items.map(mapSale));
+    setSalesTotal(page.total);
     return page;
   };
 
@@ -549,6 +551,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         await loadSettingsInternal();
         await loadProductsInternal();
         await loadCustomersInternal();
+        await loadSalesInternal();
 
         const views = await ipc.invoke("pos_users");
         const mapped = views.map(mapUser);
@@ -1230,10 +1233,6 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       }
     }
 
-    if (next === "HISTORY") {
-      void loadSalesInternal().catch((cause) => fail(cause));
-    }
-
     clearError();
     setScreen(next);
   };
@@ -1614,6 +1613,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     try {
       const status = await ipc.invoke("sync_now");
       applySyncStatus(status);
+      await loadSalesInternal();
       clearError();
       return status;
     } catch (cause) {
@@ -1630,6 +1630,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     try {
       const status = await ipc.invoke("retry_quarantine");
       applySyncStatus(status);
+      await loadSalesInternal();
       clearError();
       return status;
     } catch (cause) {
@@ -1698,6 +1699,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       cart,
       heldCarts,
       sales,
+      salesTotal,
       products,
       customers,
       selectedCustomerId,

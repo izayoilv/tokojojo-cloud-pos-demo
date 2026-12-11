@@ -6,7 +6,11 @@ import type { SaleSource } from "./SaleSource";
 import type { SaleStatus } from "./SaleStatus";
 import type { SyncState } from "./SyncState";
 
-export type SaleView = { clientOrderId: string, serverId: string | null, invoiceNo: string | null, shiftId: string, userId: string, username: string, userName: string, customerId: string | null, customerName: string | null, settlement: SaleSettlement, source: SaleSource, status: SaleStatus, subtotal: string, discount: string, totalAmount: string,
+export type SaleView = { clientOrderId: string,
+/**
+ * Stable local number: `POS-<client_seq>`.
+ */
+localNo: string, serverId: string | null, invoiceNo: string | null, shiftId: string, userId: string, username: string, userName: string, customerId: string | null, customerName: string | null, settlement: SaleSettlement, source: SaleSource, status: SaleStatus, subtotal: string, discount: string, totalAmount: string,
 /**
  * Sum of `sale_payments.change` for this sale.
  */

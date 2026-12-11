@@ -77,3 +77,34 @@ export function saleStatusTone(
 ): "success" | "warning" | "danger" {
   return statusTones[status];
 }
+
+import type { SaleSettlement, SaleSource, SyncState } from "../data/types";
+
+const syncStateLabels: Record<SyncState, string> = {
+  PENDING: "Menunggu",
+  SYNCED: "Sinkron",
+  QUARANTINED: "Karantina",
+};
+
+const sourceLabels: Record<SaleSource, string> = {
+  ONLINE: "Online",
+  OFFLINE: "Offline",
+  GRACE: "Grace",
+};
+
+const settlementLabels: Record<SaleSettlement, string> = {
+  CASH: "Tunai",
+  QRIS: "QRIS",
+  DEBIT: "Debit",
+  TRANSFER: "Transfer",
+  DEBT: "Hutang",
+  MIXED: "Campuran",
+};
+
+export const syncStateLabel = (state: SyncState): string =>
+  syncStateLabels[state];
+
+export const sourceLabel = (source: SaleSource): string => sourceLabels[source];
+
+export const settlementLabel = (settlement: SaleSettlement): string =>
+  settlementLabels[settlement];

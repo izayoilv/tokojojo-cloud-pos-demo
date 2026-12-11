@@ -259,6 +259,8 @@ pub struct PaymentView {
 #[ts(export_to = "bindings/")]
 pub struct SaleView {
     pub client_order_id: String,
+    /// Stable local number: `POS-<client_seq>`.
+    pub local_no: String,
     pub server_id: Option<String>,
     pub invoice_no: Option<String>,
     pub shift_id: String,

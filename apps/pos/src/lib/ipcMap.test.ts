@@ -198,10 +198,12 @@ describe("mapSale", () => {
     const sale = mapSale(
       testSaleView({
         clientOrderId: "018f5a2e-0000-7000-8000-000000000001",
+        localNo: "POS-7",
         invoiceNo: null,
       }),
     );
-    expect(sale.invoice).toBe("018f5a2e-0000-7000-8000-000000000001");
+    expect(sale.invoice).toBe("POS-7");
+    expect(sale.invoiceNo).toBeNull();
   });
 });
 
