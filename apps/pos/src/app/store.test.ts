@@ -1649,21 +1649,44 @@ describe("review 3: locked sale results", () => {
   ) {
     const ipc = createFakeIpc();
     let locked = false;
+    let sold = false;
     let productCalls = 0;
+    let syncCalls = 0;
     let resolveSale: (value: unknown) => void = () => undefined;
-    ipc.setHandler("bootstrap", () =>
-      locked ? testBootstrap({ auth: testAuth() }) : unlockedBootstrap(),
-    );
+    ipc.setHandler("bootstrap", () => {
+      if (locked) return testBootstrap({ auth: testAuth() });
+      if (sold) {
+        return unlockedBootstrap({
+          sync: testSyncStatus(
+            synced
+              ? { connection: "ONLINE", accepted: 7, pending: 0 }
+              : { connection: "ONLINE", accepted: 0, pending: 1 },
+          ),
+        });
+      }
+      return unlockedBootstrap();
+    });
     ipc.setHandler("products", () => {
       productCalls += 1;
-      return [testProduct({ stock: productCalls > 1 ? "0" : "1" })];
+      if (locked) {
+        throw new IpcError("SESSION_LOCKED", "terminal locked", false);
+      }
+      return [testProduct({ stock: sold ? "0" : "1" })];
     });
     ipc.setHandler("customers", () => [testCustomer()]);
-    ipc.setHandler("sync_status", () =>
-      testSyncStatus(
+    ipc.setHandler("sync_status", () => {
+      syncCalls += 1;
+      if (locked) {
+        return testSyncStatus({
+          connection: "LOCKED",
+          accepted: 0,
+          pending: 0,
+        });
+      }
+      return testSyncStatus(
         synced ? { accepted: 7, pending: 0 } : { accepted: 0, pending: 1 },
-      ),
-    );
+      );
+    });
     ipc.setHandler("lock", () => {
       locked = true;
       return undefined;
@@ -1688,6 +1711,8 @@ describe("review 3: locked sale results", () => {
 
     const store = createPosStore({ ipc });
     await store.actions.refresh();
+    const initialProductCalls = productCalls;
+    const initialSyncCalls = syncCalls;
     store.actions.addProduct("product-1", "unit-1");
     store.actions.selectPaymentMethod("CASH");
     store.actions.setCashReceived(20000);
@@ -1710,12 +1735,26 @@ describe("review 3: locked sale results", () => {
       synced,
     });
     await sale;
+    sold = true;
 
-    return { ipc, store, productCalls: () => productCalls };
+    return {
+      ipc,
+      store,
+      productCalls: () => productCalls,
+      syncCalls: () => syncCalls,
+      initialProductCalls,
+      initialSyncCalls,
+    };
   }
 
-  it("applies a successful sale that resolves after lock without a duplicate cart", async () => {
-    const { store, productCalls } = await deferredSale(true);
+  it("applies a successful sale after lock without reloading products or sync", async () => {
+    const {
+      store,
+      productCalls,
+      syncCalls,
+      initialProductCalls,
+      initialSyncCalls,
+    } = await deferredSale(true);
 
     expect(store.state.screen()).toBe("LOCK");
     expect(store.state.cart()).toHaveLength(0);
@@ -1725,27 +1764,42 @@ describe("review 3: locked sale results", () => {
       testSaleView().clientOrderId,
     );
     expect(store.state.sales()).toHaveLength(1);
-    expect(store.state.products()[0]?.stock).toBe(0);
-    expect(productCalls()).toBeGreaterThan(1);
-    expect(store.state.queue().accepted).toBe(7);
+    expect(productCalls()).toBe(initialProductCalls);
+    expect(syncCalls()).toBe(initialSyncCalls);
+    expect(store.state.error()).toBeNull();
+    expect(store.state.errorCode()).toBeNull();
+    expect(store.state.queue().accepted).toBe(4);
+    expect(store.state.queue().pending).toBe(1);
 
     await store.actions.unlock("1234");
+
     expect(store.state.screen()).toBe("SELL");
     expect(store.state.cart()).toHaveLength(0);
+    expect(store.state.products()[0]?.stock).toBe(0);
+    expect(store.state.queue().accepted).toBe(7);
+    expect(store.state.queue().pending).toBe(0);
   });
 
-  it("applies a local-first synced=false sale that resolves after lock", async () => {
-    const { store } = await deferredSale(false);
+  it("applies a local-first synced=false sale after lock without zeroing the queue", async () => {
+    const { store, productCalls, syncCalls } = await deferredSale(false);
 
     expect(store.state.screen()).toBe("LOCK");
     expect(store.state.cart()).toHaveLength(0);
     expect(store.state.receipt()?.pending).toBe(true);
     expect(store.state.sales()).toHaveLength(1);
+    expect(store.state.error()).toBeNull();
     expect(store.state.queue().pending).toBe(1);
+    expect(store.state.queue().accepted).toBe(4);
+    expect(productCalls()).toBe(1);
+    expect(syncCalls()).toBe(0);
 
     await store.actions.unlock("1234");
+
     expect(store.state.screen()).toBe("SELL");
     expect(store.state.cart()).toHaveLength(0);
+    expect(store.state.products()[0]?.stock).toBe(0);
+    expect(store.state.queue().pending).toBe(1);
+    expect(store.state.queue().accepted).toBe(0);
   });
 });
 

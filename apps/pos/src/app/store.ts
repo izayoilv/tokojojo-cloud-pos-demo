@@ -432,7 +432,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setStateReason(bootstrap.state.reason);
       setSupportPhone(bootstrap.supportPhone);
       setSupportQr(bootstrap.supportQr);
-      applySyncStatus(bootstrap.sync, false);
+      if (!(lockTransition && bootstrap.state.posState === "LOCK")) {
+        applySyncStatus(bootstrap.sync, false);
+      }
       setConnectionSignal(bootstrap.connection);
       if (blocked && clearsSaleState(bootstrap.state.posState)) {
         clearSaleScopedState();
@@ -686,7 +688,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         ipc.listen("auth", applyAuthEvent),
         ipc.listen("catalog", applyCatalogEvent),
         ipc.listen("sale", applySaleEvent),
-        ipc.listen("sync", (event) => applySyncStatus(event.status)),
+        ipc.listen("sync", (event) => {
+          if (!lockTransition) applySyncStatus(event.status);
+        }),
       ];
 
       for (const subscription of subscriptions) {
@@ -1523,15 +1527,17 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         });
       }
 
-      try {
-        await loadProductsInternal();
-      } catch (cause) {
-        fail(cause);
-      }
-      try {
-        applySyncStatus(await ipc.invoke("sync_status"));
-      } catch (cause) {
-        fail(cause);
+      if (!terminalLocked) {
+        try {
+          await loadProductsInternal();
+        } catch (cause) {
+          fail(cause);
+        }
+        try {
+          applySyncStatus(await ipc.invoke("sync_status"));
+        } catch (cause) {
+          fail(cause);
+        }
       }
       return sale;
     } catch (cause) {
