@@ -333,6 +333,10 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const [pendingOrder, setPendingOrder] = createSignal<PendingOrder | null>(
     null,
   );
+  const [returnAttempt, setReturnAttempt] = createSignal<{
+    clientOrderId: string;
+    key: string;
+  } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [errorCode, setErrorCode] = createSignal<string | null>(null);
 
@@ -1622,18 +1626,39 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     return sale;
   };
 
+  const beginReturnAttempt = (clientOrderId: string) => {
+    setReturnAttempt({ clientOrderId, key: crypto.randomUUID() });
+  };
+
+  const clearReturnAttempt = () => {
+    setReturnAttempt(null);
+  };
+
+  const returnKeyFor = (clientOrderId: string) => {
+    const current = returnAttempt();
+    if (current?.clientOrderId === clientOrderId) return current.key;
+    const key = crypto.randomUUID();
+    setReturnAttempt({ clientOrderId, key });
+    return key;
+  };
+
   const createSaleReturn = async (
-    request: SaleReturnRequestView,
+    request: Omit<SaleReturnRequestView, "clientReturnId">,
   ): Promise<SaleMutationOutcome | null> => {
     setBusy(true);
     clearError();
+    const clientReturnId = returnKeyFor(request.clientOrderId);
     try {
-      const outcome = await ipc.invoke("create_sale_return", { request });
+      const outcome = await ipc.invoke("create_sale_return", {
+        request: { ...request, clientReturnId },
+      });
+      clearReturnAttempt();
       applySaleMutation(outcome);
       await loadProductsInternal().catch(() => undefined);
       return outcome;
     } catch (cause) {
-      fail(cause);
+      const error = fail(cause);
+      if (!error.retryable) clearReturnAttempt();
       return null;
     } finally {
       setBusy(false);
@@ -1816,6 +1841,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       newTransaction,
       loadReceipt,
       loadSales,
+      beginReturnAttempt,
       createSaleReturn,
       voidSale,
       syncNow,

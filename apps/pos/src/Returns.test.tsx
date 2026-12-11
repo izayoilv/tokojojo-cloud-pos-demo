@@ -176,6 +176,33 @@ function returnableSale(overrides: Partial<SaleView> = {}): SaleView {
   });
 }
 
+function partiallyReturnedSale(overrides: Partial<SaleView> = {}): SaleView {
+  return returnableSale({
+    refundedAmount: "20000",
+    returns: [
+      {
+        id: "return-1",
+        returnNo: "RET-1",
+        reason: "rusak",
+        totalRefund: "20000",
+        cashRefund: "20000",
+        refundMethod: "CASH",
+        refundedAt: "2026-12-11T10:05:00.000Z",
+        createdAt: "2026-12-11T10:05:00.000Z",
+        items: [
+          {
+            saleItemId: "server-item-1",
+            qty: "1.000",
+            qtyBase: "1.000",
+            refundAmount: "20000",
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  });
+}
+
 async function openHistory(ipc: FakeIpc, sale: SaleView) {
   ipc.setHandler("bootstrap", () => bootstrap({ role: "OWNER" }));
   ipc.setHandler("products", () => []);
@@ -319,6 +346,7 @@ describe("online returns and voids", () => {
           items: [{ saleItemId: "item-1", qty: "2" }],
           reason: "rusak",
           refundMethod: "CASH",
+          clientReturnId: expect.any(String),
         },
       });
     });
@@ -328,6 +356,111 @@ describe("online returns and voids", () => {
     await vi.waitFor(() => expect(root.textContent).toContain("Total retur"));
     expect(root.textContent).toContain("RET-1");
     expect(store.state.sales()[0]?.refundedAmount).toBe(40000);
+  });
+
+  it("reuses the return key after a retryable failure and clears it on success", async () => {
+    const ipc = createFakeIpc();
+    let attempts = 0;
+    ipc.setHandler("create_sale_return", () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new IpcError("NETWORK_ERROR", "response lost", true);
+      }
+      return { sale: partiallyReturnedSale(), warning: null };
+    });
+    const { root, store } = await openHistory(ipc, returnableSale());
+
+    const openReturnAndFill = async (reason: string) => {
+      click(root.querySelector('[data-sale-id="sale-1"]')!);
+      await vi.waitFor(() => expect(findButton(root, "Retur")).toBeDefined());
+      click(findButton(root, "Retur")!);
+      await vi.waitFor(() =>
+        expect(document.body.textContent).toContain("Retur penjualan"),
+      );
+      setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "1");
+      setTextarea(
+        document.body.querySelector('[aria-label="Alasan retur"]')!,
+        reason,
+      );
+    };
+
+    await openReturnAndFill("rusak");
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("response lost"),
+    );
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Retur berhasil disimpan."),
+    );
+
+    const calls = ipc.calls.filter(
+      (entry) => entry.command === "create_sale_return",
+    );
+    expect(calls).toHaveLength(2);
+    const firstKey = (calls[0]!.args as { request: { clientReturnId: string } })
+      .request.clientReturnId;
+    const retryKey = (calls[1]!.args as { request: { clientReturnId: string } })
+      .request.clientReturnId;
+    expect(retryKey).toBe(firstKey);
+    expect(store.state.sales()).toHaveLength(1);
+    expect(store.state.sales()[0]?.refundedAmount).toBe(20000);
+    expect(store.state.sales()[0]?.returns).toHaveLength(1);
+
+    await openReturnAndFill("retur berikutnya");
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.filter((entry) => entry.command === "create_sale_return"),
+      ).toHaveLength(3),
+    );
+    const newAttempt = ipc.calls
+      .filter((entry) => entry.command === "create_sale_return")
+      .at(-1) as { args: { request: { clientReturnId: string } } };
+    expect(newAttempt.args.request.clientReturnId).not.toBe(firstKey);
+  });
+
+  it("starts a new return key after a definitive error", async () => {
+    const ipc = createFakeIpc();
+    let attempts = 0;
+    ipc.setHandler("create_sale_return", () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new IpcError("VALIDATION_FAILED", "qty salah", false);
+      }
+      return { sale: partiallyReturnedSale(), warning: null };
+    });
+    const { root } = await openHistory(ipc, returnableSale());
+
+    click(root.querySelector('[data-sale-id="sale-1"]')!);
+    await vi.waitFor(() => expect(findButton(root, "Retur")).toBeDefined());
+    click(findButton(root, "Retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Retur penjualan"),
+    );
+    setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "1");
+    setTextarea(
+      document.body.querySelector('[aria-label="Alasan retur"]')!,
+      "rusak",
+    );
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("qty salah"),
+    );
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Retur berhasil disimpan."),
+    );
+
+    const calls = ipc.calls.filter(
+      (entry) => entry.command === "create_sale_return",
+    );
+    const firstKey = (calls[0]!.args as { request: { clientReturnId: string } })
+      .request.clientReturnId;
+    const secondKey = (
+      calls[1]!.args as { request: { clientReturnId: string } }
+    ).request.clientReturnId;
+    expect(secondKey).not.toBe(firstKey);
   });
 
   it("subtracts prior returns from the remaining quantity", async () => {

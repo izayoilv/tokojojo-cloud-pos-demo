@@ -184,6 +184,7 @@ export function HistoryScreen() {
     setReturnMethod(hasOpenShift() ? "CASH" : "QRIS");
     setActionError(null);
     setActionNotice(null);
+    pos.actions.beginReturnAttempt(sale.clientOrderId);
     pos.actions.clearError();
     setReturnOpen(true);
   };
