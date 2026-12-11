@@ -38,9 +38,9 @@ pnpm --filter @tokojojo/pos test
 cargo check --workspace
 ```
 
-`cargo check` must run in an environment with the system dependencies above. The
-current Rust command is `app_info`; it proves the IPC path. The frontend tests run
-in Vitest against the mock store and calculators.
+`cargo check` must run in an environment with the system dependencies above. Run
+the Rust checks and tests from the workspace; the frontend tests run in Vitest
+against typed IPC mocks and the calculators.
 
 ## Architecture
 
@@ -56,40 +56,18 @@ The webview only calls typed Tauri commands and listens to events. Tokens, refre
 tokens, the device private key, and SQLCipher keys must never enter JavaScript or
 plain SQLite.
 
-Planned commands include `login`, `unlock_pin`, `search_products`, `create_sale`,
-`sync_now`, `get_sync_status`, and `enroll_device`.
+Generated TypeScript bindings live in `apps/pos/src/lib/bindings`; regenerate
+them with `pnpm --filter @tokojojo/pos bindings:export`.
 
-## UI mock and demo controls
+## UI and IPC
 
-The current POS UI is a UI mock backed by the in-memory store in
-`apps/pos/src/app/store.ts`. UI PRs do not add Tauri commands, Rust core, auth,
-SQLite, or sync; integration remains #8, and the API (#7) is complete.
+The SolidJS UI is wired to the Rust core through typed Tauri commands and
+`pos://` events; the store keeps screen state, cart, and navigation only. Tokens,
+the device private key, SQLCipher keys, and the database stay in Rust.
 
-Demo users, demo PIN/password copy, the connection/device state switcher, and
-role escalation are development-only behind the `demo.build` flag in
-`apps/pos/src/app/demo.ts`. Demo copy is defined through build-time constants in
-`demoCopy.ts` so production builds strip it; `check:demo-bundle` verifies the
-built assets contain no demo credentials or demo PIN/password copy. The flag is
-removed during #8 integration. Production builds refuse the mock PIN/password and
-show a clear integration-pending message instead. Tests use fixtures and the mock
-store, not visible demo credentials.
-
-Issue #26 completes the mock flow:
-
-- enrollment and idle/hard-lock UI; demo builds also cover PIN lock with
-  5-minute lockout, 10-failure admin recovery, and user switching;
-- catalog search/scan, multi-unit picker, hold/recall, stock limits, low-stock
-  badges, split tender, and Hutang with outstanding;
-- receipt preview with 58/80 mm paper, auto-print, and printer status;
-- history with search, date/method/status filters, reprint, reason-captured
-  returns/voids, and full-return labeling;
-- shift open/close with expected/actual cash, printable shift summary, and
-  sync queue/quarantine retry or dismissal;
-- settings, printer, security, device diagnostics, loading/empty/error states,
-  keyboard shortcuts, and 44px targets.
-
-The Vitest suite covers the store, calculators, history filters, and app-level
-flows (`pnpm --filter @tokojojo/pos test`).
+`pnpm --filter @tokojojo/pos test` covers the store, calculators, and app flows.
+`check:demo-bundle` fails the production build if demo credentials or demo-only
+controls survive in `dist/assets`.
 
 ## Offline flow
 
@@ -114,19 +92,62 @@ Biometrics are optional; the current target laptop has no biometric sensor.
 5. Add Rust tests for transactions, signing, expiry, and idempotency.
 6. Run the Tauri frontend build and the Rust checks before opening a PR.
 
-## Packaging
+## Nix package and kiosk deployment
 
-`tauri.conf.json` currently uses `"targets": "all"`. That may require `rpm-build`,
-`dpkg`, and AppImage tooling. For local Fedora builds, narrow it to `["rpm"]`; add
-other targets when the release pipeline needs them.
+The flake exposes the production desktop package. This repository owns the app,
+the Nix package, and its CI. It exposes only the package; the NixOS kiosk
+repository owns the systemd unit, Cage, `kiosk-runner`, the support UI, NetBird,
+and the deploy-rs node.
+
+```bash
+nix build .#tokojojo-pos
+./result/bin/tokojojo-pos
+```
+
+- Output: `packages.x86_64-linux.tokojojo-pos`, binary `bin/tokojojo-pos`,
+  `meta.mainProgram = "tokojojo-pos"`.
+- The build runs `pnpm --filter @tokojojo/pos build` and `check:demo-bundle`
+  before `buildRustPackage` compiles the Tauri binary.
+- The package has no keyring/Secret Service integration and no in-app updater.
+  NixOS owns the app version; update the OS flake input instead of updating in
+  place.
+
+The systemd unit supplies the runtime contract:
+
+| Item        | Contract                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data        | `StateDirectory=tokojojo` (`0700`) provides `/var/lib/tokojojo`; the unit sets `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` under it.                                         |
+| Credentials | `tokojojo-device-pepper` is the 32-byte device pepper; `tokojojo-config` is JSON with `api_base_url` and optional `support_phone`/`support_qr`. The app reads both from `$CREDENTIALS_DIRECTORY`. |
+| Heartbeat   | `/run/tokojojo/heartbeat`, rewritten every 10 seconds; `RuntimeDirectory=tokojojo`.                                                                                                               |
+| Shutdown    | SIGTERM checkpoints and closes the database, removes the heartbeat, then exits 0. `kiosk-runner` restarts the POS or opens the support UI after repeated failures.                                |
+
+### Kiosk acceptance
+
+Manual on the target laptop; CI and `nix build` do not run this. Status: pending.
+
+| Check                                                                 | Status  |
+| --------------------------------------------------------------------- | ------- |
+| Enrollment, admin approval, login, PIN unlock                         | Pending |
+| Online CASH/DEBT sale and receipt                                     | Pending |
+| Offline CASH/DEBT sale, restart, local sale survives                  | Pending |
+| Reconnect and sync drain without duplicates                           | Pending |
+| GRACE then HARD_LOCK; online device login recovers                    | Pending |
+| Revoked device blocks writes and shows support contact                | Pending |
+| deploy-rs deploy, health check, and rollback keep `/var/lib/tokojojo` | Pending |
+| Layout at 1366×768 without clipped actions or dialogs                 | Pending |
+| Cold start, idle RSS, PIN unlock, sale commit, queue drain recorded   | Pending |
 
 ## Local database
 
-Planned tables: `products`, `product_barcodes`, `sales`, `sale_items`,
-`stock_movements`, `outbox`, `users_local`, `settings`, `sync_state`, `audit_log`.
+Tables: `meta`, `local_users`, `device_keys`, `auth_state`,
+`catalog_categories`, `catalog_products`, `catalog_product_units`,
+`stock_balances`, `customers`, `settings`, `shifts`, `sales`, `sale_items`,
+`sale_payments`, `stock_movements`, `sync_batches`, `sync_queue`,
+`sync_batch_items`, and `audit_log`.
 
 Use WAL, `busy_timeout`, migrations, and `synchronous=FULL` for sale commits. The
-SQLCipher key comes from the OS keychain, not from the PIN.
+SQLCipher key is derived from the local PIN and the 32-byte device pepper, not a
+keyring/Secret Service; the pepper arrives as a systemd credential.
 
 ## Before PR
 
