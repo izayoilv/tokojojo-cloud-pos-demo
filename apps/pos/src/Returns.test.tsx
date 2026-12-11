@@ -631,6 +631,46 @@ describe("online returns and voids", () => {
     expect(findButton(document.body, "Simpan retur")).toBeDefined();
   });
 
+  it("surfaces a discard mirror error after clearing the pending row", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = pendingReturnView();
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("discard_pending_return", () => {
+      pending = null;
+      throw new IpcError("API_INVALID_RESPONSE", "mirror lokal tidak cocok");
+    });
+    const { root } = await openHistory(ipc, returnableSale());
+
+    click(root.querySelector('[data-sale-id="sale-1"]')!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Retur tertunda tersimpan"),
+    );
+    click(findButton(root, "Abandon pending")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("mungkin masih diproses"),
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    click(findButton(dialog, "Abandon pending")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "API_INVALID_RESPONSE: mirror lokal tidak cocok",
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(root.textContent).not.toContain("Retur tertunda tersimpan"),
+    );
+    expect(pending).toBeNull();
+
+    click(findButton(dialog, "Batal")!);
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
+    );
+  });
+
   it("abandons an uncommitted pending return and allows a new return", async () => {
     const ipc = createFakeIpc();
     let pending: PendingReturnView | null = pendingReturnView();

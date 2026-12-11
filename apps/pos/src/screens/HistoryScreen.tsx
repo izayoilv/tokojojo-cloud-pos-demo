@@ -332,6 +332,11 @@ export function HistoryScreen() {
     const outcome = await pos.actions.discardPendingReturn(sale.clientOrderId);
     if (!outcome) {
       setActionError(pos.state.error() ?? "Abandon retur gagal.");
+      const current = await pos.actions.pendingReturn(sale.clientOrderId);
+      if (!current) {
+        setPendingReturnView(null);
+        setDetailPending(null);
+      }
       return;
     }
     setAbandonOpen(false);

@@ -5874,6 +5874,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discard_clears_pending_before_a_mirror_failure() {
+        let server = MockServer::start().await;
+        let fixture = fixture(&server, true).await;
+        let order_id = seed_return_ready(&fixture, "sale-discard-3").await;
+        let item_id = format!("{order_id}-item-1");
+        let old_key = "018f5a2e-0000-7000-8000-0000000000f3";
+        seed_pending_return(
+            &fixture,
+            &order_id,
+            old_key,
+            &pending_payload_json(&order_id, &item_id, "1", "rusak"),
+        )
+        .await;
+
+        let mut broken = single_sale_query_body(
+            &order_id,
+            "COMPLETED",
+            json!([keyed_return_summary_json(old_key)]),
+            None,
+            None,
+        );
+        broken["items"] = json!([]);
+        mount_sale_query(&server, broken).await;
+
+        let error = discard_pending_return_impl(&fixture.state, &order_id)
+            .await
+            .expect_err("mirror mapping failure is surfaced");
+        assert_eq!(error.code, crate::api::error::API_INVALID_RESPONSE);
+        assert_eq!(
+            pending_return_key(&fixture, &order_id).await,
+            None,
+            "abandon clears the key even when the mirror cannot be applied"
+        );
+
+        server.reset().await;
+        mount_return_mutation(&server, return_summary_json()).await;
+        mount_sale_query(
+            &server,
+            single_sale_query_body(&order_id, "COMPLETED", json!([]), None, None),
+        )
+        .await;
+        mount_stock_refresh(&server).await;
+        create_sale_return_impl(&fixture.state, &return_request(&order_id, &item_id))
+            .await
+            .expect("a new return is allowed after abandon");
+        let requests = server.received_requests().await.expect("requests");
+        let request = request_with_body(&requests, "mutation CreateSaleReturn");
+        let body: Value = serde_json::from_slice(&request.body).expect("return body");
+        assert_ne!(
+            body.pointer("/variables/input/clientReturnId")
+                .and_then(Value::as_str),
+            Some(old_key),
+            "the new attempt gets a new key"
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn stock_refresh_failure_keeps_pending_and_retry_reuses_key() {
         let server = MockServer::start().await;
         let fixture = fixture(&server, true).await;

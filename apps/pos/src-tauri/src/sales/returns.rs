@@ -412,7 +412,6 @@ impl ReturnService {
         }
         let server_id = sale.server_id.clone().ok_or_else(sync_required)?;
         let remote = fetch_remote_sale(client, session, &server_id).await?;
-        apply_remote_mirror(session, &repositories, &sale, &remote).await?;
 
         let pending = repositories.returns.load_pending(sale_id).await?;
         let applied = pending.as_ref().is_some_and(|pending| {
@@ -420,9 +419,13 @@ impl ReturnService {
                 sale_return.client_return_id.as_deref() == Some(pending.client_return_id.as_str())
             })
         });
+        // Abandon is an escape hatch: drop the key before touching the mirror so
+        // an inconsistent local sale cannot trap the operator forever.
         if pending.is_some() {
             repositories.returns.delete_pending(sale_id).await?;
         }
+
+        apply_remote_mirror(session, &repositories, &sale, &remote).await?;
 
         if let Err(error) =
             CatalogService::refresh_stock(client, session, CatalogSyncOptions::default()).await
