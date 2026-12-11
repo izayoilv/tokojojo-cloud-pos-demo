@@ -1172,6 +1172,7 @@ pub(crate) fn sale_view(
 
     Ok(SaleView {
         client_order_id: sale.client_order_id.clone(),
+        local_no: format!("POS-{}", sale.client_seq),
         server_id: sale.server_id.clone(),
         invoice_no: sale.invoice_no.clone(),
         shift_id: sale.shift_id.clone(),

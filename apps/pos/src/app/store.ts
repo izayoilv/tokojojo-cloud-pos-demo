@@ -1,22 +1,11 @@
 import { batch, createMemo, createSignal } from "solid-js";
 
-import {
-  demoCart,
-  demoUser,
-  initialHeldCarts,
-  initialSales,
-  initialSync,
-  products,
-  settings as defaultSettings,
-} from "../data/mock";
 import type {
   CartLine,
-  DeviceStatus,
   HeldCart,
-  Payment,
-  PaymentMethod,
-  PosConnection,
+  PaymentMode,
   PosDevice,
+  PosProduct,
   PosSale,
   PosScreen,
   PosSettings,
@@ -24,346 +13,1040 @@ import type {
   SyncSnapshot,
   UserSession,
 } from "../data/types";
+import type { AppBootstrap } from "../lib/bindings/AppBootstrap";
+import type { AuthEvent } from "../lib/bindings/AuthEvent";
+import type { AuthOutcome } from "../lib/bindings/AuthOutcome";
+import type { CatalogEvent } from "../lib/bindings/CatalogEvent";
+import type { CatalogSyncOutcome } from "../lib/bindings/CatalogSyncOutcome";
+import type { CustomerInputView } from "../lib/bindings/CustomerInputView";
+import type { EnrollmentView } from "../lib/bindings/EnrollmentView";
+import type { LocalSettingsUpdateView } from "../lib/bindings/LocalSettingsUpdateView";
+import type { PosStateView } from "../lib/bindings/PosStateView";
+import type { PosUserView } from "../lib/bindings/PosUserView";
+import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
+import type { SaleEvent } from "../lib/bindings/SaleEvent";
+import type { SaleItemRequestView } from "../lib/bindings/SaleItemRequestView";
+import type { SaleOutcome } from "../lib/bindings/SaleOutcome";
+import type { SalePaymentRequestView } from "../lib/bindings/SalePaymentRequestView";
+import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
+import type { SalesFilterView } from "../lib/bindings/SalesFilterView";
+import type { ShiftView } from "../lib/bindings/ShiftView";
+import type { SyncStatusView } from "../lib/bindings/SyncStatusView";
+import type { UnlockOutcome } from "../lib/bindings/UnlockOutcome";
+import { createTauriIpc, IpcError, type PosIpc, toIpcError } from "../lib/ipc";
 import {
-  cartTotals,
-  changeDue,
-  expectedCash,
-  paymentMethodsFor,
-} from "../lib/posCalc";
-import { demo } from "./demo";
-import { demoPassword } from "./demoCopy";
+  emptySyncStatus,
+  isServerFirst,
+  mapCustomer,
+  mapProduct,
+  mapSale,
+  mapSettings,
+  mapShift,
+  mapSyncStatus,
+  mapUser,
+  moneyString,
+  paymentPlanToWire,
+} from "../lib/ipcMap";
+import { cartTotals, paymentMethodsFor } from "../lib/posCalc";
+
+export const PENDING_ORDER_STORAGE_KEY = "pos.pendingClientOrderId";
+const PENDING_ORDER_TOMBSTONE = "tombstone";
+
+export const pendingOrderStorageKey = (userId: string, shiftId: string) =>
+  `${PENDING_ORDER_STORAGE_KEY}.${userId}.${shiftId}`;
+
+const IDLE_LOCK_MINUTES = 5;
+
+const DEFAULT_SETTINGS: PosSettings = {
+  paperSize: "MM80",
+  autoPrint: false,
+  theme: "SYSTEM",
+  textScale: "NORMAL",
+};
+
+type CatalogInfo = {
+  products: number;
+  customers: number;
+  syncedAt: string | null;
+  applied: boolean;
+  warnings: string[];
+};
+
+type PendingOrder = {
+  clientOrderId: string;
+  fingerprint: string;
+  userId: string;
+  shiftId: string;
+};
 
 const cloneLines = (lines: CartLine[]): CartLine[] =>
   lines.map((line) => ({ ...line }));
 
-const cloneSale = (sale: PosSale): PosSale => ({
-  ...sale,
-  items: cloneLines(sale.items),
-  payments: sale.payments.map((payment) => ({ ...payment })),
+const storage = (): Storage | null => {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const memoryPendingOrders = new Map<string, PendingOrder>();
+const memoryOnlyOrderKeys = new Set<string>();
+const clearedOrderKeys = new Set<string>();
+
+const readPendingOrder = (key: string): PendingOrder | null => {
+  const memory = memoryPendingOrders.get(key) ?? null;
+  if (memoryOnlyOrderKeys.has(key)) return memory;
+
+  const store = storage();
+  if (clearedOrderKeys.has(key)) {
+    if (store) {
+      try {
+        store.removeItem(key);
+        clearedOrderKeys.delete(key);
+      } catch {
+        // Keep the in-memory tombstone when storage refuses the removal.
+      }
+    }
+    return null;
+  }
+
+  if (!store) return memory;
+  try {
+    const raw = store.getItem(key);
+    if (!raw) return null;
+    if (raw === PENDING_ORDER_TOMBSTONE) {
+      try {
+        store.removeItem(key);
+      } catch {
+        clearedOrderKeys.add(key);
+      }
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<PendingOrder>;
+    if (
+      typeof parsed.clientOrderId !== "string" ||
+      typeof parsed.fingerprint !== "string" ||
+      typeof parsed.userId !== "string" ||
+      typeof parsed.shiftId !== "string"
+    ) {
+      return null;
+    }
+    return {
+      clientOrderId: parsed.clientOrderId,
+      fingerprint: parsed.fingerprint,
+      userId: parsed.userId,
+      shiftId: parsed.shiftId,
+    };
+  } catch {
+    return memory;
+  }
+};
+
+const writePendingOrder = (key: string, order: PendingOrder) => {
+  memoryPendingOrders.set(key, order);
+  clearedOrderKeys.delete(key);
+  const store = storage();
+  if (!store) {
+    memoryOnlyOrderKeys.add(key);
+    return;
+  }
+  try {
+    store.setItem(key, JSON.stringify(order));
+    memoryOnlyOrderKeys.delete(key);
+  } catch {
+    memoryOnlyOrderKeys.add(key);
+  }
+};
+
+const clearPendingOrder = (key: string) => {
+  memoryPendingOrders.delete(key);
+  memoryOnlyOrderKeys.delete(key);
+  clearedOrderKeys.add(key);
+  const store = storage();
+  if (!store) return;
+  try {
+    store.removeItem(key);
+    clearedOrderKeys.delete(key);
+  } catch {
+    try {
+      store.setItem(key, PENDING_ORDER_TOMBSTONE);
+    } catch {
+      // Both storage operations failed; the in-memory tombstone is the last
+      // resort for this process.
+    }
+  }
+};
+
+const clearPendingOrderIfOwned = (key: string, clientOrderId: string) => {
+  const pending = readPendingOrder(key);
+  if (pending?.clientOrderId === clientOrderId) {
+    clearPendingOrder(key);
+  }
+};
+
+const newClientOrderId = (): string => crypto.randomUUID();
+
+const requestFingerprint = (
+  request: SaleRequestView,
+  discount: number,
+  userId: string,
+  shiftId: string,
+): string =>
+  JSON.stringify({
+    userId,
+    shiftId,
+    customerId: request.customerId,
+    items: request.items,
+    payments: request.payments,
+    discount,
+  });
+
+const blocksSession = (state: PosStateView): boolean =>
+  state === "BOOT" ||
+  state === "ENROLLMENT" ||
+  state === "PENDING" ||
+  state === "LOCK" ||
+  state === "AUTH_REQUIRED" ||
+  state === "HARD_LOCK" ||
+  state === "BLOCKED";
+
+const clearsSaleState = (state: PosStateView): boolean => state !== "LOCK";
+
+const screenFromState = (
+  state: PosStateView,
+  hasSession: boolean,
+  shiftOpen: boolean,
+): PosScreen => {
+  switch (state) {
+    case "BOOT":
+      return "LOCK";
+    case "ENROLLMENT":
+    case "PENDING":
+      return "ENROLLMENT";
+    case "BLOCKED":
+    case "AUTH_REQUIRED":
+    case "HARD_LOCK":
+      return "HARD_LOCK";
+    case "LOCK":
+      return "LOCK";
+    case "ONLINE":
+    case "ONLINE_SYNCING":
+    case "OFFLINE":
+    case "GRACE":
+      if (!hasSession) return "LOCK";
+      return shiftOpen ? "SELL" : "OPEN_SHIFT";
+  }
+};
+
+const unlockMessage = (outcome: UnlockOutcome): string => {
+  if (outcome.supportRequired) {
+    return "Batas PIN tercapai. Hubungi admin untuk membuka perangkat.";
+  }
+  if (outcome.lockedUntil) {
+    const remaining = Date.parse(outcome.lockedUntil) - Date.now();
+    const minutes = Math.max(1, Math.ceil(remaining / 60_000));
+    return `Terlalu banyak percobaan. Coba lagi dalam ${minutes} menit.`;
+  }
+  if (outcome.attemptsRemaining <= 2) {
+    return `PIN salah. Sisa ${outcome.attemptsRemaining} percobaan.`;
+  }
+  return "PIN salah";
+};
+
+const saleToRequestItem = (line: CartLine): SaleItemRequestView => ({
+  productId: line.productId,
+  productUnitId: line.unitId,
+  qty: String(line.quantity),
+  unitPrice: moneyString(line.unitPrice),
+  discount: line.discount > 0 ? moneyString(line.discount) : null,
 });
 
-const nowIso = () => new Date().toISOString();
+export type CreatePosStoreOptions = {
+  ipc?: PosIpc;
+};
 
-const formatSyncTime = () =>
-  `${new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Jakarta",
-  }).format(new Date())} WIB`;
+export function createPosStore(options: CreatePosStoreOptions = {}) {
+  const ipc = options.ipc ?? createTauriIpc();
 
-export function createPosStore() {
-  const [screen, setScreen] = createSignal<PosScreen>(
-    demo.build ? "ENROLLMENT" : "LOCK",
-  );
+  const [screen, setScreen] = createSignal<PosScreen>("LOCK");
+  const [busy, setBusy] = createSignal(false);
   const [device, setDevice] = createSignal<PosDevice>({
-    name: "POS-01 · Batavia",
-    platform: "TAURI",
-    status: demo.build ? "PENDING" : "ACTIVE",
-    requestedAt: "2026-11-24T09:12:00+07:00",
-    lastCheck: "2026-11-24T14:30:00+07:00",
+    name: null,
+    status: null,
   });
   const [connection, setConnectionSignal] =
-    createSignal<PosConnection>("ONLINE");
+    createSignal<SyncSnapshot["connection"]>("LOCKED");
+  const [posState, setPosState] = createSignal<PosStateView>("BOOT");
+  const [stateReason, setStateReason] = createSignal<string | null>(null);
+  const [authUnlocked, setAuthUnlocked] = createSignal(false);
   const [session, setSession] = createSignal<UserSession | null>(null);
-  const [pinError, setPinError] = createSignal<string | null>(null);
-  const [pinAttempts, setPinAttempts] = createSignal(0);
-  const [pinLockedUntil, setPinLockedUntil] = createSignal<number | null>(null);
-  const [lastActivityAt, setLastActivityAt] = createSignal(Date.now());
-  const noteActivity = () => setLastActivityAt(Date.now());
-  const [selectedUser, setSelectedUser] = createSignal<UserSession>(demoUser);
-  const [shift, setShift] = createSignal<Shift | null>(null);
-  const [cart, setCart] = createSignal<CartLine[]>([]);
-  const [heldCarts, setHeldCarts] = createSignal<HeldCart[]>(
-    initialHeldCarts.map((held) => ({
-      ...held,
-      lines: cloneLines(held.lines),
-    })),
-  );
-  const [sales, setSales] = createSignal<PosSale[]>(
-    initialSales.map(cloneSale),
-  );
-  const [paymentMethod, setPaymentMethod] = createSignal<PaymentMethod | null>(
+  const [users, setUsers] = createSignal<UserSession[]>([]);
+  const [selectedUser, setSelectedUser] = createSignal<UserSession | null>(
     null,
   );
+  const [pinError, setPinError] = createSignal<string | null>(null);
+  const [pinAttempts, setPinAttempts] = createSignal(0);
+  const [pinAttemptsRemaining, setPinAttemptsRemaining] = createSignal(0);
+  const [pinLockedUntil, setPinLockedUntil] = createSignal<number | null>(null);
+  const [pinSupportRequired, setPinSupportRequired] = createSignal(false);
+  const [lastActivityAt, setLastActivityAt] = createSignal(Date.now());
+  const [shift, setShift] = createSignal<Shift | null>(null);
+  const [cart, setCart] = createSignal<CartLine[]>([]);
+  const [heldCarts, setHeldCarts] = createSignal<HeldCart[]>([]);
+  const [sales, setSales] = createSignal<PosSale[]>([]);
+  const [salesTotal, setSalesTotal] = createSignal(0);
+  const [products, setProducts] = createSignal<PosProduct[]>([]);
+  const [customers, setCustomers] = createSignal<
+    ReturnType<typeof mapCustomer>[]
+  >([]);
+  const [selectedCustomerId, setSelectedCustomerId] = createSignal<
+    string | null
+  >(null);
+  const [paymentMethod, setPaymentMethodSignal] =
+    createSignal<PaymentMode | null>(null);
   const [cashReceived, setCashReceivedSignal] = createSignal(0);
   const [splitCash, setSplitCashSignal] = createSignal(0);
-  const [splitMethod, setSplitMethodSignal] =
-    createSignal<PaymentMethod>("QRIS");
+  const [splitMethod, setSplitMethodSignal] = createSignal<
+    "QRIS" | "DEBIT" | "TRANSFER"
+  >("QRIS");
   const [paymentReference, setPaymentReferenceSignal] = createSignal("");
   const [receipt, setReceipt] = createSignal<PosSale | null>(null);
-  const [queue, setQueue] = createSignal<SyncSnapshot>({
-    ...initialSync,
-    quarantine: [...initialSync.quarantine],
-    rejectedItems: [...initialSync.rejectedItems],
+  const [receiptPrint, setReceiptPrint] = createSignal<ReceiptPrintView | null>(
+    null,
+  );
+  const [queue, setQueue] = createSignal<SyncSnapshot>(emptySyncStatus());
+  const [settings, setSettings] = createSignal<PosSettings>({
+    ...DEFAULT_SETTINGS,
   });
-  const [posSettings, setPosSettings] = createSignal<PosSettings>({
-    ...defaultSettings,
+  const [catalogInfo, setCatalogInfo] = createSignal<CatalogInfo>({
+    products: 0,
+    customers: 0,
+    syncedAt: null,
+    applied: false,
+    warnings: [],
   });
+  const [supportPhone, setSupportPhone] = createSignal<string | null>(null);
+  const [supportQr, setSupportQr] = createSignal<string | null>(null);
+  const [pendingOrder, setPendingOrder] = createSignal<PendingOrder | null>(
+    null,
+  );
   const [error, setError] = createSignal<string | null>(null);
+  const [errorCode, setErrorCode] = createSignal<string | null>(null);
 
   let lineSequence = 1;
-  let heldSequence = initialHeldCarts.length + 1;
-  let saleSequence = initialSales.length + 1;
-  let invoiceSequence = 125;
-  let shiftSequence = 2;
+  let heldSequence = 1;
+  let sessionEpoch = 0;
+  let pendingSelectionId: string | null = null;
+  let lockTransition = false;
+  let startPromise: Promise<() => void> | null = null;
+  let unlisteners: Array<() => void> = [];
 
-  const allowedMethods = () => paymentMethodsFor(connection());
-  const currentTotals = () => cartTotals(cart());
-
-  const beginSession = () => {
-    setSession({ ...selectedUser() });
-    noteActivity();
-    setPinError(null);
-    setPinAttempts(0);
-    setPinLockedUntil(null);
-    setError(null);
-    setScreen(
-      connection() === "LOCKED"
-        ? "HARD_LOCK"
-        : shift()?.status === "OPEN"
-          ? "SELL"
-          : "OPEN_SHIFT",
-    );
+  const currentPendingKey = (): string | null => {
+    const user = session();
+    const currentShift = shift();
+    return user && currentShift
+      ? pendingOrderStorageKey(user.id, currentShift.id)
+      : null;
   };
 
-  const approveDevice = () => {
-    setDevice((current) => ({
-      ...current,
-      status: "ACTIVE",
-      enrolledBy: "Admin Toko",
-      lastCheck: nowIso(),
-    }));
-    setPinError(null);
-    setPinAttempts(0);
-    setError(null);
-    setScreen("LOCK");
+  const syncPendingOrderState = () => {
+    const key = currentPendingKey();
+    setPendingOrder(key ? readPendingOrder(key) : null);
   };
 
-  const setDeviceStatus = (status: DeviceStatus) => {
-    setDevice((current) => ({
-      ...current,
-      status,
-      lastCheck: nowIso(),
-    }));
-
-    if (status !== "ACTIVE") {
-      setSession(null);
-      setError(null);
-      setScreen("ENROLLMENT");
-      return;
-    }
-
-    setPinError(null);
-    setPinAttempts(0);
-    setError(null);
-    setScreen("LOCK");
+  const clearSaleScopedState = () => {
+    setCart([]);
+    setReceipt(null);
+    setReceiptPrint(null);
+    clearTransientPayment();
   };
 
-  const unlockPin = (pin: string) => {
-    if (!demo.build || !posSettings().localPin) {
-      setPinError("Login produksi memerlukan integrasi API (#8).");
-      return;
-    }
-
-    if (device().status !== "ACTIVE") {
-      setPinError("Perangkat belum aktif.");
-      return;
-    }
-
-    const lockedUntil = pinLockedUntil();
-
-    if (lockedUntil && Date.now() < lockedUntil) {
-      const seconds = Math.ceil((lockedUntil - Date.now()) / 1000);
-      setPinError(
-        `Terlalu banyak percobaan. Coba lagi dalam ${Math.ceil(seconds / 60)} menit.`,
-      );
-      return;
-    }
-
-    if (lockedUntil) {
-      setPinLockedUntil(null);
-    }
-
-    if (pinAttempts() >= 10) {
-      setPinError("Batas PIN tercapai. Gunakan kata sandi admin.");
-      return;
-    }
-
-    setPinError(null);
-
-    if (pin === posSettings().localPin) {
-      beginSession();
-      return;
-    }
-
-    const attempts = pinAttempts() + 1;
-    setPinAttempts(attempts);
-
-    if (attempts >= 10) {
-      setPinError("Batas PIN tercapai. Gunakan kata sandi admin.");
-    } else if (attempts >= 5) {
-      setPinLockedUntil(Date.now() + 5 * 60_000);
-      setPinError("Terlalu banyak percobaan. Coba lagi dalam 5 menit.");
+  const fail = (cause: unknown, pin = false): IpcError => {
+    const ipcError = toIpcError(cause);
+    setErrorCode(ipcError.code);
+    if (pin) {
+      setPinError(ipcError.message);
     } else {
-      setPinError("PIN salah");
+      setError(ipcError.message);
     }
+    return ipcError;
   };
 
-  const unlockWithPassword = (password: string) => {
-    if (!demo.build) {
-      setPinError(
-        "Pemulihan kata sandi produksi memerlukan integrasi API (#8).",
-      );
-      return;
-    }
-
-    if (device().status !== "ACTIVE") {
-      setPinError("Perangkat belum aktif.");
-      return;
-    }
-
-    if (connection() !== "ONLINE") {
-      setPinError("Kata sandi admin membutuhkan koneksi online.");
-      return;
-    }
-
-    if (demoPassword && password === demoPassword) {
-      beginSession();
-      return;
-    }
-
-    setPinError("Kata sandi salah");
-  };
-
-  const selectUser = (user: UserSession) => {
-    setSelectedUser({ ...user });
-    setPinAttempts(0);
-    setPinLockedUntil(null);
-    setPinError(null);
+  const clearError = () => {
     setError(null);
+    setErrorCode(null);
   };
 
-  const lock = () => {
-    setSession(null);
-    setPaymentMethod(null);
+  /// Clears the surfaced unresolved server-first order after the cashier
+  /// confirms it should be abandoned. `pendingOrder` is the conflict surface;
+  /// the payment screen owns the confirmation control.
+  const discardPendingOrder = () => {
+    const key = currentPendingKey();
+    if (key) clearPendingOrder(key);
+    setPendingOrder(null);
+  };
+
+  const noteActivity = () => setLastActivityAt(Date.now());
+
+  const applySyncStatus = (status: SyncStatusView, syncDevice = true) => {
+    const mapped = mapSyncStatus(status);
+    setQueue(mapped);
+    setConnectionSignal(mapped.connection);
+    if (syncDevice && mapped.deviceStatus) {
+      setDevice((current) => ({ ...current, status: mapped.deviceStatus }));
+    }
+  };
+
+  const applyBootstrap = (bootstrap: AppBootstrap) => {
+    const mappedUsers = bootstrap.users.map(mapUser);
+    const blocked = blocksSession(bootstrap.state.posState);
+    const sessionUser =
+      !blocked && bootstrap.session ? mapUser(bootstrap.session.user) : null;
+    const mappedShift =
+      !blocked && bootstrap.session?.shift
+        ? mapShift(bootstrap.session.shift)
+        : null;
+    const shiftOpen = mappedShift?.status === "OPEN";
+
+    if (blocked) sessionEpoch += 1;
+    if (
+      bootstrap.state.posState === "AUTH_REQUIRED" ||
+      bootstrap.state.posState === "BLOCKED" ||
+      bootstrap.state.posState === "HARD_LOCK"
+    ) {
+      lockTransition = false;
+    }
+
+    batch(() => {
+      setDevice({
+        name: bootstrap.deviceName,
+        status: bootstrap.deviceStatus,
+      });
+      setAuthUnlocked(bootstrap.auth.unlocked);
+      setSession(sessionUser);
+      setSelectedUser(sessionUser);
+      setUsers(mappedUsers);
+      setShift(mappedShift);
+      setPosState(bootstrap.state.posState);
+      setStateReason(bootstrap.state.reason);
+      setSupportPhone(bootstrap.supportPhone);
+      setSupportQr(bootstrap.supportQr);
+      setPinAttempts(bootstrap.pinLockout.failedAttempts);
+      setPinAttemptsRemaining(bootstrap.pinLockout.attemptsRemaining);
+      setPinLockedUntil(
+        bootstrap.pinLockout.lockedUntil
+          ? Date.parse(bootstrap.pinLockout.lockedUntil)
+          : null,
+      );
+      setPinSupportRequired(bootstrap.pinLockout.supportRequired);
+      if (bootstrap.auth.unlocked || !blocksSession(bootstrap.state.posState)) {
+        applySyncStatus(bootstrap.sync, false);
+      }
+      setConnectionSignal(bootstrap.connection);
+      if (blocked && clearsSaleState(bootstrap.state.posState)) {
+        clearSaleScopedState();
+      }
+      setScreen(
+        screenFromState(
+          bootstrap.state.posState,
+          sessionUser !== null,
+          shiftOpen,
+        ),
+      );
+    });
+
+    syncPendingOrderState();
+    return mappedUsers;
+  };
+
+  const loadProductsInternal = async (query?: string) => {
+    const views = await ipc.invoke("products", {
+      query: query ?? undefined,
+      limit: 200,
+      offset: 0,
+    });
+    const mapped = views.map(mapProduct);
+    setProducts(mapped);
+    return mapped;
+  };
+
+  const loadCustomersInternal = async (query?: string) => {
+    const views = await ipc.invoke("customers", {
+      query: query ?? undefined,
+      limit: 200,
+      offset: 0,
+    });
+    setCustomers(views.map(mapCustomer));
+    return views;
+  };
+
+  const loadSettingsInternal = async () => {
+    const view = await ipc.invoke("local_settings");
+    setSettings(mapSettings(view));
+    return view;
+  };
+
+  const loadSalesInternal = async (filter?: SalesFilterView) => {
+    const page = await ipc.invoke("sales", {
+      filter: filter ?? {
+        search: null,
+        from: null,
+        to: null,
+        limit: 50,
+        offset: 0,
+      },
+    });
+    setSales(page.items.map(mapSale));
+    setSalesTotal(page.total);
+    return page;
+  };
+
+  const selectUserInternal = async (id: string) => {
+    if (id === session()?.id) return session();
+    lockTransition = false;
+    const previousSessionId = session()?.id ?? null;
+    const epoch = sessionEpoch;
+    pendingSelectionId = id;
+    let view: PosUserView;
+    let current: ShiftView | null;
+    try {
+      view = await ipc.invoke("select_user", { id });
+      current = await ipc.invoke("current_shift");
+    } finally {
+      if (pendingSelectionId === id) pendingSelectionId = null;
+    }
+    const currentUserId = session()?.id ?? null;
+    if (
+      epoch !== sessionEpoch ||
+      (currentUserId !== view.id && currentUserId !== previousSessionId)
+    ) {
+      return null;
+    }
+    const user = mapUser(view);
+    const mapped = current ? mapShift(current) : null;
+    if (previousSessionId !== user.id) {
+      sessionEpoch += 1;
+      clearSaleScopedState();
+    }
+    batch(() => {
+      setSelectedUser(user);
+      setSession(user);
+      setShift(mapped);
+      setError(null);
+      setErrorCode(null);
+      setScreen(mapped?.status === "OPEN" ? "SELL" : "OPEN_SHIFT");
+    });
+    syncPendingOrderState();
+    return user;
+  };
+
+  const refresh = async (): Promise<AppBootstrap | null> => {
+    try {
+      const epoch = sessionEpoch;
+      const bootstrap = await ipc.invoke("bootstrap");
+      if (epoch !== sessionEpoch) return null;
+      const mappedUsers = applyBootstrap(bootstrap);
+      if (bootstrap.auth.unlocked && !blocksSession(bootstrap.state.posState)) {
+        await loadSettingsInternal();
+        await loadProductsInternal();
+        await loadCustomersInternal();
+        await loadSalesInternal();
+
+        const views = await ipc.invoke("pos_users");
+        const mapped = views.map(mapUser);
+        const available = mapped.length > 0 ? mapped : mappedUsers;
+        if (available.length > 0) setUsers(available);
+        if (!bootstrap.session && available.length === 1) {
+          await selectUserInternal(available[0]!.id);
+        }
+      }
+      clearError();
+      return bootstrap;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const applyStateEvent = (event: {
+    connection: SyncSnapshot["connection"];
+    posState: PosStateView;
+    reason: string | null;
+  }) => {
+    const previousConnection = connection();
+    const blocked = blocksSession(event.posState);
+    if (blocked) sessionEpoch += 1;
+    if (
+      event.posState === "AUTH_REQUIRED" ||
+      event.posState === "BLOCKED" ||
+      event.posState === "HARD_LOCK"
+    ) {
+      lockTransition = false;
+    }
+
+    batch(() => {
+      setConnectionSignal(event.connection);
+      setPosState(event.posState);
+      setStateReason(event.reason);
+
+      if (blocked) {
+        setSession(null);
+        setShift(null);
+        setSelectedUser(null);
+        if (clearsSaleState(event.posState)) {
+          clearSaleScopedState();
+        }
+      }
+
+      if (event.posState === "HARD_LOCK" || event.posState === "BLOCKED") {
+        setScreen("HARD_LOCK");
+        return;
+      }
+      if (event.posState === "ENROLLMENT" || event.posState === "PENDING") {
+        setScreen("ENROLLMENT");
+        return;
+      }
+      if (event.posState === "AUTH_REQUIRED") {
+        setScreen("HARD_LOCK");
+        return;
+      }
+      if (event.posState === "LOCK") {
+        setScreen("LOCK");
+        return;
+      }
+      if (previousConnection === "LOCKED") {
+        const user = session();
+        setScreen(
+          user ? (shift()?.status === "OPEN" ? "SELL" : "OPEN_SHIFT") : "LOCK",
+        );
+      }
+    });
+    syncPendingOrderState();
+  };
+
+  const applyAuthEvent = (event: AuthEvent) => {
+    const blocked = blocksSession(posState());
+    const incoming = event.session ? mapUser(event.session.user) : null;
+    const user = blocked ? null : incoming;
+    const mappedShift =
+      !blocked && event.session?.shift ? mapShift(event.session.shift) : null;
+    const previousUserId = session()?.id ?? null;
+    const userChanged = previousUserId !== (user?.id ?? null);
+    const internalSelection =
+      incoming?.id != null && incoming.id === pendingSelectionId;
+
+    if (userChanged && !internalSelection && !lockTransition) {
+      sessionEpoch += 1;
+    }
+
+    batch(() => {
+      setAuthUnlocked(event.auth.unlocked);
+      setSession(user);
+      setSelectedUser(user);
+      setShift(mappedShift);
+
+      if (blocked) {
+        if (clearsSaleState(posState()) && !lockTransition) {
+          clearSaleScopedState();
+        }
+        setScreen(screenFromState(posState(), false, false));
+        return;
+      }
+
+      if (userChanged && !lockTransition) {
+        clearSaleScopedState();
+      }
+
+      if (user) {
+        if (screen() === "LOCK") {
+          setScreen(mappedShift?.status === "OPEN" ? "SELL" : "OPEN_SHIFT");
+        }
+      } else if (
+        !lockTransition &&
+        screen() !== "LOCK" &&
+        screen() !== "ENROLLMENT" &&
+        screen() !== "HARD_LOCK"
+      ) {
+        clearSaleScopedState();
+        setScreen("LOCK");
+      }
+    });
+    syncPendingOrderState();
+  };
+
+  const applySaleEvent = (event: SaleEvent) => {
+    const sale = mapSale(event.sale);
+    batch(() => {
+      setSales((current) => [
+        sale,
+        ...current.filter((item) => item.clientOrderId !== sale.clientOrderId),
+      ]);
+      if (receipt()?.clientOrderId === sale.clientOrderId) {
+        setReceipt(sale);
+      }
+    });
+  };
+
+  const applyCatalogEvent = (event: CatalogEvent) => {
+    setCatalogInfo({
+      products: event.products,
+      customers: event.customers,
+      syncedAt: event.syncedAt,
+      applied: event.applied,
+      warnings: [...event.warnings],
+    });
+  };
+
+  const start = (): Promise<() => void> => {
+    if (startPromise) return startPromise;
+
+    startPromise = (async () => {
+      const subscriptions = [
+        ipc.listen("state", applyStateEvent),
+        ipc.listen("auth", applyAuthEvent),
+        ipc.listen("catalog", applyCatalogEvent),
+        ipc.listen("sale", applySaleEvent),
+        ipc.listen("sync", (event) => {
+          if (lockTransition) return;
+          if (
+            !authUnlocked() &&
+            (blocksSession(posState()) || event.status.connection === "LOCKED")
+          ) {
+            return;
+          }
+          applySyncStatus(event.status);
+        }),
+      ];
+
+      for (const subscription of subscriptions) {
+        try {
+          unlisteners.push(await subscription);
+        } catch (cause) {
+          fail(cause);
+        }
+      }
+
+      await refresh();
+
+      let stopped = false;
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        startPromise = null;
+        for (const unlisten of unlisteners) unlisten();
+        unlisteners = [];
+      };
+    })();
+
+    return startPromise;
+  };
+
+  const enroll = async (input: {
+    adminUsername: string;
+    adminPassword: string;
+    deviceName: string;
+    pin: string;
+  }): Promise<EnrollmentView | null> => {
+    try {
+      const outcome = await ipc.invoke("enroll", input);
+      await refresh();
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const login = async (
+    username: string,
+    password: string,
+  ): Promise<AuthOutcome | null> => {
+    try {
+      const outcome = await ipc.invoke("login", { username, password });
+      await refresh();
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const unlock = async (pin: string): Promise<UnlockOutcome | null> => {
+    try {
+      const outcome = await ipc.invoke("unlock", { pin });
+      batch(() => {
+        setPinAttempts(outcome.failedAttempts);
+        setPinAttemptsRemaining(outcome.attemptsRemaining);
+        setPinLockedUntil(
+          outcome.lockedUntil ? Date.parse(outcome.lockedUntil) : null,
+        );
+        setPinSupportRequired(outcome.supportRequired);
+        setPinError(outcome.unlocked ? null : unlockMessage(outcome));
+      });
+      if (!outcome.unlocked) {
+        if (outcome.supportRequired) {
+          setPosState("BLOCKED");
+          setStateReason("unlock attempts exhausted");
+          setScreen("HARD_LOCK");
+        }
+        return outcome;
+      }
+      lockTransition = false;
+      clearError();
+      await refresh();
+      noteActivity();
+      return outcome;
+    } catch (cause) {
+      fail(cause, true);
+      return null;
+    }
+  };
+
+  const clearTransientPayment = () => {
+    setPaymentMethodSignal(null);
     setCashReceivedSignal(0);
     setSplitCashSignal(0);
     setSplitMethodSignal("QRIS");
     setPaymentReferenceSignal("");
-    setError(null);
-    setScreen(
-      device().status !== "ACTIVE"
-        ? "ENROLLMENT"
-        : connection() === "LOCKED"
-          ? "HARD_LOCK"
-          : "LOCK",
-    );
+    setSelectedCustomerId(null);
   };
 
-  const checkIdleLock = (now = Date.now()) => {
-    if (!session()) return false;
+  const clearLockedSession = () => {
+    sessionEpoch += 1;
+    batch(() => {
+      setSession(null);
+      setShift(null);
+      setScreen("LOCK");
+    });
+    setPendingOrder(null);
+  };
 
-    const current = screen();
-    if (
-      current === "LOCK" ||
-      current === "ENROLLMENT" ||
-      current === "HARD_LOCK"
-    ) {
+  const clearSessionState = () => {
+    sessionEpoch += 1;
+    batch(() => {
+      setSession(null);
+      setShift(null);
+      clearSaleScopedState();
+      setScreen("LOCK");
+    });
+    setPendingOrder(null);
+  };
+
+  const lock = async () => {
+    lockTransition = true;
+    clearLockedSession();
+    noteActivity();
+    try {
+      await ipc.invoke("lock");
+      await refresh();
+    } catch (cause) {
+      fail(cause);
+    }
+  };
+
+  const logout = async () => {
+    lockTransition = false;
+    clearSessionState();
+    try {
+      await ipc.invoke("logout");
+      await refresh();
+    } catch (cause) {
+      fail(cause);
+    }
+  };
+
+  const rotateKey = async () => {
+    try {
+      return await ipc.invoke("rotate_key");
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const changePin = async (oldPin: string, newPin: string) => {
+    try {
+      await ipc.invoke("change_pin", { oldPin, newPin });
+      clearError();
+      return true;
+    } catch (cause) {
+      fail(cause);
       return false;
     }
-
-    const timeout = posSettings().lockTimeoutMinutes * 60_000;
-    if (timeout <= 0 || now - lastActivityAt() < timeout) return false;
-
-    lock();
-    return true;
   };
 
-  const openShift = (openingCash: number) => {
-    const user = session();
-    if (!user) {
+  const posUsers = async () => {
+    try {
+      const views = await ipc.invoke("pos_users");
+      const mapped = views.map(mapUser);
+      setUsers(mapped);
+      return mapped;
+    } catch (cause) {
+      fail(cause);
+      return [];
+    }
+  };
+
+  const selectUser = async (id: string) => {
+    try {
+      return await selectUserInternal(id);
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const catalogSync = async (): Promise<CatalogSyncOutcome | null> => {
+    try {
+      const outcome = await ipc.invoke("catalog_sync");
+      await loadProductsInternal();
+      await loadCustomersInternal();
+      clearError();
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const loadProducts = async (query?: string) => {
+    try {
+      return await loadProductsInternal(query);
+    } catch (cause) {
+      fail(cause);
+      return [];
+    }
+  };
+
+  const loadCustomers = async (query?: string) => {
+    try {
+      return await loadCustomersInternal(query);
+    } catch (cause) {
+      fail(cause);
+      return [];
+    }
+  };
+
+  const createCustomer = async (input: CustomerInputView) => {
+    try {
+      const view = await ipc.invoke("create_customer", { input });
+      const customer = mapCustomer(view);
+      setCustomers((current) => [
+        customer,
+        ...current.filter((item) => item.id !== customer.id),
+      ]);
+      clearError();
+      return customer;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const updateSettings = async (patch: Partial<PosSettings>) => {
+    const update: LocalSettingsUpdateView = {
+      paperSize: patch.paperSize ?? null,
+      autoPrint: patch.autoPrint ?? null,
+      theme: patch.theme ?? null,
+      textScale: patch.textScale ?? null,
+    };
+    try {
+      const view = await ipc.invoke("update_settings", { update });
+      setSettings(mapSettings(view));
+      clearError();
+      return true;
+    } catch (cause) {
+      fail(cause);
+      return false;
+    }
+  };
+
+  const openShift = async (openingCash: number) => {
+    if (!session()) {
       setError("Sesi berakhir. Masuk kembali.");
       setScreen("LOCK");
-      return;
+      return null;
     }
-
-    if (connection() === "LOCKED") {
-      setError("Terkunci: buka shift membutuhkan koneksi.");
-      return;
-    }
-
     if (!Number.isFinite(openingCash) || openingCash < 0) {
       setError("Modal awal tidak valid.");
-      return;
+      return null;
     }
-
     if (shift()?.status === "OPEN") {
       setError("Shift masih terbuka.");
-      return;
+      return null;
     }
 
-    setShift({
-      id: `SHIFT-${String(shiftSequence++).padStart(2, "0")}`,
-      userId: user.username,
-      userName: user.name,
-      openedAt: nowIso(),
-      openingCash: Math.round(openingCash),
-      source:
-        connection() === "OFFLINE" || connection() === "GRACE"
-          ? "OFFLINE"
-          : "ONLINE",
-      status: "OPEN",
-      cashSales: 0,
-      refunds: 0,
-    });
-    setCart(demoCart());
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setPaymentReferenceSignal("");
-    setReceipt(null);
-    setError(null);
-    setScreen("SELL");
+    try {
+      const view = await ipc.invoke("open_shift", {
+        openingCash: moneyString(openingCash),
+      });
+      const opened = mapShift(view);
+      batch(() => {
+        setShift(opened);
+        clearTransientPayment();
+        setReceipt(null);
+        setReceiptPrint(null);
+        setError(null);
+        setErrorCode(null);
+        setScreen("SELL");
+      });
+      noteActivity();
+      return opened;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
   };
 
-  const closeShift = (actualCash: number) => {
-    const current = shift();
-    if (!current) {
+  const currentShift = async () => {
+    try {
+      const view = await ipc.invoke("current_shift");
+      const mapped = view ? mapShift(view) : null;
+      setShift(mapped);
+      return mapped;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const closeShift = async (actualCash: number) => {
+    if (!shift()) {
       setError("Tidak ada shift aktif.");
-      return;
+      return null;
+    }
+    if (!Number.isFinite(actualCash) || actualCash < 0) {
+      setError("Uang aktual tidak valid.");
+      return null;
     }
 
-    if (connection() === "LOCKED") {
-      setError("Terkunci: tutup shift menunggu koneksi.");
-      return;
+    try {
+      const view = await ipc.invoke("close_shift", {
+        actualCash: moneyString(actualCash),
+      });
+      const closed = mapShift(view);
+      batch(() => {
+        setShift(closed);
+        setCart([]);
+        clearTransientPayment();
+        setSession(null);
+        setError(null);
+        setErrorCode(null);
+        setScreen("LOCK");
+      });
+      return closed;
+    } catch (cause) {
+      fail(cause);
+      return null;
     }
-
-    const expected = expectedCash(
-      current.openingCash,
-      current.cashSales,
-      current.refunds,
-    );
-    const actual = Number.isFinite(actualCash) ? Math.round(actualCash) : 0;
-
-    setShift({
-      ...current,
-      status: "CLOSED",
-      closedAt: nowIso(),
-      expectedCash: expected,
-      actualCash: actual,
-      difference: actual - expected,
-    });
-    setCart([]);
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setPaymentReferenceSignal("");
-    setReceipt(null);
-    setSession(null);
-    setError(null);
-    setScreen("LOCK");
   };
+
+  const allowedMethods = () => paymentMethodsFor(connection());
+  const currentTotals = () => cartTotals(cart());
 
   const baseQtyInCart = (productId: string, excludeLineId?: string) => {
-    const product = products.find((item) => item.id === productId);
+    const product = products().find((item) => item.id === productId);
     if (!product) return 0;
 
     return cart()
@@ -377,12 +1060,11 @@ export function createPosStore() {
   };
 
   const addProduct = (productId: string, unitId?: string) => {
-    const product = products.find((item) => item.id === productId);
+    const product = products().find((item) => item.id === productId);
     if (!product) {
       setError("Produk tidak ditemukan.");
       return;
     }
-
     if (product.stock <= 0) {
       setError("Stok habis.");
       return;
@@ -399,7 +1081,6 @@ export function createPosStore() {
     const existing = cart().find(
       (line) => line.productId === product.id && line.unitId === unit.id,
     );
-
     const otherBaseQty = baseQtyInCart(product.id, existing?.id);
     if (
       otherBaseQty + ((existing?.quantity ?? 0) + 1) * unit.conversionQty >
@@ -432,8 +1113,8 @@ export function createPosStore() {
         },
       ]);
     }
-
-    setError(null);
+    noteActivity();
+    clearError();
   };
 
   const setQuantity = (lineId: string, quantity: number) => {
@@ -445,7 +1126,7 @@ export function createPosStore() {
     }
 
     const line = cart().find((item) => item.id === lineId);
-    const product = products.find((item) => item.id === line?.productId);
+    const product = products().find((item) => item.id === line?.productId);
     const unit = product?.units.find((item) => item.id === line?.unitId);
 
     if (line && product && unit) {
@@ -469,10 +1150,8 @@ export function createPosStore() {
 
   const clearCart = () => {
     setCart([]);
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setPaymentReferenceSignal("");
-    setError(null);
+    clearTransientPayment();
+    clearError();
   };
 
   const holdCart = () => {
@@ -487,15 +1166,13 @@ export function createPosStore() {
       id: `HOLD-${String(sequence).padStart(3, "0")}`,
       label: `Pesanan #${sequence}`,
       lines: cloneLines(lines),
-      createdAt: nowIso(),
+      createdAt: new Date().toISOString(),
     };
 
     setHeldCarts((current) => [...current, held]);
     setCart([]);
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setPaymentReferenceSignal("");
-    setError(null);
+    clearTransientPayment();
+    clearError();
   };
 
   const recallCart = (id: string) => {
@@ -504,7 +1181,6 @@ export function createPosStore() {
       setError("Pesanan tahanan tidak ditemukan.");
       return;
     }
-
     if (cart().length > 0) {
       setError("Kosongkan keranjang sebelum memanggil pesanan.");
       return;
@@ -512,10 +1188,8 @@ export function createPosStore() {
 
     setCart(cloneLines(held.lines));
     setHeldCarts((current) => current.filter((item) => item.id !== id));
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setPaymentReferenceSignal("");
-    setError(null);
+    clearTransientPayment();
+    clearError();
     setScreen("SELL");
   };
 
@@ -526,6 +1200,7 @@ export function createPosStore() {
       (next === "SELL" || next === "PAYMENT" || next === "OPEN_SHIFT")
     ) {
       setError("Terkunci: selesaikan koneksi terlebih dahulu.");
+      setScreen("HARD_LOCK");
       return;
     }
 
@@ -553,35 +1228,38 @@ export function createPosStore() {
         setError("Keranjang kosong. Tambahkan produk terlebih dahulu.");
         return;
       }
-
       if (allowedMethods().length === 0) {
         setError("Terkunci: pembayaran tidak tersedia.");
         return;
       }
     }
 
-    setError(null);
+    clearError();
     setScreen(next);
   };
 
-  const selectPaymentMethod = (method: PaymentMethod) => {
+  const selectPaymentMethod = (method: PaymentMode) => {
     if (!allowedMethods().includes(method)) {
       setError(
         connection() === "LOCKED"
           ? "Terkunci: pembayaran tidak tersedia."
-          : "Offline: hanya tunai yang tersedia.",
+          : connection() === "OFFLINE" || connection() === "GRACE"
+            ? "Offline: hanya tunai dan hutang yang tersedia."
+            : "Metode pembayaran tidak tersedia.",
       );
       return;
     }
 
-    setPaymentMethod(method);
+    setPaymentMethodSignal(method);
     setPaymentReferenceSignal("");
     setSplitCashSignal(0);
     setSplitMethodSignal("QRIS");
-    if (method === "TUNAI") {
+    if (method === "CASH") {
       setCashReceivedSignal(currentTotals().total);
+    } else {
+      setCashReceivedSignal(0);
     }
-    setError(null);
+    clearError();
   };
 
   const setCashReceived = (amount: number) => {
@@ -594,159 +1272,309 @@ export function createPosStore() {
     setSplitCashSignal(Math.max(0, Math.round(amount)));
   };
 
-  const setSplitMethod = (method: PaymentMethod) => {
-    if (!["QRIS", "DEBIT", "TRANSFER"].includes(method)) return;
+  const setSplitMethod = (method: "QRIS" | "DEBIT" | "TRANSFER") => {
     setSplitMethodSignal(method);
   };
 
   const setPaymentReference = (value: string) => {
+    const selected = customers().find(
+      (customer) => customer.id === selectedCustomerId(),
+    );
+    if (
+      selected &&
+      value.trim().toLowerCase() !== selected.name.trim().toLowerCase()
+    ) {
+      setSelectedCustomerId(null);
+    }
     setPaymentReferenceSignal(value);
   };
 
-  const completeSale = () => {
+  const selectCustomer = (id: string | null) => {
+    setSelectedCustomerId(id);
+    if (!id) {
+      setPaymentReferenceSignal("");
+      return;
+    }
+    const customer = customers().find((item) => item.id === id);
+    if (customer) {
+      setPaymentReferenceSignal(customer.name);
+    }
+  };
+
+  const matchesCustomer = (
+    customer: ReturnType<typeof customers>[number],
+    reference: string,
+  ) =>
+    customer.name.toLowerCase() === reference.toLowerCase() ||
+    customer.phone === reference;
+
+  const resolveCustomer = () => {
+    const reference = paymentReference().trim();
+    const selected = customers().find(
+      (customer) => customer.id === selectedCustomerId(),
+    );
+    if (selected) {
+      if (!reference || matchesCustomer(selected, reference)) {
+        return selected;
+      }
+    }
+    if (!reference) return null;
+    return (
+      customers().find((customer) => matchesCustomer(customer, reference)) ??
+      null
+    );
+  };
+
+  const buildSaleRequest = (
+    totals: ReturnType<typeof currentTotals>,
+    method: PaymentMode,
+  ): { request: SaleRequestView; serverFirst: boolean; cashPaid: number } => {
+    const reference = paymentReference().trim();
+    let debtCash = 0;
+
+    if (method === "HUTANG") {
+      debtCash =
+        cashReceived() > 0 && cashReceived() < totals.total
+          ? cashReceived()
+          : 0;
+    }
+
+    const customer = method === "HUTANG" ? resolveCustomer() : null;
+    const payments = paymentPlanToWire({
+      mode: method,
+      total: totals.total,
+      cashReceived: cashReceived(),
+      splitCash: splitCash(),
+      splitMethod: splitMethod(),
+      reference,
+      debtCash,
+    });
+
+    const request: SaleRequestView = {
+      clientOrderId: null,
+      customerId: customer?.id ?? null,
+      items: cart().map(saleToRequestItem),
+      payments,
+    };
+
+    const cashPaid = payments
+      .filter((payment: SalePaymentRequestView) => payment.method === "CASH")
+      .reduce((sum, payment) => sum + Number(payment.amount), 0);
+
+    return {
+      request,
+      serverFirst: isServerFirst(payments, totals.discount),
+      cashPaid,
+    };
+  };
+
+  const completeSale = async (): Promise<PosSale | null> => {
+    if (busy()) return null;
     if (connection() === "LOCKED") {
       setError("Terkunci: transaksi baru diblokir.");
-      return;
+      return null;
     }
-
-    if (!session()) {
+    const ownerSession = session();
+    const ownerShift = shift();
+    if (!ownerSession) {
       setError("Sesi berakhir. Masuk kembali.");
       setScreen("LOCK");
-      return;
+      return null;
     }
-
-    if (shift()?.status !== "OPEN") {
+    if (ownerShift?.status !== "OPEN") {
       setError("Buka shift terlebih dahulu.");
       setScreen("OPEN_SHIFT");
-      return;
+      return null;
     }
+    const epoch = sessionEpoch;
 
     const lines = cart();
     if (lines.length === 0) {
       setError("Keranjang kosong. Tambahkan produk terlebih dahulu.");
-      return;
+      return null;
     }
 
     const totals = currentTotals();
     if (totals.total <= 0) {
       setError("Total transaksi harus lebih dari nol.");
-      return;
+      return null;
     }
 
     const method = paymentMethod();
     if (!method || !allowedMethods().includes(method)) {
       setError("Pilih metode pembayaran yang tersedia.");
-      return;
+      return null;
     }
 
     const reference = paymentReference().trim();
-    if (method !== "TUNAI" && !reference) {
+    if (
+      (method === "QRIS" || method === "DEBIT" || method === "TRANSFER") &&
+      !reference
+    ) {
       setError("Referensi pembayaran wajib diisi.");
-      return;
+      return null;
     }
-
-    let received = totals.total;
-    let change = 0;
-    let payments: Payment[] = [];
-    let outstanding: number | undefined;
-
-    if (method === "TUNAI") {
-      received = cashReceived();
-      if (received < totals.total) {
-        setError("Uang diterima kurang dari total.");
-        return;
-      }
-      change = changeDue(totals.total, received);
-      payments = [{ method, amount: received }];
-    } else if (method === "CAMPURAN") {
+    if (method === "CAMPURAN") {
       const cash = splitCash();
       if (cash <= 0 || cash >= totals.total) {
         setError("Porsi tunai harus lebih dari nol dan kurang dari total.");
-        return;
+        return null;
       }
-      const nonCash = totals.total - cash;
-      received = cash;
-      payments = [
-        { method: "TUNAI", amount: cash },
-        {
-          method: splitMethod(),
-          amount: nonCash,
-          reference,
-        },
-      ];
-    } else if (method === "HUTANG") {
-      received = 0;
-      outstanding = totals.total;
-      payments = [];
-    } else {
-      payments = [{ method, amount: totals.total, reference }];
+      if (!reference) {
+        setError("Referensi pembayaran wajib diisi.");
+        return null;
+      }
+    }
+    if (method === "CASH" && cashReceived() < totals.total) {
+      setError("Uang diterima kurang dari total.");
+      return null;
+    }
+    if (method === "HUTANG" && !resolveCustomer()) {
+      setError("Pilih pelanggan terdaftar untuk transaksi hutang.");
+      return null;
     }
 
-    const saleTime = new Date();
-    const sale: PosSale = {
-      id: `SALE-${String(saleSequence++).padStart(3, "0")}`,
-      invoice: `INV/${saleTime.getFullYear()}/${String(
-        saleTime.getMonth() + 1,
-      ).padStart(2, "0")}/${String(invoiceSequence++).padStart(5, "0")}`,
-      time: nowIso(),
-      cashier: session()?.name ?? "Kasir",
-      shiftId: shift()?.id ?? "-",
-      items: cloneLines(lines),
-      subtotal: totals.subtotal,
-      discount: totals.discount,
-      total: totals.total,
-      customer: method === "HUTANG" ? reference : undefined,
-      outstanding,
-      payments,
-      change,
-      status: "COMPLETED",
-      flaggedForReview: connection() === "GRACE" ? true : undefined,
-    };
-
-    setSales((current) => [sale, ...current]);
-
-    if (method === "TUNAI" || method === "CAMPURAN") {
-      const cashSales = method === "CAMPURAN" ? splitCash() : totals.total;
-      setShift((current) =>
-        current
-          ? { ...current, cashSales: current.cashSales + cashSales }
-          : current,
+    setBusy(true);
+    try {
+      const { request, serverFirst, cashPaid } = buildSaleRequest(
+        totals,
+        method,
       );
-    }
+      let pendingKey: string | null = null;
+      let submittedOrderId: string | null = null;
+      if (serverFirst) {
+        const key = pendingOrderStorageKey(ownerSession.id, ownerShift.id);
+        const fingerprint = requestFingerprint(
+          request,
+          totals.discount,
+          ownerSession.id,
+          ownerShift.id,
+        );
+        const pending = readPendingOrder(key);
+        setPendingOrder(pending);
+        const reusable =
+          pending?.fingerprint === fingerprint &&
+          pending.userId === ownerSession.id &&
+          pending.shiftId === ownerShift.id
+            ? pending
+            : null;
+        if (pending && !reusable) {
+          fail(
+            new IpcError(
+              "PENDING_ORDER_CONFLICT",
+              "Selesaikan atau batalkan transaksi server-first yang tertunda sebelum membuat transaksi baru.",
+              false,
+            ),
+          );
+          return null;
+        }
+        const clientOrderId = reusable?.clientOrderId ?? newClientOrderId();
+        if (!reusable) {
+          writePendingOrder(key, {
+            clientOrderId,
+            fingerprint,
+            userId: ownerSession.id,
+            shiftId: ownerShift.id,
+          });
+          setPendingOrder(readPendingOrder(key));
+        }
+        request.clientOrderId = clientOrderId;
+        pendingKey = key;
+        submittedOrderId = clientOrderId;
+      }
 
-    if (connection() === "OFFLINE") {
-      setQueue((current) => ({
-        ...current,
-        pending: current.pending + 1,
-      }));
-    }
+      let outcome: SaleOutcome;
+      try {
+        outcome = await ipc.invoke("create_sale", { request });
+      } catch (cause) {
+        const ipcError = toIpcError(cause);
+        if (pendingKey && submittedOrderId && !ipcError.retryable) {
+          clearPendingOrderIfOwned(pendingKey, submittedOrderId);
+          syncPendingOrderState();
+        }
+        if (epoch !== sessionEpoch || session()?.id !== ownerSession.id) {
+          return null;
+        }
+        fail(ipcError);
+        if (!serverFirst) {
+          await loadSalesInternal().catch(() => undefined);
+          await currentShift().catch(() => undefined);
+        }
+        return null;
+      }
 
-    if (connection() === "GRACE") {
-      setQueue((current) => ({
-        ...current,
-        pending: current.pending + 1,
-        flagged: current.flagged + 1,
-      }));
-    }
+      if (pendingKey && submittedOrderId) {
+        clearPendingOrderIfOwned(pendingKey, submittedOrderId);
+        syncPendingOrderState();
+      }
 
-    setReceipt(sale);
-    setCart([]);
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setSplitCashSignal(0);
-    setPaymentReferenceSignal("");
-    setError(null);
-    setScreen("RECEIPT");
+      const sale = mapSale(outcome.sale);
+      const ownerStillActive =
+        session()?.id === ownerSession.id && shift()?.id === ownerShift.id;
+      const terminalLocked = session() === null;
+
+      if (!ownerStillActive && !terminalLocked) {
+        setSales((current) => [
+          sale,
+          ...current.filter(
+            (item) => item.clientOrderId !== sale.clientOrderId,
+          ),
+        ]);
+      } else {
+        batch(() => {
+          setSales((current) => [
+            sale,
+            ...current.filter(
+              (item) => item.clientOrderId !== sale.clientOrderId,
+            ),
+          ]);
+          setReceipt(sale);
+          setReceiptPrint(null);
+          setCart([]);
+          clearTransientPayment();
+          setError(null);
+          setErrorCode(null);
+          if (ownerStillActive) {
+            setScreen("RECEIPT");
+          }
+          setShift((current) =>
+            current
+              ? {
+                  ...current,
+                  expectedCash:
+                    (current.expectedCash ?? current.openingCash) + cashPaid,
+                }
+              : current,
+          );
+        });
+      }
+
+      if (!terminalLocked) {
+        try {
+          await loadProductsInternal();
+        } catch (cause) {
+          fail(cause);
+        }
+        try {
+          applySyncStatus(await ipc.invoke("sync_status"));
+        } catch (cause) {
+          fail(cause);
+        }
+      }
+      return sale;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const newTransaction = () => {
     setReceipt(null);
-    setPaymentMethod(null);
-    setCashReceivedSignal(0);
-    setSplitCashSignal(0);
-    setPaymentReferenceSignal("");
-    setError(null);
-
+    setReceiptPrint(null);
+    clearTransientPayment();
+    clearError();
     if (connection() === "LOCKED") {
       setScreen("HARD_LOCK");
       return;
@@ -755,295 +1583,166 @@ export function createPosStore() {
       setScreen("LOCK");
       return;
     }
-
     setScreen(shift()?.status === "OPEN" ? "SELL" : "OPEN_SHIFT");
   };
 
-  const setConnection = (next: PosConnection) => {
-    const current = connection();
-    if (current === next) return;
-
-    batch(() => {
-      setConnectionSignal(next);
-      setPaymentMethod(null);
-      setCashReceivedSignal(0);
-      setPaymentReferenceSignal("");
-      setError(null);
-
-      if (next === "LOCKED") {
-        setSession(null);
-        setScreen("HARD_LOCK");
-        return;
-      }
-
-      if (current === "LOCKED") {
-        if (device().status !== "ACTIVE") {
-          setScreen("ENROLLMENT");
-        } else if (next === "ONLINE") {
-          setScreen("LOCK");
-        } else {
-          setScreen("HARD_LOCK");
-        }
-      }
-    });
+  const loadReceipt = async (clientOrderId: string) => {
+    try {
+      const view = await ipc.invoke("receipt", { clientOrderId });
+      setReceiptPrint(view);
+      return view;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
   };
 
-  const syncNow = () => {
+  const loadSales = async (filter?: SalesFilterView) => {
+    try {
+      return await loadSalesInternal(filter);
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const syncNow = async (): Promise<SyncStatusView | null> => {
     if (connection() !== "ONLINE") {
       setError("Sinkronisasi membutuhkan koneksi online.");
-      return;
+      return null;
     }
-
-    setQueue((current) => ({
-      ...current,
-      accepted: current.accepted + current.pending,
-      pending: 0,
-      lastSync: formatSyncTime(),
-    }));
-    setError(null);
+    try {
+      const status = await ipc.invoke("sync_now");
+      applySyncStatus(status);
+      await loadSalesInternal();
+      clearError();
+      return status;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
   };
 
-  const canReviewQuarantine = () => {
-    const role = session()?.role;
-    if (role !== "ADMIN" && role !== "OWNER") {
-      setError("Minta admin untuk meninjau transaksi karantina.");
+  const retryQuarantine = async (): Promise<SyncStatusView | null> => {
+    if (connection() !== "ONLINE") {
+      setError("Sinkronisasi membutuhkan koneksi online.");
+      return null;
+    }
+    try {
+      const status = await ipc.invoke("retry_quarantine");
+      applySyncStatus(status);
+      await loadSalesInternal();
+      clearError();
+      return status;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const syncStatus = async () => {
+    try {
+      const status = await ipc.invoke("sync_status");
+      applySyncStatus(status);
+      return status;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const checkIdleLock = (now = Date.now()) => {
+    if (!session()) return false;
+    const current = screen();
+    if (
+      current === "LOCK" ||
+      current === "ENROLLMENT" ||
+      current === "HARD_LOCK"
+    ) {
       return false;
     }
+
+    const timeout = IDLE_LOCK_MINUTES * 60_000;
+    if (now - lastActivityAt() < timeout) return false;
+
+    void lock();
     return true;
   };
-
-  const retryQuarantine = (id: string) => {
-    if (!canReviewQuarantine()) return;
-    if (connection() !== "ONLINE") {
-      setError("Sinkronisasi membutuhkan koneksi online.");
-      return;
-    }
-    if (!queue().quarantine.some((item) => item.id === id)) {
-      setError("Transaksi karantina tidak ditemukan.");
-      return;
-    }
-
-    setQueue((current) => ({
-      ...current,
-      pending: current.pending + 1,
-      quarantine: current.quarantine.filter((item) => item.id !== id),
-    }));
-    setError(null);
-  };
-
-  const dismissQuarantine = (id: string) => {
-    if (!canReviewQuarantine()) return;
-    if (connection() !== "ONLINE") {
-      setError("Sinkronisasi membutuhkan koneksi online.");
-      return;
-    }
-
-    const item = queue().quarantine.find((entry) => entry.id === id);
-    if (!item) {
-      setError("Transaksi karantina tidak ditemukan.");
-      return;
-    }
-
-    setQueue((current) => ({
-      ...current,
-      rejected: current.rejected + 1,
-      rejectedItems: [
-        {
-          id: item.id,
-          reason: item.reason,
-          by: session()?.name ?? "Kasir",
-          at: nowIso(),
-        },
-        ...current.rejectedItems,
-      ],
-      quarantine: current.quarantine.filter((entry) => entry.id !== id),
-    }));
-    setError(null);
-  };
-
-  const saveSettings = (next: Partial<PosSettings>) => {
-    setPosSettings((current) => ({ ...current, ...next }));
-    setError(null);
-  };
-
-  const setSessionRole = (role: UserSession["role"]) => {
-    setSession((current) => (current ? { ...current, role } : current));
-    setError(null);
-  };
-
-  const saleActionTarget = (saleId: string) => {
-    if (connection() !== "ONLINE") {
-      setError("Retur/void membutuhkan koneksi online.");
-      return null;
-    }
-
-    const role = session()?.role;
-    if (role !== "ADMIN" && role !== "OWNER") {
-      setError("Hanya ADMIN/OWNER yang dapat memproses retur/void.");
-      return null;
-    }
-
-    if (shift()?.status !== "OPEN") {
-      setError("Buka shift aktif untuk memproses retur/void.");
-      return null;
-    }
-
-    const sale = sales().find((item) => item.id === saleId);
-    if (!sale || sale.status !== "COMPLETED") {
-      setError("Transaksi ini tidak dapat diubah.");
-      return null;
-    }
-
-    return sale;
-  };
-
-  const returnSale = (
-    saleId: string,
-    refundAmount?: number,
-    reason?: string,
-  ) => {
-    const target = saleActionTarget(saleId);
-    if (!target) return;
-
-    if ((target.outstanding ?? 0) > 0 || target.payments.length === 0) {
-      setError(
-        "Transaksi hutang belum bisa diretur. Selesaikan hutang pelanggan terlebih dahulu.",
-      );
-      return;
-    }
-
-    const reasonText = reason?.trim() ?? "";
-    if (!reasonText) {
-      setError("Alasan retur wajib diisi.");
-      return;
-    }
-
-    const refund = refundAmount ?? target.total;
-    if (!Number.isInteger(refund) || refund <= 0 || refund > target.total) {
-      setError("Jumlah retur tidak valid atau bukan rupiah bulat.");
-      return;
-    }
-
-    const cashPaid = target.payments
-      .filter((payment) => payment.method === "TUNAI")
-      .reduce((sum, payment) => sum + payment.amount, 0);
-    const cashRefund = Math.min(refund, cashPaid);
-
-    if (cashRefund > 0) {
-      setShift((current) =>
-        current
-          ? { ...current, refunds: current.refunds + cashRefund }
-          : current,
-      );
-    }
-
-    setSales((current) =>
-      current.map((sale) =>
-        sale.id === saleId
-          ? {
-              ...sale,
-              status: "PARTIAL_RETURN",
-              refundedAmount: refund,
-              reversal: {
-                type: "RETURN",
-                reason: reasonText,
-                at: nowIso(),
-                by: session()?.name ?? "Kasir",
-                amount: refund,
-              },
-            }
-          : sale,
-      ),
-    );
-    setError(null);
-  };
-
-  const voidSale = (saleId: string, reason?: string) => {
-    const target = saleActionTarget(saleId);
-    if (!target) return;
-
-    if (target.payments.length > 0 || (target.refundedAmount ?? 0) > 0) {
-      setError("Void hanya untuk transaksi tanpa pembayaran atau retur.");
-      return;
-    }
-
-    const reasonText = reason?.trim() ?? "";
-    if (!reasonText) {
-      setError("Alasan void wajib diisi.");
-      return;
-    }
-
-    setSales((current) =>
-      current.map((sale) =>
-        sale.id === saleId
-          ? {
-              ...sale,
-              status: "VOIDED",
-              outstanding: 0,
-              refundedAmount: 0,
-              reversal: {
-                type: "VOID",
-                reason: reasonText,
-                at: nowIso(),
-                by: session()?.name ?? "Kasir",
-              },
-            }
-          : sale,
-      ),
-    );
-    setError(null);
-  };
-
-  const clearError = () => setError(null);
 
   const totals = createMemo(currentTotals);
   const paymentMethods = createMemo(allowedMethods);
   const deviceStatus = createMemo(() => device().status);
   const categories = createMemo(() => [
     "Semua",
-    ...Array.from(new Set(products.map((product) => product.category))),
+    ...Array.from(new Set(products().map((product) => product.category))),
   ]);
 
   return {
     state: {
       screen,
+      busy,
       device,
       deviceStatus,
       connection,
+      posState,
+      stateReason,
+      authUnlocked,
       session,
+      users,
       selectedUser,
       pinError,
       pinAttempts,
+      pinAttemptsRemaining,
       pinLockedUntil,
+      pinSupportRequired,
       lastActivityAt,
       shift,
       cart,
       heldCarts,
       sales,
+      salesTotal,
+      products,
+      customers,
+      selectedCustomerId,
       paymentMethod,
       cashReceived,
       splitCash,
       splitMethod,
       paymentReference,
       receipt,
+      receiptPrint,
       queue,
-      settings: posSettings,
+      settings,
+      catalogInfo,
+      supportPhone,
+      supportQr,
+      pendingOrder,
       error,
-      products,
+      errorCode,
       totals,
       paymentMethods,
       categories,
     },
     actions: {
-      approveDevice,
-      setDeviceStatus,
-      unlockPin,
-      unlockWithPassword,
-      selectUser,
+      start,
+      refresh,
+      enroll,
+      login,
+      unlock,
       lock,
-      noteActivity,
-      checkIdleLock,
+      logout,
+      rotateKey,
+      changePin,
+      posUsers,
+      selectUser,
+      selectCustomer,
+      catalogSync,
+      loadProducts,
+      loadCustomers,
+      createCustomer,
+      updateSettings,
       openShift,
+      currentShift,
       closeShift,
       addProduct,
       setQuantity,
@@ -1059,15 +1758,15 @@ export function createPosStore() {
       setPaymentReference,
       completeSale,
       newTransaction,
-      setConnection,
+      loadReceipt,
+      loadSales,
       syncNow,
       retryQuarantine,
-      dismissQuarantine,
-      saveSettings,
-      setSessionRole,
-      returnSale,
-      voidSale,
+      syncStatus,
+      noteActivity,
+      checkIdleLock,
       clearError,
+      discardPendingOrder,
     },
   };
 }

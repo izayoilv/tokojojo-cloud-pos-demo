@@ -259,6 +259,8 @@ pub struct PaymentView {
 #[ts(export_to = "bindings/")]
 pub struct SaleView {
     pub client_order_id: String,
+    /// Stable local number: `POS-<client_seq>`.
+    pub local_no: String,
     pub server_id: Option<String>,
     pub invoice_no: Option<String>,
     pub shift_id: String,
@@ -406,6 +408,9 @@ pub struct SyncStatusView {
     pub flagged: u32,
     /// Cumulative `sync_batch_items.status` counts for this device.
     pub rejected: u32,
+    /// `sync_queue` rows with status `QUARANTINED`, including rows beyond the
+    /// capped `quarantine` detail list.
+    pub quarantine_count: u32,
     /// `sync_queue` rows with status `QUARANTINED`; `reason` comes from
     /// `last_error_message`, falling back to `last_error_code`.
     pub quarantine: Vec<QuarantineItemView>,
@@ -472,6 +477,27 @@ pub struct LocalSettingsUpdateView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "bindings/")]
+pub struct PinLockoutView {
+    pub failed_attempts: u32,
+    pub attempts_remaining: u32,
+    pub locked_until: Option<String>,
+    pub support_required: bool,
+}
+
+impl Default for PinLockoutView {
+    fn default() -> Self {
+        Self {
+            failed_attempts: 0,
+            attempts_remaining: 10,
+            locked_until: None,
+            support_required: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
 pub struct AppBootstrap {
     pub device_name: Option<String>,
     pub device_status: Option<DeviceStatus>,
@@ -482,6 +508,7 @@ pub struct AppBootstrap {
     pub sync: SyncStatusView,
     pub support_phone: Option<String>,
     pub support_qr: Option<String>,
+    pub pin_lockout: PinLockoutView,
     pub state: crate::ipc::events::StateEvent,
 }
 
@@ -523,8 +550,9 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 38] = [
+    const REQUIRED_BINDINGS: [&str; 39] = [
         "AppBootstrap",
+        "PinLockoutView",
         "AuthSessionView",
         "SessionView",
         "PosUserView",
@@ -607,45 +635,120 @@ mod tests {
         }
     }
 
+    fn export_all(config: &ts_rs::Config) {
+        AppBootstrap::export_all(config).expect("export AppBootstrap");
+        PinLockoutView::export_all(config).expect("export PinLockoutView");
+        AuthSessionView::export_all(config).expect("export AuthSessionView");
+        SessionView::export_all(config).expect("export SessionView");
+        PosUserView::export_all(config).expect("export PosUserView");
+        ProductView::export_all(config).expect("export ProductView");
+        CartLineView::export_all(config).expect("export CartLineView");
+        SaleView::export_all(config).expect("export SaleView");
+        ShiftView::export_all(config).expect("export ShiftView");
+        SyncStatusView::export_all(config).expect("export SyncStatusView");
+        PosErrorView::export_all(config).expect("export PosErrorView");
+        CustomerView::export_all(config).expect("export CustomerView");
+        CustomerInputView::export_all(config).expect("export CustomerInputView");
+        SaleRequestView::export_all(config).expect("export SaleRequestView");
+        SaleItemRequestView::export_all(config).expect("export SaleItemRequestView");
+        SalePaymentRequestView::export_all(config).expect("export SalePaymentRequestView");
+        SalesFilterView::export_all(config).expect("export SalesFilterView");
+        SalesPageView::export_all(config).expect("export SalesPageView");
+        crate::ipc::events::StateEvent::export_all(config).expect("export StateEvent");
+        crate::ipc::events::AuthEvent::export_all(config).expect("export AuthEvent");
+        crate::ipc::events::SaleEvent::export_all(config).expect("export SaleEvent");
+        crate::ipc::events::CatalogEvent::export_all(config).expect("export CatalogEvent");
+        crate::ipc::events::SyncEvent::export_all(config).expect("export SyncEvent");
+        EnrollmentView::export_all(config).expect("export EnrollmentView");
+        crate::sales::receipt::Receipt::export_all(config).expect("export Receipt");
+        crate::sales::receipt::ReceiptPrintView::export_all(config)
+            .expect("export ReceiptPrintView");
+        crate::printing::PrintDocument::export_all(config).expect("export PrintDocument");
+        LocalSettingsView::export_all(config).expect("export LocalSettingsView");
+        LocalSettingsUpdateView::export_all(config).expect("export LocalSettingsUpdateView");
+        crate::sales::service::SaleOutcome::export_all(config).expect("export SaleOutcome");
+        crate::catalog::CatalogSyncOutcome::export_all(config).expect("export CatalogSyncOutcome");
+        crate::auth::session::UnlockOutcome::export_all(config).expect("export UnlockOutcome");
+        crate::auth::session::AuthOutcome::export_all(config).expect("export AuthOutcome");
+        crate::auth::session::RotatedKey::export_all(config).expect("export RotatedKey");
+    }
+
+    /// ts-rs writes trailing spaces on object fields and doc blank lines; strip
+    /// them so the committed files pass the repository whitespace hooks.
+    fn normalize_bindings(directory: &std::path::Path) {
+        let bindings = directory.join(BINDINGS_DIR);
+        for entry in fs::read_dir(&bindings).expect("generated bindings") {
+            let path = entry.expect("binding entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
+                continue;
+            }
+            let contents = fs::read_to_string(&path).expect("read generated binding");
+            let mut normalized = contents
+                .lines()
+                .map(str::trim_end)
+                .collect::<Vec<_>>()
+                .join("\n");
+            if contents.ends_with('\n') {
+                normalized.push('\n');
+            }
+            if normalized != contents {
+                fs::write(&path, normalized).expect("normalize generated binding");
+            }
+        }
+    }
+
+    /// Writes the committed webview bindings into `apps/pos/src/lib/bindings`.
+    ///
+    /// Ignored by default because it mutates the worktree:
+    /// `cargo test export_committed_bindings -- --ignored`.
+    #[test]
+    #[ignore = "writes apps/pos/src/lib/bindings; run explicitly to refresh generated types"]
+    fn export_committed_bindings() {
+        let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let config = ts_rs::Config::new().with_out_dir(repository.join(BINDINGS_EXPORT_BASE));
+        export_all(&config);
+        normalize_bindings(&repository.join(BINDINGS_EXPORT_BASE));
+    }
+
+    #[test]
+    fn committed_bindings_match_the_rust_dtos() {
+        let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let committed = repository.join(BINDINGS_EXPORT_BASE).join(BINDINGS_DIR);
+        let directory = tempfile::tempdir().expect("temp export dir");
+        let generated = directory.path().join(BINDINGS_DIR);
+        let config = ts_rs::Config::new().with_out_dir(directory.path());
+        export_all(&config);
+        normalize_bindings(directory.path());
+
+        let mut checked = 0;
+        for entry in fs::read_dir(&generated).expect("generated bindings") {
+            let entry = entry.expect("binding entry");
+            let name = entry.file_name();
+            let expected = committed.join(&name);
+            assert!(
+                expected.is_file(),
+                "{} is missing from the committed bindings; run `pnpm --filter @tokojojo/pos bindings:export`",
+                expected.display()
+            );
+            assert_eq!(
+                fs::read_to_string(&expected).expect("read committed binding"),
+                fs::read_to_string(entry.path()).expect("read generated binding"),
+                "{} is stale; run `pnpm --filter @tokojojo/pos bindings:export`",
+                expected.display()
+            );
+            checked += 1;
+        }
+        assert!(
+            checked >= REQUIRED_BINDINGS.len(),
+            "checked {checked} bindings"
+        );
+    }
+
     #[test]
     fn exports_typed_bindings_to_a_temp_directory() {
         let directory = tempfile::tempdir().expect("temp export dir");
         let config = ts_rs::Config::new().with_out_dir(directory.path());
-
-        AppBootstrap::export_all(&config).expect("export AppBootstrap");
-        AuthSessionView::export_all(&config).expect("export AuthSessionView");
-        SessionView::export_all(&config).expect("export SessionView");
-        PosUserView::export_all(&config).expect("export PosUserView");
-        ProductView::export_all(&config).expect("export ProductView");
-        CartLineView::export_all(&config).expect("export CartLineView");
-        SaleView::export_all(&config).expect("export SaleView");
-        ShiftView::export_all(&config).expect("export ShiftView");
-        SyncStatusView::export_all(&config).expect("export SyncStatusView");
-        PosErrorView::export_all(&config).expect("export PosErrorView");
-        CustomerView::export_all(&config).expect("export CustomerView");
-        CustomerInputView::export_all(&config).expect("export CustomerInputView");
-        SaleRequestView::export_all(&config).expect("export SaleRequestView");
-        SaleItemRequestView::export_all(&config).expect("export SaleItemRequestView");
-        SalePaymentRequestView::export_all(&config).expect("export SalePaymentRequestView");
-        SalesFilterView::export_all(&config).expect("export SalesFilterView");
-        SalesPageView::export_all(&config).expect("export SalesPageView");
-        crate::ipc::events::StateEvent::export_all(&config).expect("export StateEvent");
-        crate::ipc::events::AuthEvent::export_all(&config).expect("export AuthEvent");
-        crate::ipc::events::SaleEvent::export_all(&config).expect("export SaleEvent");
-        crate::ipc::events::CatalogEvent::export_all(&config).expect("export CatalogEvent");
-        crate::ipc::events::SyncEvent::export_all(&config).expect("export SyncEvent");
-        EnrollmentView::export_all(&config).expect("export EnrollmentView");
-        crate::sales::receipt::Receipt::export_all(&config).expect("export Receipt");
-        crate::printing::PrintDocument::export_all(&config).expect("export PrintDocument");
-        crate::sales::receipt::ReceiptPrintView::export_all(&config)
-            .expect("export ReceiptPrintView");
-        LocalSettingsView::export_all(&config).expect("export LocalSettingsView");
-        LocalSettingsUpdateView::export_all(&config).expect("export LocalSettingsUpdateView");
-        crate::sales::service::SaleOutcome::export_all(&config).expect("export SaleOutcome");
-        crate::catalog::CatalogSyncOutcome::export_all(&config).expect("export CatalogSyncOutcome");
-        crate::auth::session::UnlockOutcome::export_all(&config).expect("export UnlockOutcome");
-        crate::auth::session::AuthOutcome::export_all(&config).expect("export AuthOutcome");
-        crate::auth::session::RotatedKey::export_all(&config).expect("export RotatedKey");
+        export_all(&config);
 
         for name in REQUIRED_BINDINGS {
             let path = directory
@@ -856,6 +959,7 @@ mod tests {
             duplicate: 1,
             flagged: 0,
             rejected: 1,
+            quarantine_count: 1,
             quarantine: vec![QuarantineItemView {
                 item_type: "SALE".to_owned(),
                 item_id: "sale-1".to_owned(),

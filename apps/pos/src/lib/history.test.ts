@@ -1,19 +1,78 @@
 import { describe, expect, it } from "vitest";
 
-import { initialSales } from "../data/mock";
+import { testSaleView } from "../app/testIpc";
 import type { PosSale } from "../data/types";
-import { filterSales, saleStatusText } from "./history";
+import {
+  filterSales,
+  saleMethod,
+  saleStatusText,
+  saleStatusTone,
+} from "./history";
+import { mapSale } from "./ipcMap";
 
-const ids = (sales: PosSale[]) => sales.map((sale) => sale.id);
+const sale = (
+  id: string,
+  createdAt: string,
+  overrides: Parameters<typeof testSaleView>[0] = {},
+  mapped: Partial<PosSale> = {},
+): PosSale => ({
+  ...mapSale(
+    testSaleView({
+      clientOrderId: id,
+      invoiceNo: `INV/${id}`,
+      createdAt,
+      clientCreatedAt: createdAt,
+      ...overrides,
+    }),
+  ),
+  ...mapped,
+});
+
+const sales: PosSale[] = [
+  sale(
+    "SALE-001",
+    "2026-11-24T07:30:00.000Z",
+    { userName: "Dewi Lestari" },
+    {
+      payments: [{ method: "CASH", amount: 31000 }],
+      settlement: "CASH",
+      change: 19000,
+    },
+  ),
+  sale(
+    "SALE-002",
+    "2026-11-24T04:20:00.000Z",
+    { userName: "Dewi Lestari" },
+    {
+      payments: [{ method: "QRIS", amount: 52000, reference: "QRIS-882104" }],
+      settlement: "QRIS",
+    },
+  ),
+  sale(
+    "SALE-003",
+    "2026-11-23T09:05:00.000Z",
+    { userName: "Dewi Lestari", customerName: "Warung Bu Sari" },
+    {
+      payments: [{ method: "QRIS", amount: 68000, reference: "QRIS-882105" }],
+      settlement: "QRIS",
+    },
+  ),
+  sale(
+    "SALE-004",
+    "2026-11-23T02:15:00.000Z",
+    { userName: "Dewi Lestari", status: "VOIDED" },
+    {
+      payments: [{ method: "CASH", amount: 46500 }],
+      settlement: "CASH",
+    },
+  ),
+];
+
+const ids = (items: PosSale[]) => items.map((entry) => entry.id);
 
 describe("filterSales", () => {
   it("orders sales newest first", () => {
-    const shuffled = [
-      initialSales[3],
-      initialSales[1],
-      initialSales[0],
-      initialSales[2],
-    ];
+    const shuffled = [sales[3]!, sales[1]!, sales[0]!, sales[2]!];
     expect(ids(filterSales(shuffled, "", "ALL", "ALL"))).toEqual([
       "SALE-001",
       "SALE-002",
@@ -23,49 +82,49 @@ describe("filterSales", () => {
   });
 
   it("matches invoice, cashier, customer, and payment reference", () => {
-    expect(ids(filterSales(initialSales, "00122", "ALL", "ALL"))).toEqual([
+    expect(ids(filterSales(sales, "SALE-003", "ALL", "ALL"))).toEqual([
       "SALE-003",
     ]);
-    expect(ids(filterSales(initialSales, "dewi", "ALL", "ALL"))).toHaveLength(
-      4,
-    );
-    expect(ids(filterSales(initialSales, "warung", "ALL", "ALL"))).toEqual([
+    expect(ids(filterSales(sales, "dewi", "ALL", "ALL"))).toHaveLength(4);
+    expect(ids(filterSales(sales, "warung", "ALL", "ALL"))).toEqual([
       "SALE-003",
     ]);
-    expect(ids(filterSales(initialSales, "882104", "ALL", "ALL"))).toEqual([
-      "SALE-003",
+    expect(ids(filterSales(sales, "882104", "ALL", "ALL"))).toEqual([
+      "SALE-002",
     ]);
   });
 
   it("filters by payment method and sale status", () => {
-    expect(ids(filterSales(initialSales, "", "QRIS", "ALL"))).toEqual([
+    expect(ids(filterSales(sales, "", "QRIS", "ALL"))).toEqual([
       "SALE-002",
       "SALE-003",
     ]);
-    expect(ids(filterSales(initialSales, "", "ALL", "VOIDED"))).toEqual([
-      "SALE-004",
+    expect(ids(filterSales(sales, "", "ALL", "VOIDED"))).toEqual(["SALE-004"]);
+    expect(ids(filterSales(sales, "", "CASH", "COMPLETED"))).toEqual([
+      "SALE-001",
     ]);
-    expect(ids(filterSales(initialSales, "", "ALL", "PARTIAL_RETURN"))).toEqual(
-      ["SALE-003"],
-    );
   });
 
-  it("derives split and Hutang methods for filtering", () => {
+  it("derives split and Hutang methods from wire payments", () => {
     const split: PosSale = {
-      ...initialSales[0]!,
+      ...sales[0]!,
       id: "SALE-SPLIT",
+      settlement: "MIXED",
       payments: [
-        { method: "TUNAI", amount: 100000 },
+        { method: "CASH", amount: 100000 },
         { method: "QRIS", amount: 66500, reference: "QRIS-SPLIT-1" },
       ],
     };
     const debt: PosSale = {
-      ...initialSales[0]!,
+      ...sales[0]!,
       id: "SALE-DEBT",
+      settlement: "DEBT",
       payments: [],
       outstanding: 166500,
     };
 
+    expect(saleMethod(split)).toBe("CAMPURAN");
+    expect(saleMethod(debt)).toBe("HUTANG");
     expect(ids(filterSales([split, debt], "", "CAMPURAN", "ALL"))).toEqual([
       "SALE-SPLIT",
     ]);
@@ -77,7 +136,7 @@ describe("filterSales", () => {
   it("filters by an inclusive WIB date range", () => {
     expect(
       ids(
-        filterSales(initialSales, "", "ALL", "ALL", {
+        filterSales(sales, "", "ALL", "ALL", {
           from: "2026-11-24",
           to: "2026-11-24",
         }),
@@ -86,7 +145,7 @@ describe("filterSales", () => {
 
     expect(
       ids(
-        filterSales(initialSales, "", "ALL", "ALL", {
+        filterSales(sales, "", "ALL", "ALL", {
           from: "2026-11-23",
           to: "2026-11-24",
         }),
@@ -94,23 +153,14 @@ describe("filterSales", () => {
     ).toEqual(["SALE-001", "SALE-002", "SALE-003", "SALE-004"]);
   });
 
-  it("labels a full refund as a full return", () => {
-    const full: PosSale = {
-      ...initialSales[0]!,
-      status: "PARTIAL_RETURN",
-      refundedAmount: initialSales[0]!.total,
-    };
-    const partial: PosSale = {
-      ...initialSales[0]!,
-      status: "PARTIAL_RETURN",
-      refundedAmount: 1000,
-    };
-
-    expect(saleStatusText(full)).toBe("Retur penuh");
-    expect(saleStatusText(partial)).toBe("Retur sebagian");
+  it("labels wire statuses", () => {
+    expect(saleStatusText(sales[0]!)).toBe("Selesai");
+    expect(saleStatusText(sales[3]!)).toBe("Void");
+    expect(saleStatusTone("COMPLETED")).toBe("success");
+    expect(saleStatusTone("VOIDED")).toBe("danger");
   });
 
   it("returns no results for a miss", () => {
-    expect(filterSales(initialSales, "tidak-ada", "ALL", "ALL")).toEqual([]);
+    expect(filterSales(sales, "tidak-ada", "ALL", "ALL")).toEqual([]);
   });
 });

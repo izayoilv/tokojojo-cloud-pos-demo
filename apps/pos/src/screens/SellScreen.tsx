@@ -32,7 +32,7 @@ export function SellScreen() {
   let searchRef: HTMLInputElement | undefined;
 
   const filtered = createMemo(() =>
-    filterProducts(pos.state.products, query(), category()),
+    filterProducts(pos.state.products(), query(), category()),
   );
 
   const emptyCart = () => pos.state.cart().length === 0;
@@ -55,15 +55,17 @@ export function SellScreen() {
     if (!value) return;
 
     const lower = value.toLowerCase();
-    const byBarcode = pos.state.products.find(
-      (product) =>
-        product.barcode.toLowerCase() === lower ||
-        product.units.some((unit) => unit.barcode.toLowerCase() === lower),
-    );
+    const byBarcode = pos.state
+      .products()
+      .find(
+        (product) =>
+          product.barcode.toLowerCase() === lower ||
+          product.units.some((unit) => unit.barcode?.toLowerCase() === lower),
+      );
 
     if (byBarcode) {
       const unit =
-        byBarcode.units.find((item) => item.barcode.toLowerCase() === lower) ??
+        byBarcode.units.find((item) => item.barcode?.toLowerCase() === lower) ??
         byBarcode.units[0];
       if (unit) {
         pos.actions.addProduct(byBarcode.id, unit.id);

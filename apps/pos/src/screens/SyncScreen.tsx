@@ -1,27 +1,10 @@
-import { Button, Modal } from "@tokojojo/ui";
-import {
-  Clock3,
-  CloudOff,
-  RefreshCw,
-  ShieldAlert,
-  Wifi,
-  WifiOff,
-} from "lucide-solid";
+import { Button } from "@tokojojo/ui";
+import { CloudOff, RefreshCw, ShieldAlert } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
 
-import { demo } from "../app/demo";
-import { demoSimulationHeading } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
-import type { PosConnection } from "../data/types";
 import { formatDateTime } from "../lib/format";
-
-const connections: Array<{ value: PosConnection; label: string }> = [
-  { value: "ONLINE", label: "Online" },
-  { value: "OFFLINE", label: "Offline" },
-  { value: "GRACE", label: "Masa tenggang" },
-  { value: "LOCKED", label: "Terkunci" },
-];
 
 type ResultTone = "success" | "warning" | "info" | "danger";
 
@@ -35,43 +18,23 @@ const toneText: Record<ResultTone, string> = {
 export function SyncScreen() {
   const pos = usePos();
   const [notice, setNotice] = createSignal<string | null>(null);
-  const [dismissTarget, setDismissTarget] = createSignal<{
-    id: string;
-    reason: string;
-  } | null>(null);
 
   const queue = () => pos.state.queue();
   const canSync = () => pos.state.connection() === "ONLINE";
-  const isAdmin = () => {
-    const role = pos.state.session()?.role;
-    return role === "ADMIN" || role === "OWNER";
-  };
-  const reviewReason = () => {
-    if (!isAdmin()) return "Minta admin";
-    if (pos.state.connection() !== "ONLINE") return "Butuh koneksi online";
-    return null;
-  };
 
-  const retryQuarantine = (id: string) => {
-    pos.actions.retryQuarantine(id);
+  const retryQuarantine = async () => {
+    setNotice(null);
+    await pos.actions.retryQuarantine();
     if (!pos.state.error()) {
-      setNotice("Transaksi dikembalikan ke antrean sinkronisasi.");
+      setNotice("Transaksi karantina dikembalikan ke antrean sinkronisasi.");
     }
   };
 
-  const dismissQuarantine = (id: string) => {
-    pos.actions.dismissQuarantine(id);
-    if (!pos.state.error()) {
-      setDismissTarget(null);
-      setNotice("Transaksi karantina diabaikan dan dicatat sebagai ditolak.");
-    }
-  };
-
-  const syncNow = () => {
+  const syncNow = async () => {
     const acceptedBefore = queue().accepted;
-    pos.actions.syncNow();
+    setNotice(null);
+    await pos.actions.syncNow();
     if (pos.state.error()) {
-      setNotice(null);
       return;
     }
 
@@ -114,51 +77,48 @@ export function SyncScreen() {
           </Button>
         </div>
 
-        <Show when={demo.build}>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="mr-1 text-xs font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-              {demoSimulationHeading}
-            </span>
-            <For each={connections}>
-              {(option) => (
-                <button
-                  type="button"
-                  data-connection={option.value}
-                  aria-pressed={pos.state.connection() === option.value}
-                  onClick={() => pos.actions.setConnection(option.value)}
-                  class={`flex h-11 cursor-pointer items-center gap-1 rounded-[5px] border px-2 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
-                    pos.state.connection() === option.value
-                      ? "border-primary bg-primary-soft text-primary"
-                      : "border-line-control bg-surface text-ink-secondary hover:bg-hover"
-                  }`}
-                >
-                  <Show
-                    when={option.value === "ONLINE"}
-                    fallback={
-                      option.value === "LOCKED" ? (
-                        <ShieldAlert size={11} />
-                      ) : option.value === "GRACE" ? (
-                        <Clock3 size={11} />
-                      ) : (
-                        <WifiOff size={11} />
-                      )
-                    }
-                  >
-                    <Wifi size={11} />
-                  </Show>
-                  {option.label}
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-
         <div class="grid grid-cols-5 gap-2">
           <Stat label="Antrean" value={queue().pending} tone="warning" />
           <Stat label="Diterima" value={queue().accepted} tone="success" />
           <Stat label="Duplikat" value={queue().duplicate} tone="warning" />
           <Stat label="Ditandai" value={queue().flagged} tone="info" />
           <Stat label="Ditolak" value={queue().rejected} tone="danger" />
+        </div>
+
+        <Show when={queue().queueWarning}>
+          <div class="rounded-[8px] border border-warning/30 bg-warning-soft px-3 py-2 text-sm font-semibold text-warning">
+            Antrean sinkronisasi mendekati batas (500 baris).
+          </div>
+        </Show>
+        <Show when={queue().queueBlocked}>
+          <div class="rounded-[8px] border border-danger/30 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger">
+            Antrean penuh: penulisan transaksi baru diblokir sampai antrean
+            tersinkronisasi.
+          </div>
+        </Show>
+
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div class="rounded-[8px] border border-line bg-surface px-3 py-2 text-sm">
+            <div class="font-bold text-ink-muted">Sinkronisasi terakhir</div>
+            <div class="font-semibold text-ink">
+              {queue().lastSyncAt
+                ? formatDateTime(queue().lastSyncAt!)
+                : "Belum pernah"}
+            </div>
+          </div>
+          <div class="rounded-[8px] border border-line bg-surface px-3 py-2 text-sm">
+            <div class="font-bold text-ink-muted">Masa berlaku offline</div>
+            <div class="font-semibold text-ink">
+              {queue().offlineExpiresAt
+                ? `Perpanjangan offline ${formatDateTime(queue().offlineExpiresAt!)}`
+                : "Tidak tersedia"}
+            </div>
+            <div class="text-sm font-semibold text-ink-muted">
+              {queue().graceUntil
+                ? `Masa tenggang ${formatDateTime(queue().graceUntil!)}`
+                : "Tanpa masa tenggang"}
+            </div>
+          </div>
         </div>
 
         <div class="rounded-[10px] border border-line bg-surface p-3">
@@ -171,7 +131,9 @@ export function SyncScreen() {
                 {queue().pending > 0
                   ? `${queue().pending} transaksi siap dikirim ke server.`
                   : "Tidak ada transaksi menunggu. Sinkronisasi terakhir " +
-                    queue().lastSync +
+                    (queue().lastSyncAt
+                      ? formatDateTime(queue().lastSyncAt!)
+                      : "belum pernah") +
                     "."}
               </p>
             </div>
@@ -211,10 +173,10 @@ export function SyncScreen() {
           <div class="flex items-center gap-2 border-b border-line px-3 py-2">
             <div class="text-sm font-extrabold text-ink">Karantina</div>
             <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-sm font-bold text-danger">
-              {queue().quarantine.length}
+              {queue().quarantineCount}
             </span>
             <span class="ml-auto text-sm font-semibold text-ink-muted">
-              Butuh tinjauan admin
+              Perlu tindakan
             </span>
           </div>
           <Show
@@ -234,7 +196,7 @@ export function SyncScreen() {
                       {item.id}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
-                      {item.reason}
+                      {item.itemType} · {item.reason}
                     </div>
                   </div>
                   <div class="flex shrink-0 flex-col items-end gap-1">
@@ -244,21 +206,12 @@ export function SyncScreen() {
                     <div class="flex gap-1">
                       <button
                         type="button"
-                        disabled={reviewReason() !== null}
-                        title={reviewReason() ?? undefined}
-                        onClick={() => retryQuarantine(item.id)}
+                        disabled={!canSync()}
+                        title={canSync() ? undefined : "Butuh koneksi online"}
+                        onClick={() => void retryQuarantine()}
                         class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Coba ulang
-                      </button>
-                      <button
-                        type="button"
-                        disabled={reviewReason() !== null}
-                        title={reviewReason() ?? undefined}
-                        onClick={() => setDismissTarget(item)}
-                        class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-bold text-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Abaikan
                       </button>
                     </div>
                   </div>
@@ -295,10 +248,7 @@ export function SyncScreen() {
                       {item.id}
                     </div>
                     <div class="text-sm font-semibold text-ink-muted">
-                      {item.reason}
-                    </div>
-                    <div class="text-xs text-ink-muted">
-                      {item.by} · {formatDateTime(item.at)}
+                      {item.message ?? item.code ?? "Ditolak server"}
                     </div>
                   </div>
                   <span class="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-xs font-bold text-danger">
@@ -310,45 +260,6 @@ export function SyncScreen() {
           </Show>
         </div>
       </div>
-
-      <Modal
-        open={dismissTarget() !== null}
-        onOpenChange={(open) => {
-          if (!open) setDismissTarget(null);
-        }}
-        title="Abaikan transaksi karantina?"
-        description={dismissTarget()?.id}
-        size="sm"
-        footer={
-          <>
-            <Button size="lg" onClick={() => setDismissTarget(null)}>
-              Batal
-            </Button>
-            <Button
-              variant="soft-danger"
-              size="lg"
-              onClick={() => {
-                const target = dismissTarget();
-                if (target) dismissQuarantine(target.id);
-              }}
-            >
-              Abaikan transaksi
-            </Button>
-          </>
-        }
-      >
-        <p class="text-sm leading-relaxed text-ink-secondary">
-          Transaksi ini dihapus dari karantina dan dicatat sebagai ditolak.
-          Tindakan ini tidak dapat dibatalkan.
-        </p>
-        <Show when={dismissTarget()}>
-          {(target) => (
-            <p class="mt-2 rounded-[6px] bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary">
-              {target().reason}
-            </p>
-          )}
-        </Show>
-      </Modal>
     </div>
   );
 }

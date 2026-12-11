@@ -1,49 +1,73 @@
-import { Button, Input } from "@tokojojo/ui";
-import { KeyRound, Lock, ShieldCheck } from "lucide-solid";
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Button } from "@tokojojo/ui";
+import { ShieldCheck, UserX } from "lucide-solid";
+import {
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from "solid-js";
 
-import { demo } from "../app/demo";
-import { demoPinHint } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { PinPad } from "../components/PinPad";
-import { demoUsers } from "../data/mock";
-import type { UserSession } from "../data/types";
+import { SupportContact } from "../components/SupportContact";
+import type { Role } from "../data/types";
 
-const initials = (user: UserSession) =>
-  user.name
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+const roleLabel: Record<Role, string> = {
+  OWNER: "Owner",
+  ADMIN: "Admin",
+  CASHIER: "Kasir",
+  WAREHOUSE: "Gudang",
+};
+
+const pinPattern = /^\d{4,6}$/;
 
 export function LockScreen() {
   const pos = usePos();
   const [pin, setPin] = createSignal("");
-  const [passwordMode, setPasswordMode] = createSignal(false);
-  const [password, setPassword] = createSignal("");
-  const [userPickerOpen, setUserPickerOpen] = createSignal(false);
   const [now, setNow] = createSignal(Date.now());
+  const [selectingUser, setSelectingUser] = createSignal(false);
+  const [reloading, setReloading] = createSignal(false);
 
-  const selectedUser = () => pos.state.selectedUser();
+  const showPicker = () =>
+    pos.state.authUnlocked() &&
+    pos.state.users().length > 0 &&
+    pos.state.session() === null;
+  const noCashier = () =>
+    pos.state.authUnlocked() &&
+    pos.state.users().length === 0 &&
+    pos.state.session() === null;
+
   const remainingMs = () =>
     Math.max(0, (pos.state.pinLockedUntil() ?? 0) - now());
-  const lockedOut = () =>
-    !demo.build || remainingMs() > 0 || pos.state.pinAttempts() >= 10;
-  const shiftActive = () => pos.state.shift()?.status === "OPEN";
+  const lockedOut = () => remainingMs() > 0 || pos.state.pinSupportRequired();
+  const canSubmit = () => pinPattern.test(pin()) && !lockedOut();
 
-  const submitPin = (value: string) => {
-    pos.actions.unlockPin(value);
+  const submitPin = () => {
+    if (!canSubmit()) return;
+    void pos.actions.unlock(pin());
     setPin("");
   };
 
   const pushDigit = (digit: string) => {
     if (lockedOut()) return;
-    const next = `${pin()}${digit}`.slice(0, 4);
-    setPin(next);
-    if (next.length === 4) {
-      submitPin(next);
-    }
+    setPin((current) => `${current}${digit}`.slice(0, 6));
+  };
+
+  const chooseUser = async (id: string) => {
+    if (selectingUser()) return;
+    setSelectingUser(true);
+    await pos.actions.selectUser(id);
+    setSelectingUser(false);
+  };
+
+  const reloadCashiers = async () => {
+    if (reloading()) return;
+    setReloading(true);
+    await pos.actions.refresh();
+    setReloading(false);
   };
 
   onMount(() => {
@@ -54,10 +78,14 @@ export function LockScreen() {
       if (event.target instanceof HTMLInputElement) return;
       if (event.key === "Escape") {
         setPin("");
-        setPasswordMode(false);
         return;
       }
-      if (passwordMode()) return;
+      if (event.key === "Enter" && canSubmit()) {
+        event.preventDefault();
+        submitPin();
+        return;
+      }
+      if (showPicker() || noCashier()) return;
       if (/^[0-9]$/.test(event.key)) {
         event.preventDefault();
         pushDigit(event.key);
@@ -70,6 +98,163 @@ export function LockScreen() {
     window.addEventListener("keydown", onKeyDown);
     onCleanup(() => window.removeEventListener("keydown", onKeyDown));
   });
+
+  const pinPanel = () => (
+    <>
+      <h1 class="mt-3 text-center text-xl font-extrabold text-ink">
+        Masukkan PIN
+      </h1>
+      <p class="mt-0.5 text-center text-sm text-ink-muted">
+        PIN 4–6 digit membuka sesi kasir.
+      </p>
+
+      <div
+        class="mt-3 flex justify-center gap-2"
+        aria-label={`PIN ${pin().length} digit`}
+      >
+        {[0, 1, 2, 3, 4, 5].map((index) => (
+          <span
+            class={`size-3.5 rounded-full border-2 ${
+              index < pin().length
+                ? "border-primary bg-primary"
+                : "border-line-control bg-surface"
+            } ${pos.state.pinError() ? "border-danger" : ""}`}
+          />
+        ))}
+      </div>
+
+      <div class="mt-1.5 min-h-5 text-center" role="alert">
+        <Show when={remainingMs() > 0}>
+          <span class="text-sm font-bold text-danger">
+            Coba lagi dalam {Math.floor(Math.ceil(remainingMs() / 1000) / 60)}:
+            {String(Math.ceil(remainingMs() / 1000) % 60).padStart(2, "0")}
+          </span>
+        </Show>
+        <Show when={remainingMs() === 0 && pos.state.pinError()}>
+          <span class="text-sm font-bold text-danger">
+            {pos.state.pinError()}
+          </span>
+        </Show>
+      </div>
+
+      <Show when={pos.state.pinSupportRequired()}>
+        <p
+          role="alert"
+          class="mb-2 rounded-[6px] bg-danger-soft px-3 py-2 text-center text-sm font-bold text-danger"
+        >
+          Batas PIN tercapai. Hubungi admin untuk membuka perangkat.
+        </p>
+      </Show>
+
+      <PinPad
+        disabled={lockedOut()}
+        onDigit={pushDigit}
+        onClear={() => setPin("")}
+        onBackspace={() => setPin((current) => current.slice(0, -1))}
+      />
+
+      <Button
+        variant="primary"
+        size="lg"
+        full
+        class="mt-2"
+        disabled={!canSubmit()}
+        onClick={submitPin}
+      >
+        Buka
+      </Button>
+
+      <Show
+        when={pos.state.pinAttempts() > 0 && !pos.state.pinSupportRequired()}
+      >
+        <p class="mt-2 text-center text-sm font-semibold text-ink-muted">
+          {pos.state.pinAttempts()} percobaan gagal ·{" "}
+          {pos.state.pinAttemptsRemaining()} percobaan tersisa.
+        </p>
+      </Show>
+
+      <Show when={pos.state.pinSupportRequired()}>
+        <SupportContact
+          class="mt-2"
+          phone={pos.state.supportPhone()}
+          qr={pos.state.supportQr()}
+        />
+      </Show>
+    </>
+  );
+
+  const pickerPanel = () => (
+    <>
+      <h1 class="mt-3 text-center text-xl font-extrabold text-ink">
+        Pilih kasir
+      </h1>
+      <p class="mt-0.5 text-center text-sm text-ink-muted">
+        Pilih pengguna lokal untuk sesi ini.
+      </p>
+
+      <div class="mt-3 space-y-1.5">
+        <For each={pos.state.users()}>
+          {(user) => (
+            <button
+              type="button"
+              data-user-id={user.id}
+              disabled={selectingUser()}
+              onClick={() => void chooseUser(user.id)}
+              class="flex w-full cursor-pointer items-center gap-2 rounded-[6px] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-primary hover:bg-primary-soft/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
+                {user.name
+                  .split(" ")
+                  .map((part) => part[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-sm font-bold text-ink">
+                  {user.name}
+                </span>
+                <span class="block text-sm font-semibold text-ink-muted">
+                  {roleLabel[user.role]} · {user.username}
+                </span>
+              </span>
+              <ShieldCheck size={15} class="shrink-0 text-primary" />
+            </button>
+          )}
+        </For>
+      </div>
+    </>
+  );
+
+  const noCashierPanel = () => (
+    <>
+      <span class="mx-auto mt-3 flex size-12 items-center justify-center rounded-full bg-warning-soft text-warning">
+        <UserX size={24} />
+      </span>
+      <h1 class="mt-2 text-center text-xl font-extrabold text-ink">
+        Tidak ada kasir aktif
+      </h1>
+      <p class="mt-1 text-center text-sm font-semibold text-ink-secondary">
+        Belum ada pengguna kasir aktif di perangkat ini. Minta admin menambahkan
+        kasir, lalu muat ulang.
+      </p>
+      <Button
+        variant="primary"
+        size="lg"
+        full
+        class="mt-3"
+        disabled={reloading()}
+        onClick={() => void reloadCashiers()}
+      >
+        {reloading() ? "Memuat…" : "Muat ulang kasir"}
+      </Button>
+      <SupportContact
+        class="mt-2"
+        phone={pos.state.supportPhone()}
+        qr={pos.state.supportQr()}
+      />
+    </>
+  );
 
   return (
     <div class="flex h-full items-start justify-center overflow-y-auto bg-canvas p-4">
@@ -89,191 +274,19 @@ export function LockScreen() {
           </div>
         </div>
 
-        <Show when={demo.build}>
-          <div class="mt-3 flex items-center gap-2.5 rounded-[8px] bg-subtle p-2.5">
-            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-primary">
-              {initials(selectedUser())}
-            </span>
-            <div class="min-w-0">
-              <div class="truncate text-sm font-bold text-ink">
-                {selectedUser().name}
-              </div>
-              <div class="text-sm font-semibold tracking-[0.04em] text-ink-muted uppercase">
-                {selectedUser().role === "CASHIER"
-                  ? "Kasir"
-                  : selectedUser().role === "ADMIN"
-                    ? "Admin"
-                    : "Owner"}{" "}
-                · {shiftActive() ? "Shift aktif" : "Belum ada shift"}
-              </div>
-            </div>
-            <Lock size={15} class="ml-auto shrink-0 text-ink-muted" />
-          </div>
-        </Show>
+        <Switch fallback={pinPanel()}>
+          <Match when={noCashier()}>{noCashierPanel()}</Match>
+          <Match when={showPicker()}>{pickerPanel()}</Match>
+        </Switch>
 
-        <h1 class="mt-3 text-center text-xl font-extrabold text-ink">
-          Masukkan PIN
-        </h1>
-        <p class="mt-0.5 text-center text-sm text-ink-muted">
-          Empat digit PIN lokal perangkat
-        </p>
-
-        <Show when={!demo.build}>
-          <div
-            role="status"
-            class="mt-3 rounded-[8px] border border-line bg-subtle p-3 text-sm font-semibold text-ink-secondary"
+        <Show when={pos.state.error()}>
+          <p
+            role="alert"
+            class="mt-2 text-center text-sm font-bold text-danger"
           >
-            Build produksi belum memiliki login perangkat. Integrasi auth/API
-            ada di #8; PIN demo tidak diterima.
-          </div>
-        </Show>
-
-        <div
-          class="mt-3 flex justify-center gap-2"
-          aria-label={`PIN ${pin().length} dari 4 digit`}
-        >
-          <For each={[0, 1, 2, 3]}>
-            {(index) => (
-              <span
-                class={`size-3.5 rounded-full border-2 ${
-                  index < pin().length
-                    ? "border-primary bg-primary"
-                    : "border-line-control bg-surface"
-                } ${pos.state.pinError() ? "border-danger" : ""}`}
-              />
-            )}
-          </For>
-        </div>
-
-        <div class="mt-1.5 min-h-5 text-center" role="alert">
-          <Show when={remainingMs() > 0}>
-            <span class="text-sm font-bold text-danger">
-              Coba lagi dalam {Math.floor(Math.ceil(remainingMs() / 1000) / 60)}
-              :{String(Math.ceil(remainingMs() / 1000) % 60).padStart(2, "0")}
-            </span>
-          </Show>
-          <Show
-            when={
-              remainingMs() === 0 && pos.state.pinError() && pin().length === 0
-            }
-          >
-            <span class="text-sm font-bold text-danger">
-              {pos.state.pinError()}
-            </span>
-          </Show>
-        </div>
-
-        <Show
-          when={!passwordMode()}
-          fallback={
-            <form
-              class="mt-1 flex flex-col gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                pos.actions.unlockWithPassword(password());
-                setPassword("");
-              }}
-            >
-              <Input
-                type="password"
-                autocomplete="current-password"
-                placeholder="Kata sandi"
-                aria-label="Kata sandi"
-                value={password()}
-                onInput={(event) => setPassword(event.currentTarget.value)}
-                autofocus
-                style={{ height: "44px" }}
-              />
-              <Button variant="primary" size="lg" type="submit" full>
-                Masuk dengan kata sandi
-              </Button>
-            </form>
-          }
-        >
-          <PinPad
-            disabled={lockedOut()}
-            onDigit={pushDigit}
-            onClear={() => setPin("")}
-            onBackspace={() => setPin((current) => current.slice(0, -1))}
-          />
-        </Show>
-
-        <div class="mt-2 flex flex-col items-center gap-1">
-          <Show when={demo.build}>
-            <button
-              type="button"
-              onClick={() => {
-                setPasswordMode((value) => !value);
-                setPin("");
-                setPassword("");
-              }}
-              class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-sm font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-              <KeyRound size={13} />
-              {passwordMode() ? "Kembali ke PIN" : "Masuk dengan kata sandi"}
-            </button>
-          </Show>
-
-          <Show when={demo.build}>
-            <button
-              type="button"
-              aria-expanded={userPickerOpen()}
-              onClick={() => setUserPickerOpen((value) => !value)}
-              class="h-11 cursor-pointer rounded-[4px] px-2 text-sm font-semibold text-ink-muted hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-              {userPickerOpen() ? "Tutup pilihan pengguna" : "Ganti pengguna"}
-            </button>
-          </Show>
-
-          <Show when={demo.build && userPickerOpen()}>
-            <div class="w-full space-y-1 rounded-[6px] border border-line bg-subtle p-2">
-              <For each={demoUsers}>
-                {(user) => (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      pos.actions.selectUser(user);
-                      setUserPickerOpen(false);
-                      setPin("");
-                      setPassword("");
-                      setPasswordMode(false);
-                    }}
-                    class={`flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
-                      selectedUser().username === user.username
-                        ? "bg-surface font-bold text-ink"
-                        : "text-ink-secondary"
-                    }`}
-                  >
-                    <span class="flex size-6 items-center justify-center rounded-full bg-primary-soft text-sm font-bold text-primary">
-                      {initials(user)}
-                    </span>
-                    <span class="min-w-0">
-                      <span class="block truncate">{user.name}</span>
-                      <span class="block text-sm text-ink-muted uppercase">
-                        {user.role}
-                      </span>
-                    </span>
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-        </div>
-
-        <Show when={demo.build}>
-          <div class="mt-2 flex items-start gap-1.5 border-t border-line pt-2.5">
-            <ShieldCheck size={13} class="mt-0.5 shrink-0 text-ink-muted" />
-            <p class="text-sm leading-relaxed text-ink-muted">
-              PIN lokal hanya membuka sesi perangkat, bukan kredensial server.
-            </p>
-          </div>
-        </Show>
-
-        {demo.build && demoPinHint && (
-          <p class="mt-1.5 text-center text-sm font-semibold text-ink-muted">
-            {demoPinHint}
+            {pos.state.error()}
           </p>
-        )}
+        </Show>
       </div>
     </div>
   );
