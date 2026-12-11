@@ -3,13 +3,56 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URI
 import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.apollo)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.metro)
+    alias(libs.plugins.ksp)
+}
+
+fun validatedReleaseApiBaseUrl(): String {
+    val value =
+        providers
+            .gradleProperty("TOKOJOJO_API_BASE_URL")
+            .orNull
+            ?.trim()
+            .orEmpty()
+    if (value.isEmpty()) {
+        throw GradleException(
+            "TOKOJOJO_API_BASE_URL is required for release builds. " +
+                "Pass -PTOKOJOJO_API_BASE_URL=https://your-api-host.",
+        )
+    }
+    val uri =
+        runCatching { URI(value) }.getOrNull()
+            ?: throw GradleException("TOKOJOJO_API_BASE_URL must be a valid URL.")
+    if (uri.scheme != "https" ||
+        uri.host.isNullOrBlank() ||
+        uri.userInfo != null ||
+        uri.query != null ||
+        uri.fragment != null ||
+        value.contains("api.tokojojo.example")
+    ) {
+        throw GradleException(
+            "TOKOJOJO_API_BASE_URL must be a plain https:// host URL without " +
+                "credentials, query, fragment, or the example placeholder.",
+        )
+    }
+    return value.trimEnd('/')
+}
+
+val releaseRequested =
+    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+val releaseApiBaseUrl =
+    if (releaseRequested) validatedReleaseApiBaseUrl() else "https://api.tokojojo.example"
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 android {
@@ -37,10 +80,27 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"https://api.tokojojo.example\"",
+        )
     }
 
     buildTypes {
+        debug {
+            buildConfigField(
+                "String",
+                "API_BASE_URL",
+                "\"http://10.0.2.2:3000\"",
+            )
+        }
         release {
+            buildConfigField(
+                "String",
+                "API_BASE_URL",
+                "\"$releaseApiBaseUrl\"",
+            )
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -57,6 +117,17 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+}
+
+apollo {
+    service("api") {
+        packageName.set("dev.hasino.tokojojo.stock.graphql")
+        schemaFile.set(rootProject.file("../../packages/graphql/schema.graphql"))
+        srcDir(rootProject.file("../../packages/graphql/operations/android"))
+        mapScalar("DateTime", "kotlin.String")
     }
 }
 
@@ -75,6 +146,11 @@ kotlin {
 
 dependencies {
     implementation(libs.core.ktx)
+    implementation(libs.apollo.runtime)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    implementation(libs.bouncycastle)
+    implementation(libs.paseto)
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -86,6 +162,7 @@ dependencies {
     implementation(libs.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coroutines.android)
+    ksp(libs.room.compiler)
     implementation(libs.metro.runtime)
     implementation(libs.mlkit.barcode)
     implementation(libs.camera.camera2)
@@ -94,13 +171,14 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
-    testImplementation(libs.paseto)
     testImplementation(libs.bouncycastle)
     testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.apollo.mockserver)
 
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.room.testing)
     androidTestImplementation(libs.paseto)
     androidTestImplementation(libs.bouncycastle)
 }

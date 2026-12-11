@@ -1,0 +1,459 @@
+fragment StockProductFields on Product {
+  id
+  sku
+  name
+  categoryId
+  baseUnit
+  avgCost
+  isActive
+  category {
+    id
+    name
+  }
+  thresholds {
+    location
+    minQty
+  }
+  units {
+    id
+    unitName
+    conversionQty
+    sellingPrice
+    barcode
+  }
+}
+
+fragment StockBalanceFields on StockBalance {
+  productId
+  location
+  qty
+  minQty
+  isNegative
+  status
+  product {
+    ...StockProductFields
+  }
+}
+
+fragment PageInfoFields on PageInfo {
+  page
+  pageSize
+  total
+  totalPages
+}
+
+query Products($filter: ProductFilter, $page: PageInput, $sort: SortInput) {
+  products(filter: $filter, page: $page, sort: $sort) {
+    items {
+      ...StockProductFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Product($id: ID!) {
+  product(id: $id) {
+    ...StockProductFields
+  }
+}
+
+query StockBalances(
+  $filter: StockBalanceFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockBalances(filter: $filter, page: $page, sort: $sort) {
+    items {
+      ...StockBalanceFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query StockMovements(
+  $filter: StockMovementFilter
+  $page: PageInput
+  $sort: SortInput
+) {
+  stockMovements(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      productId
+      createdAt
+      movementType
+      location
+      qtyChange
+      referenceType
+      referenceId
+      notes
+      flagged
+      product {
+        ...StockProductFields
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query LowStockProducts($location: StockLocation) {
+  lowStockProducts(location: $location) {
+    ...StockBalanceFields
+  }
+}
+
+query StockSummary($location: StockLocation) {
+  stockSummary(location: $location) {
+    asOf
+    okCount
+    lowCount
+    outCount
+    negativeCount
+    totalValue
+    byLocation {
+      location
+      totalQty
+      value
+    }
+  }
+}
+
+query DashboardSummary($location: StockLocation) {
+  dashboardSummary(location: $location) {
+    asOf
+    salesTotal
+    cogsTotal
+    grossProfit
+    marginPercent
+    salesSeries {
+      date
+      saleCount
+      total
+    }
+    stockStatus {
+      ok
+      low
+      out
+    }
+    lowStock {
+      ...StockBalanceFields
+    }
+    payablesDue {
+      purchaseNo
+    }
+    recentSales {
+      id
+    }
+    pendingTransfers {
+      id
+    }
+    pendingOpnames {
+      id
+    }
+  }
+}
+
+query Suppliers($filter: SupplierFilter, $page: PageInput, $sort: SortInput) {
+  suppliers(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      name
+      phone
+      address
+      notes
+      isActive
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+mutation ReceiveStock($input: ReceiveStockInput!) {
+  receiveStock(input: $input) {
+    purchase {
+      id
+      purchaseNo
+      notes
+      supplierName
+      receivedAt
+      createdAt
+      totalAmount
+    }
+    movements {
+      id
+      productId
+      createdAt
+      qtyChange
+      movementType
+      location
+      notes
+      referenceType
+      referenceId
+    }
+  }
+}
+
+mutation AdjustStock($input: AdjustStockInput!) {
+  adjustStock(input: $input) {
+    opname {
+      id
+      opnameNo
+      location
+      status
+      reason
+      submittedAt
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        systemQty
+        physicalQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+
+mutation CreateTransfer($input: CreateTransferInput!) {
+  createTransfer(input: $input) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+mutation CompleteTransfer($id: ID!) {
+  completeTransfer(id: $id) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    createdAt
+    completedAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+mutation CancelTransfer($id: ID!) {
+  cancelTransfer(id: $id) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    createdAt
+    cancelledAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+mutation CreateOpname($input: CreateOpnameInput!) {
+  createOpname(input: $input) {
+    id
+    opnameNo
+    location
+    status
+    reason
+    submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+      product {
+        id
+        name
+      }
+    }
+  }
+}
+
+mutation SubmitOpname($id: ID!) {
+  submitOpname(id: $id) {
+    id
+    opnameNo
+    location
+    status
+    reason
+    submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+      product {
+        id
+        name
+      }
+    }
+  }
+}
+
+query Transfers($filter: TransferFilter, $page: PageInput, $sort: SortInput) {
+  transfers(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      transferNo
+      fromLocation
+      toLocation
+      status
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        productUnitId
+        qty
+        qtyBase
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Transfer($id: ID!) {
+  transfer(id: $id) {
+    id
+    transferNo
+    fromLocation
+    toLocation
+    status
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+    }
+  }
+}
+
+query Opnames($filter: OpnameFilter, $page: PageInput, $sort: SortInput) {
+  opnames(filter: $filter, page: $page, sort: $sort) {
+    items {
+      id
+      opnameNo
+      location
+      status
+      reason
+      submittedAt
+      createdAt
+      createdBy {
+        id
+        name
+      }
+      items {
+        id
+        productId
+        systemQty
+        physicalQty
+        diffQty
+        product {
+          id
+          name
+        }
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query Opname($id: ID!) {
+  opname(id: $id) {
+    id
+    opnameNo
+    location
+    status
+    reason
+    submittedAt
+    createdAt
+    createdBy {
+      id
+      name
+    }
+    items {
+      id
+      productId
+      systemQty
+      physicalQty
+      diffQty
+      product {
+        id
+        name
+      }
+    }
+  }
+}

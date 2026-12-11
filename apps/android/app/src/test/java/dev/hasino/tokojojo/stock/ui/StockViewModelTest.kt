@@ -1,16 +1,36 @@
 package dev.hasino.tokojojo.stock.ui
 
+import dev.hasino.tokojojo.stock.auth.AppError
+import dev.hasino.tokojojo.stock.auth.AuthDevice
+import dev.hasino.tokojojo.stock.auth.AuthRepository
+import dev.hasino.tokojojo.stock.auth.AuthResult
+import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.DeviceStatus
+import dev.hasino.tokojojo.stock.data.FakeStockDraftStore
+import dev.hasino.tokojojo.stock.data.FakeStockServerRepository
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.MockStockRepository
 import dev.hasino.tokojojo.stock.data.OpnameItem
+import dev.hasino.tokojojo.stock.data.Paged
+import dev.hasino.tokojojo.stock.data.ProductQuery
 import dev.hasino.tokojojo.stock.data.ReceiveLine
+import dev.hasino.tokojojo.stock.data.StockDraft
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
+import dev.hasino.tokojojo.stock.data.StockDraftState
+import dev.hasino.tokojojo.stock.data.StockDraftStep
 import dev.hasino.tokojojo.stock.data.StockPreferences
+import dev.hasino.tokojojo.stock.data.StockProduct
+import dev.hasino.tokojojo.stock.data.StockRepository
+import dev.hasino.tokojojo.stock.data.StockResult
+import dev.hasino.tokojojo.stock.data.StockSession
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.TransferLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,10 +38,21 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StockViewModelTest {
-    private fun viewModel(scope: kotlinx.coroutines.CoroutineScope) = StockViewModel(scope = scope, delayMillis = 0)
+    private fun viewModel(
+        scope: kotlinx.coroutines.CoroutineScope,
+        repository: StockRepository = FakeStockServerRepository(),
+        draftStore: dev.hasino.tokojojo.stock.data.StockDraftStore = FakeStockDraftStore(),
+    ) = StockViewModel(
+        scope = scope,
+        repository = repository,
+        authRepository = FakeAuthRepository(),
+        draftStore = draftStore,
+        delayMillis = 0,
+    )
 
     @Test
     fun `login loads warehouse data`() =
@@ -41,6 +72,20 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `repeated login taps while loading launch one request`() =
+        runTest {
+            val auth = SlowAuthRepository()
+            val vm = StockViewModel(repository = MockStockRepository(), scope = this, authRepository = auth, delayMillis = 0)
+
+            vm.login("gudang", "password")
+            vm.login("gudang", "password")
+            runCurrent()
+
+            assertEquals(1, auth.loginCalls)
+            advanceUntilIdle()
+        }
+
+    @Test
     fun `login rejects bad credentials`() =
         runTest {
             val vm = viewModel(this)
@@ -52,30 +97,36 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `receipt converts selected unit and increments warehouse`() =
+    fun `receipt sends normalized multi-unit line and refreshes server stock`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
+            val receiptsBefore = vm.uiState.value.receipts.size
 
             vm.submitReceipt(
                 supplierId = "SUP-01",
                 reference = "INV-001",
-                notes = "",
-                lines = listOf(ReceiveLine("PRD-003", "U-013", quantity = 2, unitCost = 110_000)),
+                notes = "Catatan supplier",
+                lines = listOf(ReceiveLine("PRD-003", "U-013", quantity = 2.toBigDecimal(), unitCost = 110_000)),
             )
             advanceUntilIdle()
 
             val product =
                 vm.uiState.value.products
                     .first { it.id == "PRD-003" }
-            assertEquals(400, product.warehouseStock)
-            assertEquals(3, vm.uiState.value.receipts.size)
-            assertEquals(
-                220_000L,
-                vm.uiState.value.receipts
-                    .first()
-                    .total,
+            assertEquals(0, product.warehouseStock.compareTo(BigDecimal("400")))
+            assertEquals(receiptsBefore + 1, vm.uiState.value.receipts.size)
+            val request = repository.lastReceiveRequest
+            assertNotNull(request)
+            assertEquals("2.000", request?.items?.single()?.qty)
+            assertEquals("110000.00", request?.items?.single()?.unitCost)
+            assertEquals("Catatan supplier", request?.notes)
+            assertTrue(
+                vm.uiState.value.message
+                    .orEmpty()
+                    .contains("Penerimaan"),
             )
         }
 
@@ -91,7 +142,7 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-003",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 0)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 0)),
             )
             advanceUntilIdle()
 
@@ -100,66 +151,58 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `offline receipt is queued`() =
+    fun `offline receipt persists a draft and sends only on explicit resend`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val before =
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock
-            val movementsBefore =
-                vm.uiState.value.movements["PRD-001"]
-                    ?.size ?: 0
             vm.setConnection(ConnectionState.OFFLINE)
 
             vm.submitReceipt(
                 supplierId = "SUP-01",
                 reference = "INV-002",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
 
-            assertTrue(
-                vm.uiState.value.receipts
-                    .first()
-                    .queued,
-            )
-            assertEquals(1, vm.uiState.value.pendingReceipts.size)
+            val draft =
+                vm.uiState.value.drafts
+                    .single()
+            assertEquals(dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT, draft.state)
+            assertEquals(0, repository.receiveCalls)
             assertEquals(
                 before,
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock,
             )
-            assertEquals(
-                movementsBefore,
-                vm.uiState.value.movements["PRD-001"]
-                    ?.size ?: 0,
-            )
 
             vm.setConnection(ConnectionState.ONLINE)
+            assertEquals(0, repository.receiveCalls)
+            vm.resendDraft(draft.localDraftId)
+            advanceUntilIdle()
 
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
+            assertEquals(1, repository.receiveCalls)
             assertEquals(
-                before + 1,
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
+            )
+            assertEquals(draft.clientRequestId, repository.lastReceiveRequest?.clientRequestId)
+            assertEquals(
+                0,
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
-                    .warehouseStock,
-            )
-            assertEquals(
-                "PURCHASE",
-                vm.uiState.value.movements["PRD-001"]
-                    ?.first()
-                    ?.type,
-            )
-            assertEquals(
-                false,
-                vm.uiState.value.receipts
-                    .first()
-                    .queued,
+                    .warehouseStock
+                    .compareTo(before + BigDecimal.ONE),
             )
         }
 
@@ -170,18 +213,21 @@ class StockViewModelTest {
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
 
-            vm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83, reason = "Kemasan sobek")
+            vm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83.toBigDecimal(), reason = "Kemasan sobek")
             advanceUntilIdle()
 
             val adjustment =
                 vm.uiState.value.adjustments
                     .first()
-            assertEquals(-2, adjustment.physicalQty - adjustment.systemQty)
+            assertEquals(0, (adjustment.physicalQty - adjustment.systemQty).compareTo(BigDecimal("-2")))
+            assertEquals("PENDING", adjustment.status)
+            assertNotNull(adjustment.submittedAt)
             assertEquals(
-                85,
+                0,
                 vm.uiState.value.products
                     .first { it.id == "PRD-003" }
-                    .storeStock,
+                    .storeStock
+                    .compareTo(BigDecimal("85")),
             )
         }
 
@@ -193,7 +239,7 @@ class StockViewModelTest {
             advanceUntilIdle()
             val before = vm.uiState.value.adjustments.size
 
-            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10, reason = "   ")
+            vm.submitAdjustment("PRD-001", Location.WAREHOUSE, physicalQty = 10.toBigDecimal(), reason = "   ")
             advanceUntilIdle()
 
             assertEquals(before, vm.uiState.value.adjustments.size)
@@ -203,7 +249,7 @@ class StockViewModelTest {
                     .contains("Alasan"),
             )
             assertEquals(
-                45,
+                BigDecimal("45"),
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock,
@@ -211,22 +257,24 @@ class StockViewModelTest {
         }
 
     @Test
-    fun `multi-line transfer validates quantity duplicates and stock`() =
+    fun `multi-line transfer validates quantity and duplicates then creates a draft`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val products = vm.uiState.value.products
             val first = products.first { it.id == "PRD-001" }
             val second = products.first { it.id == "PRD-002" }
-            val firstUnit = first.baseUnit!!.id
-            val secondUnit = second.baseUnit!!.id
+            val transfersBefore = vm.uiState.value.transfers.size
+            val firstUnit = first.baseUnit.id
+            val secondUnit = second.baseUnit.id
 
             assertFalse(
                 vm.createTransfer(
                     Location.WAREHOUSE,
                     Location.STORE,
-                    listOf(TransferLine(first.id, firstUnit, quantity = 0)),
+                    listOf(TransferLine(first.id, firstUnit, quantity = 0.toBigDecimal())),
                 ),
             )
             assertTrue(
@@ -240,8 +288,8 @@ class StockViewModelTest {
                     Location.WAREHOUSE,
                     Location.STORE,
                     listOf(
-                        TransferLine(first.id, firstUnit, quantity = 1),
-                        TransferLine(first.id, firstUnit, quantity = 1),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
                     ),
                 ),
             )
@@ -251,35 +299,26 @@ class StockViewModelTest {
                     .contains("duplikat"),
             )
 
-            assertFalse(
-                vm.createTransfer(
-                    Location.WAREHOUSE,
-                    Location.STORE,
-                    listOf(TransferLine(first.id, firstUnit, quantity = 99_999)),
-                ),
-            )
-            assertTrue(
-                vm.uiState.value.message
-                    .orEmpty()
-                    .contains("tidak cukup"),
-            )
-
             assertTrue(
                 vm.createTransfer(
                     Location.WAREHOUSE,
                     Location.STORE,
                     listOf(
-                        TransferLine(first.id, firstUnit, quantity = 1),
-                        TransferLine(second.id, secondUnit, quantity = 2),
+                        TransferLine(first.id, firstUnit, quantity = 1.toBigDecimal()),
+                        TransferLine(second.id, secondUnit, quantity = 2.toBigDecimal()),
                     ),
                 ),
             )
+            advanceUntilIdle()
+
+            assertEquals(transfersBefore + 1, vm.uiState.value.transfers.size)
             assertEquals(
-                2,
-                vm.uiState.value.transfers
-                    .first()
-                    .lines.size,
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
             )
+            assertEquals(2, repository.lastTransferRequest?.items?.size)
         }
 
     @Test
@@ -288,11 +327,12 @@ class StockViewModelTest {
             val vm = viewModel(this)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
+            val opnamesBefore = vm.uiState.value.opnames.size
 
             assertFalse(
                 vm.createOpname(
                     Location.WAREHOUSE,
-                    listOf(OpnameItem("PRD-001", systemQty = 45, physicalQty = -1)),
+                    listOf(OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = -1.toBigDecimal())),
                 ),
             )
             assertTrue(
@@ -305,8 +345,8 @@ class StockViewModelTest {
                 vm.createOpname(
                     Location.WAREHOUSE,
                     listOf(
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 43),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 44.toBigDecimal()),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 43.toBigDecimal()),
                     ),
                 ),
             )
@@ -320,54 +360,64 @@ class StockViewModelTest {
                 vm.createOpname(
                     Location.WAREHOUSE,
                     listOf(
-                        OpnameItem("PRD-001", systemQty = 45, physicalQty = 44),
-                        OpnameItem("PRD-002", systemQty = 12, physicalQty = 12),
+                        OpnameItem("PRD-001", systemQty = 45.toBigDecimal(), physicalQty = 44.toBigDecimal()),
+                        OpnameItem("PRD-002", systemQty = 12.toBigDecimal(), physicalQty = 12.toBigDecimal()),
                     ),
                 ),
             )
-            assertEquals(
-                2,
+            advanceUntilIdle()
+
+            assertEquals(opnamesBefore + 1, vm.uiState.value.opnames.size)
+            assertNotNull(
                 vm.uiState.value.opnames
                     .first()
-                    .items.size,
+                    .submittedAt,
+            )
+            assertEquals(
+                dev.hasino.tokojojo.stock.data.StockDraftState.SENT,
+                vm.uiState.value.drafts
+                    .single()
+                    .state,
             )
         }
 
     @Test
-    fun `completing a transfer moves stock between locations`() =
+    fun `completing a transfer uses server state and refresh`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
-            vm.createTransfer(
-                from = Location.WAREHOUSE,
-                to = Location.STORE,
-                lines = listOf(TransferLine("PRD-001", "U-001", quantity = 5)),
-            )
-            advanceUntilIdle()
+            val transfersBefore = vm.uiState.value.transfers.size
             val created =
-                vm.uiState.value.transfers
-                    .first()
-            vm.completeTransfer(created.id)
+                vm.createTransfer(
+                    from = Location.WAREHOUSE,
+                    to = Location.STORE,
+                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 5.toBigDecimal())),
+                )
             advanceUntilIdle()
 
-            val product =
-                vm.uiState.value.products
-                    .first { it.id == "PRD-001" }
-            assertEquals(40, product.warehouseStock)
-            assertEquals(17, product.storeStock)
+            assertTrue(created)
+            assertEquals(transfersBefore + 1, vm.uiState.value.transfers.size)
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.id.startsWith("TRF-") }
+            vm.completeTransfer(transfer.id)
+            advanceUntilIdle()
+
             assertEquals(
-                "TRANSFER_OUT",
-                vm.uiState.value.movements["PRD-001"]
-                    ?.first()
-                    ?.type,
+                "COMPLETED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
             )
         }
 
     @Test
-    fun `logout clears queued receipts and drafts before retry`() =
+    fun `logout discard wipes drafts and keeps stock unchanged`() =
         runTest {
-            val vm = viewModel(this)
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, draftStore = drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             val stockBefore =
@@ -379,39 +429,31 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-QUEUE",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
-            vm.saveReceiveDraft(
-                dev.hasino.tokojojo.stock.data.ReceiveDraft(
-                    supplierId = "SUP-01",
-                    reference = "DRAFT",
-                    notes = "",
-                    lines = emptyList(),
-                ),
-            )
-
-            vm.logout()
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
-            assertEquals(null, vm.uiState.value.receiveDraft)
-
-            vm.setConnection(ConnectionState.ONLINE)
-            vm.login("admin", "tokojojo123")
-            advanceUntilIdle()
-            assertEquals(0, vm.uiState.value.pendingReceipts.size)
-            assertNull(vm.uiState.value.receiveDraft)
+            assertEquals(1, drafts.drafts.size)
             assertEquals(
                 stockBefore,
                 vm.uiState.value.products
                     .first { it.id == "PRD-001" }
                     .warehouseStock,
             )
+
+            vm.logout()
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.drafts.size)
+            assertEquals(0, drafts.drafts.size)
+            assertEquals(1, drafts.wipes)
         }
 
     @Test
-    fun `pending receipts are not flushed without a session`() =
+    fun `offline draft is not sent in the background and keeps its key`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             vm.setConnection(ConnectionState.OFFLINE)
@@ -419,53 +461,48 @@ class StockViewModelTest {
                 supplierId = "SUP-01",
                 reference = "INV-GUARD",
                 notes = "",
-                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1, unitCost = 64_200)),
+                lines = listOf(ReceiveLine("PRD-001", "U-001", quantity = 1.toBigDecimal(), unitCost = 64_200)),
             )
             advanceUntilIdle()
-            val queued = vm.uiState.value
-            assertTrue(queued.pendingReceipts.isNotEmpty())
 
-            val withoutSession = queued.copy(session = null)
-            val guarded = vm.flushPendingReceipts(withoutSession)
-
-            assertEquals(withoutSession.pendingReceipts, guarded.pendingReceipts)
-            assertEquals(withoutSession.products, guarded.products)
-            assertEquals(withoutSession.receipts, guarded.receipts)
+            val draft = drafts.drafts.values.single()
+            assertEquals(0, repository.receiveCalls)
+            assertEquals(dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT, draft.state)
+            assertEquals(draft.clientRequestId, draft.payloadJson.substringAfter("\"clientRequestId\":\"").substringBefore("\""))
         }
 
     @Test
-    fun `offline transfer completion leaves stock unchanged`() =
+    fun `offline transfer create stores a draft and completion is blocked`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
             vm.setConnection(ConnectionState.OFFLINE)
-            vm.createTransfer(
-                from = Location.WAREHOUSE,
-                to = Location.STORE,
-                lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2)),
-            )
+            val transfersBefore = vm.uiState.value.transfers.size
+            val created =
+                vm.createTransfer(
+                    from = Location.WAREHOUSE,
+                    to = Location.STORE,
+                    lines = listOf(TransferLine("PRD-001", "U-001", quantity = 2.toBigDecimal())),
+                )
             advanceUntilIdle()
-            val before =
-                vm.uiState.value.products
-                    .first { it.id == "PRD-001" }
-            val transfer =
-                vm.uiState.value.transfers
-                    .first()
 
-            vm.completeTransfer(transfer.id)
-
-            assertEquals("PENDING", transfer.status)
+            assertTrue(created)
+            assertEquals(transfersBefore, vm.uiState.value.transfers.size)
+            assertEquals(1, drafts.drafts.size)
             assertEquals(
-                before.warehouseStock,
-                vm.uiState.value.products
-                    .first { it.id == "PRD-001" }
-                    .warehouseStock,
+                dev.hasino.tokojojo.stock.data.StockDraftState.DRAFT,
+                drafts.drafts.values
+                    .single()
+                    .state,
             )
+            vm.completeTransfer("TRF-missing")
             assertTrue(
                 vm.uiState.value.message
                     .orEmpty()
-                    .contains("online"),
+                    .contains("saat online"),
             )
         }
 
@@ -473,11 +510,25 @@ class StockViewModelTest {
     fun `theme and text size persist across view model recreation`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.setTheme(ThemeMode.LIGHT)
             first.setTextSize(TextSize.LARGE)
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
 
             assertEquals(ThemeMode.LIGHT, second.uiState.value.themeMode)
             assertEquals(TextSize.LARGE, second.uiState.value.textSize)
@@ -487,12 +538,26 @@ class StockViewModelTest {
     fun `scanner and location preferences persist across view model recreation`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.setScannerSound(false)
             first.setScannerVibrate(false)
             first.setDefaultLocation(Location.STORE)
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
 
             assertEquals(false, second.uiState.value.scannerSound)
             assertEquals(false, second.uiState.value.scannerVibrate)
@@ -507,14 +572,29 @@ class StockViewModelTest {
     fun `biometric login reopens the last user when enabled`() =
         runTest {
             val preferences = FakeStockPreferences()
-            val first = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val first =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             first.login("gudang", "tokojojo123")
             advanceUntilIdle()
             first.setBiometricEnabled(true)
             first.logout()
 
-            val second = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val second =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             second.loginWithBiometric()
+            advanceUntilIdle()
 
             assertEquals(
                 "Hendra Saputra",
@@ -531,19 +611,260 @@ class StockViewModelTest {
             assertEquals("Biometrik belum diaktifkan di Pengaturan.", vm.uiState.value.loginError)
 
             val preferences = FakeStockPreferences()
-            val enabled = StockViewModel(preferences = preferences, scope = this, delayMillis = 0)
+            val enabled =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    preferences = preferences,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
             enabled.setBiometricEnabled(true)
             enabled.loginWithBiometric()
             assertEquals("Belum ada akun untuk dibuka dengan biometrik.", enabled.uiState.value.loginError)
         }
 
     @Test
-    fun `pending device status is exposed to the app`() =
+    fun `logout clears the stock cache`() =
         runTest {
-            val vm = viewModel(this)
+            val repository = RecordingStockRepository()
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = FakeAuthRepository(), delayMillis = 0)
             vm.login("gudang", "tokojojo123")
             advanceUntilIdle()
-            vm.setDeviceStatus(DeviceStatus.PENDING)
+
+            vm.logout()
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+        }
+
+    @Test
+    fun `revoked device clears the stock cache`() =
+        runTest {
+            val repository = RecordingStockRepository()
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = auth, delayMillis = 0)
+
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+            assertNull(vm.uiState.value.session)
+        }
+
+    @Test
+    fun `user disabled clears the stock cache`() =
+        runTest {
+            val repository = RecordingStockRepository()
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.Failure(AppError.UserDisabled) }
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = auth, delayMillis = 0)
+
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+            assertNull(vm.uiState.value.session)
+        }
+
+    @Test
+    fun `unauthenticated stock read clears the cache`() =
+        runTest {
+            val repository = UnauthenticatedStockRepository()
+            val vm = StockViewModel(scope = this, repository = repository, authRepository = FakeAuthRepository(), delayMillis = 0)
+
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(repository.cacheClears > 0)
+            assertNull(vm.uiState.value.session)
+        }
+
+    @Test
+    fun `pending approval from auth is exposed as a pending device`() =
+        runTest {
+            val auth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertNotNull(vm.uiState.value.session)
+            assertEquals(DeviceStatus.PENDING, vm.uiState.value.device.status)
+        }
+
+    @Test
+    fun `revoked device clears the auth session`() =
+        runTest {
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.session)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("dicabut"),
+            )
+        }
+
+    @Test
+    fun `failed refresh retains drafts for the same user and device`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-refresh"))
+            val vm =
+                StockViewModel(
+                    repository = UnauthenticatedStockRepository(),
+                    draftStore = drafts,
+                    authRepository = FakeAuthRepository(),
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Sesi sudah berakhir"),
+            )
+        }
+
+    @Test
+    fun `user disabled wipes drafts and shows a warning`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-disabled"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.Failure(AppError.UserDisabled) }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(0, drafts.drafts.size)
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Draft yang belum terkirim telah dihapus"),
+            )
+        }
+
+    @Test
+    fun `logged out session keeps drafts on disk`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-expired"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.LoggedOut }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+        }
+
+    @Test
+    fun `revoked device wipes drafts`() =
+        runTest {
+            val drafts = FakeStockDraftStore()
+            drafts.save(draft("draft-revoked"))
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.DeviceRevoked }
+            val vm =
+                StockViewModel(
+                    repository = MockStockRepository(),
+                    draftStore = drafts,
+                    authRepository = auth,
+                    scope = this,
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertEquals(0, drafts.drafts.size)
+        }
+
+    private fun draft(id: String) =
+        StockDraft(
+            localDraftId = id,
+            userId = "user-1",
+            deviceId = "device-1",
+            operation = StockDraftOperation.RECEIVE,
+            clientRequestId = "key-$id",
+            payloadJson = "{}",
+            notes = null,
+            reason = null,
+            step = StockDraftStep.CREATE,
+            state = StockDraftState.UNKNOWN_OUTCOME,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+
+    @Test
+    fun `three consecutive signing failures show the re-enroll message`() =
+        runTest {
+            val auth = FakeAuthRepository().apply { nextResult = AuthResult.Failure(AppError.DeviceKeySigning) }
+            val vm = StockViewModel(repository = MockStockRepository(), authRepository = auth, scope = this, delayMillis = 0)
+
+            repeat(3) {
+                vm.login("gudang", "tokojojo123")
+                advanceUntilIdle()
+            }
+
+            assertTrue(
+                vm.uiState.value.loginError
+                    .orEmpty()
+                    .contains("Daftarkan ulang perangkat atau hubungi admin"),
+            )
+        }
+
+    @Test
+    fun `pending device status is exposed to the app`() =
+        runTest {
+            val auth =
+                FakeAuthRepository().apply {
+                    nextResult =
+                        AuthResult.PendingApproval(
+                            user = AuthUser("user-1", "Hendra Saputra", "gudang", "WAREHOUSE"),
+                            device = AuthDevice("device-1", "Pixel test", "PENDING"),
+                            deviceId = "device-1",
+                        )
+                }
+            val vm = StockViewModel(repository = MockStockRepository(), authRepository = auth, scope = this, delayMillis = 0)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
 
             assertEquals(DeviceStatus.PENDING, vm.uiState.value.device.status)
             assertNotNull(vm.uiState.value.message)
@@ -599,5 +920,46 @@ private class FakeStockPreferences(
 
     override fun setLastUsername(username: String) {
         this.username = username
+    }
+}
+
+private class RecordingStockRepository(
+    private val delegate: StockRepository = MockStockRepository(),
+) : StockRepository by delegate {
+    var cacheClears: Int = 0
+        private set
+
+    override suspend fun clearCache() {
+        cacheClears += 1
+    }
+}
+
+private class UnauthenticatedStockRepository(
+    private val delegate: StockRepository = MockStockRepository(),
+) : StockRepository by delegate {
+    var cacheClears: Int = 0
+        private set
+
+    override suspend fun loadProducts(
+        session: StockSession,
+        query: ProductQuery,
+    ): StockResult<Paged<StockProduct>> = StockResult.Failure(AppError.Unauthenticated)
+
+    override suspend fun clearCache() {
+        cacheClears += 1
+    }
+}
+
+private class SlowAuthRepository : AuthRepository by FakeAuthRepository() {
+    var loginCalls: Int = 0
+        private set
+
+    override suspend fun login(
+        username: String,
+        password: String,
+    ): AuthResult {
+        loginCalls += 1
+        delay(1_000)
+        return AuthResult.Failure(AppError.Unauthenticated)
     }
 }

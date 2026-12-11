@@ -1,13 +1,15 @@
 package dev.hasino.tokojojo.stock.data
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 
-fun totalStock(product: Product): Int = product.warehouseStock + product.storeStock
+fun totalStock(product: Product): BigDecimal = product.warehouseStock + product.storeStock
 
 fun stockAt(
     product: Product,
     location: Location,
-): Int =
+): BigDecimal =
     when (location) {
         Location.WAREHOUSE -> product.warehouseStock
         Location.STORE -> product.storeStock
@@ -16,7 +18,7 @@ fun stockAt(
 fun minimumAt(
     product: Product,
     location: Location,
-): Int =
+): BigDecimal =
     when (location) {
         Location.WAREHOUSE -> product.minWarehouse
         Location.STORE -> product.minStore
@@ -24,7 +26,7 @@ fun minimumAt(
 
 fun stockStatus(product: Product): StockStatus =
     when {
-        totalStock(product) == 0 -> StockStatus.HABIS
+        totalStock(product).compareTo(BigDecimal.ZERO) == 0 -> StockStatus.HABIS
         product.warehouseStock <= product.minWarehouse -> StockStatus.MENIPIS
         product.storeStock <= product.minStore -> StockStatus.MENIPIS
         else -> StockStatus.AMAN
@@ -34,10 +36,18 @@ fun lowStockProducts(products: List<Product>): List<Product> = products.filter {
 
 fun inventoryValue(products: List<Product>): Long? {
     if (products.any { it.cost == null }) return null
-    return products.sumOf { totalStock(it).toLong() * (it.cost ?: 0) }
+    return products
+        .fold(BigDecimal.ZERO) { total, product ->
+            total + totalStock(product) * (product.cost ?: 0).toBigDecimal()
+        }.setScale(0, RoundingMode.HALF_UP)
+        .toLong()
 }
 
-fun retailValue(products: List<Product>): Long = products.sumOf { totalStock(it).toLong() * it.price }
+fun retailValue(products: List<Product>): Long =
+    products
+        .fold(BigDecimal.ZERO) { total, product -> total + totalStock(product) * product.price.toBigDecimal() }
+        .setScale(0, RoundingMode.HALF_UP)
+        .toLong()
 
 fun unitFor(
     product: Product,
@@ -47,26 +57,31 @@ fun unitFor(
 fun baseQuantity(
     product: Product,
     line: ReceiveLine,
-): Int = line.quantity * unitFor(product, line.unitId).conversionQty
+): BigDecimal = line.quantity * unitFor(product, line.unitId).conversionQty
 
-fun lineSubtotal(line: ReceiveLine): Long = line.quantity.toLong() * line.unitCost
+fun lineSubtotal(line: ReceiveLine): Long = (line.quantity * line.unitCost.toBigDecimal()).setScale(0, RoundingMode.HALF_UP).toLong()
+
+fun convertUnitCost(
+    unitCost: Long,
+    conversionQty: BigDecimal,
+): Long = (unitCost.toBigDecimal() * conversionQty).setScale(0, RoundingMode.HALF_UP).toLong()
 
 fun receiptTotal(lines: List<ReceiveLine>): Long = lines.sumOf(::lineSubtotal)
 
 fun transferBaseQuantity(
     product: Product,
     line: TransferLine,
-): Int = line.quantity * unitFor(product, line.unitId).conversionQty
+): BigDecimal = line.quantity * unitFor(product, line.unitId).conversionQty
 
 fun stockVariance(
-    system: Int,
-    physical: Int,
-): Int = physical - system
+    system: BigDecimal,
+    physical: BigDecimal,
+): BigDecimal = physical - system
 
 fun adjustmentValue(
-    variance: Int,
+    variance: BigDecimal,
     unitCost: Long,
-): Long = variance.toLong() * unitCost
+): Long = (variance * unitCost.toBigDecimal()).setScale(0, RoundingMode.HALF_UP).toLong()
 
 data class ScanMatch(
     val product: Product,
@@ -110,6 +125,54 @@ fun searchProducts(
 
 fun formatThousands(value: Long): String = String.format(Locale.US, "%,d", value).replace(',', '.')
 
+/**
+ * Whole-rupiah input only. Accepts plain digits and dot thousands groups;
+ * rejects empty text, signs, letters and any fractional part.
+ */
+fun parseUnitCost(raw: String): Long? {
+    val text = raw.trim()
+    if (!UNIT_COST_PATTERN.matches(text)) return null
+    return text.replace(".", "").toLongOrNull()?.takeIf { it >= 0 }
+}
+
+private val UNIT_COST_PATTERN = Regex("^\\d{1,3}(?:\\.\\d{3})*$|^\\d+$")
+
+private val QUANTITY_PATTERN = Regex("^\\d+([.,]\\d{1,3})?$")
+
+fun parseQuantity(
+    raw: String,
+    allowZero: Boolean = false,
+): BigDecimal? {
+    val text = raw.trim()
+    if (!QUANTITY_PATTERN.matches(text)) return null
+    val value = BigDecimal(text.replace(',', '.')).setScale(3, RoundingMode.HALF_UP)
+    if (value < BigDecimal.ZERO) return null
+    if (!allowZero && value.compareTo(BigDecimal.ZERO) <= 0) return null
+    return value
+}
+
+fun formatQuantity(value: BigDecimal): String = value.setScale(3, RoundingMode.HALF_UP).toPlainString()
+
+fun formatQuantity(
+    value: BigDecimal,
+    unit: String,
+): String = "${formatQuantity(value)} $unit"
+
+fun catalogCountLabel(
+    loaded: Int,
+    total: Int,
+    filteredLocally: Boolean = false,
+): String =
+    if (total > loaded) {
+        "Menampilkan $loaded produk pertama dari $total" +
+            if (filteredLocally) " · filter lokal" else ""
+    } else {
+        "$loaded produk"
+    }
+
+fun formatStockValue(value: BigDecimal?): String =
+    value?.let { formatRupiah(it.setScale(0, RoundingMode.HALF_UP).toLong()) } ?: "Tidak tersedia"
+
 fun formatRupiah(value: Long): String {
     val grouped = String.format(Locale.US, "%,d", kotlin.math.abs(value)).replace(',', '.')
     return if (value < 0) "-Rp $grouped" else "Rp $grouped"
@@ -120,11 +183,11 @@ fun formatCompactRupiah(value: Long): String {
     val prefix = if (value < 0) "-" else ""
     return when {
         absolute >= 1_000_000_000 -> {
-            "${prefix}Rp ${String.format(Locale("id", "ID"), "%.1f", absolute / 1_000_000_000.0)} M"
+            "${prefix}Rp ${compactDecimal(absolute, 1_000_000_000)} M"
         }
 
         absolute >= 1_000_000 -> {
-            "${prefix}Rp ${String.format(Locale("id", "ID"), "%.1f", absolute / 1_000_000.0)} jt"
+            "${prefix}Rp ${compactDecimal(absolute, 1_000_000)} jt"
         }
 
         else -> {
@@ -133,7 +196,14 @@ fun formatCompactRupiah(value: Long): String {
     }
 }
 
-fun formatPercent(value: Double): String = "${String.format(Locale("id", "ID"), "%.1f", value)}%"
+private fun compactDecimal(
+    absolute: Long,
+    divisor: Long,
+): String =
+    BigDecimal(absolute)
+        .divide(divisor.toBigDecimal(), 1, RoundingMode.HALF_UP)
+        .toPlainString()
+        .replace('.', ',')
 
 fun filterStockProducts(
     products: List<Product>,
@@ -152,6 +222,6 @@ fun filterStockProducts(
         // Status filters are global, so do not hide low/empty products behind
         // a location that happens to be at zero. The location filter still
         // narrows the default list and keeps negative balances visible.
-        val locationMatch = statusFilter != "SEMUA" || stockAt(product, location) != 0
+        val locationMatch = statusFilter != "SEMUA" || stockAt(product, location).compareTo(BigDecimal.ZERO) != 0
         statusMatch && locationMatch
     }

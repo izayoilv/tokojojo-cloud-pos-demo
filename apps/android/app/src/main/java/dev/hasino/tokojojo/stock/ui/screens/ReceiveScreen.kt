@@ -42,10 +42,15 @@ import dev.hasino.tokojojo.stock.data.ProductUnit
 import dev.hasino.tokojojo.stock.data.ReceiveDraft
 import dev.hasino.tokojojo.stock.data.ReceiveLine
 import dev.hasino.tokojojo.stock.data.ScanMatch
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.baseQuantity
+import dev.hasino.tokojojo.stock.data.convertUnitCost
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.formatThousands
 import dev.hasino.tokojojo.stock.data.lineSubtotal
+import dev.hasino.tokojojo.stock.data.parseQuantity
+import dev.hasino.tokojojo.stock.data.parseUnitCost
 import dev.hasino.tokojojo.stock.data.receiptTotal
 import dev.hasino.tokojojo.stock.data.unitFor
 import dev.hasino.tokojojo.stock.ui.StockUiState
@@ -63,13 +68,18 @@ import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun ReceiveScreen(
     state: StockUiState,
+    onLookup: suspend (String) -> dev.hasino.tokojojo.stock.data.ScanMatch?,
     onSubmit: (supplierId: String, reference: String, notes: String, lines: List<ReceiveLine>) -> Unit,
     onSaveDraft: (ReceiveDraft) -> Unit,
     onClearDraft: () -> Unit,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var supplierId by remember {
@@ -108,14 +118,18 @@ fun ReceiveScreen(
         val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
         lines =
             if (existing >= 0) {
-                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + 1) }
+                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + BigDecimal.ONE) }
             } else {
                 lines +
                     ReceiveLine(
-                        product.id,
-                        unit.id,
-                        1,
-                        (product.cost ?: 0) * unit.conversionQty,
+                        productId = product.id,
+                        unitId = unit.id,
+                        quantity = BigDecimal.ONE,
+                        unitCost =
+                            product.cost?.let {
+                                convertUnitCost(it, unit.conversionQty)
+                            } ?: 0,
+                        unitCostText = if (product.cost == null) "" else null,
                     )
             }
         validation = null
@@ -124,6 +138,7 @@ fun ReceiveScreen(
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
                 addProduct(it)
@@ -146,6 +161,13 @@ fun ReceiveScreen(
             title = "Penerimaan barang",
             body = "Pastikan supplier, satuan, dan jumlah sesuai faktur supplier.",
             tone = BannerTone.INFO,
+        )
+        DraftActions(
+            operation = StockDraftOperation.RECEIVE,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
         )
 
         FieldLabel("Supplier", required = true)
@@ -256,7 +278,7 @@ fun ReceiveScreen(
         if (draftSaved) {
             InfoBanner(
                 title = "Draft tersimpan",
-                body = "Draft penerimaan disimpan untuk sesi ini.",
+                body = "Draft formulir penerimaan disimpan untuk sesi ini.",
                 tone = BannerTone.SUCCESS,
             )
         }
@@ -278,6 +300,7 @@ fun ReceiveScreen(
                 modifier = Modifier.weight(1f),
             )
             Button(
+                enabled = state.canWriteStock,
                 onClick = {
                     when {
                         supplierId.isBlank() -> {
@@ -288,8 +311,12 @@ fun ReceiveScreen(
                             validation = "Tambahkan minimal satu baris barang."
                         }
 
-                        lines.any { it.quantity <= 0 } -> {
+                        lines.any { it.quantity <= BigDecimal.ZERO } -> {
                             validation = "Jumlah harus lebih dari nol."
+                        }
+
+                        lines.any { it.unitCost <= 0 } -> {
+                            validation = "Harga satuan wajib diisi."
                         }
 
                         else -> {
@@ -306,13 +333,6 @@ fun ReceiveScreen(
                 Text(" Simpan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text(
-            text = "Penerimaan membuat purchase + pergerakan PURCHASE di ledger. Offline hanya menyimpan draft lokal.",
-            color = colors.inkMuted,
-            fontFamily = PlusJakarta,
-            fontSize = 14.sp,
-            lineHeight = 16.sp,
-        )
     }
 }
 
@@ -374,16 +394,28 @@ private fun ReceiveLineCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "${option.name} (${option.conversionQty}x)",
+                                        "${option.name} (${formatQuantity(option.conversionQty)}x)",
                                         fontFamily = PlusJakarta,
                                         fontSize = 14.sp,
                                     )
                                 },
                                 onClick = {
+                                    val knownCost = product.cost
                                     onChange(
                                         line.copy(
                                             unitId = option.id,
-                                            unitCost = (product.cost ?: 0) * option.conversionQty,
+                                            unitCost =
+                                                knownCost?.let {
+                                                    convertUnitCost(it, option.conversionQty)
+                                                } ?: 0,
+                                            unitCostText =
+                                                if (knownCost == null) {
+                                                    ""
+                                                } else {
+                                                    formatThousands(
+                                                        convertUnitCost(knownCost, option.conversionQty),
+                                                    )
+                                                },
                                         ),
                                     )
                                     onUnitMenuChange(false)
@@ -393,25 +425,28 @@ private fun ReceiveLineCard(
                     }
                 }
                 OutlinedTextField(
-                    value = line.quantity.toString(),
+                    value = formatQuantity(line.quantity),
                     onValueChange = { raw ->
-                        val qty = raw.filter(Char::isDigit).toIntOrNull() ?: 0
-                        onChange(line.copy(quantity = qty))
+                        parseQuantity(raw)?.let { qty -> onChange(line.copy(quantity = qty)) }
                     },
-                    modifier = Modifier.width(84.dp),
+                    modifier = Modifier.width(96.dp),
                     label = { Text("Qty", fontSize = 14.sp) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(Dimens.radiusSm),
                     colors = tokoFieldColors(),
                 )
             }
 
             OutlinedTextField(
-                value = formatThousands(line.unitCost),
+                value = line.unitCostText ?: formatThousands(line.unitCost),
                 onValueChange = { raw ->
-                    val cost = raw.filter(Char::isDigit).toLongOrNull() ?: 0
-                    onChange(line.copy(unitCost = cost))
+                    onChange(
+                        line.copy(
+                            unitCost = parseUnitCost(raw) ?: 0,
+                            unitCostText = raw,
+                        ),
+                    )
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = { Text("Harga satuan (${unit.name})", fontSize = 14.sp) },
