@@ -1447,6 +1447,121 @@ test("returns reduce net total before refunding cash and enforce caps", async ()
   }
 });
 
+test("cash refunds use only the acting user's open shift", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const adminAuth = await webLogin(server, admin);
+    const product = await createProduct(ownerAuth, server);
+    const ownerShift = await openShift(ownerAuth, server, {
+      openingCash: "100000",
+    });
+
+    const paidSale = await createSale(server, ownerAuth.headers, {
+      shiftId: ownerShift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "10",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "100000", cashReceived: "100000" }],
+    });
+    const sale = (
+      paidSale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+
+    const createReturn = (
+      headers: Record<string, string>,
+      refundMethod?: string,
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateSaleReturnInput!) {
+            createSaleReturn(input: $input) {
+              id
+              totalRefund
+              cashRefund
+              refundMethod
+              shiftId
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              saleId: sale.id,
+              reason: "acting shift",
+              items: [{ saleItemId: sale.items[0]!.id, qty: "1" }],
+              refundMethod,
+            },
+          },
+          headers,
+        },
+      );
+
+    const ownerShiftOnly = await createReturn(adminAuth.headers, "CASH");
+    assert.equal(errorCode(ownerShiftOnly.body), "SHIFT_NOT_FOUND");
+
+    const nonCash = await createReturn(adminAuth.headers, "QRIS");
+    assert.equal(nonCash.body.errors, undefined, JSON.stringify(nonCash.body));
+    const nonCashReturn = nonCash.body.data?.createSaleReturn as {
+      totalRefund: string;
+      cashRefund: string;
+      refundMethod: string | null;
+      shiftId: string | null;
+    };
+    assert.equal(nonCashReturn.totalRefund, "10000");
+    assert.equal(nonCashReturn.cashRefund, "10000");
+    assert.equal(nonCashReturn.refundMethod, "QRIS");
+    assert.equal(nonCashReturn.shiftId, null);
+
+    const adminShift = await openShift(adminAuth, server, {
+      openingCash: "50000",
+    });
+    const actingShift = await createReturn(adminAuth.headers, "CASH");
+    assert.equal(
+      actingShift.body.errors,
+      undefined,
+      JSON.stringify(actingShift.body),
+    );
+    const actingShiftReturn = actingShift.body.data?.createSaleReturn as {
+      cashRefund: string;
+      refundMethod: string;
+      shiftId: string;
+    };
+    assert.equal(actingShiftReturn.cashRefund, "10000");
+    assert.equal(actingShiftReturn.refundMethod, "CASH");
+    assert.equal(actingShiftReturn.shiftId, adminShift.id);
+
+    const returnedVoid = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $reason: String!) {
+          voidSale(id: $id, reason: $reason) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { id: sale.id, reason: "returned sale" },
+        headers: adminAuth.headers,
+      },
+    );
+    assert.equal(errorCode(returnedVoid.body), "CONFLICT");
+  } finally {
+    await server.close();
+  }
+});
+
 test("cash flows include auto sale/refund rows, manual rows, and close expected cash", async () => {
   const owner = await createUser("OWNER");
   const server = await startServer();

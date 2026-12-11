@@ -1546,11 +1546,10 @@ export async function createSaleReturn(
   const client = await getSqlClient();
   const returnId = await client.begin(async (transaction) => {
     const [sale] = (await transaction`
-      select id, status, user_id, total_amount
+      select id, status, total_amount
       from sales where id = ${input.saleId} for update`) as Array<{
       id: string;
       status: "COMPLETED" | "VOIDED";
-      user_id: string;
       total_amount: string;
     }>;
     if (!sale) throw notFound("Penjualan tidak ditemukan.");
@@ -1641,18 +1640,10 @@ export async function createSaleReturn(
       if (refundMethod === "CASH") {
         const [shift] = (await transaction`
           select id from cashier_shifts
-          where user_id = ${sale.user_id} and status = 'OPEN'
+          where user_id = ${context.user!.id} and status = 'OPEN'
           order by opened_at desc limit 1`) as Array<{ id: string }>;
-        const fallback = shift
-          ? shift
-          : (
-              (await transaction`
-              select id from cashier_shifts
-              where user_id = ${context.user!.id} and status = 'OPEN'
-              order by opened_at desc limit 1`) as Array<{ id: string }>
-            )[0];
-        if (!fallback) throw apiError("SHIFT_NOT_FOUND");
-        shiftId = fallback.id;
+        if (!shift) throw apiError("SHIFT_NOT_FOUND");
+        shiftId = shift.id;
       }
     }
     if (cashRefund === 0) {
