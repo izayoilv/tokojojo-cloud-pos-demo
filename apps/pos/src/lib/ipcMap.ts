@@ -149,6 +149,7 @@ export function mapSyncStatus(status: SyncStatusView): SyncSnapshot {
     duplicate: status.duplicate,
     flagged: status.flagged,
     rejected: status.rejected,
+    quarantineCount: status.quarantineCount,
     quarantine: status.quarantine.map((item) => ({
       id: item.itemId,
       itemType: item.itemType,
@@ -188,6 +189,7 @@ export function emptySyncStatus(
     duplicate: 0,
     flagged: 0,
     rejected: 0,
+    quarantineCount: 0,
     quarantine: [],
     rejectedItems: [],
     queueWarning: false,

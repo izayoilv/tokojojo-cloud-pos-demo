@@ -192,6 +192,7 @@ export type SyncSnapshot = {
   duplicate: number;
   flagged: number;
   rejected: number;
+  quarantineCount: number;
   quarantine: QuarantineEntry[];
   rejectedItems: RejectedEntry[];
   queueWarning: boolean;

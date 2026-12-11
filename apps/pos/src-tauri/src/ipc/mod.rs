@@ -235,6 +235,7 @@ impl AppState {
             duplicate: 0,
             flagged: 0,
             rejected: 0,
+            quarantine_count: 0,
             quarantine: Vec::new(),
             rejected_items: Vec::new(),
             queue_warning: false,
@@ -258,6 +259,7 @@ impl AppState {
         status.duplicate = to_u32(queue.duplicate);
         status.flagged = to_u32(queue.flagged);
         status.rejected = to_u32(queue.rejected);
+        status.quarantine_count = to_u32(queue.quarantine_count);
         status.quarantine = queue
             .quarantine
             .into_iter()

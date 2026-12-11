@@ -408,6 +408,9 @@ pub struct SyncStatusView {
     pub flagged: u32,
     /// Cumulative `sync_batch_items.status` counts for this device.
     pub rejected: u32,
+    /// `sync_queue` rows with status `QUARANTINED`, including rows beyond the
+    /// capped `quarantine` detail list.
+    pub quarantine_count: u32,
     /// `sync_queue` rows with status `QUARANTINED`; `reason` comes from
     /// `last_error_message`, falling back to `last_error_code`.
     pub quarantine: Vec<QuarantineItemView>,
@@ -956,6 +959,7 @@ mod tests {
             duplicate: 1,
             flagged: 0,
             rejected: 1,
+            quarantine_count: 1,
             quarantine: vec![QuarantineItemView {
                 item_type: "SALE".to_owned(),
                 item_id: "sale-1".to_owned(),

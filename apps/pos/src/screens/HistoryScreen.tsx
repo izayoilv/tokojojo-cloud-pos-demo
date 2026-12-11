@@ -40,6 +40,7 @@ export function HistoryScreen() {
   const [reprintOpen, setReprintOpen] = createSignal(false);
   const [reprintReceipt, setReprintReceipt] =
     createSignal<ReceiptPrintView | null>(null);
+  const [reprintFor, setReprintFor] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
 
   const sales = () => pos.state.sales();
@@ -83,21 +84,34 @@ export function HistoryScreen() {
     void runQuery(0);
   };
 
+  const currentReprintReceipt = () =>
+    reprintFor() === selected()?.clientOrderId ? reprintReceipt() : null;
+
   const openReprint = async () => {
     const sale = selected();
     if (!sale) return;
+    const clientOrderId = sale.clientOrderId;
+    setReprintFor(clientOrderId);
     setReprintReceipt(null);
     setReprintOpen(true);
-    const view = await pos.actions.loadReceipt(sale.clientOrderId);
-    if (view) setReprintReceipt(view);
+    const view = await pos.actions.loadReceipt(clientOrderId);
+    if (
+      view &&
+      reprintOpen() &&
+      reprintFor() === clientOrderId &&
+      selected()?.clientOrderId === clientOrderId
+    ) {
+      setReprintReceipt(view);
+    }
   };
 
   const printSelected = async () => {
     const sale = selected();
     if (!sale) return;
+    const cached =
+      reprintFor() === sale.clientOrderId ? reprintReceipt() : null;
     setReprintOpen(false);
-    const view =
-      reprintReceipt() ?? (await pos.actions.loadReceipt(sale.clientOrderId));
+    const view = cached ?? (await pos.actions.loadReceipt(sale.clientOrderId));
     if (!view) return;
     await printReceiptHtml(view.document.html);
     setNotice("Struk dikirim ke dialog cetak sistem.");
@@ -512,7 +526,10 @@ export function HistoryScreen() {
         open={reprintOpen()}
         onOpenChange={(open) => {
           setReprintOpen(open);
-          if (!open) setReprintReceipt(null);
+          if (!open) {
+            setReprintReceipt(null);
+            setReprintFor(null);
+          }
         }}
         title="Cetak ulang struk"
         description={selected()?.invoiceNo ?? selected()?.localNo}
@@ -523,9 +540,9 @@ export function HistoryScreen() {
             {(sale) => (
               <ReceiptPreview
                 sale={sale()}
-                receipt={reprintReceipt()?.receipt}
+                receipt={currentReprintReceipt()?.receipt}
                 paperSize={
-                  reprintReceipt()?.receipt.receiptSettings.paperSize ??
+                  currentReprintReceipt()?.receipt.receiptSettings.paperSize ??
                   pos.state.settings().paperSize
                 }
               />

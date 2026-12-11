@@ -173,7 +173,7 @@ export function SyncScreen() {
           <div class="flex items-center gap-2 border-b border-line px-3 py-2">
             <div class="text-sm font-extrabold text-ink">Karantina</div>
             <span class="rounded-full bg-danger-soft px-1.5 py-0.5 text-sm font-bold text-danger">
-              {queue().quarantine.length}
+              {queue().quarantineCount}
             </span>
             <span class="ml-auto text-sm font-semibold text-ink-muted">
               Perlu tindakan

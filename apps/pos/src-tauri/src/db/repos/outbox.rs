@@ -129,6 +129,7 @@ pub struct SyncQueueStatus {
     pub duplicate: i64,
     pub flagged: i64,
     pub rejected: i64,
+    pub quarantine_count: i64,
     pub quarantine: Vec<SyncQueueIssue>,
     pub rejected_items: Vec<SyncQueueIssue>,
 }
@@ -576,6 +577,11 @@ impl OutboxRepository {
                     message,
                 })
             })?;
+            batch_counts.quarantine_count = connection.query_row(
+                "SELECT count(*) FROM sync_queue WHERE status = 'QUARANTINED'",
+                [],
+                |row| row.get(0),
+            )?;
             batch_counts.quarantine = quarantine.collect::<rusqlite::Result<Vec<_>>>()?;
 
             let mut statement = connection.prepare(
@@ -1495,6 +1501,7 @@ mod tests {
             .expect("sync status");
 
         assert_eq!(status.quarantine.len(), MAX_SYNC_STATUS_ROWS as usize);
+        assert_eq!(status.quarantine_count, 210);
         assert_eq!(status.rejected_items.len(), MAX_SYNC_STATUS_ROWS as usize);
 
         database.close().await.expect("close database");

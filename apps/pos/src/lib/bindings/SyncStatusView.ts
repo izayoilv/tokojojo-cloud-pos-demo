@@ -26,6 +26,11 @@ flagged: number,
  */
 rejected: number,
 /**
+ * `sync_queue` rows with status `QUARANTINED`, including rows beyond the
+ * capped `quarantine` detail list.
+ */
+quarantineCount: number,
+/**
  * `sync_queue` rows with status `QUARANTINED`; `reason` comes from
  * `last_error_message`, falling back to `last_error_code`.
  */

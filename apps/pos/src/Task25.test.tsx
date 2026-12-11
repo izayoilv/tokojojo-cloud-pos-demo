@@ -366,6 +366,49 @@ describe("hard lock live queue", () => {
   });
 });
 
+const receiptView = (
+  localNo: string,
+  invoiceNo: string | null,
+  html: string,
+  paperSize: "MM58" | "MM80" = "MM80",
+) => ({
+  receipt: {
+    localNo,
+    invoiceNo,
+    store: null,
+    receiptSettings: {
+      paperSize,
+      showPrice: true,
+      footerText: null,
+      autoPrint: false,
+      updatedAt: null,
+    },
+    items: [],
+    payments: [],
+    subtotal: "20000",
+    discount: "0",
+    totalAmount: "20000",
+    paid: "20000",
+    change: "0",
+    outstanding: null,
+    settlement: "MIXED",
+    source: "ONLINE",
+    status: "COMPLETED",
+    syncState: "SYNCED",
+    customerName: null,
+    cashierName: "Dewi Lestari",
+    clientCreatedAt: "2026-12-11T10:00:00.000Z",
+    createdAt: "2026-12-11T10:00:00.000Z",
+    serverReceivedAt: "2026-12-11T10:00:00.000Z",
+  },
+  document: {
+    text: "STRUK",
+    html,
+    paperSize,
+    autoPrint: false,
+  },
+});
+
 describe("history screen", () => {
   const pendingSale = testSaleView({
     clientOrderId: "sale-pending",
@@ -550,6 +593,67 @@ describe("history screen", () => {
       ),
     );
   });
+
+  it("ignores a late receipt load after switching reprint targets", async () => {
+    const ipc = createFakeIpc();
+    const saleA = testSaleView({
+      clientOrderId: "sale-a",
+      localNo: "POS-A",
+      invoiceNo: null,
+    });
+    const saleB = testSaleView({
+      clientOrderId: "sale-b",
+      localNo: "POS-B",
+      invoiceNo: "INV/B",
+    });
+    ipc.setHandler("sales", () => ({ items: [saleA, saleB], total: 2 }));
+    const resolvers = new Map<string, (value: unknown) => void>();
+    ipc.setHandler(
+      "receipt",
+      (args) =>
+        new Promise((resolve) => {
+          const id = (args as { clientOrderId: string }).clientOrderId;
+          resolvers.set(id, resolve);
+        }),
+    );
+    const { root } = await openHistory(ipc);
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-sale-id="sale-a"]')).not.toBeNull(),
+    );
+
+    click(root.querySelector('[data-sale-id="sale-a"]')!);
+    click(findButton(root, "Cetak")!);
+    await vi.waitFor(() => expect(resolvers.has("sale-a")).toBe(true));
+    click(document.querySelector('[aria-label="Tutup"]')!);
+
+    click(root.querySelector('[data-sale-id="sale-b"]')!);
+    click(findButton(root, "Cetak")!);
+    await vi.waitFor(() => expect(resolvers.has("sale-b")).toBe(true));
+
+    resolvers.get("sale-a")!(receiptView("POS-A", null, "<html>A</html>"));
+    await Promise.resolve();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).not.toContain("POS-A");
+
+    resolvers.get("sale-b")!(
+      receiptView("POS-B", "INV/B", "<html>B</html>", "MM58"),
+    );
+    await vi.waitFor(() =>
+      expect(dialog.textContent).toContain("No. Lokal: POS-B"),
+    );
+    expect(dialog.textContent).toContain("Invoice: INV/B");
+    await vi.waitFor(() =>
+      expect(
+        dialog.querySelector('[aria-label="Pratinjau struk MM58"]'),
+      ).not.toBeNull(),
+    );
+    click(findButton(document.body as HTMLElement, "Siapkan struk")!);
+
+    await vi.waitFor(() =>
+      expect(printMock).toHaveBeenCalledWith("<html>B</html>"),
+    );
+    expect(printMock).not.toHaveBeenCalledWith("<html>A</html>");
+  });
 });
 
 describe("settings persistence", () => {
@@ -642,5 +746,32 @@ describe("settings persistence", () => {
     expect(root.textContent).not.toContain("keychain");
     expect(root.textContent).not.toContain("mailto:");
     expect(root.textContent).not.toContain("Hanya untuk demo");
+  });
+});
+
+describe("settings queue counts", () => {
+  it("shows rejected and quarantine totals instead of capped list lengths", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        sync: queueStatus({
+          rejected: 150,
+          rejectedItems: [
+            { itemId: "sale-r", code: "REJECTED", message: "ditolak" },
+          ],
+          quarantineCount: 120,
+          quarantine: [{ itemType: "SALE", itemId: "sale-q", reason: "stok" }],
+        }),
+      }),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+    store.actions.go("SETTINGS");
+    await vi.waitFor(() => expect(root.textContent).toContain("Pengaturan"));
+
+    expect(root.textContent).toContain("150 item");
+    expect(root.textContent).toContain("120 item");
   });
 });

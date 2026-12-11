@@ -74,6 +74,7 @@ export function testSyncStatus(
     duplicate: 0,
     flagged: 0,
     rejected: 0,
+    quarantineCount: 0,
     quarantine: [],
     rejectedItems: [],
     queueWarning: false,

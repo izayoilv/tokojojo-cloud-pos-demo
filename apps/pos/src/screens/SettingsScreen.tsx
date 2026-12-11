@@ -404,12 +404,12 @@ export function SettingsScreen() {
               />
               <Row
                 label="Karantina"
-                value={`${pos.state.queue().quarantine.length} item`}
+                value={`${pos.state.queue().quarantineCount} item`}
                 mono
               />
               <Row
                 label="Ditolak"
-                value={`${pos.state.queue().rejectedItems.length} item`}
+                value={`${pos.state.queue().rejected} item`}
                 mono
               />
               <Row
