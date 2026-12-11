@@ -5,6 +5,7 @@ import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { SyncState } from "../data/types";
+import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
   saleStatusText,
@@ -37,6 +38,8 @@ export function HistoryScreen() {
   const [loading, setLoading] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [reprintOpen, setReprintOpen] = createSignal(false);
+  const [reprintReceipt, setReprintReceipt] =
+    createSignal<ReceiptPrintView | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
 
   const sales = () => pos.state.sales();
@@ -80,11 +83,21 @@ export function HistoryScreen() {
     void runQuery(0);
   };
 
+  const openReprint = async () => {
+    const sale = selected();
+    if (!sale) return;
+    setReprintReceipt(null);
+    setReprintOpen(true);
+    const view = await pos.actions.loadReceipt(sale.clientOrderId);
+    if (view) setReprintReceipt(view);
+  };
+
   const printSelected = async () => {
     const sale = selected();
     if (!sale) return;
     setReprintOpen(false);
-    const view = await pos.actions.loadReceipt(sale.clientOrderId);
+    const view =
+      reprintReceipt() ?? (await pos.actions.loadReceipt(sale.clientOrderId));
     if (!view) return;
     await printReceiptHtml(view.document.html);
     setNotice("Struk dikirim ke dialog cetak sistem.");
@@ -472,7 +485,7 @@ export function HistoryScreen() {
                   <Button
                     size="lg"
                     title="Cetak ulang struk"
-                    onClick={() => setReprintOpen(true)}
+                    onClick={() => void openReprint()}
                   >
                     <Printer size={14} /> Cetak
                   </Button>
@@ -497,7 +510,10 @@ export function HistoryScreen() {
 
       <Modal
         open={reprintOpen()}
-        onOpenChange={setReprintOpen}
+        onOpenChange={(open) => {
+          setReprintOpen(open);
+          if (!open) setReprintReceipt(null);
+        }}
         title="Cetak ulang struk"
         description={selected()?.invoiceNo ?? selected()?.localNo}
         size="sm"
@@ -507,7 +523,11 @@ export function HistoryScreen() {
             {(sale) => (
               <ReceiptPreview
                 sale={sale()}
-                paperSize={pos.state.settings().paperSize}
+                receipt={reprintReceipt()?.receipt}
+                paperSize={
+                  reprintReceipt()?.receipt.receiptSettings.paperSize ??
+                  pos.state.settings().paperSize
+                }
               />
             )}
           </Show>

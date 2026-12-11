@@ -1972,6 +1972,10 @@ describe("review 4: locked sync snapshots", () => {
       posState: "LOCK",
       reason: "locked",
     });
+    ipc.emit("auth", {
+      session: null,
+      auth: testAuth({ unlocked: false }),
+    });
     ipc.emit("sync", {
       status: testSyncStatus({
         connection: "LOCKED",

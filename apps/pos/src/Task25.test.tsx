@@ -267,6 +267,105 @@ describe("sync screen", () => {
   });
 });
 
+describe("hard lock live queue", () => {
+  it("renders the real queue when HARD_LOCK still has an unlocked DB", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-01",
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        state: {
+          connection: "LOCKED",
+          posState: "HARD_LOCK",
+          reason: "offline authorization expired",
+        },
+        sync: queueStatus({
+          connection: "LOCKED",
+          pending: 2,
+          lastSyncAt: "2026-12-11T10:00:00.000Z",
+        }),
+      }),
+    );
+    ipc.setHandler("sales", () => ({ items: [], total: 0 }));
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+    await vi.waitFor(() => expect(store.state.queue().pending).toBe(2));
+
+    expect(root.textContent).toContain("2 transaksi");
+    expect(root.textContent).toContain("11 Des 2026");
+
+    store.actions.go("SYNC");
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SYNC"));
+    expect(root.textContent).toContain("2 transaksi siap dikirim");
+    expect(root.textContent).toContain("11 Des 2026");
+  });
+
+  it("applies a live sync event while HARD_LOCK is unlocked", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-01",
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        state: {
+          connection: "LOCKED",
+          posState: "HARD_LOCK",
+          reason: "offline authorization expired",
+        },
+        sync: queueStatus({ connection: "LOCKED", pending: 1 }),
+      }),
+    );
+    ipc.setHandler("sales", () => ({ items: [], total: 0 }));
+    const { store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+
+    ipc.emit("sync", {
+      status: queueStatus({
+        connection: "LOCKED",
+        pending: 3,
+        lastSyncAt: "2026-12-11T11:00:00.000Z",
+      }),
+    });
+
+    expect(store.state.queue().pending).toBe(3);
+    expect(store.state.queue().lastSyncAt).toBe("2026-12-11T11:00:00.000Z");
+  });
+
+  it("does not apply an auth-locked zero snapshot", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: false }),
+        state: {
+          connection: "LOCKED",
+          posState: "HARD_LOCK",
+          reason: "session locked",
+        },
+        sync: queueStatus({ connection: "LOCKED", pending: 0 }),
+      }),
+    );
+    const { store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+    const before = store.state.queue().accepted;
+
+    const stop = await store.actions.start();
+    ipc.emit("sync", {
+      status: queueStatus({
+        connection: "LOCKED",
+        pending: 0,
+        accepted: 0,
+      }),
+    });
+
+    expect(store.state.queue().pending).toBe(0);
+    expect(store.state.queue().accepted).toBe(before);
+    stop();
+  });
+});
+
 describe("history screen", () => {
   const pendingSale = testSaleView({
     clientOrderId: "sale-pending",
@@ -395,7 +494,7 @@ describe("history screen", () => {
         invoiceNo: "INV/2026/12/00013",
         store: null,
         receiptSettings: {
-          paperSize: "MM80",
+          paperSize: "MM58",
           showPrice: true,
           footerText: null,
           autoPrint: false,
@@ -435,6 +534,13 @@ describe("history screen", () => {
     click(findButton(root, "Cetak")!);
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain("Cetak ulang struk"),
+    );
+    expect(document.body.textContent).toContain("No. Lokal: POS-13");
+    expect(document.body.textContent).toContain("Invoice: INV/2026/12/00013");
+    await vi.waitFor(() =>
+      expect(
+        document.body.querySelector('[aria-label="Pratinjau struk MM58"]'),
+      ).not.toBeNull(),
     );
     click(findButton(document.body as HTMLElement, "Siapkan struk")!);
 
@@ -527,6 +633,9 @@ describe("settings persistence", () => {
     await vi.waitFor(() => expect(root.textContent).toContain("Pengaturan"));
 
     expect(root.textContent).toContain("Antrean penuh");
+    expect(root.textContent).toContain("Karantina");
+    expect(root.textContent).toContain("Ditolak");
+    expect(root.textContent).toContain("1 item");
     expect(root.textContent).toContain("+62 812 0000 0000");
     expect(root.textContent).toContain("https://support.example.test/qr");
     expect(root.textContent).toContain("SQLCipher");

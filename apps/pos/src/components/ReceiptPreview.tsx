@@ -14,8 +14,10 @@ export function ReceiptPreview(props: {
   const lineTotal = (quantity: number, unitPrice: number, discount: number) =>
     quantity * unitPrice - discount;
 
-  const localNo = () => props.receipt?.localNo ?? props.sale.invoice;
-  const invoiceNo = () => props.receipt?.invoiceNo ?? null;
+  const localNo = () =>
+    props.receipt?.localNo ?? props.sale.localNo ?? props.sale.invoice;
+  const invoiceNo = () =>
+    props.receipt?.invoiceNo ?? props.sale.invoiceNo ?? null;
   const subtotal = () =>
     props.receipt ? Number(props.receipt.subtotal) : props.sale.subtotal;
   const discount = () =>

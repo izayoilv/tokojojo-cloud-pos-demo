@@ -403,6 +403,16 @@ export function SettingsScreen() {
                 mono
               />
               <Row
+                label="Karantina"
+                value={`${pos.state.queue().quarantine.length} item`}
+                mono
+              />
+              <Row
+                label="Ditolak"
+                value={`${pos.state.queue().rejectedItems.length} item`}
+                mono
+              />
+              <Row
                 label="Masa berlaku offline"
                 value={
                   pos.state.queue().offlineExpiresAt

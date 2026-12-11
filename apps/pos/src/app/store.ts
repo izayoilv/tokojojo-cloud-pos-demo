@@ -440,7 +440,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
           : null,
       );
       setPinSupportRequired(bootstrap.pinLockout.supportRequired);
-      if (!blocksSession(bootstrap.state.posState)) {
+      if (bootstrap.auth.unlocked || !blocksSession(bootstrap.state.posState)) {
         applySyncStatus(bootstrap.sync, false);
       }
       setConnectionSignal(bootstrap.connection);
@@ -708,13 +708,14 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         ipc.listen("catalog", applyCatalogEvent),
         ipc.listen("sale", applySaleEvent),
         ipc.listen("sync", (event) => {
+          if (lockTransition) return;
           if (
-            !lockTransition &&
-            !blocksSession(posState()) &&
-            event.status.connection !== "LOCKED"
+            !authUnlocked() &&
+            (blocksSession(posState()) || event.status.connection === "LOCKED")
           ) {
-            applySyncStatus(event.status);
+            return;
           }
+          applySyncStatus(event.status);
         }),
       ];
 
