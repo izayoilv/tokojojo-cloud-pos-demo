@@ -7,6 +7,7 @@ import { formatDateTime } from "../lib/format";
 export function HardLockScreen() {
   const pos = usePos();
   const queue = () => pos.state.queue();
+  const blocked = () => pos.state.posState() === "BLOCKED";
 
   return (
     <div class="flex h-full items-center justify-center overflow-y-auto bg-canvas p-4">
@@ -15,11 +16,19 @@ export function HardLockScreen() {
           <LockKeyhole size={28} />
         </span>
 
-        <h1 class="mt-4 text-xl font-extrabold text-ink">POS terkunci</h1>
+        <h1 class="mt-4 text-xl font-extrabold text-ink">
+          {blocked() ? "Terkunci: terminal diblokir" : "POS terkunci"}
+        </h1>
         <p class="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-ink-secondary">
-          Masa tenggang offline sudah berakhir. Penjualan baru diblokir sampai
-          perangkat terhubung dan pengguna masuk kembali.
+          {blocked()
+            ? "Terminal diblokir. Penjualan baru tidak dapat dilakukan sampai admin membuka perangkat."
+            : "Masa tenggang offline sudah berakhir. Penjualan baru diblokir sampai perangkat terhubung dan pengguna masuk kembali."}
         </p>
+        {blocked() && pos.state.stateReason() && (
+          <p class="mx-auto mt-2 max-w-sm rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-semibold text-danger">
+            {pos.state.stateReason()}
+          </p>
+        )}
 
         <dl class="mt-5 space-y-1.5 rounded-[8px] border border-line bg-subtle px-3 py-2.5 text-left text-sm">
           <div class="flex justify-between gap-3">
@@ -55,7 +64,7 @@ export function HardLockScreen() {
             data-action="hard-lock-online"
             onClick={() => void pos.actions.refresh()}
           >
-            <Wifi size={16} /> Coba online
+            <Wifi size={16} /> {blocked() ? "Coba lagi" : "Coba online"}
           </Button>
           <Button
             variant="secondary"

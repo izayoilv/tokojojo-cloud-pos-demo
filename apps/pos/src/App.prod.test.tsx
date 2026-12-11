@@ -151,6 +151,29 @@ describe("production IPC boundary", () => {
     }
   });
 
+  it("does not show activation for a BLOCKED active device", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-01",
+        deviceStatus: "ACTIVE",
+        state: {
+          connection: "ONLINE",
+          posState: "BLOCKED",
+          reason: "unlock attempts exhausted",
+        },
+      }),
+    );
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+
+    expect(root.textContent).not.toContain("Aktifkan perangkat");
+    expect(root.textContent).not.toContain("Lanjutkan ke PIN");
+    expect(root.textContent).toContain("Terkunci");
+    expect(root.textContent).toContain("unlock attempts exhausted");
+  });
+
   it("keeps history free of mock return, void, and role actions", async () => {
     const ipc = createFakeIpc();
     const user = testUser({ role: "OWNER" });

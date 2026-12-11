@@ -381,6 +381,10 @@ pub async fn create_customer_impl(
     Ok(customer_view(&customer))
 }
 
+pub async fn local_settings_impl(state: &AppState) -> Result<LocalSettingsView, PosError> {
+    load_local_settings(state).await
+}
+
 pub async fn update_settings_impl(
     state: &AppState,
     update: &LocalSettingsUpdateView,
@@ -1075,6 +1079,13 @@ pub async fn create_customer(
         events::emit_store_catalog(&app, state.inner()).await;
     }
     result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub async fn local_settings(state: State<'_, AppState>) -> Result<LocalSettingsView, PosErrorView> {
+    local_settings_impl(state.inner())
+        .await
+        .map_err(PosErrorView::from)
 }
 
 #[tauri::command]
@@ -2274,6 +2285,14 @@ mod tests {
         assert!(settings.auto_print);
         assert_eq!(settings.theme, Theme::Dark);
         assert_eq!(settings.text_scale, TextScale::Large);
+
+        let loaded = local_settings_impl(&fixture.state)
+            .await
+            .expect("load settings after the update");
+        assert_eq!(
+            loaded, settings,
+            "a fresh read must return the stored values"
+        );
 
         assert_eq!(
             repositories

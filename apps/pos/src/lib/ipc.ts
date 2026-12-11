@@ -65,6 +65,7 @@ export type IpcCommandArgs = {
   products: { query?: string; limit?: number; offset?: number };
   customers: { query?: string; limit?: number; offset?: number };
   create_customer: { input: CustomerInputView };
+  local_settings: undefined;
   update_settings: { update: LocalSettingsUpdateView };
   open_shift: { openingCash: string };
   current_shift: undefined;
@@ -93,6 +94,7 @@ export type IpcCommandResults = {
   products: ProductView[];
   customers: CustomerView[];
   create_customer: CustomerView;
+  local_settings: LocalSettingsView;
   update_settings: LocalSettingsView;
   open_shift: ShiftView;
   current_shift: ShiftView | null;

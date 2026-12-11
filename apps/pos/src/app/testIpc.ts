@@ -23,6 +23,7 @@ export type FakeIpcHandler = (args: unknown) => unknown | Promise<unknown>;
 export type FakeIpc = PosIpc & {
   calls: Array<{ command: IpcCommandName; args: unknown }>;
   setHandler: (command: IpcCommandName, handler: FakeIpcHandler) => void;
+  failListen: (event: PosEventName) => void;
   emit: <K extends PosEventName>(
     event: K,
     payload: PosEventPayloads[K],
@@ -231,6 +232,7 @@ export const testSettings = (
 export function createFakeIpc(): FakeIpc {
   const calls: FakeIpc["calls"] = [];
   const handlers = new Map<IpcCommandName, FakeIpcHandler>();
+  const listenFailures = new Set<PosEventName>();
   const listeners = new Map<PosEventName, Set<(payload: unknown) => void>>();
 
   const defaults: Partial<Record<IpcCommandName, FakeIpcHandler>> = {
@@ -242,6 +244,7 @@ export function createFakeIpc(): FakeIpc {
     sync_status: () => testSyncStatus(),
     sync_now: () => testSyncStatus(),
     retry_quarantine: () => testSyncStatus(),
+    local_settings: () => testSettings(),
     update_settings: () => testSettings(),
     lock: () => undefined,
     logout: () => undefined,
@@ -254,6 +257,10 @@ export function createFakeIpc(): FakeIpc {
 
     setHandler(command, handler) {
       handlers.set(command, handler);
+    },
+
+    failListen(event) {
+      listenFailures.add(event);
     },
 
     async invoke<K extends IpcCommandName>(
@@ -275,6 +282,12 @@ export function createFakeIpc(): FakeIpc {
       event: K,
       handler: (payload: PosEventPayloads[K]) => void,
     ): Promise<Unlisten> {
+      if (listenFailures.delete(event)) {
+        throw new IpcError(
+          "IPC_LISTEN_FAILED",
+          `the fake IPC cannot listen to ${event}`,
+        );
+      }
       const set = listeners.get(event) ?? new Set<(payload: unknown) => void>();
       set.add(handler as (payload: unknown) => void);
       listeners.set(event, set);
