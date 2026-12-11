@@ -1911,3 +1911,92 @@ describe("review 3: durable pending tombstones", () => {
     }
   });
 });
+
+describe("review 4: locked sync snapshots", () => {
+  it("preserves the queue and catalog on a locked bootstrap", async () => {
+    const ipc = createFakeIpc();
+    let productCalls = 0;
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => {
+      productCalls += 1;
+      return [testProduct({ stock: "1" })];
+    });
+    ipc.setHandler("customers", () => [testCustomer()]);
+
+    const store = createPosStore({ ipc });
+    await store.actions.refresh();
+    expect(store.state.queue().accepted).toBe(4);
+    expect(store.state.queue().pending).toBe(1);
+    expect(store.state.products()[0]?.stock).toBe(1);
+
+    ipc.emit("state", {
+      connection: "LOCKED",
+      posState: "HARD_LOCK",
+      reason: "offline authorization expired",
+    });
+    const callsBefore = productCalls;
+
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        state: { connection: "LOCKED", posState: "LOCK", reason: "locked" },
+        sync: testSyncStatus({
+          connection: "LOCKED",
+          accepted: 0,
+          pending: 0,
+        }),
+      }),
+    );
+    await store.actions.refresh();
+
+    expect(store.state.queue().accepted).toBe(4);
+    expect(store.state.queue().pending).toBe(1);
+    expect(store.state.products()[0]?.stock).toBe(1);
+    expect(store.state.customers()).toHaveLength(1);
+    expect(productCalls).toBe(callsBefore);
+  });
+
+  it("ignores a locked zero sync event and applies the unlocked one", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+
+    const store = createPosStore({ ipc });
+    const stop = await store.actions.start();
+    expect(store.state.queue().accepted).toBe(4);
+    expect(store.state.queue().pending).toBe(1);
+
+    ipc.emit("state", {
+      connection: "LOCKED",
+      posState: "LOCK",
+      reason: "locked",
+    });
+    ipc.emit("sync", {
+      status: testSyncStatus({
+        connection: "LOCKED",
+        accepted: 0,
+        pending: 0,
+      }),
+    });
+
+    expect(store.state.queue().accepted).toBe(4);
+    expect(store.state.queue().pending).toBe(1);
+
+    ipc.emit("state", {
+      connection: "ONLINE",
+      posState: "ONLINE",
+      reason: null,
+    });
+    ipc.emit("sync", {
+      status: testSyncStatus({
+        connection: "ONLINE",
+        accepted: 7,
+        pending: 0,
+      }),
+    });
+
+    expect(store.state.queue().accepted).toBe(7);
+    expect(store.state.queue().pending).toBe(0);
+    stop();
+  });
+});

@@ -432,7 +432,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setStateReason(bootstrap.state.reason);
       setSupportPhone(bootstrap.supportPhone);
       setSupportQr(bootstrap.supportQr);
-      if (!(lockTransition && bootstrap.state.posState === "LOCK")) {
+      if (!blocksSession(bootstrap.state.posState)) {
         applySyncStatus(bootstrap.sync, false);
       }
       setConnectionSignal(bootstrap.connection);
@@ -689,7 +689,13 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
         ipc.listen("catalog", applyCatalogEvent),
         ipc.listen("sale", applySaleEvent),
         ipc.listen("sync", (event) => {
-          if (!lockTransition) applySyncStatus(event.status);
+          if (
+            !lockTransition &&
+            !blocksSession(posState()) &&
+            event.status.connection !== "LOCKED"
+          ) {
+            applySyncStatus(event.status);
+          }
         }),
       ];
 
