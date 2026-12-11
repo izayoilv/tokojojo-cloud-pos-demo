@@ -35,6 +35,7 @@ jobs:
       android: ${{ steps.filter.outputs.android || steps.force.outputs.android }}
       api: ${{ steps.filter.outputs.api || steps.force.outputs.api }}
       graphql: ${{ steps.filter.outputs.graphql || steps.force.outputs.graphql }}
+      nix: ${{ steps.filter.outputs.nix || steps.force.outputs.nix }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -107,6 +108,22 @@ jobs:
               - '!**/*.md'
               - '!**/*.mdx'
               - '!LICENSE'
+            nix:
+              - 'flake.nix'
+              - 'flake.lock'
+              - 'nix/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'apps/pos/**'
+              - 'packages/**'
+              - '.github/workflows/ci.yml'
+              - '!**/*.md'
+              - '!**/*.mdx'
+              - '!LICENSE'
       - name: Force all jobs on main/manual
         id: force
         if: github.event_name != 'pull_request'
@@ -117,6 +134,7 @@ jobs:
             echo "android=true"
             echo "api=true"
             echo "graphql=true"
+            echo "nix=true"
           } >> "$GITHUB_OUTPUT"
 
   web:
@@ -177,6 +195,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo check --workspace
+      - run: cargo test -p tokojojo-pos
 
   android:
     name: android
@@ -280,9 +299,31 @@ jobs:
         run: pnpm --filter @tokojojo/api schema:check
       - run: pnpm --filter @tokojojo/graphql check
 
+  nix:
+    name: nix
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - uses: cachix/cachix-action@v18
+        if: env.CACHIX_AUTH_TOKEN != '' && env.CACHIX_CACHE_NAME != ''
+        with:
+          name: ${{ env.CACHIX_CACHE_NAME }}
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
+      - run: nix --extra-experimental-features 'nix-command flakes' build .#tokojojo-pos --print-build-logs
+      - run: nix --extra-experimental-features 'nix-command flakes' flake check
+
   ci-gate:
     name: ci-gate
-    needs: [changes, web, rust, android, api, graphql]
+    needs: [changes, web, rust, android, api, graphql, nix]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -295,13 +336,15 @@ jobs:
           echo "android=${{ needs.android.result }}"
           echo "api=${{ needs.api.result }}"
           echo "graphql=${{ needs.graphql.result }}"
+          echo "nix=${{ needs.nix.result }}"
           for result in \
             "${{ needs.changes.result }}" \
             "${{ needs.web.result }}" \
             "${{ needs.rust.result }}" \
             "${{ needs.android.result }}" \
             "${{ needs.api.result }}" \
-            "${{ needs.graphql.result }}"; do
+            "${{ needs.graphql.result }}" \
+            "${{ needs.nix.result }}"; do
             if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
               exit 1
             fi
