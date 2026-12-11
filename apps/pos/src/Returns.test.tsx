@@ -16,6 +16,7 @@ import {
   testSyncStatus,
   testUser,
 } from "./app/testIpc";
+import type { PendingReturnView } from "./lib/bindings/PendingReturnView";
 import type { PosUserView } from "./lib/bindings/PosUserView";
 import type { SaleView } from "./lib/bindings/SaleView";
 import type { ShiftView } from "./lib/bindings/ShiftView";
@@ -121,6 +122,7 @@ function returnedSale(overrides: Partial<SaleView> = {}): SaleView {
       {
         id: "return-1",
         returnNo: "RET-1",
+        clientReturnId: null,
         reason: "rusak",
         totalRefund: "40000",
         cashRefund: "40000",
@@ -183,6 +185,7 @@ function partiallyReturnedSale(overrides: Partial<SaleView> = {}): SaleView {
       {
         id: "return-1",
         returnNo: "RET-1",
+        clientReturnId: null,
         reason: "rusak",
         totalRefund: "20000",
         cashRefund: "20000",
@@ -201,6 +204,19 @@ function partiallyReturnedSale(overrides: Partial<SaleView> = {}): SaleView {
     ],
     ...overrides,
   });
+}
+
+function pendingReturnView(
+  overrides: Partial<PendingReturnView> = {},
+): PendingReturnView {
+  return {
+    saleId: "sale-1",
+    items: [{ saleItemId: "item-1", qty: "2" }],
+    reason: "rusak",
+    refundMethod: "CASH",
+    createdAt: "2026-12-11T10:05:00.000Z",
+    ...overrides,
+  };
 }
 
 async function openHistory(ipc: FakeIpc, sale: SaleView) {
@@ -346,7 +362,6 @@ describe("online returns and voids", () => {
           items: [{ saleItemId: "item-1", qty: "2" }],
           reason: "rusak",
           refundMethod: "CASH",
-          clientReturnId: expect.any(String),
         },
       });
     });
@@ -358,109 +373,191 @@ describe("online returns and voids", () => {
     expect(store.state.sales()[0]?.refundedAmount).toBe(40000);
   });
 
-  it("reuses the return key after a retryable failure and clears it on success", async () => {
-    const ipc = createFakeIpc();
-    let attempts = 0;
-    ipc.setHandler("create_sale_return", () => {
-      attempts += 1;
-      if (attempts === 1) {
-        throw new IpcError("NETWORK_ERROR", "response lost", true);
-      }
-      return { sale: partiallyReturnedSale(), warning: null };
-    });
-    const { root, store } = await openHistory(ipc, returnableSale());
-
-    const openReturnAndFill = async (reason: string) => {
-      click(root.querySelector('[data-sale-id="sale-1"]')!);
-      await vi.waitFor(() => expect(findButton(root, "Retur")).toBeDefined());
-      click(findButton(root, "Retur")!);
-      await vi.waitFor(() =>
-        expect(document.body.textContent).toContain("Retur penjualan"),
-      );
-      setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "1");
-      setTextarea(
-        document.body.querySelector('[aria-label="Alasan retur"]')!,
-        reason,
-      );
-    };
-
-    await openReturnAndFill("rusak");
-    submit(findButton(document.body, "Simpan retur")!);
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("response lost"),
-    );
-    submit(findButton(document.body, "Simpan retur")!);
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("Retur berhasil disimpan."),
-    );
-
-    const calls = ipc.calls.filter(
-      (entry) => entry.command === "create_sale_return",
-    );
-    expect(calls).toHaveLength(2);
-    const firstKey = (calls[0]!.args as { request: { clientReturnId: string } })
-      .request.clientReturnId;
-    const retryKey = (calls[1]!.args as { request: { clientReturnId: string } })
-      .request.clientReturnId;
-    expect(retryKey).toBe(firstKey);
-    expect(store.state.sales()).toHaveLength(1);
-    expect(store.state.sales()[0]?.refundedAmount).toBe(20000);
-    expect(store.state.sales()[0]?.returns).toHaveLength(1);
-
-    await openReturnAndFill("retur berikutnya");
-    submit(findButton(document.body, "Simpan retur")!);
-    await vi.waitFor(() =>
-      expect(
-        ipc.calls.filter((entry) => entry.command === "create_sale_return"),
-      ).toHaveLength(3),
-    );
-    const newAttempt = ipc.calls
-      .filter((entry) => entry.command === "create_sale_return")
-      .at(-1) as { args: { request: { clientReturnId: string } } };
-    expect(newAttempt.args.request.clientReturnId).not.toBe(firstKey);
-  });
-
-  it("starts a new return key after a definitive error", async () => {
-    const ipc = createFakeIpc();
-    let attempts = 0;
-    ipc.setHandler("create_sale_return", () => {
-      attempts += 1;
-      if (attempts === 1) {
-        throw new IpcError("VALIDATION_FAILED", "qty salah", false);
-      }
-      return { sale: partiallyReturnedSale(), warning: null };
-    });
-    const { root } = await openHistory(ipc, returnableSale());
-
+  const openReturnDialog = async (root: HTMLElement) => {
     click(root.querySelector('[data-sale-id="sale-1"]')!);
     await vi.waitFor(() => expect(findButton(root, "Retur")).toBeDefined());
     click(findButton(root, "Retur")!);
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain("Retur penjualan"),
     );
-    setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "1");
-    setTextarea(
-      document.body.querySelector('[aria-label="Alasan retur"]')!,
-      "rusak",
-    );
-    submit(findButton(document.body, "Simpan retur")!);
+  };
+
+  it("resumes a persisted pending return after a restart/dialog reopen", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("pending_return", () => pendingReturnView());
+
+    let mounted = await openHistory(ipc, returnableSale());
+    await openReturnDialog(mounted.root);
     await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("qty salah"),
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .value,
+      ).toBe("2"),
     );
-    submit(findButton(document.body, "Simpan retur")!);
+    expect(
+      (
+        document.body.querySelector(
+          '[aria-label="Alasan retur"]',
+        ) as HTMLTextAreaElement
+      ).value,
+    ).toBe("rusak");
+    expect(
+      (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+    expect(findButton(document.body, "Retry pending return")).toBeDefined();
+    expect(findButton(document.body, "Refresh sale")).toBeDefined();
+
+    dispose?.();
+    dispose = undefined;
+    document.body.innerHTML = "";
+
+    mounted = await openHistory(ipc, returnableSale());
+    await openReturnDialog(mounted.root);
+    await vi.waitFor(() =>
+      expect(findButton(document.body, "Retry pending return")).toBeDefined(),
+    );
+    expect(
+      (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+        .value,
+    ).toBe("2");
+    expect(
+      (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+    expect(mounted.store.state.sales()).toHaveLength(1);
+  });
+
+  it("retries the persisted payload and clears the pending return on success", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = pendingReturnView();
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("create_sale_return", () => {
+      pending = null;
+      return { sale: partiallyReturnedSale(), warning: null };
+    });
+    const { root, store } = await openHistory(ipc, returnableSale());
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(findButton(document.body, "Retry pending return")).toBeDefined(),
+    );
+    submit(findButton(document.body, "Retry pending return")!);
+    await vi.waitFor(() => {
+      const call = ipc.calls
+        .filter((entry) => entry.command === "create_sale_return")
+        .at(-1);
+      expect(call?.args).toEqual({
+        request: {
+          clientOrderId: "sale-1",
+          items: [{ saleItemId: "item-1", qty: "2" }],
+          reason: "rusak",
+          refundMethod: "CASH",
+        },
+      });
+    });
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain("Retur berhasil disimpan."),
     );
+    expect(store.state.sales()).toHaveLength(1);
+    expect(store.state.sales()[0]?.refundedAmount).toBe(20000);
+    expect(store.state.sales()[0]?.returns).toHaveLength(1);
 
-    const calls = ipc.calls.filter(
-      (entry) => entry.command === "create_sale_return",
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
     );
-    const firstKey = (calls[0]!.args as { request: { clientReturnId: string } })
-      .request.clientReturnId;
-    const secondKey = (
-      calls[1]!.args as { request: { clientReturnId: string } }
-    ).request.clientReturnId;
-    expect(secondKey).not.toBe(firstKey);
+    expect(findButton(document.body, "Simpan retur")).toBeDefined();
+  });
+
+  it("freezes a conflicted edit and shows the persisted pending payload", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = null;
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("create_sale_return", () => {
+      pending = pendingReturnView();
+      throw new IpcError(
+        "PENDING_RETURN_CONFLICT",
+        "Ada retur tertunda dengan data berbeda.",
+      );
+    });
+    const { root } = await openHistory(ipc, returnableSale());
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
+    );
+    setInput(inputByLabel(document.body, "Jumlah retur Beras")!, "3");
+    setTextarea(
+      document.body.querySelector('[aria-label="Alasan retur"]')!,
+      "diedit",
+    );
+    submit(findButton(document.body, "Simpan retur")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("PENDING_RETURN_CONFLICT"),
+    );
+    await vi.waitFor(() =>
+      expect(findButton(document.body, "Retry pending return")).toBeDefined(),
+    );
+    expect(
+      (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+        .value,
+    ).toBe("2");
+    expect(
+      (
+        document.body.querySelector(
+          '[aria-label="Alasan retur"]',
+        ) as HTMLTextAreaElement
+      ).value,
+    ).toBe("rusak");
+    expect(
+      (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("refresh sale clears an already-applied pending return", async () => {
+    const ipc = createFakeIpc();
+    let pending: PendingReturnView | null = pendingReturnView();
+    ipc.setHandler("pending_return", () => pending);
+    ipc.setHandler("refresh_sale", () => {
+      pending = null;
+      return partiallyReturnedSale();
+    });
+    const { root, store } = await openHistory(ipc, returnableSale());
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(findButton(document.body, "Refresh sale")).toBeDefined(),
+    );
+    click(findButton(document.body, "Refresh sale")!);
+    await vi.waitFor(() => {
+      const call = ipc.calls
+        .filter((entry) => entry.command === "refresh_sale")
+        .at(-1);
+      expect(call?.args).toEqual({ saleId: "sale-1" });
+    });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Retur sudah ada di server. Riwayat dan stok diperbarui.",
+      ),
+    );
+    expect(store.state.sales()[0]?.refundedAmount).toBe(20000);
+
+    await openReturnDialog(root);
+    await vi.waitFor(() =>
+      expect(
+        (inputByLabel(document.body, "Jumlah retur Beras") as HTMLInputElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(findButton(document.body, "Simpan retur")).toBeDefined();
   });
 
   it("subtracts prior returns from the remaining quantity", async () => {
@@ -471,6 +568,7 @@ describe("online returns and voids", () => {
         {
           id: "return-1",
           returnNo: "RET-1",
+          clientReturnId: null,
           reason: "rusak",
           totalRefund: "40000",
           cashRefund: "40000",

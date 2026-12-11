@@ -21,6 +21,7 @@ import type { CatalogSyncOutcome } from "../lib/bindings/CatalogSyncOutcome";
 import type { CustomerInputView } from "../lib/bindings/CustomerInputView";
 import type { EnrollmentView } from "../lib/bindings/EnrollmentView";
 import type { LocalSettingsUpdateView } from "../lib/bindings/LocalSettingsUpdateView";
+import type { PendingReturnView } from "../lib/bindings/PendingReturnView";
 import type { PosStateView } from "../lib/bindings/PosStateView";
 import type { PosUserView } from "../lib/bindings/PosUserView";
 import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
@@ -32,6 +33,7 @@ import type { SalePaymentRequestView } from "../lib/bindings/SalePaymentRequestV
 import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
 import type { SaleReturnRequestView } from "../lib/bindings/SaleReturnRequestView";
 import type { SalesFilterView } from "../lib/bindings/SalesFilterView";
+import type { SaleView } from "../lib/bindings/SaleView";
 import type { ShiftView } from "../lib/bindings/ShiftView";
 import type { SyncStatusView } from "../lib/bindings/SyncStatusView";
 import type { UnlockOutcome } from "../lib/bindings/UnlockOutcome";
@@ -333,10 +335,6 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const [pendingOrder, setPendingOrder] = createSignal<PendingOrder | null>(
     null,
   );
-  const [returnAttempt, setReturnAttempt] = createSignal<{
-    clientOrderId: string;
-    key: string;
-  } | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [errorCode, setErrorCode] = createSignal<string | null>(null);
 
@@ -1612,8 +1610,8 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     }
   };
 
-  const applySaleMutation = (outcome: SaleMutationOutcome) => {
-    const sale = mapSale(outcome.sale);
+  const applySaleView = (view: SaleView) => {
+    const sale = mapSale(view);
     batch(() => {
       setSales((current) => [
         sale,
@@ -1626,39 +1624,48 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     return sale;
   };
 
-  const beginReturnAttempt = (clientOrderId: string) => {
-    setReturnAttempt({ clientOrderId, key: crypto.randomUUID() });
-  };
-
-  const clearReturnAttempt = () => {
-    setReturnAttempt(null);
-  };
-
-  const returnKeyFor = (clientOrderId: string) => {
-    const current = returnAttempt();
-    if (current?.clientOrderId === clientOrderId) return current.key;
-    const key = crypto.randomUUID();
-    setReturnAttempt({ clientOrderId, key });
-    return key;
-  };
+  const applySaleMutation = (outcome: SaleMutationOutcome) =>
+    applySaleView(outcome.sale);
 
   const createSaleReturn = async (
-    request: Omit<SaleReturnRequestView, "clientReturnId">,
+    request: SaleReturnRequestView,
   ): Promise<SaleMutationOutcome | null> => {
     setBusy(true);
     clearError();
-    const clientReturnId = returnKeyFor(request.clientOrderId);
     try {
-      const outcome = await ipc.invoke("create_sale_return", {
-        request: { ...request, clientReturnId },
-      });
-      clearReturnAttempt();
+      const outcome = await ipc.invoke("create_sale_return", { request });
       applySaleMutation(outcome);
       await loadProductsInternal().catch(() => undefined);
       return outcome;
     } catch (cause) {
-      const error = fail(cause);
-      if (!error.retryable) clearReturnAttempt();
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pendingReturn = async (
+    saleId: string,
+  ): Promise<PendingReturnView | null> => {
+    try {
+      return await ipc.invoke("pending_return", { saleId });
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const refreshSale = async (saleId: string): Promise<SaleView | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const view = await ipc.invoke("refresh_sale", { saleId });
+      applySaleView(view);
+      await loadProductsInternal().catch(() => undefined);
+      return view;
+    } catch (cause) {
+      fail(cause);
       return null;
     } finally {
       setBusy(false);
@@ -1841,8 +1848,9 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       newTransaction,
       loadReceipt,
       loadSales,
-      beginReturnAttempt,
       createSaleReturn,
+      pendingReturn,
+      refreshSale,
       voidSale,
       syncNow,
       retryQuarantine,

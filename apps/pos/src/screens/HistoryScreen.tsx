@@ -12,6 +12,7 @@ import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
 import type { PaymentRail, PosSale, SyncState } from "../data/types";
+import type { PendingReturnView } from "../lib/bindings/PendingReturnView";
 import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
@@ -54,6 +55,9 @@ export function HistoryScreen() {
   const [returnQty, setReturnQty] = createSignal<Record<string, string>>({});
   const [returnReason, setReturnReason] = createSignal("");
   const [returnMethod, setReturnMethod] = createSignal<PaymentRail>("CASH");
+  const [pendingReturnView, setPendingReturnView] =
+    createSignal<PendingReturnView | null>(null);
+  const [pendingLoading, setPendingLoading] = createSignal(false);
   const [voidReason, setVoidReason] = createSignal("");
   const [actionNotice, setActionNotice] = createSignal<string | null>(null);
   const [actionError, setActionError] = createSignal<string | null>(null);
@@ -174,18 +178,39 @@ export function HistoryScreen() {
       : message;
   };
 
-  const openReturn = () => {
+  const applyPendingReturn = (sale: PosSale, pending: PendingReturnView) => {
+    const qty: Record<string, string> = {};
+    for (const item of sale.items) qty[item.id] = "0";
+    for (const item of pending.items) qty[item.saleItemId] = item.qty;
+    setReturnQty(qty);
+    setReturnReason(pending.reason);
+    setReturnMethod(pending.refundMethod ?? "QRIS");
+    setPendingReturnView(pending);
+  };
+
+  const openReturn = async () => {
     const sale = selected();
     if (!sale || !canAct(sale)) return;
-    const defaults: Record<string, string> = {};
-    for (const item of sale.items) defaults[item.id] = "0";
-    setReturnQty(defaults);
-    setReturnReason("");
-    setReturnMethod(hasOpenShift() ? "CASH" : "QRIS");
+    setPendingLoading(true);
     setActionError(null);
     setActionNotice(null);
-    pos.actions.beginReturnAttempt(sale.clientOrderId);
     pos.actions.clearError();
+    const pending = await pos.actions.pendingReturn(sale.clientOrderId);
+    if (selected()?.clientOrderId !== sale.clientOrderId) {
+      setPendingLoading(false);
+      return;
+    }
+    if (pending) {
+      applyPendingReturn(sale, pending);
+    } else {
+      const defaults: Record<string, string> = {};
+      for (const item of sale.items) defaults[item.id] = "0";
+      setReturnQty(defaults);
+      setReturnReason("");
+      setReturnMethod(hasOpenShift() ? "CASH" : "QRIS");
+      setPendingReturnView(null);
+    }
+    setPendingLoading(false);
     setReturnOpen(true);
   };
 
@@ -193,21 +218,29 @@ export function HistoryScreen() {
     event.preventDefault();
     const sale = selected();
     if (!sale) return;
-    const items = sale.items
-      .map((item) => ({
-        item,
-        qty: Number(returnQty()[item.id] ?? 0),
-      }))
-      .filter(({ item, qty }) => qty > 0 && remainingQty(sale, item) > 0)
-      .map(({ item, qty }) => ({
-        saleItemId: item.id,
-        qty: String(qty),
-      }));
+    const pending = pendingReturnView();
+    const items = pending
+      ? pending.items.map((item) => ({
+          saleItemId: item.saleItemId,
+          qty: item.qty,
+        }))
+      : sale.items
+          .map((item) => ({
+            item,
+            qty: Number(returnQty()[item.id] ?? 0),
+          }))
+          .filter(({ item, qty }) => qty > 0 && remainingQty(sale, item) > 0)
+          .map(({ item, qty }) => ({
+            saleItemId: item.id,
+            qty: String(qty),
+          }));
     if (items.length === 0) {
       setActionError("Isi jumlah retur minimal satu item.");
       return;
     }
-    if (!returnReason().trim()) {
+    const reason = (pending?.reason ?? returnReason()).trim();
+    const refundMethod = pending?.refundMethod ?? returnMethod();
+    if (!reason) {
       setActionError("Alasan retur wajib diisi.");
       return;
     }
@@ -221,15 +254,43 @@ export function HistoryScreen() {
     const outcome = await pos.actions.createSaleReturn({
       clientOrderId: sale.clientOrderId,
       items,
-      reason: returnReason().trim(),
-      refundMethod: returnMethod(),
+      reason,
+      refundMethod,
     });
     if (!outcome) {
       setActionError(pos.state.error() ?? "Retur gagal disimpan.");
+      const current = await pos.actions.pendingReturn(sale.clientOrderId);
+      if (current && selected()?.clientOrderId === sale.clientOrderId) {
+        applyPendingReturn(sale, current);
+      } else {
+        setPendingReturnView(null);
+      }
       return;
     }
+    setPendingReturnView(null);
     setReturnOpen(false);
     setActionNotice(outcome.warning ?? "Retur berhasil disimpan.");
+  };
+
+  const refreshPendingReturn = async () => {
+    const sale = selected();
+    if (!sale) return;
+    const view = await pos.actions.refreshSale(sale.clientOrderId);
+    if (!view) {
+      setActionError(pos.state.error() ?? "Muat ulang penjualan gagal.");
+      return;
+    }
+    const pending = await pos.actions.pendingReturn(sale.clientOrderId);
+    if (pending) {
+      applyPendingReturn(sale, pending);
+      setActionNotice(
+        "Retur belum ditemukan di server. Tunggu koneksi stabil lalu coba lagi.",
+      );
+      return;
+    }
+    setPendingReturnView(null);
+    setReturnOpen(false);
+    setActionNotice("Retur sudah ada di server. Riwayat dan stok diperbarui.");
   };
 
   const openVoid = () => {
@@ -693,7 +754,7 @@ export function HistoryScreen() {
                     <Button
                       size="lg"
                       title="Retur barang dari penjualan ini"
-                      onClick={openReturn}
+                      onClick={() => void openReturn()}
                     >
                       <RotateCcw size={14} /> Retur
                     </Button>
@@ -796,6 +857,13 @@ export function HistoryScreen() {
         <Show when={selected()}>
           {(sale) => (
             <form onSubmit={(event) => void submitReturn(event)}>
+              <Show when={pendingReturnView()}>
+                <div class="mb-3 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                  Retur tertunda tersimpan di perangkat. Form dibekukan agar
+                  retry memakai payload yang sama; muat ulang penjualan untuk
+                  memeriksa server.
+                </div>
+              </Show>
               <div class="text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
                 Item
               </div>
@@ -820,13 +888,16 @@ export function HistoryScreen() {
                           step="0.001"
                           aria-label={`Jumlah retur ${item.name}`}
                           value={returnQty()[item.id] ?? "0"}
+                          disabled={
+                            Boolean(pendingReturnView()) || pendingLoading()
+                          }
                           onInput={(event) =>
                             setReturnQty((current) => ({
                               ...current,
                               [item.id]: event.currentTarget.value,
                             }))
                           }
-                          class="h-11 w-28 rounded-[6px] border border-line-control bg-surface px-2 text-right font-mono text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                          class="h-11 w-28 rounded-[6px] border border-line-control bg-surface px-2 text-right font-mono text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-55"
                         />
                       </div>
                     </Show>
@@ -845,8 +916,9 @@ export function HistoryScreen() {
                 aria-label="Alasan retur"
                 rows={2}
                 value={returnReason()}
+                disabled={Boolean(pendingReturnView()) || pendingLoading()}
                 onInput={(event) => setReturnReason(event.currentTarget.value)}
-                class="mt-1 w-full rounded-[6px] border border-line-control bg-surface px-2 py-1.5 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                class="mt-1 w-full rounded-[6px] border border-line-control bg-surface px-2 py-1.5 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-55"
               />
 
               <label
@@ -859,10 +931,11 @@ export function HistoryScreen() {
                 id="return-method"
                 aria-label="Metode refund"
                 value={returnMethod()}
+                disabled={Boolean(pendingReturnView()) || pendingLoading()}
                 onChange={(event) =>
                   setReturnMethod(event.currentTarget.value as PaymentRail)
                 }
-                class="mt-1 h-11 w-full rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                class="mt-1 h-11 w-full rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-55"
               >
                 <option value="CASH" disabled={!hasOpenShift()}>
                   Tunai (butuh shift terbuka)
@@ -888,7 +961,7 @@ export function HistoryScreen() {
                 </p>
               </Show>
 
-              <div class="mt-4 flex justify-end gap-1.5">
+              <div class="mt-4 flex flex-wrap justify-end gap-1.5">
                 <Button
                   size="lg"
                   onClick={() => setReturnOpen(false)}
@@ -896,13 +969,26 @@ export function HistoryScreen() {
                 >
                   Batal
                 </Button>
+                <Show when={pendingReturnView()}>
+                  <Button
+                    size="lg"
+                    onClick={() => void refreshPendingReturn()}
+                    disabled={pos.state.busy()}
+                  >
+                    Refresh sale
+                  </Button>
+                </Show>
                 <Button
                   type="submit"
                   variant="primary"
                   size="lg"
-                  disabled={pos.state.busy() || !hasOpenShift()}
+                  disabled={
+                    pos.state.busy() || pendingLoading() || !hasOpenShift()
+                  }
                 >
-                  Simpan retur
+                  {pendingReturnView()
+                    ? "Retry pending return"
+                    : "Simpan retur"}
                 </Button>
               </div>
             </form>

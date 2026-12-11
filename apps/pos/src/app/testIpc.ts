@@ -272,6 +272,8 @@ export function createFakeIpc(): FakeIpc {
       sale: testSaleView(),
       warning: null,
     }),
+    pending_return: () => null,
+    refresh_sale: () => testSaleView(),
     void_sale: () => ({
       sale: testSaleView({ status: "VOIDED" }),
       warning: null,
