@@ -224,6 +224,7 @@ input CreateSaleItemInput {
 }
 
 input CreateSaleReturnInput {
+  clientReturnId: String
   items: [CreateSaleReturnItemInput!]!
   reason: String!
   refundMethod: PaymentMethod

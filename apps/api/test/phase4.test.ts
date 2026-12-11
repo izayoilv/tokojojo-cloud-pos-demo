@@ -1562,6 +1562,183 @@ test("cash refunds use only the acting user's open shift", async () => {
   }
 });
 
+test("returns replay the same clientReturnId without duplicate refunds", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const shift = await openShift(auth, server, {
+      openingCash: "100000",
+    });
+    const sale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "4",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "40000", cashReceived: "40000" }],
+    });
+    const saleData = (
+      sale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+
+    const createReturn = (
+      input: Record<string, unknown>,
+      headers: Record<string, string> = auth.headers,
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateSaleReturnInput!) {
+            createSaleReturn(input: $input) {
+              id
+              returnNo
+              totalRefund
+              cashRefund
+              refundMethod
+              shiftId
+            }
+          }
+        `,
+        { variables: { input }, headers },
+      );
+
+    const clientReturnId = crypto.randomUUID();
+    const first = await createReturn({
+      saleId: saleData.id,
+      reason: "retry",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId,
+    });
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstReturn = first.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+      totalRefund: string;
+      cashRefund: string;
+      refundMethod: string;
+      shiftId: string;
+    };
+    assert.equal(firstReturn.totalRefund, "10000");
+    assert.equal(firstReturn.cashRefund, "10000");
+
+    const replay = await createReturn({
+      saleId: saleData.id,
+      reason: "different payload on replay",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "999" }],
+      refundMethod: "QRIS",
+      clientReturnId,
+    });
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    assert.deepEqual(replay.body.data?.createSaleReturn, firstReturn);
+
+    const keyedRows = await testSql`
+      select id, return_no, total_refund, cash_refund
+      from sale_returns where sale_id = ${saleData.id} and client_return_id = ${clientReturnId}`;
+    assert.equal(keyedRows.length, 1);
+    assert.equal(keyedRows[0]?.id, firstReturn.id);
+
+    const [firstRefundFlow] = await testSql`
+      select count(*)::int as total from cash_flows
+      where reference_type = 'SALE_RETURN' and reference_id = ${firstReturn.id}`;
+    assert.equal(firstRefundFlow.total, 1);
+    const [firstReturnMovement] = await testSql`
+      select count(*)::int as total from stock_movements
+      where reference_type = 'RETURN' and reference_id = ${firstReturn.id}`;
+    assert.equal(firstReturnMovement.total, 1);
+
+    const secondSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    const secondSaleData = (
+      secondSale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+    const otherSale = await createReturn({
+      saleId: secondSaleData.id,
+      reason: "same key, different sale",
+      items: [{ saleItemId: secondSaleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId,
+    });
+    assert.equal(
+      otherSale.body.errors,
+      undefined,
+      JSON.stringify(otherSale.body),
+    );
+    const otherSaleReturn = otherSale.body.data?.createSaleReturn as {
+      id: string;
+    };
+    assert.notEqual(otherSaleReturn.id, firstReturn.id);
+    const allKeyedRows = await testSql`
+      select sale_id from sale_returns where client_return_id = ${clientReturnId}`;
+    assert.equal(allKeyedRows.length, 2);
+
+    const malformed = await createReturn({
+      saleId: saleData.id,
+      reason: "bad key",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId: "not-a-uuid",
+    });
+    assert.equal(errorCode(malformed.body), "VALIDATION_FAILED");
+
+    const noKeyFirst = await createReturn({
+      saleId: saleData.id,
+      reason: "no key first",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+    });
+    const noKeySecond = await createReturn({
+      saleId: saleData.id,
+      reason: "no key second",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+    });
+    assert.equal(
+      noKeyFirst.body.errors,
+      undefined,
+      JSON.stringify(noKeyFirst.body),
+    );
+    assert.equal(
+      noKeySecond.body.errors,
+      undefined,
+      JSON.stringify(noKeySecond.body),
+    );
+    const noKeyFirstReturn = noKeyFirst.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+    };
+    const noKeySecondReturn = noKeySecond.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+    };
+    assert.notEqual(noKeyFirstReturn.id, noKeySecondReturn.id);
+    assert.notEqual(noKeyFirstReturn.returnNo, noKeySecondReturn.returnNo);
+  } finally {
+    await server.close();
+  }
+});
+
 test("cash flows include auto sale/refund rows, manual rows, and close expected cash", async () => {
   const owner = await createUser("OWNER");
   const server = await startServer();
