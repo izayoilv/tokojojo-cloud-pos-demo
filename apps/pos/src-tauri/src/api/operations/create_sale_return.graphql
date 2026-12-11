@@ -1,0 +1,20 @@
+mutation CreateSaleReturn($input: CreateSaleReturnInput!) {
+  createSaleReturn(input: $input) {
+    id
+    returnNo
+    saleId
+    reason
+    totalRefund
+    cashRefund
+    refundMethod
+    refundedAt
+    shiftId
+    createdAt
+    items {
+      saleItemId
+      qty
+      qtyBase
+      refundAmount
+    }
+  }
+}

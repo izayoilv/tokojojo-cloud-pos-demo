@@ -596,6 +596,7 @@ mod tests {
             unit_price: "5000".to_owned(),
             discount: "0".to_owned(),
             subtotal: "5000".to_owned(),
+            server_item_id: None,
             created_at: TIMESTAMP.to_owned(),
         }];
         let payments = vec![LocalSalePayment {
@@ -630,6 +631,11 @@ mod tests {
                 subtotal: "5000".to_owned(),
                 discount: "0".to_owned(),
                 total_amount: "5000".to_owned(),
+                refunded_amount: "0".to_owned(),
+                voided_at: None,
+                void_reason: None,
+                returns_json: "[]".to_owned(),
+                mirror_refresh_pending: false,
                 signature: Some("test-signature".to_owned()),
                 sync_state,
                 sync_error_code: None,
@@ -1507,7 +1513,13 @@ mod tests {
                     "id": "server-sale-1",
                     "invoiceNo": "INV-1",
                     "clientOrderId": SALE_ID,
-                    "receivedAt": SERVER_TIME
+                    "receivedAt": SERVER_TIME,
+                    "status": "COMPLETED",
+                    "totalAmount": "5000",
+                    "voidedAt": null,
+                    "voidReason": null,
+                    "items": [],
+                    "returns": []
                 }}
             })))
             .mount(&server)
@@ -1558,7 +1570,13 @@ mod tests {
                     "id": "server-sale-1",
                     "invoiceNo": "INV-2",
                     "clientOrderId": SALE_ID,
-                    "receivedAt": SERVER_TIME
+                    "receivedAt": SERVER_TIME,
+                    "status": "COMPLETED",
+                    "totalAmount": "5000",
+                    "voidedAt": null,
+                    "voidReason": null,
+                    "items": [],
+                    "returns": []
                 }}
             })))
             .mount(&server)

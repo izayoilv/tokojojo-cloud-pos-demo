@@ -27,7 +27,7 @@ use crate::db::repos::stock::{MovementType, ReferenceType, StockLocation, StockM
 use crate::db::repos::users::LocalUser;
 use crate::error::{DB_QUERY_FAILED, PosError, SALE_BLOCKED};
 use crate::ipc::dto::{
-    CartLineView, PaymentMethod as PaymentMethodView, PaymentView,
+    CartLineView, PaymentMethod as PaymentMethodView, PaymentView, SaleReturnSummary,
     SaleSettlement as SaleSettlementView, SaleSource as SaleSourceView,
     SaleStatus as SaleStatusView, SaleView, SyncState as SyncStateView,
 };
@@ -1052,6 +1052,11 @@ pub(crate) fn prepared_write(
             || prepared.total_amount.clone(),
             |server| server.total_amount.clone(),
         ),
+        refunded_amount: "0".to_owned(),
+        voided_at: None,
+        void_reason: None,
+        returns_json: "[]".to_owned(),
+        mirror_refresh_pending: false,
         signature: Some(prepared.signature.clone()),
         sync_state,
         sync_error_code: None,
@@ -1080,6 +1085,7 @@ pub(crate) fn prepared_write(
             unit_price: line.unit_price.clone(),
             discount: line.discount.clone(),
             subtotal: line.subtotal.clone(),
+            server_item_id: None,
             created_at: created_at.clone(),
         })
         .collect::<Vec<_>>();
@@ -1169,6 +1175,13 @@ pub(crate) fn sale_view(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .sum();
+    let returns: Vec<SaleReturnSummary> =
+        serde_json::from_str(&sale.returns_json).map_err(|error| {
+            PosError::new(
+                DB_QUERY_FAILED,
+                format!("stored returns_json is invalid: {error}"),
+            )
+        })?;
 
     Ok(SaleView {
         client_order_id: sale.client_order_id.clone(),
@@ -1187,6 +1200,11 @@ pub(crate) fn sale_view(
         subtotal: sale.subtotal.clone(),
         discount: sale.discount.clone(),
         total_amount: sale.total_amount.clone(),
+        refunded_amount: sale.refunded_amount.clone(),
+        voided_at: sale.voided_at.clone(),
+        void_reason: sale.void_reason.clone(),
+        returns,
+        mirror_refresh_pending: sale.mirror_refresh_pending,
         change: totals::money_string(change),
         outstanding: (sale.settlement == SaleSettlement::Debt)
             .then(|| totals::money_string(total - paid)),
@@ -1210,6 +1228,7 @@ pub(crate) fn sale_view(
                 unit_price: item.unit_price.clone(),
                 discount: item.discount.clone(),
                 subtotal: item.subtotal.clone(),
+                server_item_id: item.server_item_id.clone(),
             })
             .collect(),
         payments: payments

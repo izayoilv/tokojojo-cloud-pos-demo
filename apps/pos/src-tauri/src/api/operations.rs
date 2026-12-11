@@ -159,6 +159,22 @@ pub struct CreateSale;
 )]
 pub struct Sale;
 
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/create_sale_return.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct CreateSaleReturn;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../../packages/graphql/schema.graphql",
+    query_path = "src/api/operations/void_sale.graphql",
+    response_derives = "Debug, Clone, PartialEq, Eq"
+)]
+pub struct VoidSale;
+
 // The stored `sync_batches.payload_json` is exactly this operation's input, so
 // the variables are deserialized from persisted bytes on every retry.
 #[derive(GraphQLQuery)]

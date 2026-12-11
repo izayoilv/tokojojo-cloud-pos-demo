@@ -861,6 +861,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn forward_migrates_the_return_mirror_from_version_one() {
+        use rusqlite_migration::{M, Migrations};
+
+        let (_directory, path) = temp_db();
+        let database = PosDatabase::open(&path, &TEST_KEY)
+            .await
+            .expect("open database");
+        database
+            .connection()
+            .call(|connection| -> rusqlite::Result<()> {
+                Migrations::new(vec![M::up(migrations::INITIAL_SCHEMA)])
+                    .to_latest(connection)
+                    .map_err(|error| {
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(
+                            error.to_string(),
+                        )))
+                    })
+            })
+            .await
+            .expect("apply version one");
+        assert_eq!(database.schema_version().await.expect("version"), 1);
+
+        database.migrate().await.expect("forward migrate");
+        assert_eq!(
+            database.schema_version().await.expect("version"),
+            SUPPORTED_SCHEMA_VERSION
+        );
+
+        let (sales_columns, item_columns) = database
+            .connection()
+            .call(
+                |connection| -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+                    let sales = table_columns(connection, "sales")?;
+                    let items = table_columns(connection, "sale_items")?;
+                    Ok((sales, items))
+                },
+            )
+            .await
+            .expect("read columns");
+        for column in [
+            "refunded_amount",
+            "voided_at",
+            "void_reason",
+            "returns_json",
+            "mirror_refresh_pending",
+        ] {
+            assert!(
+                sales_columns.iter().any(|name| name == column),
+                "missing sales.{column}"
+            );
+        }
+        assert!(
+            item_columns.iter().any(|name| name == "server_item_id"),
+            "missing sale_items.server_item_id"
+        );
+
+        database.close().await.expect("close database");
+    }
+
+    fn table_columns(
+        connection: &rusqlite::Connection,
+        table: &str,
+    ) -> rusqlite::Result<Vec<String>> {
+        let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+        rows.collect()
+    }
+
+    #[tokio::test]
     async fn migrations_are_idempotent_and_data_survives_reopen() {
         let (_directory, path) = temp_db();
         let database = open_migrated(&path).await;

@@ -427,6 +427,11 @@ mod tests {
             subtotal: "10000".to_owned(),
             discount: "0".to_owned(),
             total_amount: "10000".to_owned(),
+            refunded_amount: "0".to_owned(),
+            voided_at: None,
+            void_reason: None,
+            returns_json: "[]".to_owned(),
+            mirror_refresh_pending: false,
             signature: Some(format!("test-signature-{id}")),
             sync_state,
             sync_error_code: None,
@@ -453,6 +458,7 @@ mod tests {
             unit_price: unit_price.to_owned(),
             discount: "0".to_owned(),
             subtotal: unit_price.to_owned(),
+            server_item_id: None,
             created_at: TIME.to_owned(),
         }
     }

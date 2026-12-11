@@ -39,6 +39,32 @@ impl ActingUser {
         Self::for_device(device_user_id)
     }
 
+    /// Returns run as the selected local OWNER/ADMIN with an open shift.
+    ///
+    /// The API binds a non-device acting user to an open shift on this device
+    /// for every return/void, not only cash refunds.
+    pub fn for_return(selected: &LocalUser, shift_open: bool) -> Result<Self, PosError> {
+        Self::for_return_manager(selected, shift_open)
+    }
+
+    /// Voids use the same OWNER/ADMIN plus open-shift binding as returns.
+    pub fn for_void(selected: &LocalUser, shift_open: bool) -> Result<Self, PosError> {
+        Self::for_return_manager(selected, shift_open)
+    }
+
+    fn for_return_manager(selected: &LocalUser, shift_open: bool) -> Result<Self, PosError> {
+        validate_return_manager(selected)?;
+        if !shift_open {
+            return Err(PosError::new(
+                SHIFT_NOT_FOUND,
+                "returns and voids require the selected manager's open shift",
+            ));
+        }
+        Ok(Self {
+            user_id: selected.id.clone(),
+        })
+    }
+
     /// Customer creation runs as the selected cashier; it does not require an
     /// open shift, leaving the server's `customers:write` policy authoritative.
     pub fn for_customer_write(selected: &LocalUser) -> Result<Self, PosError> {
@@ -137,6 +163,22 @@ pub fn for_open_shift(
         header_user_id: header_user_id.to_owned(),
         cashier_user_id: selected.id.clone(),
     })
+}
+
+fn validate_return_manager(selected: &LocalUser) -> Result<(), PosError> {
+    if !selected.is_active {
+        return Err(PosError::new(
+            USER_DISABLED,
+            "the selected local user is disabled",
+        ));
+    }
+    if !matches!(selected.role, UserRole::Owner | UserRole::Admin) {
+        return Err(PosError::new(
+            FORBIDDEN,
+            "returns and voids require an OWNER or ADMIN local user",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_sales_user(selected: &LocalUser) -> Result<(), PosError> {
@@ -276,6 +318,58 @@ mod tests {
                 .expect_err("warehouse sale")
                 .code,
             FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn returns_require_an_active_owner_or_admin_and_an_open_shift() {
+        let owner = user("owner-1", UserRole::Owner, true);
+        let admin = user("admin-1", UserRole::Admin, true);
+        let cashier = user("cashier-1", UserRole::Cashier, true);
+        let inactive = user("admin-1", UserRole::Admin, false);
+
+        assert_eq!(
+            ActingUser::for_return(&owner, true)
+                .expect("owner return")
+                .user_id(),
+            "owner-1"
+        );
+        assert_eq!(
+            ActingUser::for_return(&admin, true)
+                .expect("admin return")
+                .user_id(),
+            "admin-1"
+        );
+        assert_eq!(
+            ActingUser::for_void(&admin, true)
+                .expect("admin void")
+                .user_id(),
+            "admin-1"
+        );
+
+        for error in [
+            ActingUser::for_return(&admin, false).expect_err("return without a shift"),
+            ActingUser::for_void(&admin, false).expect_err("void without a shift"),
+        ] {
+            assert_eq!(error.code, SHIFT_NOT_FOUND);
+        }
+        assert_eq!(
+            ActingUser::for_return(&cashier, true)
+                .expect_err("cashier return")
+                .code,
+            FORBIDDEN
+        );
+        assert_eq!(
+            ActingUser::for_void(&cashier, true)
+                .expect_err("cashier void")
+                .code,
+            FORBIDDEN
+        );
+        assert_eq!(
+            ActingUser::for_return(&inactive, true)
+                .expect_err("inactive return")
+                .code,
+            USER_DISABLED
         );
     }
 
