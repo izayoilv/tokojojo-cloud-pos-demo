@@ -24,6 +24,10 @@ export function ReceiptPreview(props: {
     props.receipt ? Number(props.receipt.discount) : props.sale.discount;
   const total = () =>
     props.receipt ? Number(props.receipt.totalAmount) : props.sale.total;
+  const refunded = () =>
+    props.receipt
+      ? Number(props.receipt.refundedAmount)
+      : props.sale.refundedAmount;
   const change = () =>
     props.receipt ? Number(props.receipt.change) : props.sale.change;
   const outstanding = () =>
@@ -114,6 +118,12 @@ export function ReceiptPreview(props: {
         <span>TOTAL</span>
         <span class="tabular-nums">{formatRupiah(total())}</span>
       </div>
+      <Show when={refunded() > 0}>
+        <div class="flex justify-between gap-2 text-warning">
+          <span>Retur</span>
+          <span class="tabular-nums">-{formatRupiah(refunded())}</span>
+        </div>
+      </Show>
 
       <div class="mt-1.5 border-t border-dashed border-line pt-1.5">
         <For each={payments()}>

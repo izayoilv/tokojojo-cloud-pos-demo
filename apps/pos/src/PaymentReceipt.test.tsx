@@ -369,6 +369,7 @@ describe("receipt printing", () => {
       subtotal: "20000",
       discount: "0",
       totalAmount: "20000",
+      refundedAmount: "0",
       paid: "20000",
       change: "0",
       outstanding: "5000",

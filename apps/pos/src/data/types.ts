@@ -4,6 +4,7 @@ import type { PaperSize } from "../lib/bindings/PaperSize";
 import type { PaymentMethod } from "../lib/bindings/PaymentMethod";
 import type { PosStateView } from "../lib/bindings/PosStateView";
 import type { Role } from "../lib/bindings/Role";
+import type { SaleReturnSummary } from "../lib/bindings/SaleReturnSummary";
 import type { SaleSettlement } from "../lib/bindings/SaleSettlement";
 import type { SaleSource } from "../lib/bindings/SaleSource";
 import type { SaleStatus } from "../lib/bindings/SaleStatus";
@@ -103,6 +104,8 @@ export type CartLine = {
   quantity: number;
   unitPrice: number;
   discount: number;
+  /** Server `SaleItem.id` once the sale mirror has been refreshed. */
+  serverItemId?: string;
 };
 
 export type CartTotals = {
@@ -144,6 +147,11 @@ export type PosSale = {
   pending: boolean;
   outstanding?: number;
   flaggedForReview?: boolean;
+  refundedAmount: number;
+  voidedAt?: string;
+  voidReason?: string;
+  returns: SaleReturnSummary[];
+  mirrorRefreshPending: boolean;
   syncError?: { code: string | null; message: string | null };
 };
 

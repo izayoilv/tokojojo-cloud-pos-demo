@@ -16,8 +16,10 @@ import type { ProductView } from "./bindings/ProductView";
 import type { ReceiptPrintView } from "./bindings/ReceiptPrintView";
 import type { RotatedKey } from "./bindings/RotatedKey";
 import type { SaleEvent } from "./bindings/SaleEvent";
+import type { SaleMutationOutcome } from "./bindings/SaleMutationOutcome";
 import type { SaleOutcome } from "./bindings/SaleOutcome";
 import type { SaleRequestView } from "./bindings/SaleRequestView";
+import type { SaleReturnRequestView } from "./bindings/SaleReturnRequestView";
 import type { SalesFilterView } from "./bindings/SalesFilterView";
 import type { SalesPageView } from "./bindings/SalesPageView";
 import type { ShiftView } from "./bindings/ShiftView";
@@ -71,6 +73,8 @@ export type IpcCommandArgs = {
   current_shift: undefined;
   close_shift: { actualCash: string };
   create_sale: { request: SaleRequestView };
+  create_sale_return: { request: SaleReturnRequestView };
+  void_sale: { clientOrderId: string; reason: string };
   receipt: { clientOrderId: string };
   sales: { filter?: SalesFilterView };
   history: { filter?: SalesFilterView };
@@ -100,6 +104,8 @@ export type IpcCommandResults = {
   current_shift: ShiftView | null;
   close_shift: ShiftView;
   create_sale: SaleOutcome;
+  create_sale_return: SaleMutationOutcome;
+  void_sale: SaleMutationOutcome;
   receipt: ReceiptPrintView;
   sales: SalesPageView;
   history: SalesPageView;

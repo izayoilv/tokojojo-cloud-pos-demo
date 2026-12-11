@@ -1,10 +1,17 @@
 import { Badge, Button, EmptyState, Modal, SearchInput } from "@tokojojo/ui";
-import { CloudOff, Printer, ReceiptText, X } from "lucide-solid";
+import {
+  Ban,
+  CloudOff,
+  Printer,
+  ReceiptText,
+  RotateCcw,
+  X,
+} from "lucide-solid";
 import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
-import type { SyncState } from "../data/types";
+import type { PaymentRail, PosSale, SyncState } from "../data/types";
 import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import {
@@ -42,6 +49,14 @@ export function HistoryScreen() {
     createSignal<ReceiptPrintView | null>(null);
   const [reprintFor, setReprintFor] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal<string | null>(null);
+  const [returnOpen, setReturnOpen] = createSignal(false);
+  const [voidOpen, setVoidOpen] = createSignal(false);
+  const [returnQty, setReturnQty] = createSignal<Record<string, string>>({});
+  const [returnReason, setReturnReason] = createSignal("");
+  const [returnMethod, setReturnMethod] = createSignal<PaymentRail>("CASH");
+  const [voidReason, setVoidReason] = createSignal("");
+  const [actionNotice, setActionNotice] = createSignal<string | null>(null);
+  const [actionError, setActionError] = createSignal<string | null>(null);
 
   const sales = () => pos.state.sales();
   const total = () => pos.state.salesTotal();
@@ -115,6 +130,142 @@ export function HistoryScreen() {
     if (!view) return;
     await printReceiptHtml(view.document.html);
     setNotice("Struk dikirim ke dialog cetak sistem.");
+  };
+
+  const managerRole = () =>
+    pos.state.selectedUser()?.role ?? pos.state.session()?.role;
+
+  const isManager = () =>
+    managerRole() === "OWNER" || managerRole() === "ADMIN";
+
+  const canAct = (sale: PosSale) =>
+    pos.state.connection() === "ONLINE" &&
+    isManager() &&
+    sale.status === "COMPLETED" &&
+    sale.syncState === "SYNCED" &&
+    Boolean(sale.serverId);
+
+  const canVoid = (sale: PosSale) =>
+    canAct(sale) &&
+    sale.payments.length === 0 &&
+    sale.returns.length === 0 &&
+    sale.refundedAmount === 0;
+
+  const hasOpenShift = () => pos.state.shift()?.status === "OPEN";
+
+  const returnedQty = (sale: PosSale, itemId: string) =>
+    sale.returns
+      .flatMap((saleReturn) => saleReturn.items)
+      .filter((item) => item.saleItemId === itemId)
+      .reduce((sum, item) => sum + Number(item.qty), 0);
+
+  const remainingQty = (sale: PosSale, item: PosSale["items"][number]) =>
+    Math.max(
+      0,
+      item.quantity -
+        (item.serverItemId ? returnedQty(sale, item.serverItemId) : 0),
+    );
+
+  const typedActionError = () => {
+    const message = actionError() ?? pos.state.error();
+    if (!message) return null;
+    return pos.state.errorCode()
+      ? `${pos.state.errorCode()}: ${message}`
+      : message;
+  };
+
+  const openReturn = () => {
+    const sale = selected();
+    if (!sale || !canAct(sale)) return;
+    const defaults: Record<string, string> = {};
+    for (const item of sale.items) defaults[item.id] = "0";
+    setReturnQty(defaults);
+    setReturnReason("");
+    setReturnMethod(hasOpenShift() ? "CASH" : "QRIS");
+    setActionError(null);
+    setActionNotice(null);
+    pos.actions.clearError();
+    setReturnOpen(true);
+  };
+
+  const submitReturn = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const sale = selected();
+    if (!sale) return;
+    const items = sale.items
+      .map((item) => ({
+        item,
+        qty: Number(returnQty()[item.id] ?? 0),
+      }))
+      .filter(({ item, qty }) => qty > 0 && remainingQty(sale, item) > 0)
+      .map(({ item, qty }) => ({
+        saleItemId: item.id,
+        qty: String(qty),
+      }));
+    if (items.length === 0) {
+      setActionError("Isi jumlah retur minimal satu item.");
+      return;
+    }
+    if (!returnReason().trim()) {
+      setActionError("Alasan retur wajib diisi.");
+      return;
+    }
+    if (!hasOpenShift()) {
+      setActionError(
+        "Retur membutuhkan shift OWNER/ADMIN yang terbuka di perangkat ini.",
+      );
+      return;
+    }
+    setActionError(null);
+    const outcome = await pos.actions.createSaleReturn({
+      clientOrderId: sale.clientOrderId,
+      items,
+      reason: returnReason().trim(),
+      refundMethod: returnMethod(),
+    });
+    if (!outcome) {
+      setActionError(pos.state.error() ?? "Retur gagal disimpan.");
+      return;
+    }
+    setReturnOpen(false);
+    setActionNotice(outcome.warning ?? "Retur berhasil disimpan.");
+  };
+
+  const openVoid = () => {
+    const sale = selected();
+    if (!sale || !canVoid(sale)) return;
+    setVoidReason("");
+    setActionError(null);
+    setActionNotice(null);
+    pos.actions.clearError();
+    setVoidOpen(true);
+  };
+
+  const submitVoid = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const sale = selected();
+    if (!sale) return;
+    if (!voidReason().trim()) {
+      setActionError("Alasan void wajib diisi.");
+      return;
+    }
+    if (!hasOpenShift()) {
+      setActionError(
+        "Void membutuhkan shift OWNER/ADMIN yang terbuka di perangkat ini.",
+      );
+      return;
+    }
+    setActionError(null);
+    const outcome = await pos.actions.voidSale(
+      sale.clientOrderId,
+      voidReason().trim(),
+    );
+    if (!outcome) {
+      setActionError(pos.state.error() ?? "Void gagal disimpan.");
+      return;
+    }
+    setVoidOpen(false);
+    setActionNotice(outcome.warning ?? "Transaksi berhasil di-void.");
   };
 
   onMount(() => {
@@ -482,9 +633,50 @@ export function HistoryScreen() {
                   </span>
                 </div>
 
+                <Show when={sale().refundedAmount > 0}>
+                  <div class="mt-1 flex justify-between gap-2 text-sm">
+                    <span class="font-semibold text-ink-secondary">
+                      Total retur
+                    </span>
+                    <span class="font-mono font-semibold text-warning tabular-nums">
+                      {formatRupiah(sale().refundedAmount)}
+                    </span>
+                  </div>
+                  <div class="mt-1 space-y-1">
+                    <For each={sale().returns}>
+                      {(saleReturn) => (
+                        <div class="rounded-[6px] bg-subtle px-2 py-1 text-sm">
+                          <div class="flex justify-between gap-2">
+                            <span class="font-mono font-semibold text-ink">
+                              {saleReturn.returnNo}
+                            </span>
+                            <span class="font-mono font-semibold text-ink tabular-nums">
+                              {formatRupiah(Number(saleReturn.totalRefund))}
+                            </span>
+                          </div>
+                          <div class="text-ink-muted">
+                            {saleReturn.reason}
+                            {saleReturn.refundMethod
+                              ? ` · ${paymentMethodLabels[saleReturn.refundMethod]}`
+                              : ""}
+                          </div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+
                 <Show when={sale().status === "VOIDED"}>
                   <p class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-semibold text-danger">
-                    Transaksi void. Audit void tersimpan pada log.
+                    Transaksi void
+                    {sale().voidReason ? `: ${sale().voidReason}` : "."} Audit
+                    void tersimpan pada log.
+                  </p>
+                </Show>
+                <Show when={sale().mirrorRefreshPending}>
+                  <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                    Data retur/void server belum dimuat ulang. Riwayat akan
+                    mencoba lagi saat halaman ini dibuka.
                   </p>
                 </Show>
                 <Show when={sale().flaggedForReview}>
@@ -496,6 +688,25 @@ export function HistoryScreen() {
 
               <div class="shrink-0 border-t border-line bg-subtle p-3">
                 <div class="grid grid-cols-2 gap-1.5">
+                  <Show when={canAct(sale())}>
+                    <Button
+                      size="lg"
+                      title="Retur barang dari penjualan ini"
+                      onClick={openReturn}
+                    >
+                      <RotateCcw size={14} /> Retur
+                    </Button>
+                  </Show>
+                  <Show when={canVoid(sale())}>
+                    <Button
+                      size="lg"
+                      variant="soft-danger"
+                      title="Void penjualan tanpa pembayaran/retur"
+                      onClick={openVoid}
+                    >
+                      <Ban size={14} /> Void
+                    </Button>
+                  </Show>
                   <Button
                     size="lg"
                     title="Cetak ulang struk"
@@ -514,6 +725,14 @@ export function HistoryScreen() {
                     class="mt-2 text-center text-sm font-bold text-success"
                   >
                     {notice()}
+                  </p>
+                </Show>
+                <Show when={actionNotice()}>
+                  <p
+                    role="status"
+                    class="mt-2 text-center text-sm font-bold text-success"
+                  >
+                    {actionNotice()}
                   </p>
                 </Show>
               </div>
@@ -558,6 +777,213 @@ export function HistoryScreen() {
             <Printer size={15} /> Siapkan struk
           </Button>
         </div>
+      </Modal>
+
+      <Modal
+        open={returnOpen()}
+        onOpenChange={(open) => {
+          setReturnOpen(open);
+          if (!open) {
+            setActionError(null);
+            pos.actions.clearError();
+          }
+        }}
+        title="Retur penjualan"
+        description={selected()?.invoiceNo ?? selected()?.localNo}
+        size="md"
+      >
+        <Show when={selected()}>
+          {(sale) => (
+            <form onSubmit={(event) => void submitReturn(event)}>
+              <div class="text-sm font-extrabold tracking-[0.1em] text-ink-muted uppercase">
+                Item
+              </div>
+              <div class="mt-1">
+                <For each={sale().items}>
+                  {(item) => (
+                    <Show when={remainingQty(sale(), item) > 0}>
+                      <div class="flex items-center justify-between gap-2 border-b border-line py-2 last:border-0">
+                        <div class="min-w-0">
+                          <div class="truncate text-sm font-bold text-ink">
+                            {item.name}
+                          </div>
+                          <div class="text-sm text-ink-muted">
+                            {item.unitName} · sisa {remainingQty(sale(), item)}
+                          </div>
+                        </div>
+                        <input
+                          type="number"
+                          inputmode="decimal"
+                          min="0"
+                          max={remainingQty(sale(), item)}
+                          step="0.001"
+                          aria-label={`Jumlah retur ${item.name}`}
+                          value={returnQty()[item.id] ?? "0"}
+                          onInput={(event) =>
+                            setReturnQty((current) => ({
+                              ...current,
+                              [item.id]: event.currentTarget.value,
+                            }))
+                          }
+                          class="h-11 w-28 rounded-[6px] border border-line-control bg-surface px-2 text-right font-mono text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                        />
+                      </div>
+                    </Show>
+                  )}
+                </For>
+              </div>
+
+              <label
+                for="return-reason"
+                class="mt-3 block text-sm font-bold text-ink-secondary"
+              >
+                Alasan retur
+              </label>
+              <textarea
+                id="return-reason"
+                aria-label="Alasan retur"
+                rows={2}
+                value={returnReason()}
+                onInput={(event) => setReturnReason(event.currentTarget.value)}
+                class="mt-1 w-full rounded-[6px] border border-line-control bg-surface px-2 py-1.5 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+
+              <label
+                for="return-method"
+                class="mt-3 block text-sm font-bold text-ink-secondary"
+              >
+                Metode refund
+              </label>
+              <select
+                id="return-method"
+                aria-label="Metode refund"
+                value={returnMethod()}
+                onChange={(event) =>
+                  setReturnMethod(event.currentTarget.value as PaymentRail)
+                }
+                class="mt-1 h-11 w-full rounded-[6px] border border-line-control bg-surface px-2 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="CASH" disabled={!hasOpenShift()}>
+                  Tunai (butuh shift terbuka)
+                </option>
+                <option value="QRIS">QRIS</option>
+                <option value="DEBIT">Debit</option>
+                <option value="TRANSFER">Transfer</option>
+              </select>
+
+              <Show when={!hasOpenShift()}>
+                <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                  Retur membutuhkan shift OWNER/ADMIN yang terbuka di perangkat
+                  ini. Buka shift terlebih dahulu.
+                </p>
+              </Show>
+
+              <Show when={typedActionError()}>
+                <p
+                  role="alert"
+                  class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-bold text-danger"
+                >
+                  {typedActionError()}
+                </p>
+              </Show>
+
+              <div class="mt-4 flex justify-end gap-1.5">
+                <Button
+                  size="lg"
+                  onClick={() => setReturnOpen(false)}
+                  disabled={pos.state.busy()}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  disabled={pos.state.busy() || !hasOpenShift()}
+                >
+                  Simpan retur
+                </Button>
+              </div>
+            </form>
+          )}
+        </Show>
+      </Modal>
+
+      <Modal
+        open={voidOpen()}
+        onOpenChange={(open) => {
+          setVoidOpen(open);
+          if (!open) {
+            setActionError(null);
+            pos.actions.clearError();
+          }
+        }}
+        title="Void penjualan"
+        description={selected()?.invoiceNo ?? selected()?.localNo}
+        size="sm"
+      >
+        <Show when={selected()}>
+          {(sale) => (
+            <form onSubmit={(event) => void submitVoid(event)}>
+              <p class="text-sm font-semibold text-ink-secondary">
+                Void hanya berlaku untuk penjualan tanpa pembayaran dan tanpa
+                retur. Transaksi ini akan ditandai VOID dan stok dikembalikan
+                oleh server.
+              </p>
+              <label
+                for="void-reason"
+                class="mt-3 block text-sm font-bold text-ink-secondary"
+              >
+                Alasan void
+              </label>
+              <textarea
+                id="void-reason"
+                aria-label="Alasan void"
+                rows={2}
+                value={voidReason()}
+                onInput={(event) => setVoidReason(event.currentTarget.value)}
+                class="mt-1 w-full rounded-[6px] border border-line-control bg-surface px-2 py-1.5 text-sm font-semibold text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+              <p class="mt-2 text-sm text-ink-muted">
+                {sale().invoiceNo ?? sale().localNo}
+              </p>
+
+              <Show when={!hasOpenShift()}>
+                <p class="mt-2 rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                  Void membutuhkan shift OWNER/ADMIN yang terbuka di perangkat
+                  ini. Buka shift terlebih dahulu.
+                </p>
+              </Show>
+
+              <Show when={typedActionError()}>
+                <p
+                  role="alert"
+                  class="mt-2 rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-bold text-danger"
+                >
+                  {typedActionError()}
+                </p>
+              </Show>
+
+              <div class="mt-4 flex justify-end gap-1.5">
+                <Button
+                  size="lg"
+                  onClick={() => setVoidOpen(false)}
+                  disabled={pos.state.busy()}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  variant="danger"
+                  size="lg"
+                  disabled={pos.state.busy() || !hasOpenShift()}
+                >
+                  Void transaksi
+                </Button>
+              </div>
+            </form>
+          )}
+        </Show>
       </Modal>
     </div>
   );

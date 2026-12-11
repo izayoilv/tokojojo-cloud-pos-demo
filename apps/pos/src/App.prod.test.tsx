@@ -174,7 +174,7 @@ describe("production IPC boundary", () => {
     expect(root.textContent).toContain("unlock attempts exhausted");
   });
 
-  it("keeps history free of mock return, void, and role actions", async () => {
+  it("shows the real return action and no demo role actions", async () => {
     const ipc = createFakeIpc();
     const user = testUser({ role: "OWNER" });
     ipc.setHandler("bootstrap", () =>
@@ -202,7 +202,7 @@ describe("production IPC boundary", () => {
     );
     await vi.waitFor(() => expect(root.textContent).toContain("INV/"));
 
-    expect(findButton(root, "Retur")).toBeUndefined();
+    expect(findButton(root, "Retur")).toBeDefined();
     expect(findButton(root, "Void")).toBeUndefined();
     expect(findButton(root, "Aktifkan izin demo OWNER")).toBeUndefined();
     expect(root.textContent).not.toContain("Hanya untuk demo");

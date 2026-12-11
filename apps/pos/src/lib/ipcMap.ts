@@ -95,6 +95,7 @@ export function mapSaleLine(view: CartLineView): CartLine {
     quantity: Number(view.qty),
     unitPrice: Number(view.unitPrice),
     discount: Number(view.discount),
+    serverItemId: view.serverItemId ?? undefined,
   };
 }
 
@@ -130,6 +131,11 @@ export function mapSale(view: SaleView): PosSale {
     outstanding:
       view.outstanding === null ? undefined : Number(view.outstanding),
     flaggedForReview: view.source === "GRACE",
+    refundedAmount: Number(view.refundedAmount),
+    voidedAt: view.voidedAt ?? undefined,
+    voidReason: view.voidReason ?? undefined,
+    returns: view.returns,
+    mirrorRefreshPending: view.mirrorRefreshPending,
     syncError:
       view.syncErrorCode === null && view.syncErrorMessage === null
         ? undefined
