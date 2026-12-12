@@ -240,6 +240,8 @@ pub struct CartLineView {
     pub unit_price: String,
     pub discount: String,
     pub subtotal: String,
+    /// Server `SaleItem.id` after a `sale(id)` mirror fetch; `None` until then.
+    pub server_item_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -252,6 +254,33 @@ pub struct PaymentView {
     pub change: Option<String>,
     pub reference: Option<String>,
     pub paid_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct SaleReturnItemSummary {
+    /// Server `SaleItem.id`.
+    pub sale_item_id: String,
+    pub qty: String,
+    pub qty_base: String,
+    pub refund_amount: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct SaleReturnSummary {
+    pub id: String,
+    pub return_no: String,
+    pub client_return_id: Option<String>,
+    pub reason: String,
+    pub total_refund: String,
+    pub cash_refund: String,
+    pub refund_method: Option<PaymentMethod>,
+    pub refunded_at: Option<String>,
+    pub created_at: String,
+    pub items: Vec<SaleReturnItemSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -275,6 +304,13 @@ pub struct SaleView {
     pub subtotal: String,
     pub discount: String,
     pub total_amount: String,
+    /// Sum of the server's `SaleReturn.totalRefund` rows.
+    pub refunded_amount: String,
+    pub voided_at: Option<String>,
+    pub void_reason: Option<String>,
+    pub returns: Vec<SaleReturnSummary>,
+    /// A successful return/void whose mirror fetch failed; History retries it.
+    pub mirror_refresh_pending: bool,
     /// Sum of `sale_payments.change` for this sale.
     pub change: String,
     /// Receivable remainder for `DEBT` settlements:
@@ -324,6 +360,60 @@ pub struct SaleRequestView {
     pub customer_id: Option<String>,
     pub items: Vec<SaleItemRequestView>,
     pub payments: Vec<SalePaymentRequestView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SaleReturnItemRequestView {
+    /// Local `sale_items.id`; the webview never supplies server or money fields.
+    pub sale_item_id: String,
+    pub qty: String,
+}
+
+/// Online return payload accepted from the webview.
+///
+/// Unknown fields are rejected so a compromised or buggy UI cannot smuggle in
+/// prices, totals, or a different acting user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export_to = "bindings/")]
+pub struct SaleReturnRequestView {
+    pub client_order_id: String,
+    pub items: Vec<SaleReturnItemRequestView>,
+    pub reason: String,
+    pub refund_method: Option<PaymentMethod>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct PendingReturnItemView {
+    /// Local `sale_items.id`.
+    pub sale_item_id: String,
+    pub qty: String,
+}
+
+/// Result of explicitly abandoning a local return attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct DiscardPendingReturnView {
+    /// True when the server already contains the pending return.
+    pub applied: bool,
+    pub sale: SaleView,
+}
+
+/// The persisted return attempt, without its server idempotency key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "bindings/")]
+pub struct PendingReturnView {
+    pub sale_id: String,
+    pub items: Vec<PendingReturnItemView>,
+    pub reason: String,
+    pub refund_method: Option<PaymentMethod>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -550,7 +640,7 @@ mod tests {
     use super::*;
     use crate::error::PosError;
 
-    const REQUIRED_BINDINGS: [&str; 39] = [
+    const REQUIRED_BINDINGS: [&str; 47] = [
         "AppBootstrap",
         "PinLockoutView",
         "AuthSessionView",
@@ -567,6 +657,14 @@ mod tests {
         "SaleRequestView",
         "SaleItemRequestView",
         "SalePaymentRequestView",
+        "SaleReturnRequestView",
+        "SaleReturnItemRequestView",
+        "SaleReturnSummary",
+        "SaleReturnItemSummary",
+        "SaleMutationOutcome",
+        "PendingReturnView",
+        "PendingReturnItemView",
+        "DiscardPendingReturnView",
         "SalesFilterView",
         "SalesPageView",
         "StateEvent",
@@ -592,7 +690,7 @@ mod tests {
         "RotatedKey",
     ];
 
-    const COMMAND_BINDINGS: [&str; 22] = [
+    const COMMAND_BINDINGS: [&str; 26] = [
         "AppBootstrap",
         "EnrollmentView",
         "AuthOutcome",
@@ -607,6 +705,10 @@ mod tests {
         "LocalSettingsUpdateView",
         "ShiftView",
         "SaleRequestView",
+        "SaleReturnRequestView",
+        "SaleMutationOutcome",
+        "PendingReturnView",
+        "DiscardPendingReturnView",
         "SaleOutcome",
         "ReceiptPrintView",
         "SalesFilterView",
@@ -652,6 +754,15 @@ mod tests {
         SaleRequestView::export_all(config).expect("export SaleRequestView");
         SaleItemRequestView::export_all(config).expect("export SaleItemRequestView");
         SalePaymentRequestView::export_all(config).expect("export SalePaymentRequestView");
+        SaleReturnRequestView::export_all(config).expect("export SaleReturnRequestView");
+        SaleReturnItemRequestView::export_all(config).expect("export SaleReturnItemRequestView");
+        SaleReturnSummary::export_all(config).expect("export SaleReturnSummary");
+        SaleReturnItemSummary::export_all(config).expect("export SaleReturnItemSummary");
+        crate::sales::returns::SaleMutationOutcome::export_all(config)
+            .expect("export SaleMutationOutcome");
+        PendingReturnView::export_all(config).expect("export PendingReturnView");
+        PendingReturnItemView::export_all(config).expect("export PendingReturnItemView");
+        DiscardPendingReturnView::export_all(config).expect("export DiscardPendingReturnView");
         SalesFilterView::export_all(config).expect("export SalesFilterView");
         SalesPageView::export_all(config).expect("export SalesPageView");
         crate::ipc::events::StateEvent::export_all(config).expect("export StateEvent");

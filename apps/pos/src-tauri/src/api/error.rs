@@ -33,6 +33,7 @@ pub const FORBIDDEN: &str = "FORBIDDEN";
 pub const SHIFT_NOT_FOUND: &str = "SHIFT_NOT_FOUND";
 pub const SHIFT_CLOSED: &str = "SHIFT_CLOSED";
 pub const SHIFT_SYNC_REQUIRED: &str = "SHIFT_SYNC_REQUIRED";
+pub const SYNC_REQUIRED: &str = "SYNC_REQUIRED";
 pub const INVALID_SHIFT: &str = "INVALID_SHIFT";
 pub const NOT_FOUND: &str = "NOT_FOUND";
 pub const CUSTOMER_INACTIVE: &str = "CUSTOMER_INACTIVE";

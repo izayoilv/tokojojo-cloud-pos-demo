@@ -116,6 +116,27 @@ impl MetaRepository {
         .await
     }
 
+    /// Records a complete stock-only refresh without touching catalog/customer
+    /// completeness or watermarks.
+    pub async fn set_stock_sync(&self, updated_at: &str) -> Result<(), PosError> {
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE meta SET
+                    stock_complete = 1,
+                    last_stock_sync_at = ?1,
+                    updated_at = ?1
+                 WHERE id = 1",
+                params![updated_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Records the last successful end-to-end sync for the status read model.
     pub async fn set_last_sync_at(&self, last_sync_at: &str) -> Result<(), PosError> {
         let last_sync_at = last_sync_at.to_owned();

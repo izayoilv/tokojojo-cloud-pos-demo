@@ -62,6 +62,11 @@ pub struct LocalSale {
     pub subtotal: String,
     pub discount: String,
     pub total_amount: String,
+    pub refunded_amount: String,
+    pub voided_at: Option<String>,
+    pub void_reason: Option<String>,
+    pub returns_json: String,
+    pub mirror_refresh_pending: bool,
     pub signature: Option<String>,
     pub sync_state: SyncState,
     pub sync_error_code: Option<String>,
@@ -87,6 +92,7 @@ pub struct LocalSaleItem {
     pub unit_price: String,
     pub discount: String,
     pub subtotal: String,
+    pub server_item_id: Option<String>,
     pub created_at: String,
 }
 
@@ -122,6 +128,23 @@ pub struct SaleSyncUpdate {
     pub invoice_no: Option<String>,
     pub server_received_at: Option<String>,
     pub updated_at: String,
+}
+
+/// Server-authoritative return/void fields applied to the local mirror.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaleMirrorUpdate {
+    pub client_order_id: String,
+    pub invoice_no: Option<String>,
+    pub server_received_at: Option<String>,
+    pub status: SaleStatus,
+    pub voided_at: Option<String>,
+    pub void_reason: Option<String>,
+    pub refunded_amount: String,
+    pub returns_json: String,
+    pub mirror_refresh_pending: bool,
+    pub updated_at: String,
+    /// Local `sale_items.id` to server `SaleItem.id`.
+    pub item_server_ids: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -293,17 +316,112 @@ impl SalesRepository {
         .await
     }
 
+    /// Applies the server's return/void answer to the local mirror.
+    ///
+    /// The server remains authoritative for amounts, returned quantities, and
+    /// item ids; this only reproduces them so History and receipt reprints do
+    /// not need a network round trip.
+    pub async fn apply_mirror(&self, update: &SaleMirrorUpdate) -> Result<(), PosError> {
+        let update = update.clone();
+        call(&self.connection, move |connection| {
+            let transaction = connection.transaction()?;
+            let changed = transaction.execute(
+                "UPDATE sales SET
+                    invoice_no = coalesce(?2, invoice_no),
+                    server_received_at = coalesce(?3, server_received_at),
+                    status = ?4,
+                    voided_at = ?5,
+                    void_reason = ?6,
+                    refunded_amount = ?7,
+                    returns_json = ?8,
+                    mirror_refresh_pending = ?9,
+                    updated_at = ?10
+                 WHERE client_order_id = ?1",
+                params![
+                    update.client_order_id,
+                    update.invoice_no,
+                    update.server_received_at,
+                    update.status.as_str(),
+                    update.voided_at,
+                    update.void_reason,
+                    update.refunded_amount,
+                    update.returns_json,
+                    update.mirror_refresh_pending,
+                    update.updated_at,
+                ],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            for (local_item_id, server_item_id) in &update.item_server_ids {
+                let changed = transaction.execute(
+                    "UPDATE sale_items SET server_item_id = ?2
+                     WHERE id = ?1 AND sale_id = ?3",
+                    params![local_item_id, server_item_id, update.client_order_id],
+                )?;
+                if changed != 1 {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Marks one sale for a later server mirror/stock refresh.
+    pub async fn mark_mirror_refresh_pending(
+        &self,
+        client_order_id: &str,
+        updated_at: &str,
+    ) -> Result<(), PosError> {
+        let client_order_id = client_order_id.to_owned();
+        let updated_at = updated_at.to_owned();
+        call(&self.connection, move |connection| {
+            let changed = connection.execute(
+                "UPDATE sales SET mirror_refresh_pending = 1, updated_at = ?2
+                 WHERE client_order_id = ?1",
+                params![client_order_id, updated_at],
+            )?;
+            if changed != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Synced sales whose return/void mirror still needs a server refresh.
+    pub async fn list_mirror_refresh_pending(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<LocalSale>, PosError> {
+        let limit = limit.max(0);
+        call(&self.connection, move |connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT {SALE_COLUMNS}
+                 FROM sales
+                 WHERE mirror_refresh_pending = 1
+                   AND sync_state = 'SYNCED'
+                   AND server_id IS NOT NULL
+                 ORDER BY updated_at, client_order_id
+                 LIMIT ?1"
+            ))?;
+            let rows = statement.query_map(params![limit], row_to_sale)?;
+            rows.collect()
+        })
+        .await
+    }
+
     pub async fn get_sale(&self, client_order_id: &str) -> Result<Option<LocalSale>, PosError> {
         let client_order_id = client_order_id.to_owned();
         call(&self.connection, move |connection| {
             connection
                 .query_row(
-                    "SELECT client_order_id, server_id, invoice_no, client_seq, shift_id,
-                            user_id, username, user_name, customer_id, customer_name,
-                            settlement, source, status, subtotal, discount, total_amount,
-                            signature, sync_state, sync_error_code, sync_error_message,
-                            client_created_at, created_at, server_received_at, updated_at
-                     FROM sales WHERE client_order_id = ?1",
+                    &format!(
+                        "SELECT {SALE_COLUMNS}
+                         FROM sales WHERE client_order_id = ?1"
+                    ),
                     params![client_order_id],
                     row_to_sale,
                 )
@@ -390,12 +508,8 @@ impl SalesRepository {
                 params![search, from, to],
                 |row| row.get(0),
             )?;
-            let mut statement = connection.prepare(
-                "SELECT client_order_id, server_id, invoice_no, client_seq, shift_id,
-                        user_id, username, user_name, customer_id, customer_name,
-                        settlement, source, status, subtotal, discount, total_amount,
-                        signature, sync_state, sync_error_code, sync_error_message,
-                        client_created_at, created_at, server_received_at, updated_at
+            let mut statement = connection.prepare(&format!(
+                "SELECT {SALE_COLUMNS}
                  FROM sales
                  WHERE (?1 IS NULL
                         OR client_order_id LIKE '%' || ?1 || '%' ESCAPE '\\'
@@ -406,8 +520,8 @@ impl SalesRepository {
                    AND (?2 IS NULL OR created_at >= ?2)
                    AND (?3 IS NULL OR created_at <= ?3)
                  ORDER BY created_at DESC, client_seq DESC, client_order_id DESC
-                 LIMIT ?4 OFFSET ?5",
-            )?;
+                 LIMIT ?4 OFFSET ?5"
+            ))?;
             let sales = statement
                 .query_map(params![search, from, to, limit, offset], row_to_sale)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -437,7 +551,7 @@ fn load_sale_items_in(
     let mut statement = connection.prepare(
         "SELECT id, sale_id, line_no, product_id, product_unit_id, sku,
                 product_name, unit_name, qty, qty_base, unit_price, discount,
-                subtotal, created_at
+                subtotal, server_item_id, created_at
          FROM sale_items WHERE sale_id = ?1 ORDER BY line_no",
     )?;
     let rows = statement.query_map(params![sale_id], row_to_sale_item)?;
@@ -497,12 +611,13 @@ fn insert_write(
         "INSERT INTO sales (
             client_order_id, server_id, invoice_no, client_seq, shift_id, user_id,
             username, user_name, customer_id, customer_name, settlement, source,
-            status, subtotal, discount, total_amount, signature, sync_state,
+            status, subtotal, discount, total_amount, refunded_amount, voided_at,
+            void_reason, returns_json, mirror_refresh_pending, signature, sync_state,
             sync_error_code, sync_error_message, client_created_at, created_at,
             server_received_at, updated_at
          ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-            ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
+            ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29
          )",
         params![
             sale.client_order_id,
@@ -521,6 +636,11 @@ fn insert_write(
             sale.subtotal,
             sale.discount,
             sale.total_amount,
+            sale.refunded_amount,
+            sale.voided_at,
+            sale.void_reason,
+            sale.returns_json,
+            sale.mirror_refresh_pending,
             sale.signature,
             sale.sync_state.as_str(),
             sale.sync_error_code,
@@ -536,8 +656,11 @@ fn insert_write(
         transaction.execute(
             "INSERT INTO sale_items (
                 id, sale_id, line_no, product_id, product_unit_id, sku, product_name,
-                unit_name, qty, qty_base, unit_price, discount, subtotal, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                unit_name, qty, qty_base, unit_price, discount, subtotal, server_item_id,
+                created_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+             )",
             params![
                 item.id,
                 item.sale_id,
@@ -552,6 +675,7 @@ fn insert_write(
                 item.unit_price,
                 item.discount,
                 item.subtotal,
+                item.server_item_id,
                 item.created_at,
             ],
         )?;
@@ -717,7 +841,8 @@ fn row_to_sale_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSaleItem> 
         unit_price: row.get(10)?,
         discount: row.get(11)?,
         subtotal: row.get(12)?,
-        created_at: row.get(13)?,
+        server_item_id: row.get(13)?,
+        created_at: row.get(14)?,
     })
 }
 
@@ -740,7 +865,8 @@ fn row_to_payment(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSalePayment>
 
 const SALE_COLUMNS: &str = "client_order_id, server_id, invoice_no, client_seq, shift_id,
     user_id, username, user_name, customer_id, customer_name, settlement, source,
-    status, subtotal, discount, total_amount, signature, sync_state, sync_error_code,
+    status, subtotal, discount, total_amount, refunded_amount, voided_at, void_reason,
+    returns_json, mirror_refresh_pending, signature, sync_state, sync_error_code,
     sync_error_message, client_created_at, created_at, server_received_at, updated_at";
 
 fn row_to_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSale> {
@@ -761,14 +887,19 @@ fn row_to_sale(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalSale> {
         subtotal: row.get(13)?,
         discount: row.get(14)?,
         total_amount: row.get(15)?,
-        signature: row.get(16)?,
-        sync_state: row.get(17)?,
-        sync_error_code: row.get(18)?,
-        sync_error_message: row.get(19)?,
-        client_created_at: row.get(20)?,
-        created_at: row.get(21)?,
-        server_received_at: row.get(22)?,
-        updated_at: row.get(23)?,
+        refunded_amount: row.get(16)?,
+        voided_at: row.get(17)?,
+        void_reason: row.get(18)?,
+        returns_json: row.get(19)?,
+        mirror_refresh_pending: row.get(20)?,
+        signature: row.get(21)?,
+        sync_state: row.get(22)?,
+        sync_error_code: row.get(23)?,
+        sync_error_message: row.get(24)?,
+        client_created_at: row.get(25)?,
+        created_at: row.get(26)?,
+        server_received_at: row.get(27)?,
+        updated_at: row.get(28)?,
     })
 }
 
@@ -839,6 +970,11 @@ mod tests {
             subtotal: "10000".to_owned(),
             discount: "0".to_owned(),
             total_amount: "10000".to_owned(),
+            refunded_amount: "0".to_owned(),
+            voided_at: None,
+            void_reason: None,
+            returns_json: "[]".to_owned(),
+            mirror_refresh_pending: false,
             signature: Some("v1:key-1:signature".to_owned()),
             sync_state: SyncState::Pending,
             sync_error_code: None,
@@ -865,6 +1001,7 @@ mod tests {
             unit_price: "5000".to_owned(),
             discount: "0".to_owned(),
             subtotal: "5000".to_owned(),
+            server_item_id: None,
             created_at: TIMESTAMP.to_owned(),
         }
     }

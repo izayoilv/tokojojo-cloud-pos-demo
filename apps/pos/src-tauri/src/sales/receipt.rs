@@ -79,6 +79,7 @@ pub struct Receipt {
     pub subtotal: String,
     pub discount: String,
     pub total_amount: String,
+    pub refunded_amount: String,
     pub paid: String,
     pub change: String,
     /// Receivable remainder for `DEBT` settlements only: `total - paid`.
@@ -183,6 +184,7 @@ fn build_receipt(
         subtotal: sale.subtotal,
         discount: sale.discount,
         total_amount: sale.total_amount,
+        refunded_amount: sale.refunded_amount,
         paid: money_string(paid),
         change: money_string(change),
         outstanding,
@@ -410,6 +412,11 @@ mod tests {
             subtotal: subtotal.to_owned(),
             discount: discount.to_owned(),
             total_amount: total_amount.to_owned(),
+            refunded_amount: "0".to_owned(),
+            voided_at: None,
+            void_reason: None,
+            returns_json: "[]".to_owned(),
+            mirror_refresh_pending: false,
             signature: Some("device-signature-secret".to_owned()),
             sync_state: SyncState::Pending,
             sync_error_code: None,
@@ -444,6 +451,7 @@ mod tests {
             unit_price: unit_price.to_owned(),
             discount: discount.to_owned(),
             subtotal: subtotal.to_owned(),
+            server_item_id: None,
             created_at: TIMESTAMP.to_owned(),
         }
     }

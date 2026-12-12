@@ -4,5 +4,37 @@ query Sale($id: ID!) {
     invoiceNo
     clientOrderId
     receivedAt
+    status
+    totalAmount
+    voidedAt
+    voidReason
+    items {
+      id
+      productId
+      productUnitId
+      qty
+      qtyBase
+      unitPrice
+      discount
+      subtotal
+    }
+    returns {
+      id
+      returnNo
+      saleId
+      clientReturnId
+      reason
+      totalRefund
+      cashRefund
+      refundMethod
+      refundedAt
+      createdAt
+      items {
+        saleItemId
+        qty
+        qtyBase
+        refundAmount
+      }
+    }
   }
 }

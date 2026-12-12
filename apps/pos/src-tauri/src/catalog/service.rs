@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::api::ApiClient;
-use crate::api::error::{API_INVALID_RESPONSE, VALIDATION_FAILED};
+use crate::api::error::{API_INVALID_RESPONSE, STALE_CATALOG, VALIDATION_FAILED};
 use crate::api::operations::{
     CatalogSync, CreateCustomer, Customers, ReceiptSettings as ReceiptSettingsQuery, StockBalances,
     StoreSettings as StoreSettingsQuery, catalog_sync,
@@ -264,6 +264,56 @@ impl CatalogService {
             warnings,
             server_time,
         })
+    }
+
+    /// Refreshes only the STORE/WAREHOUSE stock snapshot.
+    ///
+    /// Returns and voids change stock on the server. A complete two-location
+    /// fetch replaces the local balances; an incomplete page keeps the old
+    /// snapshot and returns `STALE_CATALOG` so the caller can warn without
+    /// failing the already-committed return/void.
+    pub async fn refresh_stock(
+        client: &ApiClient,
+        session: &SessionManager,
+        options: CatalogSyncOptions,
+    ) -> Result<usize, PosError> {
+        let _sync_guard = sync_lock().lock().await;
+
+        let Some(device_id) = session.view().await.user_id else {
+            return Err(PosError::new(
+                AUTH_REQUIRED,
+                "the terminal session has no device account identity",
+            ));
+        };
+        let actor = ActingUser::for_terminal_read(&device_id)?;
+        let context = session.request_context(Some(&actor)).await?;
+
+        let options = CatalogSyncOptions {
+            page_size: options.page_size.max(1),
+            max_pages: options.max_pages.max(1),
+        };
+        let updated_at = session.now_rfc3339();
+        let mut balances = Vec::new();
+        for (label, wire_location) in [
+            ("STORE", stock_balances::StockLocation::STORE),
+            ("WAREHOUSE", stock_balances::StockLocation::WAREHOUSE),
+        ] {
+            let (mut items, status) =
+                fetch_stock_location(client, &context, options, wire_location, &updated_at).await?;
+            if status != PageStatus::Complete {
+                return Err(PosError::new(
+                    STALE_CATALOG,
+                    format!("{label} stock refresh was incomplete; keeping the previous snapshot"),
+                ));
+            }
+            balances.append(&mut items);
+        }
+
+        let database = session.database().await?;
+        let repositories = Repositories::new(&database);
+        repositories.stock.replace_balances(&balances).await?;
+        repositories.meta.set_stock_sync(&updated_at).await?;
+        Ok(balances.len())
     }
 }
 

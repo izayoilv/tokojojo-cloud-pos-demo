@@ -1,12 +1,12 @@
 use rusqlite_migration::{M, Migrations};
 
-pub const MIGRATION_COUNT: usize = 1;
+pub const MIGRATION_COUNT: usize = 3;
 pub const SUPPORTED_SCHEMA_VERSION: i64 = MIGRATION_COUNT as i64;
 
 // Money and quantities are decimal TEXT, never REAL. Timestamps are RFC 3339
 // UTC TEXT. All tables are STRICT so a wrong Rust type cannot silently land
 // in the encrypted cache.
-const INITIAL_SCHEMA: &str = r#"
+pub(crate) const INITIAL_SCHEMA: &str = r#"
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     device_id TEXT,
@@ -362,6 +362,40 @@ CREATE INDEX audit_log_category_event_idx ON audit_log (category, event);
 CREATE INDEX audit_log_severity_idx ON audit_log (severity);
 "#;
 
+// Forward-only online return/void mirror. The server stays authoritative for
+// refunds, gaps, and stock; these columns only reproduce its answer locally.
+const RETURN_MIRROR_SCHEMA: &str = r#"
+ALTER TABLE sales ADD COLUMN refunded_amount TEXT NOT NULL DEFAULT '0';
+ALTER TABLE sales ADD COLUMN voided_at TEXT;
+ALTER TABLE sales ADD COLUMN void_reason TEXT;
+ALTER TABLE sales ADD COLUMN returns_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (json_valid(returns_json));
+ALTER TABLE sales ADD COLUMN mirror_refresh_pending INTEGER NOT NULL DEFAULT 0
+    CHECK (mirror_refresh_pending IN (0, 1));
+ALTER TABLE sale_items ADD COLUMN server_item_id TEXT;
+
+CREATE UNIQUE INDEX sale_items_server_item_idx
+    ON sale_items (server_item_id) WHERE server_item_id IS NOT NULL;
+"#;
+
+// A return attempt that is about to call the API, or whose response was lost.
+// The key lets the server replay the same return; the payload lets the POS
+// reject an edited retry instead of reporting the wrong refund as success.
+const PENDING_RETURNS_SCHEMA: &str = r#"
+CREATE TABLE pending_returns (
+    sale_id TEXT PRIMARY KEY NOT NULL
+        REFERENCES sales(client_order_id) ON DELETE CASCADE,
+    client_return_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT;
+"#;
+
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(INITIAL_SCHEMA)])
+    Migrations::new(vec![
+        M::up(INITIAL_SCHEMA),
+        M::up(RETURN_MIRROR_SCHEMA),
+        M::up(PENDING_RETURNS_SCHEMA),
+    ])
 }

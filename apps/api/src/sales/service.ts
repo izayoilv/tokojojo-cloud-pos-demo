@@ -137,6 +137,7 @@ export interface SaleReturnView {
   id: string;
   returnNo: string;
   saleId: string;
+  clientReturnId: string | null;
   createdBy: ContextUser;
   reason: string;
   totalRefund: string;
@@ -1249,11 +1250,12 @@ export async function getSale(
 
   const returnRows = (await client`
     select
-      id, return_no, created_by, reason, total_refund, cash_refund,
-      refund_method, refunded_at, shift_id, created_at
+      id, return_no, client_return_id, created_by, reason, total_refund,
+      cash_refund, refund_method, refunded_at, shift_id, created_at
     from sale_returns where sale_id = ${id} order by created_at, id`) as Array<{
     id: string;
     return_no: string;
+    client_return_id: string | null;
     created_by: string;
     reason: string;
     total_refund: string;
@@ -1293,6 +1295,7 @@ export async function getSale(
       id: row.id,
       returnNo: row.return_no,
       saleId: id,
+      clientReturnId: row.client_return_id,
       createdBy: userRowToContextUser(creator, null),
       reason: row.reason,
       totalRefund: money(row.total_refund),
@@ -1529,6 +1532,29 @@ export async function listReceivables(
   return { items, pageInfo: pageInfo(page, Number(countRow.total)) };
 }
 
+const CLIENT_RETURN_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertClientReturnId(value: string): string {
+  const trimmed = value.trim();
+  if (!CLIENT_RETURN_ID_PATTERN.test(trimmed)) {
+    throw validationFailed("clientReturnId tidak valid.");
+  }
+  return trimmed.toLowerCase();
+}
+
+async function findSaleReturnByClientKey(
+  transaction: DbClient,
+  saleId: string,
+  clientReturnId: string,
+): Promise<string | null> {
+  const [existing] = (await transaction`
+    select id from sale_returns
+    where sale_id = ${saleId} and client_return_id = ${clientReturnId}
+    limit 1`) as Array<{ id: string }>;
+  return existing?.id ?? null;
+}
+
 export async function createSaleReturn(
   context: RequestContext,
   input: {
@@ -1536,25 +1562,40 @@ export async function createSaleReturn(
     reason: string;
     items: Array<{ saleItemId: string; qty: string }>;
     refundMethod?: "CASH" | "QRIS" | "TRANSFER" | "DEBIT" | null;
+    clientReturnId?: string | null;
   },
 ): Promise<SaleReturnView> {
   if (!context.user) throw validationFailed("Pengguna tidak dikenal.");
-  if (!input.reason.trim()) throw validationFailed("Alasan retur wajib diisi.");
-  if (input.items.length === 0)
-    throw validationFailed("Item retur wajib diisi.");
+  const clientReturnId =
+    input.clientReturnId === undefined || input.clientReturnId === null
+      ? null
+      : assertClientReturnId(input.clientReturnId);
 
   const client = await getSqlClient();
   const returnId = await client.begin(async (transaction) => {
     const [sale] = (await transaction`
-      select id, status, user_id, total_amount
+      select id, status, total_amount
       from sales where id = ${input.saleId} for update`) as Array<{
       id: string;
       status: "COMPLETED" | "VOIDED";
-      user_id: string;
       total_amount: string;
     }>;
     if (!sale) throw notFound("Penjualan tidak ditemukan.");
+
+    if (clientReturnId) {
+      const existing = await findSaleReturnByClientKey(
+        transaction,
+        sale.id,
+        clientReturnId,
+      );
+      if (existing) return existing;
+    }
+
     if (sale.status === "VOIDED") throw conflict("Penjualan sudah void.");
+    if (!input.reason.trim())
+      throw validationFailed("Alasan retur wajib diisi.");
+    if (input.items.length === 0)
+      throw validationFailed("Item retur wajib diisi.");
 
     const saleItems = (await transaction`
       select id, product_id, qty, qty_base, unit_price, discount
@@ -1641,18 +1682,10 @@ export async function createSaleReturn(
       if (refundMethod === "CASH") {
         const [shift] = (await transaction`
           select id from cashier_shifts
-          where user_id = ${sale.user_id} and status = 'OPEN'
+          where user_id = ${context.user!.id} and status = 'OPEN'
           order by opened_at desc limit 1`) as Array<{ id: string }>;
-        const fallback = shift
-          ? shift
-          : (
-              (await transaction`
-              select id from cashier_shifts
-              where user_id = ${context.user!.id} and status = 'OPEN'
-              order by opened_at desc limit 1`) as Array<{ id: string }>
-            )[0];
-        if (!fallback) throw apiError("SHIFT_NOT_FOUND");
-        shiftId = fallback.id;
+        if (!shift) throw apiError("SHIFT_NOT_FOUND");
+        shiftId = shift.id;
       }
     }
     if (cashRefund === 0) {
@@ -1660,18 +1693,43 @@ export async function createSaleReturn(
       shiftId = null;
     }
 
-    const [created] = await transaction`
-      insert into sale_returns (
-        return_no, sale_id, created_by, reason, total_refund, cash_refund,
-        refund_method, refunded_at, shift_id
-      )
-      values (
-        ${documentNumber("RET")}, ${sale.id}, ${context.user!.id},
-        ${input.reason.trim()}, ${totalRefund}, ${cashRefund}, ${refundMethod},
-        ${cashRefund > 0 ? new Date().toISOString() : null}::timestamptz,
-        ${shiftId}
-      )
-      returning id, return_no`;
+    const returnNo = documentNumber("RET");
+    const [created] = clientReturnId
+      ? await transaction`
+          insert into sale_returns (
+            return_no, sale_id, client_return_id, created_by, reason,
+            total_refund, cash_refund, refund_method, refunded_at, shift_id
+          )
+          values (
+            ${returnNo}, ${sale.id}, ${clientReturnId}, ${context.user!.id},
+            ${input.reason.trim()}, ${totalRefund}, ${cashRefund},
+            ${refundMethod},
+            ${cashRefund > 0 ? new Date().toISOString() : null}::timestamptz,
+            ${shiftId}
+          )
+          on conflict (sale_id, client_return_id) do nothing
+          returning id, return_no`
+      : await transaction`
+          insert into sale_returns (
+            return_no, sale_id, created_by, reason, total_refund, cash_refund,
+            refund_method, refunded_at, shift_id
+          )
+          values (
+            ${returnNo}, ${sale.id}, ${context.user!.id},
+            ${input.reason.trim()}, ${totalRefund}, ${cashRefund},
+            ${refundMethod},
+            ${cashRefund > 0 ? new Date().toISOString() : null}::timestamptz,
+            ${shiftId}
+          )
+          returning id, return_no`;
+
+    if (!created) {
+      const existing = clientReturnId
+        ? await findSaleReturnByClientKey(transaction, sale.id, clientReturnId)
+        : null;
+      if (!existing) throw conflict("Retur tidak dapat dipulihkan.");
+      return existing;
+    }
 
     const returnProductIds = [
       ...new Set(prepared.map((item) => item.productId)),
@@ -1737,12 +1795,14 @@ async function getSaleReturn(id: string): Promise<SaleReturnView | null> {
   const client = await getSqlClient();
   const [row] = (await client`
     select
-      id, return_no, sale_id, created_by, reason, total_refund, cash_refund,
-      refund_method, refunded_at, shift_id, created_at
+      id, return_no, sale_id, client_return_id, created_by, reason,
+      total_refund, cash_refund, refund_method, refunded_at, shift_id,
+      created_at
     from sale_returns where id = ${id} limit 1`) as Array<{
     id: string;
     return_no: string;
     sale_id: string;
+    client_return_id: string | null;
     created_by: string;
     reason: string;
     total_refund: string;
@@ -1783,6 +1843,7 @@ async function getSaleReturn(id: string): Promise<SaleReturnView | null> {
     id: row.id,
     returnNo: row.return_no,
     saleId: row.sale_id,
+    clientReturnId: row.client_return_id,
     createdBy: userRowToContextUser(creator, null),
     reason: row.reason,
     totalRefund: money(row.total_refund),

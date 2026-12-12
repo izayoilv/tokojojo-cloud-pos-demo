@@ -1,0 +1,11 @@
+mutation VoidSale($id: ID!, $reason: String!) {
+  voidSale(id: $id, reason: $reason) {
+    id
+    invoiceNo
+    status
+    totalAmount
+    voidedAt
+    voidReason
+    receivedAt
+  }
+}

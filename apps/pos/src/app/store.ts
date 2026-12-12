@@ -19,17 +19,22 @@ import type { AuthOutcome } from "../lib/bindings/AuthOutcome";
 import type { CatalogEvent } from "../lib/bindings/CatalogEvent";
 import type { CatalogSyncOutcome } from "../lib/bindings/CatalogSyncOutcome";
 import type { CustomerInputView } from "../lib/bindings/CustomerInputView";
+import type { DiscardPendingReturnView } from "../lib/bindings/DiscardPendingReturnView";
 import type { EnrollmentView } from "../lib/bindings/EnrollmentView";
 import type { LocalSettingsUpdateView } from "../lib/bindings/LocalSettingsUpdateView";
+import type { PendingReturnView } from "../lib/bindings/PendingReturnView";
 import type { PosStateView } from "../lib/bindings/PosStateView";
 import type { PosUserView } from "../lib/bindings/PosUserView";
 import type { ReceiptPrintView } from "../lib/bindings/ReceiptPrintView";
 import type { SaleEvent } from "../lib/bindings/SaleEvent";
 import type { SaleItemRequestView } from "../lib/bindings/SaleItemRequestView";
+import type { SaleMutationOutcome } from "../lib/bindings/SaleMutationOutcome";
 import type { SaleOutcome } from "../lib/bindings/SaleOutcome";
 import type { SalePaymentRequestView } from "../lib/bindings/SalePaymentRequestView";
 import type { SaleRequestView } from "../lib/bindings/SaleRequestView";
+import type { SaleReturnRequestView } from "../lib/bindings/SaleReturnRequestView";
 import type { SalesFilterView } from "../lib/bindings/SalesFilterView";
+import type { SaleView } from "../lib/bindings/SaleView";
 import type { ShiftView } from "../lib/bindings/ShiftView";
 import type { SyncStatusView } from "../lib/bindings/SyncStatusView";
 import type { UnlockOutcome } from "../lib/bindings/UnlockOutcome";
@@ -1606,6 +1611,108 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
     }
   };
 
+  const applySaleView = (view: SaleView) => {
+    const sale = mapSale(view);
+    batch(() => {
+      setSales((current) => [
+        sale,
+        ...current.filter((item) => item.clientOrderId !== sale.clientOrderId),
+      ]);
+      if (receipt()?.clientOrderId === sale.clientOrderId) {
+        setReceipt(sale);
+      }
+    });
+    return sale;
+  };
+
+  const applySaleMutation = (outcome: SaleMutationOutcome) =>
+    applySaleView(outcome.sale);
+
+  const createSaleReturn = async (
+    request: SaleReturnRequestView,
+  ): Promise<SaleMutationOutcome | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const outcome = await ipc.invoke("create_sale_return", { request });
+      applySaleMutation(outcome);
+      await loadProductsInternal().catch(() => undefined);
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pendingReturn = async (
+    saleId: string,
+  ): Promise<PendingReturnView | null> => {
+    try {
+      return await ipc.invoke("pending_return", { saleId });
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const refreshSale = async (saleId: string): Promise<SaleView | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const view = await ipc.invoke("refresh_sale", { saleId });
+      applySaleView(view);
+      await loadProductsInternal().catch(() => undefined);
+      return view;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discardPendingReturn = async (
+    saleId: string,
+  ): Promise<DiscardPendingReturnView | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const outcome = await ipc.invoke("discard_pending_return", { saleId });
+      applySaleView(outcome.sale);
+      await loadProductsInternal().catch(() => undefined);
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const voidSale = async (
+    clientOrderId: string,
+    reason: string,
+  ): Promise<SaleMutationOutcome | null> => {
+    setBusy(true);
+    clearError();
+    try {
+      const outcome = await ipc.invoke("void_sale", {
+        clientOrderId,
+        reason,
+      });
+      applySaleMutation(outcome);
+      await loadProductsInternal().catch(() => undefined);
+      return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const syncNow = async (): Promise<SyncStatusView | null> => {
     if (connection() !== "ONLINE") {
       setError("Sinkronisasi membutuhkan koneksi online.");
@@ -1760,6 +1867,11 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       newTransaction,
       loadReceipt,
       loadSales,
+      createSaleReturn,
+      pendingReturn,
+      refreshSale,
+      discardPendingReturn,
+      voidSale,
       syncNow,
       retryQuarantine,
       syncStatus,

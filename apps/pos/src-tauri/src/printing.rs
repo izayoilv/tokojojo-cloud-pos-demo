@@ -164,6 +164,14 @@ fn render_text(receipt: &Receipt) -> String {
         width,
     );
     push_pair(&mut lines, "TOTAL", &amount(&receipt.total_amount), width);
+    if is_nonzero(&receipt.refunded_amount) {
+        push_pair(
+            &mut lines,
+            "Retur",
+            &discount_amount(&receipt.refunded_amount),
+            width,
+        );
+    }
 
     for payment in &receipt.payments {
         push_pair(
@@ -336,7 +344,15 @@ fn render_html(receipt: &Receipt) -> String {
     push_html_row(&mut html, "Diskon", &discount_amount(&receipt.discount));
     html.push_str("<div class=\"row total\"><span>TOTAL</span><span>");
     html.push_str(&html_text(&amount(&receipt.total_amount)));
-    html.push_str("</span></div>\n</section>\n");
+    html.push_str("</span></div>\n");
+    if is_nonzero(&receipt.refunded_amount) {
+        push_html_row(
+            &mut html,
+            "Retur",
+            &discount_amount(&receipt.refunded_amount),
+        );
+    }
+    html.push_str("</section>\n");
 
     html.push_str("<section class=\"payments\">\n");
     for payment in &receipt.payments {
@@ -644,6 +660,7 @@ mod tests {
             subtotal: "10000".to_owned(),
             discount: "0".to_owned(),
             total_amount: "10000".to_owned(),
+            refunded_amount: "0".to_owned(),
             paid: "10000".to_owned(),
             change: "10000".to_owned(),
             outstanding: None,

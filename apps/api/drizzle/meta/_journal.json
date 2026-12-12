@@ -78,6 +78,13 @@
       "when": 1796494510906,
       "tag": "0010_sale_replay_fingerprint",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797004572250,
+      "tag": "0011_typical_paper_doll",
+      "breakpoints": true
     }
   ]
 }

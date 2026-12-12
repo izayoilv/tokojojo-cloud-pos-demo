@@ -531,6 +531,7 @@ Table "sale_returns" {
   "id" uuid [primary key, not null, default: `uuidv7()`]
   "return_no" text [not null, unique]
   "sale_id" uuid [not null]
+  "client_return_id" text
   "created_by" uuid [not null]
   "reason" text [not null]
   "total_refund" bigint [not null]
@@ -543,6 +544,7 @@ Table "sale_returns" {
   indexes {
     ("sale_id", "created_at") [name: 'sale_returns_sale_id_created_at_idx']
     ("shift_id") [name: 'sale_returns_shift_id_idx']
+    ("sale_id", "client_return_id") [unique, name: 'sale_returns_sale_client_return_id_unique']
   }
 }
 

@@ -48,6 +48,7 @@ pub mod catalog;
 pub mod customers;
 pub mod meta;
 pub mod outbox;
+pub mod returns;
 pub mod sales;
 pub mod settings;
 pub mod shifts;
@@ -65,6 +66,7 @@ pub struct Repositories {
     pub customers: customers::CustomersRepository,
     pub shifts: shifts::ShiftsRepository,
     pub sales: sales::SalesRepository,
+    pub returns: returns::ReturnsRepository,
     pub auth: auth::AuthRepository,
     pub outbox: outbox::OutboxRepository,
     pub meta: meta::MetaRepository,
@@ -80,6 +82,7 @@ impl Repositories {
             customers: customers::CustomersRepository::new(database),
             shifts: shifts::ShiftsRepository::new(database),
             sales: sales::SalesRepository::new(database),
+            returns: returns::ReturnsRepository::new(database),
             auth: auth::AuthRepository::new(database),
             outbox: outbox::OutboxRepository::new(database),
             meta: meta::MetaRepository::new(database),

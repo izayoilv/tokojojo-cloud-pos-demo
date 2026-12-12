@@ -16,7 +16,7 @@ localNo: string,
 /**
  * Server invoice after sync; `None` while the sale is pending.
  */
-invoiceNo: string | null, store: StoreSettings | null, receiptSettings: ReceiptSettingsSnapshot, items: Array<ReceiptItem>, payments: Array<ReceiptPayment>, subtotal: string, discount: string, totalAmount: string, paid: string, change: string,
+invoiceNo: string | null, store: StoreSettings | null, receiptSettings: ReceiptSettingsSnapshot, items: Array<ReceiptItem>, payments: Array<ReceiptPayment>, subtotal: string, discount: string, totalAmount: string, refundedAmount: string, paid: string, change: string,
 /**
  * Receivable remainder for `DEBT` settlements only: `total - paid`.
  */
