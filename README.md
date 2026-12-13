@@ -15,10 +15,11 @@
 Cloud POS demo for TokoJojo: a SolidJS admin dashboard, a Kotlin Android stock app, a
 Tauri + Rust POS, and an Express GraphQL API.
 
-**This repository is in client integration.** The core and Phase 2 PostgreSQL
-schema, migrations, seed, schema tests, the Express/Yoga/Pothos API, and the shared
-GraphQL contract are implemented. Client integration is tracked separately (#8 POS,
-#12 Web, #13 Android).
+**Status:** the API, shared GraphQL contract, production POS (online/offline,
+sync, receipts, returns/voids, Nix package), and full web/Android UIs are
+implemented. Remaining client work is GraphQL/auth integration for web #12 and
+Android #13, plus manual kiosk hardware acceptance. Client integration is tracked
+separately (#12 Web, #13 Android).
 
 ## Stack
 

@@ -232,9 +232,9 @@ fields, offline shift/sale fields, and `stock_opnames.submitted_at`.
 `0006_store_settings_auth_nonces.sql` adds store/receipt settings and the
 single-use auth nonce table.
 
-Issue #7 API slices are complete. Client integration is tracked separately
-(#8 POS, #12 Web, #13 Android); ACL UI beyond the server role enum is also client
-work.
+Issue #7 API slices are complete; POS #8 is complete and returns/voids #69 is
+closed. Client integration is tracked separately (#12 Web, #13 Android); ACL UI
+beyond the server role enum is also client work.
 
 ## Contract implementation notes
 
