@@ -172,7 +172,6 @@ podman-compose -f compose.dev.yaml up -d
 
 pnpm db:migrate
 pnpm db:seed
-pnpm db:seed
 pnpm --filter @tokojojo/api test
 ```
 

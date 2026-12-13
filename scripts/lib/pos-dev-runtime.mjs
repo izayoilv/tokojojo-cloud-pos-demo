@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir, tmpdir as osTmpdir } from "node:os";
-import { join, resolve, win32 } from "node:path";
+import { isAbsolute, join, win32 } from "node:path";
 
 const DIR_NAME = "tokojojo-cloud-pos-demo";
 const DATA_DIR_ENV = "POS_DATA_DIR";
@@ -12,14 +12,13 @@ export function resolveRuntimeDirs(options = {}) {
   const home = options.homedir ?? osHomedir();
   const tmp = options.tmpdir ?? osTmpdir();
   const uid = options.uid ?? process.getuid?.();
-  const pathApi = platform === "win32" ? win32 : { join, resolve };
 
   return {
     dataDir:
-      explicitDir(env[DATA_DIR_ENV], DATA_DIR_ENV, pathApi) ??
+      explicitDir(env[DATA_DIR_ENV], DATA_DIR_ENV, platform) ??
       defaultDataDir(env, platform, home),
     runtimeDir:
-      explicitDir(env[RUNTIME_DIR_ENV], RUNTIME_DIR_ENV, pathApi) ??
+      explicitDir(env[RUNTIME_DIR_ENV], RUNTIME_DIR_ENV, platform) ??
       defaultRuntimeDir(env, platform, tmp, uid),
   };
 }
@@ -35,7 +34,7 @@ export function ensureRuntimeDirs(dirs) {
   return resolved;
 }
 
-function explicitDir(value, variable, pathApi) {
+function explicitDir(value, variable, platform) {
   const explicit = value?.trim();
   if (!explicit) {
     return undefined;
@@ -45,7 +44,10 @@ function explicitDir(value, variable, pathApi) {
       `${variable} must be an absolute path; "~" is not expanded: ${explicit}`,
     );
   }
-  return pathApi.resolve(explicit);
+  if (!(platform === "win32" ? win32.isAbsolute : isAbsolute)(explicit)) {
+    throw new Error(`${variable} must be an absolute path: ${explicit}`);
+  }
+  return explicit;
 }
 
 function defaultDataDir(env, platform, home) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, win32 } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import {
@@ -26,6 +27,14 @@ function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), "pos-dev-credentials-"));
   tempDirs.push(dir);
   return dir;
+}
+
+function seedCredentialFiles(dir, apiBaseUrl = DEFAULT_API_BASE_URL) {
+  writeFileSync(join(dir, PEPPER_FILE), Buffer.alloc(32, 7));
+  writeFileSync(
+    join(dir, CONFIG_FILE),
+    JSON.stringify({ api_base_url: apiBaseUrl }),
+  );
 }
 
 afterEach(() => {
@@ -49,14 +58,19 @@ describe("resolveCredentialsDir", () => {
     assert.equal(dir, "/tmp/explicit-credentials");
   });
 
-  it("resolves a relative POS_DEV_CREDENTIALS_DIR to an absolute path", () => {
-    const dir = resolveCredentialsDir({
-      env: { POS_DEV_CREDENTIALS_DIR: "relative/credentials" },
-      platform: "linux",
-      homedir: "/home/me",
-    });
-
-    assert.equal(dir, resolve("relative/credentials"));
+  it("rejects a relative POS_DEV_CREDENTIALS_DIR", () => {
+    assert.throws(
+      () =>
+        resolveCredentialsDir({
+          env: { POS_DEV_CREDENTIALS_DIR: "relative/credentials" },
+          platform: "linux",
+          homedir: "/home/me",
+        }),
+      (error) =>
+        error instanceof Error &&
+        error.message.includes("POS_DEV_CREDENTIALS_DIR") &&
+        error.message.includes("absolute path"),
+    );
   });
 
   it("rejects a POS_DEV_CREDENTIALS_DIR that starts with a tilde", () => {
@@ -165,6 +179,27 @@ describe("ensureCredentials", () => {
     assert.equal(readFileSync(second.configPath, "utf8"), configBefore);
   });
 
+  it("tightens pre-existing credential files to 0600 on POSIX", () => {
+    if (process.platform === "win32") {
+      return;
+    }
+
+    const dir = makeTempDir();
+    seedCredentialFiles(dir);
+
+    for (const name of [PEPPER_FILE, CONFIG_FILE]) {
+      const path = join(dir, name);
+      chmodSync(path, 0o644);
+      assert.equal(statSync(path).mode & 0o777, 0o644);
+    }
+
+    const result = ensureCredentials(dir);
+
+    assert.deepEqual(result.created, []);
+    assert.equal(statSync(result.pepperPath).mode & 0o777, 0o600);
+    assert.equal(statSync(result.configPath).mode & 0o777, 0o600);
+  });
+
   it("uses POS_DEV_API_BASE_URL for new configs and never rewrites existing ones", () => {
     const dir = makeTempDir();
     const previous = process.env.POS_DEV_API_BASE_URL;
@@ -238,5 +273,50 @@ describe("ensureCredentials", () => {
         error.message.includes(configPath) &&
         error.message.includes("api_base_url"),
     );
+  });
+});
+
+describe("ensureCredentials api_base_url validation", () => {
+  const invalidConfigs = [
+    ["an invalid URL", "not a url", "valid URL"],
+    ["a missing scheme", "localhost:3000/graphql", "http or https"],
+    [
+      "embedded credentials",
+      "http://user:pass@localhost:3000/graphql",
+      "credentials",
+    ],
+    ["a query", "http://localhost:3000/graphql?tenant=1", "query or fragment"],
+    ["a fragment", "http://localhost:3000/graphql#debug", "query or fragment"],
+  ];
+
+  for (const [label, value, expected] of invalidConfigs) {
+    it(`rejects an existing config with ${label}`, () => {
+      const dir = makeTempDir();
+      const configPath = join(dir, CONFIG_FILE);
+      seedCredentialFiles(dir, value);
+
+      assert.throws(
+        () => ensureCredentials(dir),
+        (error) =>
+          error instanceof Error &&
+          error.message.includes(configPath) &&
+          error.message.includes("api_base_url") &&
+          error.message.includes(expected),
+      );
+    });
+  }
+
+  it("rejects an invalid new config before writing any files", () => {
+    const dir = makeTempDir();
+
+    assert.throws(
+      () => ensureCredentials(dir, { apiBaseUrl: "not a url" }),
+      (error) =>
+        error instanceof Error &&
+        error.message.includes("api_base_url") &&
+        error.message.includes("valid URL"),
+    );
+    assert.equal(existsSync(join(dir, PEPPER_FILE)), false);
+    assert.equal(existsSync(join(dir, CONFIG_FILE)), false);
   });
 });

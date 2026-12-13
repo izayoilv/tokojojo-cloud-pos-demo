@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, win32 } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import { ensureRuntimeDirs, resolveRuntimeDirs } from "./pos-dev-runtime.mjs";
@@ -42,20 +42,25 @@ describe("resolveRuntimeDirs", () => {
     });
   });
 
-  it("resolves relative explicit directories to absolute paths", () => {
-    const dirs = resolveRuntimeDirs({
-      env: {
-        POS_DATA_DIR: "relative/data",
-        POS_RUNTIME_DIR: "relative/run",
-      },
-      platform: "linux",
-      homedir: "/home/me",
-      tmpdir: "/tmp",
-      uid: 1000,
-    });
-
-    assert.equal(dirs.dataDir, resolve("relative/data"));
-    assert.equal(dirs.runtimeDir, resolve("relative/run"));
+  it("rejects relative explicit directories", () => {
+    for (const variable of ["POS_DATA_DIR", "POS_RUNTIME_DIR"]) {
+      assert.throws(
+        () =>
+          resolveRuntimeDirs({
+            env: {
+              [variable]: "relative/dir",
+            },
+            platform: "linux",
+            homedir: "/home/me",
+            tmpdir: "/tmp",
+            uid: 1000,
+          }),
+        (error) =>
+          error instanceof Error &&
+          error.message.includes(variable) &&
+          error.message.includes("absolute path"),
+      );
+    }
   });
 
   it("rejects explicit directories that start with a tilde", () => {

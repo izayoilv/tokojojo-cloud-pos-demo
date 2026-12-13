@@ -38,9 +38,10 @@ pnpm --filter @tokojojo/pos test
 cargo check --workspace
 ```
 
-`pnpm dev:pos` bootstraps the debug credentials and runtime directories before
-starting Tauri. The advanced form requires all three variables to point at
-existing writable directories:
+`pnpm dev:pos` provisions the debug credential, data, and runtime directories
+before starting Tauri. `node scripts/dev-pos.mjs --dry-run` provisions the same
+directories, prints their paths, and exits without starting Tauri. The advanced
+form requires all three variables to point at existing writable directories:
 `POS_DEV_CREDENTIALS_DIR=<dir> POS_DATA_DIR=<data> POS_RUNTIME_DIR=<run> pnpm --filter @tokojojo/pos tauri dev`.
 Alternatively run `pnpm dev:pos:credentials` and create/export the data and
 runtime directories yourself. Prefer `pnpm dev:pos`.
@@ -54,9 +55,11 @@ against typed IPC mocks and the calculators.
 Start the API with `pnpm dev:api`; the POS defaults to
 `http://localhost:3000/graphql`.
 
-`pnpm dev:pos` bootstraps the debug credentials and runtime directories, exports
-`POS_DEV_CREDENTIALS_DIR`, `POS_DATA_DIR`, and `POS_RUNTIME_DIR`, and starts
-Tauri. The bootstrap is idempotent and never overwrites existing files.
+`pnpm dev:pos` provisions the debug credential, data, and runtime directories,
+exports `POS_DEV_CREDENTIALS_DIR`, `POS_DATA_DIR`, and `POS_RUNTIME_DIR`, and
+starts Tauri. `node scripts/dev-pos.mjs --dry-run` provisions the same
+directories, prints their paths, and exits without starting Tauri. The bootstrap
+is idempotent and never overwrites existing files.
 
 The default credential directory is
 `${XDG_CONFIG_HOME:-$HOME/.config}/tokojojo-cloud-pos-demo` on WSL/Linux/macOS,
@@ -72,9 +75,10 @@ The debug kiosk paths default to:
   WSL/Linux/macOS, with a `-<uid>` suffix when it falls back to the system temp
   directory; `<tmpdir>\tokojojo-cloud-pos-demo` on native Windows.
 
-Explicit `POS_DATA_DIR` and `POS_RUNTIME_DIR` values are preserved. Release
-builds ignore the debug kiosk overrides and use `/var/lib/tokojojo` and
-`/run/tokojojo`.
+Explicit `POS_DATA_DIR` and `POS_RUNTIME_DIR` values are preserved. The
+credential, data, and runtime directories are created or tightened to `0700`
+(POSIX). Release builds ignore the debug kiosk overrides and use
+`/var/lib/tokojojo` and `/run/tokojojo`.
 
 The credential directory holds two files:
 
@@ -86,12 +90,22 @@ On POSIX the directory mode is `700` and the files are `600`.
 
 `POS_DEV_CREDENTIALS_DIR` overrides the directory, so the existing manual
 workaround path keeps working. `POS_DEV_API_BASE_URL` overrides `api_base_url`
-only when a new config is created; an existing config is left unchanged. If the
-API runs on the Windows host and the POS runs in WSL, use the host address
-reachable from WSL; if both run in WSL, `localhost` works.
+only when a new config is created; an existing config is left unchanged. To
+change an existing config, edit `tokojojo-config` or delete it and run
+`pnpm dev:pos:credentials` (or `pnpm dev:pos`) again.
 
-`POS_DEV_CREDENTIALS_DIR`, `POS_DATA_DIR`, and `POS_RUNTIME_DIR` must be absolute
-paths; `~` is not expanded.
+Plain `http` is accepted only for configs loaded through
+`POS_DEV_CREDENTIALS_DIR` in a debug build; release builds require `https` and
+reject `http` with `CONFIG_INVALID`. If the API runs on the Windows host and the
+POS runs in WSL, create the config with the host address reachable from WSL:
+
+```bash
+POS_DEV_API_BASE_URL=http://<windows-host-ip>:3000/graphql pnpm dev:pos
+```
+
+If both run in WSL, `localhost` works.
+
+All three path variables must be absolute; `~` is not expanded.
 
 `pnpm dev:pos:credentials` creates the files without starting Tauri.
 
@@ -108,8 +122,8 @@ home, `XDG_RUNTIME_DIR`, or the system temp directory.
 2. Check the directories before launching Tauri:
    - `pnpm dev:pos:credentials` prints the credential directory, and
      `tokojojo-device-pepper` is 32 bytes.
-   - `node scripts/dev-pos.mjs --dry-run` prints the credential, data, and
-     runtime paths; all three directories exist and are writable.
+   - `node scripts/dev-pos.mjs --dry-run` provisions and prints the credential,
+     data, and runtime paths; all three directories exist and are writable.
 3. Run `pnpm dev:pos`; the Tauri window starts without credential, storage, or
    heartbeat errors.
 4. Enrollment, admin approval, login, and PIN unlock complete.
