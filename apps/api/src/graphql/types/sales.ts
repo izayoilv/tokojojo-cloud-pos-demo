@@ -145,6 +145,7 @@ const CreateCashFlowInputRef = builder.inputType("CreateCashFlowInput", {
     category: t.field({ type: CashFlowCategoryEnum, required: true }),
     amount: t.string({ required: true }),
     notes: t.string(),
+    clientRequestId: t.id(),
   }),
 });
 

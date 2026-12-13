@@ -22,6 +22,14 @@ import {
 } from "../db/query.ts";
 import type { RequestContext } from "../graphql/context.ts";
 import { conflict, notFound, validationFailed } from "../graphql/errors.ts";
+import {
+  fingerprintMoney,
+  fingerprintQuantity,
+  fingerprintUuid,
+  runWriteRequest,
+  sortFingerprintItems,
+  writeRequestFingerprint,
+} from "../idempotency/write-requests.ts";
 
 export interface PurchaseItemView {
   id: string;
@@ -532,6 +540,43 @@ export async function createPurchaseRecord(
   return purchase.id as string;
 }
 
+function purchaseReplayFingerprint(input: {
+  supplierId: string;
+  supplierInvoiceNo?: string | null;
+  dueDate?: string | null;
+  items: PurchaseLineInput[];
+}): string {
+  return writeRequestFingerprint({
+    supplierId: fingerprintUuid(input.supplierId),
+    supplierInvoiceNo: input.supplierInvoiceNo?.trim() || null,
+    dueDate: input.dueDate?.trim() || null,
+    items: sortFingerprintItems(
+      input.items.map((item) => ({
+        productId: fingerprintUuid(item.productId),
+        productUnitId: fingerprintUuid(item.productUnitId),
+        qty: fingerprintQuantity(item.qty),
+        unitCost: fingerprintMoney(item.unitCost),
+      })),
+    ),
+  });
+}
+
+function purchasePaymentReplayFingerprint(input: {
+  purchaseId: string;
+  amount: string;
+  paymentMethod: "CASH" | "QRIS" | "TRANSFER" | "DEBIT";
+  reference?: string | null;
+  paidAt?: Date | null;
+}): string {
+  return writeRequestFingerprint({
+    purchaseId: fingerprintUuid(input.purchaseId),
+    amount: fingerprintMoney(input.amount),
+    paymentMethod: input.paymentMethod,
+    reference: input.reference?.trim() || null,
+    paidAt: toDate(input.paidAt)?.toISOString() ?? null,
+  });
+}
+
 export async function createPurchase(
   context: RequestContext,
   input: {
@@ -539,12 +584,28 @@ export async function createPurchase(
     supplierInvoiceNo?: string | null;
     dueDate?: string | null;
     items: PurchaseLineInput[];
+    clientRequestId?: string | null;
   },
 ): Promise<PurchaseView> {
   const client = await getSqlClient();
-  const purchaseId = await client.begin((transaction) =>
-    createPurchaseRecord(transaction, context, input),
-  );
+  let purchaseId: string;
+  if (input.clientRequestId != null) {
+    const outcome = await runWriteRequest(
+      context,
+      "createPurchase",
+      input.clientRequestId,
+      purchaseReplayFingerprint(input),
+      async (transaction) => {
+        const id = await createPurchaseRecord(transaction, context, input);
+        return { resultType: "PURCHASE" as const, resultId: id };
+      },
+    );
+    purchaseId = outcome.resultId;
+  } else {
+    purchaseId = await client.begin((transaction) =>
+      createPurchaseRecord(transaction, context, input),
+    );
+  }
   const purchase = await getPurchase(purchaseId);
   if (!purchase) throw notFound("Pembelian tidak ditemukan.");
   return purchase;
@@ -623,6 +684,7 @@ export async function addPurchasePayment(
     paymentMethod: "CASH" | "QRIS" | "TRANSFER" | "DEBIT";
     reference?: string | null;
     paidAt?: Date | null;
+    clientRequestId?: string | null;
   },
 ): Promise<PurchaseView> {
   if (!context.user) throw validationFailed("Pengguna tidak dikenal.");
@@ -632,38 +694,50 @@ export async function addPurchasePayment(
     throw validationFailed("amount harus rupiah bulat lebih dari 0.");
   }
 
+  const write = async (transaction: DbClient) => {
+    const [purchase] = await transaction`
+      select id, status from purchases where id = ${input.purchaseId} for update`;
+    if (!purchase) throw notFound("Pembelian tidak ditemukan.");
+    if (purchase.status !== "OPEN") throw conflict("Pembelian sudah ditutup.");
+
+    const paidAt = input.paidAt ?? new Date();
+    const [payment] = await transaction`
+      insert into purchase_payments (
+        purchase_id, amount, payment_method, reference, paid_at, created_by
+      )
+      values (
+        ${input.purchaseId}, ${amount}, ${input.paymentMethod},
+        ${input.reference ?? null}, ${paidAt.toISOString()}::timestamptz,
+        ${userId}
+      )
+      returning id`;
+
+    await transaction`
+      insert into cash_flows (
+        type, payment_method, category, amount, reference_type,
+        reference_id, source, notes, created_by
+      )
+      values (
+        'OUT', ${input.paymentMethod}, 'PURCHASE', ${amount},
+        'PURCHASE_PAYMENT', ${payment.id}, 'AUTO', ${input.reference ?? null},
+        ${userId}
+      )`;
+    return { resultType: "PURCHASE" as const, resultId: input.purchaseId };
+  };
+
   const client = await getSqlClient();
   try {
-    await client.begin(async (transaction) => {
-      const [purchase] = await transaction`
-        select id, status from purchases where id = ${input.purchaseId} for update`;
-      if (!purchase) throw notFound("Pembelian tidak ditemukan.");
-      if (purchase.status !== "OPEN")
-        throw conflict("Pembelian sudah ditutup.");
-
-      const paidAt = input.paidAt ?? new Date();
-      const [payment] = await transaction`
-        insert into purchase_payments (
-          purchase_id, amount, payment_method, reference, paid_at, created_by
-        )
-        values (
-          ${input.purchaseId}, ${amount}, ${input.paymentMethod},
-          ${input.reference ?? null}, ${paidAt.toISOString()}::timestamptz,
-          ${userId}
-        )
-        returning id`;
-
-      await transaction`
-        insert into cash_flows (
-          type, payment_method, category, amount, reference_type,
-          reference_id, source, notes, created_by
-        )
-        values (
-          'OUT', ${input.paymentMethod}, 'PURCHASE', ${amount},
-          'PURCHASE_PAYMENT', ${payment.id}, 'AUTO', ${input.reference ?? null},
-          ${userId}
-        )`;
-    });
+    if (input.clientRequestId != null) {
+      await runWriteRequest(
+        context,
+        "addPurchasePayment",
+        input.clientRequestId,
+        purchasePaymentReplayFingerprint(input),
+        write,
+      );
+    } else {
+      await client.begin(write);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflict("Pembayaran ini sudah tercatat.");

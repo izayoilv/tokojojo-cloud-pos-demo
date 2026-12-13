@@ -56,6 +56,7 @@ const CreatePurchaseInputRef = builder.inputType("CreatePurchaseInput", {
     supplierInvoiceNo: t.string(),
     dueDate: t.string(),
     items: t.field({ type: [PurchaseItemInputRef], required: true }),
+    clientRequestId: t.id(),
   }),
 });
 
@@ -68,6 +69,7 @@ const AddPurchasePaymentInputRef = builder.inputType(
       paymentMethod: t.field({ type: PaymentMethodEnum, required: true }),
       reference: t.string(),
       paidAt: t.field({ type: "DateTime" }),
+      clientRequestId: t.id(),
     }),
   },
 );

@@ -12,3 +12,4 @@ export * from "./stock.ts";
 export * from "./stock-requests.ts";
 export * from "./suppliers.ts";
 export * from "./sync.ts";
+export * from "./write-requests.ts";

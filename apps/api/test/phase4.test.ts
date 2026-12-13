@@ -2041,3 +2041,181 @@ test("role checks and error codes protect shift and sale operations", async () =
     await server.close();
   }
 });
+
+test("createCashFlow replays its clientRequestId and isolates principals", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const cashier = await createUser("CASHIER");
+  const warehouse = await createUser("WAREHOUSE");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const adminAuth = await webLogin(server, admin);
+    const cashierAuth = await webLogin(server, cashier);
+    const warehouseAuth = await webLogin(server, warehouse);
+    const suffix = randomSuffix();
+    const mutation = `
+      mutation ($input: CreateCashFlowInput!) {
+        createCashFlow(input: $input) {
+          id
+          type
+          category
+          amount
+          source
+          referenceType
+          notes
+        }
+      }
+    `;
+    const flow = async (
+      headers: Record<string, string>,
+      input: Record<string, unknown>,
+    ) =>
+      graphql(server, mutation, {
+        variables: { input },
+        headers,
+      });
+    const countFor = async (notes: string) => {
+      const [row] = await testSql`
+        select count(*)::int as total
+        from cash_flows
+        where source = 'MANUAL' and notes = ${notes}`;
+      return row.total as number;
+    };
+
+    const notes = `replay-${suffix}`;
+    const clientRequestId = crypto.randomUUID();
+    const keyedInput = {
+      clientRequestId,
+      type: "IN",
+      paymentMethod: "CASH",
+      category: "OTHER",
+      amount: "5000",
+      notes,
+    };
+    const first = await flow(ownerAuth.headers, keyedInput);
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstFlow = first.body.data?.createCashFlow as {
+      id: string;
+      type: string;
+      category: string;
+      amount: string;
+      source: string;
+      referenceType: string;
+    };
+    assert.equal(firstFlow.type, "IN");
+    assert.equal(firstFlow.category, "OTHER");
+    assert.equal(firstFlow.amount, "5000");
+    assert.equal(firstFlow.source, "MANUAL");
+    assert.equal(firstFlow.referenceType, "MANUAL");
+
+    const replay = await flow(ownerAuth.headers, keyedInput);
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    assert.equal(
+      (replay.body.data?.createCashFlow as { id: string }).id,
+      firstFlow.id,
+    );
+    assert.equal(await countFor(notes), 1);
+
+    const changed = await flow(ownerAuth.headers, {
+      ...keyedInput,
+      amount: "6000",
+    });
+    assert.equal(errorCode(changed.body), "CONFLICT");
+    assert.equal(await countFor(notes), 1);
+
+    const concurrentNotes = `concurrent-${suffix}`;
+    const concurrentInput = {
+      clientRequestId: crypto.randomUUID(),
+      type: "OUT",
+      paymentMethod: "TRANSFER",
+      category: "EXPENSE",
+      amount: "7000",
+      notes: concurrentNotes,
+    };
+    const concurrent = await Promise.all([
+      flow(ownerAuth.headers, concurrentInput),
+      flow(ownerAuth.headers, concurrentInput),
+    ]);
+    const concurrentFlows = concurrent.map((result) => {
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return result.body.data?.createCashFlow as { id: string };
+    });
+    assert.equal(concurrentFlows[0]?.id, concurrentFlows[1]?.id);
+    assert.equal(await countFor(concurrentNotes), 1);
+
+    const sharedNotes = `shared-${suffix}`;
+    const sharedInput = {
+      clientRequestId: crypto.randomUUID(),
+      type: "IN",
+      paymentMethod: "CASH",
+      category: "CAPITAL",
+      amount: "8000",
+      notes: sharedNotes,
+    };
+    const ownerFlow = await flow(ownerAuth.headers, sharedInput);
+    const adminFlow = await flow(adminAuth.headers, sharedInput);
+    assert.equal(
+      ownerFlow.body.errors,
+      undefined,
+      JSON.stringify(ownerFlow.body),
+    );
+    assert.equal(
+      adminFlow.body.errors,
+      undefined,
+      JSON.stringify(adminFlow.body),
+    );
+    assert.notEqual(
+      (ownerFlow.body.data?.createCashFlow as { id: string }).id,
+      (adminFlow.body.data?.createCashFlow as { id: string }).id,
+    );
+    assert.equal(await countFor(sharedNotes), 2);
+
+    const invalidNotes = `invalid-${suffix}`;
+    const invalid = await flow(ownerAuth.headers, {
+      ...keyedInput,
+      clientRequestId: "not-a-uuid",
+      notes: invalidNotes,
+    });
+    assert.equal(errorCode(invalid.body), "VALIDATION_FAILED");
+    assert.equal(await countFor(invalidNotes), 0);
+
+    const legacyNotes = `legacy-${suffix}`;
+    const legacyInput = {
+      type: "OUT",
+      paymentMethod: "CASH",
+      category: "OTHER",
+      amount: "1000",
+      notes: legacyNotes,
+    };
+    const legacyFirst = await flow(ownerAuth.headers, legacyInput);
+    const legacySecond = await flow(ownerAuth.headers, legacyInput);
+    assert.equal(
+      legacyFirst.body.errors,
+      undefined,
+      JSON.stringify(legacyFirst.body),
+    );
+    assert.equal(
+      legacySecond.body.errors,
+      undefined,
+      JSON.stringify(legacySecond.body),
+    );
+    assert.equal(await countFor(legacyNotes), 2);
+
+    const deniedCashier = await flow(cashierAuth.headers, {
+      ...keyedInput,
+      clientRequestId: crypto.randomUUID(),
+      notes: `denied-cashier-${suffix}`,
+    });
+    assert.equal(errorCode(deniedCashier.body), "FORBIDDEN");
+    const deniedWarehouse = await flow(warehouseAuth.headers, {
+      ...keyedInput,
+      clientRequestId: crypto.randomUUID(),
+      notes: `denied-warehouse-${suffix}`,
+    });
+    assert.equal(errorCode(deniedWarehouse.body), "FORBIDDEN");
+  } finally {
+    await server.close();
+  }
+});
