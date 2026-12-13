@@ -133,6 +133,16 @@ VITE_DATA_SOURCE=mock pnpm --filter @tokojojo/web dev
 The mock remains until #42 is resolved. Removing it is a separate decision and
 is not part of this slice.
 
+## List pagination limit
+
+List queries load every page sequentially, capped at 20 pages × 100 = 2,000
+rows. `complete()` throws instead of showing partial data when the cap is
+reached or a page repeats. This affects products (with stock balances),
+customers, suppliers (with payables), purchases, payables, sales, receivables,
+movements, transfers, opnames, cash flows, users, audit events, and devices.
+Treat this as a pre-production limit: add server-side range filters or paging
+UI before production.
+
 ## GraphQL code generation
 
 Operations live in `packages/graphql/operations/web/` and are generated from the
