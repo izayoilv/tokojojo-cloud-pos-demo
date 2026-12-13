@@ -46,10 +46,18 @@ fun validatedReleaseApiBaseUrl(): String {
     return value.trimEnd('/')
 }
 
-val releaseRequested =
-    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 val releaseApiBaseUrl =
-    if (releaseRequested) validatedReleaseApiBaseUrl() else "https://api.tokojojo.example"
+    if (providers.gradleProperty("TOKOJOJO_API_BASE_URL").isPresent) {
+        validatedReleaseApiBaseUrl()
+    } else {
+        "https://api.tokojojo.example"
+    }
+
+gradle.taskGraph.whenReady {
+    if (hasTask(":app:generateReleaseBuildConfig")) {
+        validatedReleaseApiBaseUrl()
+    }
+}
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
