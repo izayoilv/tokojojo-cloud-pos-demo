@@ -413,6 +413,10 @@ export function keyedClientRequestId(
   return id;
 }
 
+export function releaseKeyedIntent(operation: string, payload: unknown): void {
+  keyedIntents.delete(`${operation}:${canonicalJson(payload)}`);
+}
+
 export function resetKeyedIntents(): void {
   keyedIntents.clear();
 }

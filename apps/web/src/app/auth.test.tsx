@@ -3,6 +3,7 @@ import { QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { keyedClientRequestId } from "../data/mutations";
 import { queryKeys } from "../data/queryKeys";
 import {
   graphqlData,
@@ -299,5 +300,18 @@ describe("logout", () => {
     expect(stub.calls.some((request) => operation(request) === "Logout")).toBe(
       false,
     );
+  });
+
+  it("resets keyed intents on logout", async () => {
+    stub = stubFetch(() => graphqlFailure("UNAUTHENTICATED"));
+    mount();
+    await waitUntilReady();
+
+    const payload = { items: [{ productId: "prd-1", qty: "1.000" }] };
+    const before = keyedClientRequestId("createTransfer", payload);
+    await auth!.logout();
+    const after = keyedClientRequestId("createTransfer", payload);
+
+    expect(after).not.toBe(before);
   });
 });

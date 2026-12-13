@@ -310,14 +310,17 @@ describe("mutation transport", () => {
 });
 
 describe("keyed stock writes", () => {
-  it("reuses one UUID for an identical retry and changes it with the payload", async () => {
-    stub = stubFetch((request) =>
-      operation(request) === "WebCreateTransfer"
-        ? graphqlData({ createTransfer: transferNode })
-        : (() => {
-            throw new Error(`unexpected ${operation(request)}`);
-          })(),
-    );
+  it("reuses one UUID for an identical retry after failure and changes it with the payload", async () => {
+    let attempt = 0;
+    stub = stubFetch((request) => {
+      if (operation(request) !== "WebCreateTransfer") {
+        throw new Error(`unexpected ${operation(request)}`);
+      }
+      attempt += 1;
+      return attempt === 1
+        ? jsonResponse({ message: "boom" }, 503)
+        : graphqlData({ createTransfer: transferNode });
+    });
 
     const api = repository();
     const item = {
@@ -328,7 +331,9 @@ describe("keyed stock writes", () => {
       quantity: 1,
     };
 
-    await api.createTransfer("WH-BACK", "STORE-FRONT", [item]);
+    await api
+      .createTransfer("WH-BACK", "STORE-FRONT", [item])
+      .catch(() => undefined);
     await api.createTransfer("WH-BACK", "STORE-FRONT", [item]);
     await api.createTransfer("WH-BACK", "STORE-FRONT", [
       { ...item, quantity: 2 },
@@ -346,6 +351,61 @@ describe("keyed stock writes", () => {
     };
     expect(firstInput.items[0]?.qty).toBe("1.000");
     expect(stub.calls[0]?.headers.get("x-csrf-token")).toBe("csrf-test");
+  });
+
+  it("releases the key after a successful transfer", async () => {
+    stub = stubFetch(() => graphqlData({ createTransfer: transferNode }));
+    const api = repository();
+    const item = {
+      productId: "prd-1",
+      productName: "Beras",
+      productUnitId: "unit-1",
+      unit: "Kilogram",
+      quantity: 1,
+    };
+
+    await api.createTransfer("WH-BACK", "STORE-FRONT", [item]);
+    await api.createTransfer("WH-BACK", "STORE-FRONT", [item]);
+
+    const ids = stub.calls.map(
+      (call) =>
+        (call.body?.variables?.input as { clientRequestId: string })
+          .clientRequestId,
+    );
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it("releases the create key after a successful opname create", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateOpname":
+          return graphqlData({ createOpname: opnameNode });
+        case "WebSubmitOpname":
+          return graphqlData({
+            submitOpname: { ...opnameNode, status: "PENDING" },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    await repository().createOpname({
+      location: "STORE-FRONT",
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    });
+    await repository().createOpname({
+      location: "STORE-FRONT",
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    });
+
+    const ids = stub.calls
+      .filter((call) => operation(call) === "WebCreateOpname")
+      .map(
+        (call) =>
+          (call.body?.variables?.input as { clientRequestId: string })
+            .clientRequestId,
+      );
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   it("keeps the same id after CONFLICT and never retries by itself", async () => {

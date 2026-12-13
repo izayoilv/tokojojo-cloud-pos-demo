@@ -170,6 +170,7 @@ import {
   moneyString,
   quantityString,
   refundMethodToApi,
+  releaseKeyedIntent,
 } from "./mutations";
 import type { Repository } from "./repository";
 import type {
@@ -1051,6 +1052,7 @@ export function createApiRepository(): Repository {
           input,
         }),
       );
+      releaseKeyedIntent("createTransfer", canonical);
       return mapTransfer(data.createTransfer);
     },
 
@@ -1094,6 +1096,7 @@ export function createApiRepository(): Repository {
           input: createInput,
         }),
       );
+      releaseKeyedIntent("createOpname", canonical);
 
       try {
         const submitted = await runMutation(() =>

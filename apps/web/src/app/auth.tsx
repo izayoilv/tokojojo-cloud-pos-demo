@@ -20,6 +20,7 @@ import {
   AppError,
   isSessionError,
 } from "../data/graphql/errors";
+import { resetKeyedIntents } from "../data/mutations";
 import { repository } from "../data/repository";
 import type { User } from "../data/types";
 import { isMockDataSource } from "./dataSource";
@@ -66,6 +67,7 @@ export function expireAuthSession(code: SessionNoticeCode): void {
   setUser(null);
   setReady(true);
   setNotice(APP_ERROR_MESSAGES[code]);
+  resetKeyedIntents();
   redirectToLogin();
 }
 
@@ -141,6 +143,7 @@ export function AuthProvider(props: { children: JSX.Element }) {
         setUser(null);
         setNotice(null);
         queryClient.clear();
+        resetKeyedIntents();
       }
     },
   };
