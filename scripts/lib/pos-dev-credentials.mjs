@@ -1,13 +1,7 @@
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
-import { join, win32 } from "node:path";
+import { join, resolve, win32 } from "node:path";
 
 export const PEPPER_FILE = "tokojojo-device-pepper";
 export const CONFIG_FILE = "tokojojo-config";
@@ -23,7 +17,12 @@ export function resolveCredentialsDir(options = {}) {
 
   const explicit = env.POS_DEV_CREDENTIALS_DIR?.trim();
   if (explicit) {
-    return explicit;
+    if (explicit.startsWith("~")) {
+      throw new Error(
+        `POS_DEV_CREDENTIALS_DIR must be an absolute path; "~" is not expanded: ${explicit}`,
+      );
+    }
+    return (platform === "win32" ? win32.resolve : resolve)(explicit);
   }
 
   if (platform === "win32") {
@@ -49,11 +48,7 @@ export function ensureCredentials(dir, options = {}) {
   const configPath = join(dir, CONFIG_FILE);
   const created = [];
 
-  if (!existsSync(pepperPath)) {
-    writeFileSync(pepperPath, randomBytes(PEPPER_BYTES), {
-      flag: "wx",
-      mode: 0o600,
-    });
+  if (writeNewFile(pepperPath, randomBytes(PEPPER_BYTES))) {
     created.push(PEPPER_FILE);
   }
 
@@ -64,11 +59,7 @@ export function ensureCredentials(dir, options = {}) {
     );
   }
 
-  if (!existsSync(configPath)) {
-    writeFileSync(configPath, JSON.stringify({ api_base_url: apiBaseUrl }), {
-      flag: "wx",
-      mode: 0o600,
-    });
+  if (writeNewFile(configPath, JSON.stringify({ api_base_url: apiBaseUrl }))) {
     created.push(CONFIG_FILE);
   }
 
@@ -87,6 +78,18 @@ export function ensureCredentials(dir, options = {}) {
   }
 
   return { dir, pepperPath, configPath, created };
+}
+
+function writeNewFile(path, contents) {
+  try {
+    writeFileSync(path, contents, { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (error) {
+    if (error?.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  }
 }
 
 function tightenDirectoryMode(dir) {

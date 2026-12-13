@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -7,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
 import {
@@ -45,6 +47,29 @@ describe("resolveCredentialsDir", () => {
     });
 
     assert.equal(dir, "/tmp/explicit-credentials");
+  });
+
+  it("resolves a relative POS_DEV_CREDENTIALS_DIR to an absolute path", () => {
+    const dir = resolveCredentialsDir({
+      env: { POS_DEV_CREDENTIALS_DIR: "relative/credentials" },
+      platform: "linux",
+      homedir: "/home/me",
+    });
+
+    assert.equal(dir, resolve("relative/credentials"));
+  });
+
+  it("rejects a POS_DEV_CREDENTIALS_DIR that starts with a tilde", () => {
+    assert.throws(
+      () =>
+        resolveCredentialsDir({
+          env: { POS_DEV_CREDENTIALS_DIR: "~/credentials" },
+          platform: "linux",
+          homedir: "/home/me",
+        }),
+      (error) =>
+        error instanceof Error && error.message.includes("absolute path"),
+    );
   });
 
   it("uses XDG_CONFIG_HOME on Linux", () => {
@@ -87,23 +112,41 @@ describe("resolveCredentialsDir", () => {
 
 describe("ensureCredentials", () => {
   it("creates a 32-byte pepper and default config on first bootstrap", () => {
-    const dir = makeTempDir();
-
-    const result = ensureCredentials(dir);
-
-    assert.equal(result.dir, dir);
-    assert.equal(result.pepperPath, join(dir, PEPPER_FILE));
-    assert.equal(result.configPath, join(dir, CONFIG_FILE));
-    assert.deepEqual(result.created, [PEPPER_FILE, CONFIG_FILE]);
-    assert.equal(readFileSync(result.pepperPath).length, 32);
-    assert.deepEqual(JSON.parse(readFileSync(result.configPath, "utf8")), {
-      api_base_url: DEFAULT_API_BASE_URL,
-    });
+    const previousBaseUrl = process.env.POS_DEV_API_BASE_URL;
+    const parent = makeTempDir();
+    const dir = join(parent, "credentials");
 
     if (process.platform !== "win32") {
-      assert.equal(statSync(dir).mode & 0o777, 0o700);
-      assert.equal(statSync(result.pepperPath).mode & 0o777, 0o600);
-      assert.equal(statSync(result.configPath).mode & 0o777, 0o600);
+      mkdirSync(dir, { mode: 0o755 });
+      chmodSync(dir, 0o755);
+      assert.equal(statSync(dir).mode & 0o777, 0o755);
+    }
+
+    try {
+      delete process.env.POS_DEV_API_BASE_URL;
+
+      const result = ensureCredentials(dir);
+
+      assert.equal(result.dir, dir);
+      assert.equal(result.pepperPath, join(dir, PEPPER_FILE));
+      assert.equal(result.configPath, join(dir, CONFIG_FILE));
+      assert.deepEqual(result.created, [PEPPER_FILE, CONFIG_FILE]);
+      assert.equal(readFileSync(result.pepperPath).length, 32);
+      assert.deepEqual(JSON.parse(readFileSync(result.configPath, "utf8")), {
+        api_base_url: DEFAULT_API_BASE_URL,
+      });
+
+      if (process.platform !== "win32") {
+        assert.equal(statSync(dir).mode & 0o777, 0o700);
+        assert.equal(statSync(result.pepperPath).mode & 0o777, 0o600);
+        assert.equal(statSync(result.configPath).mode & 0o777, 0o600);
+      }
+    } finally {
+      if (previousBaseUrl === undefined) {
+        delete process.env.POS_DEV_API_BASE_URL;
+      } else {
+        process.env.POS_DEV_API_BASE_URL = previousBaseUrl;
+      }
     }
   });
 
