@@ -35,9 +35,40 @@ const NULLABLE_SERVER_FIELDS = (() => {
   }
   return [...names].sort((left, right) => right.length - left.length);
 })();
+const NON_NULL_FIELD_NAMES = (() => {
+  const names = new Set<string>();
+  for (const type of Object.values(SCHEMA.getTypeMap())) {
+    if (!isObjectType(type) || type.name.startsWith("__")) continue;
+    for (const field of Object.values(type.getFields())) {
+      if (isNonNullType(field.type)) names.add(field.name);
+    }
+  }
+  return names;
+})();
+
+const NULLABLE_ONLY_FIELDS = NULLABLE_SERVER_FIELDS.filter(
+  (name) => !NON_NULL_FIELD_NAMES.has(name),
+);
+
 const NULLABLE_ZERO = new RegExp(
   `\\b(?:${NULLABLE_SERVER_FIELDS.join("|")})\\b\\s*(?:\\?\\?|\\|\\|)\\s*(?:0(?:\\.0+)?n?|["']0(?:\\.0+)?["'])(?![.\\d])`,
 );
+
+const CONVERSION_FUNCTIONS = [
+  "decimalToNumber",
+  "decimalToScaled",
+  "moneyToNumber",
+  "moneyToScaled",
+  "percentToNumber",
+  "quantityToNumber",
+  "quantityToScaled",
+];
+
+const NULLABLE_CONVERSION = new RegExp(
+  `\\b(?:${CONVERSION_FUNCTIONS.join("|")})\\([^\\n)]*\\b(?:${NULLABLE_ONLY_FIELDS.join("|")})\\b`,
+);
+
+const NULL_GUARD = /(?:===|!==)\s*null\b|\?\?/;
 
 const MOCK_ONLY_FILES = new Set([
   "data/mock/mock.ts",
@@ -131,13 +162,22 @@ function guardHits(file: string, lines: string[]): string[] {
 
   lines.forEach((line, index) => {
     const isNullableZero = NULLABLE_ZERO.test(line);
-    if (!BANNED.test(line) && !MONEY_ARITH.test(line) && !isNullableZero) {
+    const isNullableConversion =
+      NULLABLE_CONVERSION.test(line) && !NULL_GUARD.test(line);
+    if (
+      !BANNED.test(line) &&
+      !MONEY_ARITH.test(line) &&
+      !isNullableZero &&
+      !isNullableConversion
+    ) {
       return;
     }
     const functionName = functionNameAt(lines, index);
     if (isAllowed(file, functionName)) return;
     hits.push(
-      `${file}:${index + 1} in ${functionName}: ${line.trim()}${isNullableZero ? " [nullable zero]" : ""}`,
+      `${file}:${index + 1} in ${functionName}: ${line.trim()}${
+        isNullableZero ? " [nullable zero]" : ""
+      }${isNullableConversion ? " [nullable conversion]" : ""}`,
     );
   });
 
@@ -168,6 +208,28 @@ describe("money/quantity float guard", () => {
     expect(hits).toEqual([
       "features/injected.ts:2 in load: return payload.marginPercent ?? 0; [nullable zero]",
     ]);
+  });
+
+  it("flags a nullable SDL field passed directly to a decimal helper", () => {
+    const hits = guardHits("features/injected.ts", [
+      "function load(summary: DashboardSummary) {",
+      "  return moneyToNumber(summary.marginPercent);",
+      "}",
+    ]);
+
+    expect(hits).toEqual([
+      "features/injected.ts:2 in load: return moneyToNumber(summary.marginPercent); [nullable conversion]",
+    ]);
+  });
+
+  it("does not flag a nullable conversion protected by an explicit null check", () => {
+    const hits = guardHits("features/injected.ts", [
+      "function load(summary: DashboardSummary) {",
+      "  return summary.marginPercent === null ? null : moneyToNumber(summary.marginPercent);",
+      "}",
+    ]);
+
+    expect(hits).toEqual([]);
   });
 
   it("flags Product.avgCost and StockBalance.minQty coerced to zero", () => {
