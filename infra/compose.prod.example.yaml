@@ -61,9 +61,12 @@ services:
       PASETO_ACTIVE_PUBLIC_KEY: ${PASETO_ACTIVE_PUBLIC_KEY:?set PASETO_ACTIVE_PUBLIC_KEY}
       PASETO_PREVIOUS_KID: ${PASETO_PREVIOUS_KID:-}
       PASETO_PREVIOUS_PUBLIC_KEY: ${PASETO_PREVIOUS_PUBLIC_KEY:-}
-      # Caddy reaches the API over the app network. Keep this equal to the app
-      # subnet so the API trusts only Caddy's forwarded headers.
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.0.0/24}
+      # Caddy reaches the API over the app network. The default follows the app
+      # subnet so the API trusts only Caddy's forwarded headers. If
+      # TRUSTED_PROXIES is set explicitly, it must still include the app subnet;
+      # otherwise forwarded-IP trust is silently disabled and every client
+      # shares Caddy's IP in the rate limiters.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${APP_SUBNET:-172.30.0.0/24}}
       # Same-origin web traffic does not need CORS. Keep empty in production.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       JSON_BODY_LIMIT: ${JSON_BODY_LIMIT:-1mb}

@@ -140,7 +140,7 @@ deployment is reachable.
 | `SITE_ADDRESS`               | Caddy   | yes      | `https://dashboard.example.com` for direct TLS, or `http://...` behind TLS termination. Never leave the local default in production.                                    |
 | `API_UPSTREAM`               | Caddy   | yes      | Private API address, for example `api:3000`. Never the public API host.                                                                                                 |
 | `WEB_ROOT`                   | Caddy   | no       | Built web bundle path; default `/srv/web`.                                                                                                                              |
-| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | CIDR(s) of the tunnel connector/load balancer. The default trusts nobody.                                                                                               |
+| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | CIDR(s) of the tunnel connector/load balancer. The default trusts nobody; with the tunnel profile, cover `EDGE_SUBNET`.                                                 |
 | `CADDY_IMAGE`                | Compose | no       | Caddy image; default `caddy:2.11.9-alpine`. Operators may pin the index digest `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0`.               |
 | `CADDY_BIND_ADDRESS`         | Compose | no       | Host bind for Caddy; default `127.0.0.1`. Use `0.0.0.0` only for direct public TLS.                                                                                     |
 | `CADDY_HTTP_PORT`            | Compose | no       | Host HTTP port; default `8080`.                                                                                                                                         |
@@ -159,11 +159,11 @@ deployment is reachable.
 | `PASETO_ACTIVE_PUBLIC_KEY`   | API     | yes      | Matching base64url raw 32-byte public key.                                                                                                                              |
 | `PASETO_PREVIOUS_KID`        | API     | rotation | Previous key id while old tokens are still valid.                                                                                                                       |
 | `PASETO_PREVIOUS_PUBLIC_KEY` | API     | rotation | Previous public key only; never keep an old private key here.                                                                                                           |
-| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR, default `172.30.0.0/24` in the example.                                                                                                       |
+| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR; defaults to `APP_SUBNET`. An explicit value must still include the app subnet.                                                                |
 | `CORS_ORIGINS`               | API     | no       | Leave empty for same-origin web.                                                                                                                                        |
 | `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                                                           |
 | `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                                                      |
-| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                                                          |
+| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`. Also the default source for `TRUSTED_PROXIES`.                                                                           |
 | `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required even when the tunnel profile is off, passed as the connector's `TUNNEL_TOKEN` environment, not argv.                                      |
 | `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; default `cloudflare/cloudflared:2026.12.0`. May pin index digest `sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254`. |
 
@@ -218,9 +218,17 @@ entry, otherwise the socket address. Caddy must overwrite both headers, never
 append a client-supplied value. The Caddyfile does this with `{client_ip}` and
 `header_up`; the API's own trusted list contains only Caddy's app-network CIDR.
 
+The compose example defaults `TRUSTED_PROXIES` to `${APP_SUBNET}`. Keep the
+API's list equal to, or a superset of, the app subnet that contains Caddy. A
+mismatch fails closed for header trust: forwarded headers are ignored and every
+client shares Caddy's socket address in the rate limiters. An explicit
+`TRUSTED_PROXIES` override is the operator's responsibility.
+
 If Caddy is directly exposed to the internet, leave `TRUSTED_PROXY_CIDRS` at the
 no-trust sentinel. Only trust the connector/load-balancer CIDR when Caddy is not
-reachable around it.
+reachable around it. When the tunnel profile is enabled, `TRUSTED_PROXY_CIDRS`
+must cover `EDGE_SUBNET`; that second coupling stays manual because the default
+sentinel intentionally trusts nobody for direct exposure.
 
 ## Verification checklist
 
