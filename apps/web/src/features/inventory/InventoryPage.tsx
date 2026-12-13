@@ -18,7 +18,6 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
-import { canViewCost } from "../../app/rbac";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import {
@@ -46,10 +45,6 @@ const movementLabels: Record<string, string> = {
 
 export function InventoryPage() {
   const auth = useAuth();
-  const canSeeCost = () => {
-    const role = auth.user()?.role;
-    return role ? canViewCost(role) : false;
-  };
   const [tab, setTab] = createSignal<InventoryTab>("STOK");
   const [search, setSearch] = createSignal("");
   const [location, setLocation] = createSignal("SEMUA");
@@ -281,9 +276,6 @@ export function InventoryPage() {
                           <Th align="right">Total</Th>
                           <Th align="right">Minimum</Th>
                           <Th>Status</Th>
-                          <Show when={canSeeCost()}>
-                            <Th align="right">Nilai HPP</Th>
-                          </Show>
                         </tr>
                       </thead>
                       <tbody>
@@ -322,9 +314,6 @@ export function InventoryPage() {
                                       : "Aman"}
                                 </Badge>
                               </Td>
-                              <Show when={canSeeCost()}>
-                                <Td align="right">—</Td>
-                              </Show>
                             </tr>
                           )}
                         </For>
