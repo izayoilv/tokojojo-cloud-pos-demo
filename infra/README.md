@@ -124,8 +124,11 @@ relabeling.
 `node infra/check-csp-hash.mjs` recomputes the SHA-256 hash of every inline
 script in `apps/web/index.html` and compares it with the CSP in `Caddyfile`.
 Run it after changing the theme bootstrap; otherwise that script is blocked in
-production without an obvious application error. CI wiring is tracked
-separately, outside the workflow changes allowed in this PR.
+production without an obvious application error. The checker does not run in CI
+yet: `.github/workflows/ci.yml` has no `infra` path filter and none of its
+existing jobs watch `infra/**` or `apps/web/index.html`, so an infra-only pull
+request skips every job. Wiring it needs a dedicated filter and job as a
+follow-up.
 
 Apply database migrations as a one-off task before the first API start; this
 example does not run them automatically. Seeding is refused by default in
@@ -197,11 +200,14 @@ PASETO_ACTIVE_PUBLIC_KEY=CHANGE_ME_BEFORE_DEPLOY
 CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_BEFORE_DEPLOY
 ```
 
-`podman-compose -f infra/compose.prod.example.yaml config` must fail with a clear
-`set ... before starting` message while any required secret is unset. Setting
-every value to a placeholder only proves interpolation; replace the placeholders
-before starting the stack. The example does not read the development values in
-the repository-root `.env.example`.
+`podman-compose -f infra/compose.prod.example.yaml config` fails while any
+required secret is unset. With podman-compose 1.6.0 this surfaces as a Python
+traceback whose final line is
+`ValueError: required variable <NAME> is missing a value: <message>`; the
+`set ... before starting` text is at the end of that line, not a clean
+standalone error. Setting every value to a placeholder only proves
+interpolation; replace the placeholders before starting the stack. The example
+does not read the development values in the repository-root `.env.example`.
 
 ## TRUSTED_PROXIES limits
 
