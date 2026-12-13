@@ -84,48 +84,6 @@ const saleReturnNode = {
   ],
 };
 
-const saleNode = (overrides: Record<string, unknown> = {}) => ({
-  id: "sale-1",
-  invoiceNo: "INV-1",
-  createdAt: "2026-12-08T01:00:00Z",
-  status: "COMPLETED",
-  settlementMethod: "CASH",
-  paymentStatus: "PAID",
-  subtotal: "22500.00",
-  discount: "0.00",
-  totalAmount: "22500.00",
-  paid: "22500.00",
-  outstanding: "0.00",
-  user: { id: "usr-1", name: "Kasir" },
-  device: { id: "dev-1", name: "POS-1" },
-  items: [
-    {
-      id: "si-1",
-      productId: "prd-1",
-      productName: "Beras",
-      productUnitId: "unit-base",
-      qty: "1.500",
-      qtyBase: "1.500",
-      unitName: "Kilogram",
-      unitPrice: "15000.00",
-      discount: "0.00",
-      subtotal: "22500.00",
-    },
-  ],
-  returns: [],
-  payments: [
-    {
-      id: "pay-1",
-      method: "CASH",
-      amount: "22500.00",
-      cashReceived: "30000.00",
-      change: "7500.00",
-      paidAt: "2026-12-08T01:00:00Z",
-    },
-  ],
-  ...overrides,
-});
-
 const transferNode = {
   id: "trf-1",
   transferNo: "TRF-1",
@@ -910,69 +868,6 @@ describe("sale returns", () => {
       unknown
     >;
     expect(input.refundMethod).toBeNull();
-  });
-
-  it("loads the sale, creates the return, then reloads the updated sale", async () => {
-    let salesReads = 0;
-    stub = stubFetch((request) => {
-      if (operation(request) === "WebSales") {
-        salesReads += 1;
-        return graphqlData({
-          sales: {
-            pageInfo: { ...emptyPage, total: 1 },
-            items:
-              salesReads === 1
-                ? [saleNode()]
-                : [
-                    saleNode({
-                      returns: [
-                        {
-                          id: "ret-1",
-                          returnNo: "RET-1",
-                          items: [
-                            {
-                              id: "ri-1",
-                              saleItemId: "si-1",
-                              qty: "1.000",
-                              qtyBase: "1.000",
-                              refundAmount: "15000.00",
-                            },
-                          ],
-                        },
-                      ],
-                    }),
-                  ],
-          },
-        });
-      }
-      if (operation(request) === "WebCreateSaleReturn") {
-        return graphqlData({ createSaleReturn: saleReturnNode });
-      }
-      throw new Error(`unexpected ${operation(request)}`);
-    });
-
-    const updated = await repository().returnSale(
-      "sale-1",
-      [{ productId: "prd-1", quantity: 1 }],
-      "Rusak",
-    );
-
-    expect(updated.status).toBe("PARTIAL_RETURN");
-    expect(updated.items[0]).toMatchObject({
-      returned: 1,
-      remainingQuantity: 0.5,
-    });
-    const input = stub.calls.find(
-      (call) => operation(call) === "WebCreateSaleReturn",
-    )?.body?.variables?.input as {
-      items: Array<{ saleItemId: string; qty: string }>;
-    };
-    expect(input.items).toEqual([{ saleItemId: "si-1", qty: "1.000" }]);
-    expect(stub.calls.map(operation)).toEqual([
-      "WebSales",
-      "WebCreateSaleReturn",
-      "WebSales",
-    ]);
   });
 });
 

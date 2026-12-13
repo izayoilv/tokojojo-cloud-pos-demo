@@ -985,25 +985,6 @@ export function createApiRepository(): Repository {
       };
     },
 
-    async returnSale(id, returns, reason) {
-      const sales = await api.listSales!();
-      const sale = sales.find((entry) => entry.id === id);
-      if (!sale) throw new Error("Transaksi tidak ditemukan.");
-      const items = returns.map((entry) => {
-        const item = sale.items.find(
-          (candidate) => candidate.productId === entry.productId,
-        );
-        if (!item)
-          throw new Error("Produk retur tidak ada pada transaksi ini.");
-        return { saleItemId: item.id, qty: quantityString(entry.quantity) };
-      });
-      await api.createSaleReturn!({ saleId: id, items, reason });
-      const refreshed = await api.listSales!();
-      const updated = refreshed.find((entry) => entry.id === id);
-      if (!updated) throw new Error("Transaksi tidak ditemukan.");
-      return updated;
-    },
-
     async voidSale(id: string, reason: string): Promise<Sale> {
       const data = await runMutation(() =>
         requestGraphQL<WebVoidSaleMutation>(WebVoidSaleDocument, {

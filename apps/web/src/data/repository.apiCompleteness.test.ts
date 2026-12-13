@@ -15,7 +15,6 @@ const REPOSITORY_METHODS = [
   "saveProduct",
   "setProductActive",
   "listSales",
-  "returnSale",
   "voidSale",
   "createSaleReturn",
   "listCustomers",

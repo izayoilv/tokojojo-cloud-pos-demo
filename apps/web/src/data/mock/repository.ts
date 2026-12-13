@@ -148,6 +148,127 @@ function syncSupplierPayable(supplierName: string): void {
   ];
 }
 
+async function applySaleReturn(
+  id: string,
+  returns: Array<{ productId: string; quantity: number }>,
+  reason: string,
+): Promise<Sale> {
+  await delay();
+  const sale = localSales.find((item) => item.id === id);
+
+  if (!sale) {
+    throw new Error("Transaksi tidak ditemukan.");
+  }
+
+  if (sale.status === "VOIDED" || sale.status === "RETURNED") {
+    throw new Error("Transaksi ini tidak dapat diretur.");
+  }
+
+  if (!reason.trim()) {
+    throw new Error("Alasan retur wajib diisi.");
+  }
+
+  if (returns.length === 0) {
+    throw new Error("Pilih minimal satu barang untuk diretur.");
+  }
+
+  if (new Set(returns.map((item) => item.productId)).size !== returns.length) {
+    throw new Error("Produk retur tidak boleh duplikat.");
+  }
+
+  for (const request of returns) {
+    if (!sale.items.some((item) => item.productId === request.productId)) {
+      throw new Error("Produk retur tidak ada pada transaksi ini.");
+    }
+  }
+
+  let refund = 0;
+  const nextItems = sale.items.map((item) => {
+    const request = returns.find((entry) => entry.productId === item.productId);
+
+    if (!request) return item;
+
+    const remaining = item.quantity - item.returned;
+
+    if (
+      !Number.isInteger(request.quantity) ||
+      request.quantity <= 0 ||
+      request.quantity > remaining
+    ) {
+      throw new Error(
+        `Jumlah retur ${item.name} melebihi jumlah yang tersisa.`,
+      );
+    }
+
+    refund += request.quantity * (item.price - item.discount);
+
+    return { ...item, returned: item.returned + request.quantity };
+  });
+  const fullyReturned = nextItems.every(
+    (item) => item.returned >= item.quantity,
+  );
+  const updated: Sale = {
+    ...sale,
+    items: nextItems,
+    status: fullyReturned ? "RETURNED" : "PARTIAL_RETURN",
+  };
+  const now = new Date().toISOString();
+  const movementStart = localMovements.length;
+
+  localMovements = [
+    ...returns.map((request, index): StockMovement => {
+      const item = nextItems.find(
+        (entry) => entry.productId === request.productId,
+      )!;
+
+      return {
+        id: `MOV-${String(movementStart + index + 1).padStart(3, "0")}`,
+        time: now,
+        productId: item.productId,
+        productName: item.name,
+        location: "STORE-FRONT",
+        type: "RETURN",
+        quantity: saleItemBaseQty(item, request.quantity),
+        reference: sale.number,
+        note: reason.trim(),
+        createdBy: "Ko Jojo Halim",
+      };
+    }),
+    ...localMovements,
+  ];
+  localProducts = localProducts.map((product) => {
+    const request = returns.find((entry) => entry.productId === product.id);
+
+    if (!request) return product;
+    const item = nextItems.find((entry) => entry.productId === product.id);
+    return {
+      ...product,
+      storeStock:
+        product.storeStock +
+        (item ? saleItemBaseQty(item, request.quantity) : request.quantity),
+    };
+  });
+  if (refund > 0 && recordsCashRefund(sale.method)) {
+    localCashFlows = [
+      {
+        id: nextId("CF", localCashFlows),
+        time: now,
+        type: "OUT",
+        category: "Retur penjualan",
+        method: sale.method,
+        amount: refund,
+        reference: sale.number,
+        source: "AUTO",
+        createdBy: "Ko Jojo Halim",
+      },
+      ...localCashFlows,
+    ];
+  }
+  localSales = localSales.map((item) => (item.id === id ? updated : item));
+
+  return clone(updated);
+}
+
 const mockRepository = {
   async login(username: string, password: string): Promise<User> {
     await delay();
@@ -262,131 +383,6 @@ const mockRepository = {
   async listSales(): Promise<Sale[]> {
     await delay();
     return clone(localSales);
-  },
-
-  async returnSale(
-    id: string,
-    returns: Array<{ productId: string; quantity: number }>,
-    reason: string,
-  ): Promise<Sale> {
-    await delay();
-    const sale = localSales.find((item) => item.id === id);
-
-    if (!sale) {
-      throw new Error("Transaksi tidak ditemukan.");
-    }
-
-    if (sale.status === "VOIDED" || sale.status === "RETURNED") {
-      throw new Error("Transaksi ini tidak dapat diretur.");
-    }
-
-    if (!reason.trim()) {
-      throw new Error("Alasan retur wajib diisi.");
-    }
-
-    if (returns.length === 0) {
-      throw new Error("Pilih minimal satu barang untuk diretur.");
-    }
-
-    if (
-      new Set(returns.map((item) => item.productId)).size !== returns.length
-    ) {
-      throw new Error("Produk retur tidak boleh duplikat.");
-    }
-
-    for (const request of returns) {
-      if (!sale.items.some((item) => item.productId === request.productId)) {
-        throw new Error("Produk retur tidak ada pada transaksi ini.");
-      }
-    }
-
-    let refund = 0;
-    const nextItems = sale.items.map((item) => {
-      const request = returns.find(
-        (entry) => entry.productId === item.productId,
-      );
-
-      if (!request) return item;
-
-      const remaining = item.quantity - item.returned;
-
-      if (
-        !Number.isInteger(request.quantity) ||
-        request.quantity <= 0 ||
-        request.quantity > remaining
-      ) {
-        throw new Error(
-          `Jumlah retur ${item.name} melebihi jumlah yang tersisa.`,
-        );
-      }
-
-      refund += request.quantity * (item.price - item.discount);
-
-      return { ...item, returned: item.returned + request.quantity };
-    });
-    const fullyReturned = nextItems.every(
-      (item) => item.returned >= item.quantity,
-    );
-    const updated: Sale = {
-      ...sale,
-      items: nextItems,
-      status: fullyReturned ? "RETURNED" : "PARTIAL_RETURN",
-    };
-    const now = new Date().toISOString();
-    const movementStart = localMovements.length;
-
-    localMovements = [
-      ...returns.map((request, index): StockMovement => {
-        const item = nextItems.find(
-          (entry) => entry.productId === request.productId,
-        )!;
-
-        return {
-          id: `MOV-${String(movementStart + index + 1).padStart(3, "0")}`,
-          time: now,
-          productId: item.productId,
-          productName: item.name,
-          location: "STORE-FRONT",
-          type: "RETURN",
-          quantity: saleItemBaseQty(item, request.quantity),
-          reference: sale.number,
-          note: reason.trim(),
-          createdBy: "Ko Jojo Halim",
-        };
-      }),
-      ...localMovements,
-    ];
-    localProducts = localProducts.map((product) => {
-      const request = returns.find((entry) => entry.productId === product.id);
-
-      if (!request) return product;
-      const item = nextItems.find((entry) => entry.productId === product.id);
-      return {
-        ...product,
-        storeStock:
-          product.storeStock +
-          (item ? saleItemBaseQty(item, request.quantity) : request.quantity),
-      };
-    });
-    if (refund > 0 && recordsCashRefund(sale.method)) {
-      localCashFlows = [
-        {
-          id: nextId("CF", localCashFlows),
-          time: now,
-          type: "OUT",
-          category: "Retur penjualan",
-          method: sale.method,
-          amount: refund,
-          reference: sale.number,
-          source: "AUTO",
-          createdBy: "Ko Jojo Halim",
-        },
-        ...localCashFlows,
-      ];
-    }
-    localSales = localSales.map((item) => (item.id === id ? updated : item));
-
-    return clone(updated);
   },
 
   async voidSale(id: string, reason: string): Promise<Sale> {
@@ -508,11 +504,7 @@ const mockRepository = {
         quantity: quantityToNumber(line.qty),
       };
     });
-    const updated = await mockRepository.returnSale(
-      input.saleId,
-      lines,
-      input.reason,
-    );
+    const updated = await applySaleReturn(input.saleId, lines, input.reason);
     const totalRefundScaled = input.items.reduce((sum, line) => {
       const item = updated.items.find((entry) => entry.id === line.saleItemId);
       if (!item) return sum;
