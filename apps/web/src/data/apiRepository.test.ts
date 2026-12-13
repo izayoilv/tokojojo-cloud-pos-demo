@@ -207,6 +207,20 @@ describe("API repository reads", () => {
     });
   });
 
+  it("sends the movement range to the server", async () => {
+    stub = stubFetch(() =>
+      graphqlData({
+        stockMovements: { pageInfo: emptyPage, items: [] },
+      }),
+    );
+    const bounds = reportRangeBounds("7DAYS");
+
+    await createApiRepository().listMovements("7DAYS");
+
+    const variables = stub.calls[0]?.body?.variables;
+    expect(variables?.filter).toEqual({ range: bounds });
+  });
+
   it("surfaces duplicate pages instead of silently showing partial data", async () => {
     stub = stubFetch((request) => {
       if (operation(request) === "WebProducts") {

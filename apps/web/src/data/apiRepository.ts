@@ -531,13 +531,14 @@ export function createApiRepository(): Repository {
       return complete(result, "Piutang").map(mapReceivable);
     },
 
-    async listMovements() {
+    async listMovements(range?: DateRange) {
       const result = await fetchAllPages<
         WebStockMovementsQuery["stockMovements"]["items"][number]
       >(async (page, pageSize) => {
         const data = await requestGraphQL<WebStockMovementsQuery>(
           WebStockMovementsDocument,
           {
+            filter: range ? { range: dateRange(range) } : undefined,
             page: { page, pageSize },
             sort: { field: "createdAt", direction: "DESC" },
           },

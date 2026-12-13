@@ -38,10 +38,14 @@ export const queryKeys = {
     [...namespace(userId), "stockSummary"] as const,
   receivables: (userId: string | null | undefined) =>
     [...namespace(userId), "receivables"] as const,
-  movements: (userId: string | null | undefined) =>
-    [...namespace(userId), "movements"] as const,
-  stockMovements: (userId: string | null | undefined) =>
-    [...namespace(userId), "movements"] as const,
+  movements: (userId: string | null | undefined, range?: DateRange) =>
+    range
+      ? ([...namespace(userId), "movements", range] as const)
+      : ([...namespace(userId), "movements"] as const),
+  stockMovements: (userId: string | null | undefined, range?: DateRange) =>
+    range
+      ? ([...namespace(userId), "movements", range] as const)
+      : ([...namespace(userId), "movements"] as const),
   transfers: (userId: string | null | undefined) =>
     [...namespace(userId), "transfers"] as const,
   opnames: (userId: string | null | undefined) =>

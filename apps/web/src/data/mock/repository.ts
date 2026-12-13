@@ -979,9 +979,13 @@ const mockRepository = {
     return clone(updated);
   },
 
-  async listMovements(): Promise<StockMovement[]> {
+  async listMovements(range?: DateRange): Promise<StockMovement[]> {
     await delay();
-    return clone(localMovements);
+    return clone(
+      range
+        ? recordsInRange(localMovements, (movement) => movement.time, range)
+        : localMovements,
+    );
   },
 
   async listTransfers(): Promise<Transfer[]> {

@@ -33,7 +33,6 @@ import {
   formatPercent,
   formatRupiah,
 } from "../../lib/format";
-import { reportRangeBounds } from "../../lib/reportRange";
 import { ForbiddenPage } from "../errors/ErrorPages";
 import { downloadCsv } from "../products/productCsv";
 import {
@@ -114,8 +113,8 @@ export function ReportsPage() {
     enabled: canReports() && selected().kind === "PAYABLES",
   }));
   const movementsQuery = createQuery(() => ({
-    queryKey: queryKeys.movements(auth.user()?.id),
-    queryFn: () => repository.listMovements(),
+    queryKey: queryKeys.movements(auth.user()?.id, reportRange()),
+    queryFn: () => repository.listMovements(reportRange()),
     enabled: canReports() && selected().kind === "MOVEMENT",
   }));
 
@@ -174,20 +173,6 @@ export function ReportsPage() {
         return movementsQuery.isError;
     }
   };
-
-  const movementInRange = createMemo(() => {
-    const movements = movementsQuery.data ?? [];
-    const bounds = reportRangeBounds(reportRange());
-
-    if (!bounds) return movements;
-
-    const from = Date.parse(bounds.from);
-    const to = Date.parse(bounds.to);
-    return movements.filter((movement) => {
-      const time = Date.parse(movement.time);
-      return Number.isFinite(time) && time >= from && time <= to;
-    });
-  });
 
   const stockRows = createMemo(() => {
     const groups = new Map<
@@ -298,7 +283,7 @@ export function ReportsPage() {
     if (report.kind === "MOVEMENT") {
       return {
         header: ["Tanggal", "Produk", "Lokasi", "Tipe", "Qty", "Referensi"],
-        rows: movementInRange().map((movement) => [
+        rows: (movementsQuery.data ?? []).map((movement) => [
           formatDate(movement.time),
           movement.productName,
           movement.location,
