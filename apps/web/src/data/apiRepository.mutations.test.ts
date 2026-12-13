@@ -508,6 +508,48 @@ describe("keyed stock writes", () => {
 });
 
 describe("non-keyed creates", () => {
+  const purchase = (unitCost: number | undefined) => ({
+    supplierName: "PT Sumber",
+    invoice: "INV-1",
+    due: "2026-12-20",
+    items: [
+      {
+        productId: "prd-1",
+        productName: "Beras",
+        productUnitId: "unit-1",
+        unitName: "Kilogram",
+        quantity: 2,
+        unitCost: unitCost as number,
+      },
+    ],
+  });
+
+  it("rejects a zero purchase unit cost in the repository", async () => {
+    stub = stubFetch(() =>
+      graphqlData({
+        suppliers: { pageInfo: emptyPage, items: [supplierNode] },
+      }),
+    );
+
+    await expect(repository().createPurchase(purchase(0))).rejects.toThrow(
+      "Harga satuan wajib diisi.",
+    );
+    expect(stub.calls.map(operation)).toEqual(["WebSuppliers"]);
+  });
+
+  it("rejects a missing purchase unit cost in the repository", async () => {
+    stub = stubFetch(() =>
+      graphqlData({
+        suppliers: { pageInfo: emptyPage, items: [supplierNode] },
+      }),
+    );
+
+    await expect(
+      repository().createPurchase(purchase(undefined)),
+    ).rejects.toThrow("Harga satuan wajib diisi.");
+    expect(stub.calls.map(operation)).toEqual(["WebSuppliers"]);
+  });
+
   it("refetches purchases and payables after an unknown create outcome", async () => {
     stub = stubFetch((request) => {
       switch (operation(request)) {

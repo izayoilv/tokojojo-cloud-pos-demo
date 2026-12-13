@@ -1,5 +1,5 @@
 import type { DateRange } from "../lib/calc";
-import { moneyToNumber } from "../lib/decimal";
+import { moneyCompare, moneyToNumber } from "../lib/decimal";
 import { reportRangeBounds } from "../lib/reportRange";
 import {
   apiLocations,
@@ -855,12 +855,18 @@ export function createApiRepository(): Repository {
     async createPurchase(input): Promise<Purchase> {
       const supplierId = await supplierIdFor(input.supplierName);
       const items = input.items
-        .map((item) => ({
-          productId: item.productId,
-          productUnitId: item.productUnitId ?? "",
-          qty: quantityString(item.quantity),
-          unitCost: moneyString(item.unitCost) ?? "0.00",
-        }))
+        .map((item) => {
+          const unitCost = moneyString(item.unitCost);
+          if (unitCost === null || moneyCompare(unitCost, 0) <= 0) {
+            throw new Error("Harga satuan wajib diisi.");
+          }
+          return {
+            productId: item.productId,
+            productUnitId: item.productUnitId ?? "",
+            qty: quantityString(item.quantity),
+            unitCost,
+          };
+        })
         .sort((left, right) => left.productId.localeCompare(right.productId));
       if (items.some((item) => !item.productUnitId)) {
         throw new Error("Satuan setiap barang wajib dipilih.");
