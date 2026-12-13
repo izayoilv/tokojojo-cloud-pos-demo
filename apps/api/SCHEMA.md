@@ -27,7 +27,7 @@
 | [sale_items](#sale_items)                             | 12      |         |
 | [sale_payments](#sale_payments)                       | 11      |         |
 | [sale_return_items](#sale_return_items)               | 6       |         |
-| [sale_returns](#sale_returns)                         | 11      |         |
+| [sale_returns](#sale_returns)                         | 12      |         |
 | [sales](#sales)                                       | 25      |         |
 | [stock_movements](#stock_movements)                   | 12      |         |
 | [stock_opname_items](#stock_opname_items)             | 6       |         |
@@ -1121,19 +1121,20 @@
 
 ### Columns
 
-| Name          | Type                     | Default    | Nullable | Children                                          | Parents                              | Comment |
-| ------------- | ------------------------ | ---------- | -------- | ------------------------------------------------- | ------------------------------------ | ------- |
-| **id**        | uuid                     | `uuidv7()` | NO       | [sale_return_items.return_id](#sale_return_items) | -                                    | -       |
-| return_no     | text                     | -          | NO       | -                                                 | -                                    | -       |
-| sale_id       | uuid                     | -          | NO       | -                                                 | [sales.id](#sales)                   | -       |
-| created_by    | uuid                     | -          | NO       | -                                                 | [users.id](#users)                   | -       |
-| reason        | text                     | -          | NO       | -                                                 | -                                    | -       |
-| total_refund  | bigint                   | -          | NO       | -                                                 | -                                    | -       |
-| cash_refund   | bigint                   | `0`        | NO       | -                                                 | -                                    | -       |
-| refund_method | payment_method           | -          | YES      | -                                                 | -                                    | -       |
-| refunded_at   | timestamp with time zone | -          | YES      | -                                                 | -                                    | -       |
-| shift_id      | uuid                     | -          | YES      | -                                                 | [cashier_shifts.id](#cashier_shifts) | -       |
-| created_at    | timestamp with time zone | `now()`    | NO       | -                                                 | -                                    | -       |
+| Name             | Type                     | Default    | Nullable | Children                                          | Parents                              | Comment |
+| ---------------- | ------------------------ | ---------- | -------- | ------------------------------------------------- | ------------------------------------ | ------- |
+| **id**           | uuid                     | `uuidv7()` | NO       | [sale_return_items.return_id](#sale_return_items) | -                                    | -       |
+| return_no        | text                     | -          | NO       | -                                                 | -                                    | -       |
+| sale_id          | uuid                     | -          | NO       | -                                                 | [sales.id](#sales)                   | -       |
+| client_return_id | text                     | -          | YES      | -                                                 | -                                    | -       |
+| created_by       | uuid                     | -          | NO       | -                                                 | [users.id](#users)                   | -       |
+| reason           | text                     | -          | NO       | -                                                 | -                                    | -       |
+| total_refund     | bigint                   | -          | NO       | -                                                 | -                                    | -       |
+| cash_refund      | bigint                   | `0`        | NO       | -                                                 | -                                    | -       |
+| refund_method    | payment_method           | -          | YES      | -                                                 | -                                    | -       |
+| refunded_at      | timestamp with time zone | -          | YES      | -                                                 | -                                    | -       |
+| shift_id         | uuid                     | -          | YES      | -                                                 | [cashier_shifts.id](#cashier_shifts) | -       |
+| created_at       | timestamp with time zone | `now()`    | NO       | -                                                 | -                                    | -       |
 
 ### Constraints
 
@@ -1145,10 +1146,11 @@
 
 ### Indexes
 
-| Name                                | Columns             | Unique | Type |
-| ----------------------------------- | ------------------- | ------ | ---- |
-| sale_returns_sale_id_created_at_idx | sale_id, created_at | NO     | -    |
-| sale_returns_shift_id_idx           | shift_id            | NO     | -    |
+| Name                                      | Columns                   | Unique | Type |
+| ----------------------------------------- | ------------------------- | ------ | ---- |
+| sale_returns_sale_id_created_at_idx       | sale_id, created_at       | NO     | -    |
+| sale_returns_shift_id_idx                 | shift_id                  | NO     | -    |
+| sale_returns_sale_client_return_id_unique | sale_id, client_return_id | YES    | -    |
 
 ### Relations
 
@@ -1895,6 +1897,7 @@ erDiagram
         uuid id PK
         text return_no UK
         uuid sale_id FK
+        text client_return_id
         uuid created_by FK
         text reason
         bigint total_refund

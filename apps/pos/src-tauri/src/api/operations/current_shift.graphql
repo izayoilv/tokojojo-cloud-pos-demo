@@ -1,0 +1,23 @@
+query CurrentShift($userId: ID) {
+  currentShift(userId: $userId) {
+    id
+    userId
+    openingCash
+    expectedCash
+    actualCash
+    openedAt
+    openedAtClient
+    closedAt
+    closedAtClient
+    source
+    status
+    receivedAt
+    createdAt
+    updatedAt
+    user {
+      id
+      username
+      name
+    }
+  }
+}

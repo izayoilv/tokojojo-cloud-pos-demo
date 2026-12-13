@@ -46,6 +46,10 @@ cloudflared/*.json
 *.pid
 *.log
 
+# POS dev credentials (normally outside the repo)
+tokojojo-device-pepper
+tokojojo-config
+
 # Test and load output
 results/raw/
 load/results/

@@ -8,11 +8,11 @@ import {
 } from "lucide-solid";
 import { type Component, For } from "solid-js";
 
-import type { PaymentMethod } from "../data/types";
+import type { PaymentMode } from "../data/types";
 import { paymentMethodHints, paymentMethodLabels } from "../lib/payment";
 
-const methods: PaymentMethod[] = [
-  "TUNAI",
+const methods: PaymentMode[] = [
+  "CASH",
   "QRIS",
   "DEBIT",
   "TRANSFER",
@@ -21,10 +21,10 @@ const methods: PaymentMethod[] = [
 ];
 
 const icons: Record<
-  PaymentMethod,
+  PaymentMode,
   Component<{ size?: number | string; class?: string }>
 > = {
-  TUNAI: Banknote,
+  CASH: Banknote,
   QRIS: QrCode,
   DEBIT: CreditCard,
   TRANSFER: ArrowLeftRight,
@@ -33,9 +33,9 @@ const icons: Record<
 };
 
 export function PaymentMethodSelector(props: {
-  value: PaymentMethod | null;
-  allowed: PaymentMethod[];
-  onChange: (method: PaymentMethod) => void;
+  value: PaymentMode | null;
+  allowed: PaymentMode[];
+  onChange: (method: PaymentMode) => void;
 }) {
   return (
     <div

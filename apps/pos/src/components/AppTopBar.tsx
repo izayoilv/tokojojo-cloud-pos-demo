@@ -1,10 +1,9 @@
 import { Lock, LogOut, Settings, Store } from "lucide-solid";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 
-import { demo } from "../app/demo";
 import { usePos } from "../app/PosProvider";
 import { formatClock, formatDate, formatTime } from "../lib/format";
-import { StateChip, StateChipMenu } from "./StateChip";
+import { StateChip } from "./StateChip";
 
 export function AppTopBar() {
   const pos = usePos();
@@ -19,7 +18,7 @@ export function AppTopBar() {
     const shift = pos.state.shift();
     if (!shift) return "Belum buka shift";
     if (shift.status === "CLOSED") return "Shift ditutup";
-    return `Shift ${shift.id.replace("SHIFT-", "")} · ${formatTime(shift.openedAt)}`;
+    return `Shift ${shift.id.slice(0, 8)} · ${formatTime(shift.openedAt)}`;
   };
 
   const roleLabel = () => {
@@ -98,12 +97,7 @@ export function AppTopBar() {
       </Show>
 
       <div class="ml-auto flex shrink-0 items-center gap-3">
-        <Show
-          when={demo.build && pos.state.connection() !== "LOCKED"}
-          fallback={<StateChip connection={pos.state.connection()} />}
-        >
-          <StateChipMenu />
-        </Show>
+        <StateChip connection={pos.state.connection()} />
 
         <div class="text-right leading-tight">
           <div class="font-mono text-sm font-bold text-ink tabular-nums">

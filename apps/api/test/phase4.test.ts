@@ -87,6 +87,21 @@ function errorCode(body: GraphQLBody): string | undefined {
   return body.errors?.[0]?.extensions?.code;
 }
 
+async function waitingLockQuery(): Promise<string | null> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await sharedSql`
+      select query from pg_stat_activity
+      where state = 'active'
+        and wait_event_type = 'Lock'
+        and pid <> pg_backend_pid()
+        and query not ilike '%pg_stat_activity%'
+      limit 1`;
+    if (row?.query) return String(row.query);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
+}
+
 async function createUser(role: TestUser["role"] = "OWNER"): Promise<TestUser> {
   const suffix = randomSuffix();
   const username = `phase4-${suffix}`;
@@ -928,6 +943,269 @@ test("sales support cash, partial DEBT, idempotency, discounts, and void rules",
   }
 });
 
+test("sale lines use exact decimal half-up rounding", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    async function sell(input: {
+      unitName: "pcs" | "dus";
+      qty: string;
+      unitPrice: string;
+      discount?: string;
+      amount: string;
+    }) {
+      const result = await createSale(server, auth.headers, {
+        shiftId: shift.id,
+        items: [
+          {
+            productId: product.id,
+            productUnitId: unit(product, input.unitName).id,
+            qty: input.qty,
+            unitPrice: input.unitPrice,
+            ...(input.discount ? { discount: input.discount } : {}),
+          },
+        ],
+        payments: [
+          { method: "CASH", amount: input.amount, cashReceived: input.amount },
+        ],
+      });
+      assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+      return (
+        result.body.data?.createSale as {
+          sale: {
+            subtotal: string;
+            discount: string;
+            totalAmount: string;
+            items: Array<{
+              qty: string;
+              qtyBase: string;
+              unitPrice: string;
+              discount: string;
+              subtotal: string;
+            }>;
+          };
+        }
+      ).sale;
+    }
+
+    const atHalf = await sell({
+      unitName: "pcs",
+      qty: "1.005",
+      unitPrice: "100",
+      amount: "101",
+    });
+    assert.equal(atHalf.items[0]?.qty, "1.005");
+    assert.equal(atHalf.items[0]?.subtotal, "101");
+    assert.equal(atHalf.subtotal, "101");
+    assert.equal(atHalf.totalAmount, "101");
+
+    const aboveHalf = await sell({
+      unitName: "pcs",
+      qty: "1.015",
+      unitPrice: "100",
+      amount: "102",
+    });
+    assert.equal(aboveHalf.items[0]?.subtotal, "102");
+    assert.equal(aboveHalf.subtotal, "102");
+
+    const roundedQty = await sell({
+      unitName: "pcs",
+      qty: "1.2345",
+      unitPrice: "100",
+      amount: "124",
+    });
+    assert.equal(roundedQty.items[0]?.qty, "1.235");
+    assert.equal(roundedQty.items[0]?.qtyBase, "1.235");
+    assert.equal(roundedQty.items[0]?.subtotal, "124");
+
+    const convertedQty = await sell({
+      unitName: "dus",
+      qty: "1.2345",
+      unitPrice: "120000",
+      amount: "148200",
+    });
+    assert.equal(convertedQty.items[0]?.qtyBase, "14.820");
+    assert.equal(convertedQty.items[0]?.subtotal, "148200");
+
+    const halfDiscount = await sell({
+      unitName: "pcs",
+      qty: "1.5",
+      unitPrice: "100",
+      discount: "1",
+      amount: "148",
+    });
+    assert.equal(halfDiscount.items[0]?.unitPrice, "100");
+    assert.equal(halfDiscount.items[0]?.discount, "1");
+    assert.equal(halfDiscount.items[0]?.subtotal, "150");
+    assert.equal(halfDiscount.subtotal, "150");
+    assert.equal(halfDiscount.discount, "2");
+    assert.equal(halfDiscount.totalAmount, "148");
+  } finally {
+    await server.close();
+  }
+});
+
+test("DEBT sales reject inactive customers while cash sales still work", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    const deactivated = await graphql(
+      server,
+      `
+        mutation ($id: ID!) {
+          setCustomerActive(id: $id, active: false) {
+            id
+            isActive
+          }
+        }
+      `,
+      { variables: { id: customer.id }, headers: auth.headers },
+    );
+    assert.equal(
+      deactivated.body.errors,
+      undefined,
+      JSON.stringify(deactivated.body),
+    );
+    assert.equal(
+      (deactivated.body.data?.setCustomerActive as { isActive: boolean })
+        .isActive,
+      false,
+    );
+
+    const debtSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+
+    const cashSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    assert.equal(
+      cashSale.body.errors,
+      undefined,
+      JSON.stringify(cashSale.body),
+    );
+    const cashPayload = cashSale.body.data?.createSale as {
+      sale: { id: string; settlementMethod: string; customer: { id: string } };
+    };
+    assert.equal(cashPayload.sale.settlementMethod, "CASH");
+    assert.equal(cashPayload.sale.customer.id, customer.id);
+
+    const [cashRow] = await testSql`
+      select customer_id, settlement_method from sales
+      where id = ${cashPayload.sale.id}`;
+    assert.equal(cashRow.customer_id, customer.id);
+    assert.equal(cashRow.settlement_method, "CASH");
+  } finally {
+    await server.close();
+  }
+});
+
+test("DEBT customer gate waits for a concurrent customer deactivation", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+  let release: (() => void) | undefined;
+  let holder: Promise<unknown> | undefined;
+  let operation: Promise<{ response: Response; body: GraphQLBody }> | undefined;
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const customer = await createCustomer(auth, server);
+    const shift = await openShift(auth, server, { openingCash: "0" });
+
+    let markLocked: (() => void) | undefined;
+    const locked = new Promise<void>((resolve) => {
+      markLocked = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    holder = testSql.begin(async (transaction) => {
+      await transaction`
+        update customers
+        set is_active = false, updated_at = now()
+        where id = ${customer.id}`;
+      markLocked?.();
+      await hold;
+    });
+    await locked;
+
+    operation = createSale(server, auth.headers, {
+      shiftId: shift.id,
+      customerId: customer.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "2",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    const waitingQuery = await waitingLockQuery();
+    assert.ok(waitingQuery);
+    assert.match(waitingQuery, /from customers[\s\S]*for update/i);
+
+    release?.();
+    release = undefined;
+    await holder;
+    holder = undefined;
+    const debtSale = await operation;
+    operation = undefined;
+    assert.equal(errorCode(debtSale.body), "CUSTOMER_INACTIVE");
+    assert.equal(debtSale.body.data, null);
+
+    const [debtSales] = await testSql`
+      select count(*)::int as total from sales
+      where customer_id = ${customer.id}`;
+    assert.equal(debtSales.total, 0);
+  } finally {
+    release?.();
+    await holder?.catch(() => {});
+    await operation?.catch(() => {});
+    await server.close();
+  }
+});
+
 test("returns reduce net total before refunding cash and enforce caps", async () => {
   const owner = await createUser("OWNER");
   const cashier = await createUser("CASHIER");
@@ -1164,6 +1442,333 @@ test("returns reduce net total before refunding cash and enforce caps", async ()
       outstanding: "0",
       paymentStatus: "PAID",
     });
+  } finally {
+    await server.close();
+  }
+});
+
+test("cash refunds use only the acting user's open shift", async () => {
+  const owner = await createUser("OWNER");
+  const admin = await createUser("ADMIN");
+  const server = await startServer();
+
+  try {
+    const ownerAuth = await webLogin(server, owner);
+    const adminAuth = await webLogin(server, admin);
+    const product = await createProduct(ownerAuth, server);
+    const ownerShift = await openShift(ownerAuth, server, {
+      openingCash: "100000",
+    });
+
+    const paidSale = await createSale(server, ownerAuth.headers, {
+      shiftId: ownerShift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "10",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "100000", cashReceived: "100000" }],
+    });
+    const sale = (
+      paidSale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+
+    const createReturn = (
+      headers: Record<string, string>,
+      refundMethod?: string,
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateSaleReturnInput!) {
+            createSaleReturn(input: $input) {
+              id
+              totalRefund
+              cashRefund
+              refundMethod
+              shiftId
+            }
+          }
+        `,
+        {
+          variables: {
+            input: {
+              saleId: sale.id,
+              reason: "acting shift",
+              items: [{ saleItemId: sale.items[0]!.id, qty: "1" }],
+              refundMethod,
+            },
+          },
+          headers,
+        },
+      );
+
+    const ownerShiftOnly = await createReturn(adminAuth.headers, "CASH");
+    assert.equal(errorCode(ownerShiftOnly.body), "SHIFT_NOT_FOUND");
+
+    const nonCash = await createReturn(adminAuth.headers, "QRIS");
+    assert.equal(nonCash.body.errors, undefined, JSON.stringify(nonCash.body));
+    const nonCashReturn = nonCash.body.data?.createSaleReturn as {
+      totalRefund: string;
+      cashRefund: string;
+      refundMethod: string | null;
+      shiftId: string | null;
+    };
+    assert.equal(nonCashReturn.totalRefund, "10000");
+    assert.equal(nonCashReturn.cashRefund, "10000");
+    assert.equal(nonCashReturn.refundMethod, "QRIS");
+    assert.equal(nonCashReturn.shiftId, null);
+
+    const adminShift = await openShift(adminAuth, server, {
+      openingCash: "50000",
+    });
+    const actingShift = await createReturn(adminAuth.headers, "CASH");
+    assert.equal(
+      actingShift.body.errors,
+      undefined,
+      JSON.stringify(actingShift.body),
+    );
+    const actingShiftReturn = actingShift.body.data?.createSaleReturn as {
+      cashRefund: string;
+      refundMethod: string;
+      shiftId: string;
+    };
+    assert.equal(actingShiftReturn.cashRefund, "10000");
+    assert.equal(actingShiftReturn.refundMethod, "CASH");
+    assert.equal(actingShiftReturn.shiftId, adminShift.id);
+
+    const returnedVoid = await graphql(
+      server,
+      `
+        mutation ($id: ID!, $reason: String!) {
+          voidSale(id: $id, reason: $reason) {
+            id
+          }
+        }
+      `,
+      {
+        variables: { id: sale.id, reason: "returned sale" },
+        headers: adminAuth.headers,
+      },
+    );
+    assert.equal(errorCode(returnedVoid.body), "CONFLICT");
+  } finally {
+    await server.close();
+  }
+});
+
+test("returns replay the same clientReturnId without duplicate refunds", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const product = await createProduct(auth, server);
+    const shift = await openShift(auth, server, {
+      openingCash: "100000",
+    });
+    const sale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "4",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "40000", cashReceived: "40000" }],
+    });
+    const saleData = (
+      sale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+
+    const createReturn = (
+      input: Record<string, unknown>,
+      headers: Record<string, string> = auth.headers,
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateSaleReturnInput!) {
+            createSaleReturn(input: $input) {
+              id
+              returnNo
+              totalRefund
+              cashRefund
+              refundMethod
+              shiftId
+            }
+          }
+        `,
+        { variables: { input }, headers },
+      );
+
+    const clientReturnId = crypto.randomUUID();
+    const first = await createReturn({
+      saleId: saleData.id,
+      reason: "retry",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId,
+    });
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const firstReturn = first.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+      totalRefund: string;
+      cashRefund: string;
+      refundMethod: string;
+      shiftId: string;
+    };
+    assert.equal(firstReturn.totalRefund, "10000");
+    assert.equal(firstReturn.cashRefund, "10000");
+
+    const replay = await createReturn({
+      saleId: saleData.id,
+      reason: "different payload on replay",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "999" }],
+      refundMethod: "QRIS",
+      clientReturnId,
+    });
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    assert.deepEqual(replay.body.data?.createSaleReturn, firstReturn);
+
+    const keyedRows = await testSql`
+      select id, return_no, total_refund, cash_refund
+      from sale_returns where sale_id = ${saleData.id} and client_return_id = ${clientReturnId}`;
+    assert.equal(keyedRows.length, 1);
+    assert.equal(keyedRows[0]?.id, firstReturn.id);
+
+    const [firstRefundFlow] = await testSql`
+      select count(*)::int as total from cash_flows
+      where reference_type = 'SALE_RETURN' and reference_id = ${firstReturn.id}`;
+    assert.equal(firstRefundFlow.total, 1);
+    const [firstReturnMovement] = await testSql`
+      select count(*)::int as total from stock_movements
+      where reference_type = 'RETURN' and reference_id = ${firstReturn.id}`;
+    assert.equal(firstReturnMovement.total, 1);
+
+    const secondSale = await createSale(server, auth.headers, {
+      shiftId: shift.id,
+      items: [
+        {
+          productId: product.id,
+          productUnitId: unit(product, "pcs").id,
+          qty: "1",
+          unitPrice: "10000",
+        },
+      ],
+      payments: [{ method: "CASH", amount: "10000", cashReceived: "10000" }],
+    });
+    const secondSaleData = (
+      secondSale.body.data?.createSale as {
+        sale: { id: string; items: Array<{ id: string }> };
+      }
+    ).sale;
+    const otherSale = await createReturn({
+      saleId: secondSaleData.id,
+      reason: "same key, different sale",
+      items: [{ saleItemId: secondSaleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId,
+    });
+    assert.equal(
+      otherSale.body.errors,
+      undefined,
+      JSON.stringify(otherSale.body),
+    );
+    const otherSaleReturn = otherSale.body.data?.createSaleReturn as {
+      id: string;
+    };
+    assert.notEqual(otherSaleReturn.id, firstReturn.id);
+    const allKeyedRows = await testSql`
+      select sale_id from sale_returns where client_return_id = ${clientReturnId}`;
+    assert.equal(allKeyedRows.length, 2);
+
+    const malformed = await createReturn({
+      saleId: saleData.id,
+      reason: "bad key",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+      clientReturnId: "not-a-uuid",
+    });
+    assert.equal(errorCode(malformed.body), "VALIDATION_FAILED");
+
+    const noKeyFirst = await createReturn({
+      saleId: saleData.id,
+      reason: "no key first",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+    });
+    const noKeySecond = await createReturn({
+      saleId: saleData.id,
+      reason: "no key second",
+      items: [{ saleItemId: saleData.items[0]!.id, qty: "1" }],
+      refundMethod: "CASH",
+    });
+    assert.equal(
+      noKeyFirst.body.errors,
+      undefined,
+      JSON.stringify(noKeyFirst.body),
+    );
+    assert.equal(
+      noKeySecond.body.errors,
+      undefined,
+      JSON.stringify(noKeySecond.body),
+    );
+    const noKeyFirstReturn = noKeyFirst.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+    };
+    const noKeySecondReturn = noKeySecond.body.data?.createSaleReturn as {
+      id: string;
+      returnNo: string;
+    };
+    assert.notEqual(noKeyFirstReturn.id, noKeySecondReturn.id);
+    assert.notEqual(noKeyFirstReturn.returnNo, noKeySecondReturn.returnNo);
+
+    const exposed = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          sale(id: $id) {
+            returns {
+              id
+              clientReturnId
+            }
+          }
+        }
+      `,
+      { variables: { id: saleData.id }, headers: auth.headers },
+    );
+    assert.equal(exposed.body.errors, undefined, JSON.stringify(exposed.body));
+    const exposedReturns = (
+      exposed.body.data?.sale as {
+        returns: Array<{ id: string; clientReturnId: string | null }>;
+      }
+    ).returns;
+    assert.equal(
+      exposedReturns.find((item) => item.id === firstReturn.id)?.clientReturnId,
+      clientReturnId,
+    );
+    assert.equal(
+      exposedReturns.find((item) => item.id === noKeyFirstReturn.id)
+        ?.clientReturnId,
+      null,
+    );
+    assert.equal(
+      exposedReturns.find((item) => item.id === noKeySecondReturn.id)
+        ?.clientReturnId,
+      null,
+    );
   } finally {
     await server.close();
   }

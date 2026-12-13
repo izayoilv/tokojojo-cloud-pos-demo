@@ -12,7 +12,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { formatDateTime } from "../lib/format";
-import { expectedCash, formatRupiah } from "../lib/posCalc";
+import { formatRupiah } from "../lib/posCalc";
 
 export function CloseShiftScreen() {
   const pos = usePos();
@@ -20,17 +20,13 @@ export function CloseShiftScreen() {
   const [confirmOpen, setConfirmOpen] = createSignal(false);
   const [summaryOpen, setSummaryOpen] = createSignal(false);
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
-  const printerReady = () => pos.state.settings().printerStatus === "READY";
   const openConfirm = () => {
     setSummaryOpen(false);
     setConfirmOpen(true);
   };
 
   const shift = () => pos.state.shift();
-  const expected = () =>
-    shift()
-      ? expectedCash(shift()!.openingCash, shift()!.cashSales, shift()!.refunds)
-      : 0;
+  const expected = () => shift()?.expectedCash ?? shift()?.openingCash ?? 0;
 
   const actual = () => Number(actualText() || "0");
   const hasActual = () => actualText().trim().length > 0;
@@ -96,22 +92,16 @@ export function CloseShiftScreen() {
         >
           {(current) => (
             <>
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-2 gap-2">
                 <Summary
                   label="Modal awal"
                   value={current().openingCash}
                   icon={<Banknote size={15} />}
                 />
                 <Summary
-                  label="Penjualan tunai"
-                  value={current().cashSales}
+                  label="Uang seharusnya"
+                  value={expected()}
                   icon={<Banknote size={15} />}
-                />
-                <Summary
-                  label="Refund tunai"
-                  value={current().refunds}
-                  tone={current().refunds > 0 ? "danger" : "neutral"}
-                  icon={<TriangleAlert size={15} />}
                 />
               </div>
 
@@ -125,7 +115,7 @@ export function CloseShiftScreen() {
                     Uang seharusnya
                   </div>
                   <div class="text-sm font-semibold text-ink-muted">
-                    Modal awal + penjualan tunai − refund
+                    Hasil hitung kas dari server atau perangkat
                   </div>
                 </div>
                 <div
@@ -140,8 +130,7 @@ export function CloseShiftScreen() {
               <Show when={expected() < 0}>
                 <div class="flex items-start gap-2 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-semibold text-danger">
                   <TriangleAlert size={14} class="mt-0.5 shrink-0" />
-                  Uang seharusnya negatif: refund tunai melebihi modal awal dan
-                  penjualan tunai. Nilai tidak dibulatkan ke nol.
+                  Uang seharusnya negatif. Nilai tidak dibulatkan ke nol.
                 </div>
               </Show>
 
@@ -218,8 +207,8 @@ export function CloseShiftScreen() {
                 <div class="flex items-start gap-2 rounded-[6px] bg-warning-soft px-3 py-2 text-sm text-warning">
                   <CloudOff size={14} class="mt-0.5 shrink-0" />
                   <p>
-                    Tutup shift offline disimpan lokal pada perangkat ini.
-                    Sinkronisasi shift belum diaktifkan.
+                    Tutup shift offline disimpan lokal pada perangkat ini dan
+                    disinkronkan saat koneksi pulih.
                   </p>
                 </div>
               </Show>
@@ -294,15 +283,13 @@ export function CloseShiftScreen() {
               <Button
                 variant="primary"
                 size="lg"
-                disabled={!printerReady()}
-                title={printerReady() ? undefined : "Printer tidak tersedia."}
                 onClick={() => {
-                  setPrintNotice("Ringkasan shift dikirim ke printer.");
+                  setPrintNotice("Ringkasan shift siap dicetak.");
                   setSummaryOpen(false);
                   setConfirmOpen(false);
                 }}
               >
-                <Printer size={14} /> Cetak
+                <Printer size={14} /> Siapkan
               </Button>
             </>
           ) : (
@@ -373,7 +360,10 @@ export function CloseShiftScreen() {
               label="Sumber"
               value={shift()?.source === "OFFLINE" ? "Offline" : "Online"}
             />
-            <SummaryRow label="Perangkat" value={pos.state.device().name} />
+            <SummaryRow
+              label="Perangkat"
+              value={pos.state.device().name ?? "Belum terdaftar"}
+            />
             <SummaryRow
               label="Dibuka"
               value={
@@ -383,14 +373,6 @@ export function CloseShiftScreen() {
             <SummaryRow
               label="Modal awal"
               value={formatRupiah(shift()?.openingCash ?? 0)}
-            />
-            <SummaryRow
-              label="Penjualan tunai"
-              value={formatRupiah(shift()?.cashSales ?? 0)}
-            />
-            <SummaryRow
-              label="Refund tunai"
-              value={formatRupiah(shift()?.refunds ?? 0)}
             />
             <SummaryRow
               label="Uang seharusnya"
@@ -407,11 +389,6 @@ export function CloseShiftScreen() {
               strong
             />
           </div>
-          <Show when={!printerReady()}>
-            <p class="mt-3 text-sm font-semibold text-danger">
-              Printer tidak tersedia.
-            </p>
-          </Show>
         </Show>
       </Modal>
     </div>

@@ -324,6 +324,49 @@ async function realNativeSession(
   };
 }
 
+async function rawTauriSession(
+  server: TestServer,
+  user: TestUser,
+): Promise<NativeSession> {
+  const key = newDeviceKey();
+  const [device] = await testSql`
+    insert into devices (
+      name, platform, enrolled_by_user_id, status, enrolled_at
+    )
+    values (
+      ${`Review raw TAURI ${randomSuffix()}`}, 'TAURI', ${user.id},
+      'ACTIVE', now()
+    )
+    returning id`;
+  await testSql`
+    insert into device_keys (
+      device_id, key_id, public_key, key_alg, status, activated_at
+    )
+    values (
+      ${device.id}, ${key.keyId}, ${key.publicKey}, 'Ed25519', 'ACTIVE', now()
+    )`;
+  const seed: NativeSession = {
+    accessToken: "",
+    refreshToken: "",
+    offlineToken: null,
+    platform: "TAURI",
+    deviceId: device.id,
+    keyId: key.keyId,
+    privateKey: key.privateKey,
+  };
+  const login = await nativeLoginAttempt(server, seed, user, "TAURI");
+  assert.equal(login.body.errors, undefined, JSON.stringify(login.body));
+  const payload = login.body.data!.login as {
+    accessToken: string;
+    refreshToken: string;
+  };
+  return {
+    ...seed,
+    accessToken: payload.accessToken,
+    refreshToken: payload.refreshToken,
+  };
+}
+
 async function nativeLoginAttempt(
   server: TestServer,
   session: NativeSession,
@@ -607,17 +650,6 @@ test("TAURI user-scoped operations require an acting user", async () => {
           headers,
         },
       ),
-      await graphql(
-        server,
-        `
-          {
-            me {
-              id
-            }
-          }
-        `,
-        { headers },
-      ),
     ];
     for (const result of denied) {
       assert.equal(
@@ -626,6 +658,28 @@ test("TAURI user-scoped operations require an acting user", async () => {
         JSON.stringify(result.body),
       );
     }
+
+    const deviceMe = await graphql(
+      server,
+      `
+        {
+          me {
+            id
+            role
+          }
+        }
+      `,
+      { headers },
+    );
+    assert.equal(
+      deviceMe.body.errors,
+      undefined,
+      JSON.stringify(deviceMe.body.errors),
+    );
+    assert.deepEqual(deviceMe.body.data?.me as unknown, {
+      id: owner.id,
+      role: "OWNER",
+    });
 
     await testSql`
       insert into cashier_shifts (
@@ -3654,22 +3708,7 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
       "TAURI",
       ownerWeb,
     );
-    const cashierLogin = await nativeLoginAttempt(
-      server,
-      ownerDevice,
-      cashier,
-      "TAURI",
-    );
-    assert.equal(
-      cashierLogin.body.errors,
-      undefined,
-      JSON.stringify(cashierLogin.body),
-    );
-    const cashierSession: NativeSession = {
-      ...ownerDevice,
-      accessToken: (cashierLogin.body.data!.login as { accessToken: string })
-        .accessToken,
-    };
+    const cashierSession = await rawTauriSession(server, cashier);
     const ownerHeader = nativeHeaders(cashierSession, "TAURI", owner.id);
     const [beforeOwnerShifts] = await testSql`
       select count(*)::int as total from cashier_shifts where user_id = ${owner.id}`;
@@ -3760,38 +3799,14 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
       select count(*)::int as total from cashier_shifts where user_id = ${owner.id}`;
     assert.equal(afterOwnerShifts.total, beforeOwnerShifts.total);
 
-    const secondOwnerDevice = await realNativeSession(
-      server,
-      owner,
-      "TAURI",
-      ownerWeb,
-    );
+    const secondCashierDevice = await rawTauriSession(server, cashier);
     await testSql`
       insert into cashier_shifts (
         user_id, device_id, status, opening_cash
       )
-      values (${owner.id}, ${secondOwnerDevice.deviceId}, 'OPEN', 0)`;
-    const secondCashierLogin = await nativeLoginAttempt(
-      server,
-      secondOwnerDevice,
-      cashier,
-      "TAURI",
-    );
-    assert.equal(
-      secondCashierLogin.body.errors,
-      undefined,
-      JSON.stringify(secondCashierLogin.body),
-    );
-    const secondCashierSession: NativeSession = {
-      ...secondOwnerDevice,
-      accessToken: (
-        secondCashierLogin.body.data!.login as {
-          accessToken: string;
-        }
-      ).accessToken,
-    };
+      values (${owner.id}, ${secondCashierDevice.deviceId}, 'OPEN', 0)`;
     const boundOwnerHeader = nativeHeaders(
-      secondCashierSession,
+      secondCashierDevice,
       "TAURI",
       owner.id,
     );
@@ -3825,22 +3840,7 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
     );
     assert.equal(errorCode(boundProducts.body), "FORBIDDEN");
 
-    const warehouseLogin = await nativeLoginAttempt(
-      server,
-      ownerDevice,
-      warehouse,
-      "TAURI",
-    );
-    assert.equal(
-      warehouseLogin.body.errors,
-      undefined,
-      JSON.stringify(warehouseLogin.body),
-    );
-    const warehouseSession: NativeSession = {
-      ...ownerDevice,
-      accessToken: (warehouseLogin.body.data!.login as { accessToken: string })
-        .accessToken,
-    };
+    const warehouseSession = await rawTauriSession(server, warehouse);
     const warehouseAsCashier = await graphql(
       server,
       `
@@ -3886,34 +3886,8 @@ test("TAURI acting identity cannot escalate beyond the token subject", async () 
       nonEnrollingOwner,
       "TAURI",
     );
-    assert.equal(
-      nonEnrollingLogin.body.errors,
-      undefined,
-      JSON.stringify(nonEnrollingLogin.body),
-    );
-    const nonEnrollingSession: NativeSession = {
-      ...ownerDevice,
-      accessToken: (
-        nonEnrollingLogin.body.data!.login as {
-          accessToken: string;
-        }
-      ).accessToken,
-    };
-    const nonEnrollingOwnerAsCashier = await graphql(
-      server,
-      `
-        {
-          me {
-            id
-            role
-          }
-        }
-      `,
-      {
-        headers: nativeHeaders(nonEnrollingSession, "TAURI", cashier.id),
-      },
-    );
-    assert.equal(errorCode(nonEnrollingOwnerAsCashier.body), "FORBIDDEN");
+    assert.equal(errorCode(nonEnrollingLogin.body), "FORBIDDEN");
+    assert.equal(nonEnrollingLogin.body.data, null);
 
     const ownerAsCashier = await graphql(
       server,
@@ -4270,7 +4244,7 @@ test("password reset invalidates native access, refresh, offline, and web tokens
     const orderBase: Record<string, unknown> = {
       clientOrderId: randomUUID(),
       clientSeq: "1",
-      clientCreatedAt: openedAtClient.toISOString().replace(/\.\d{3}Z$/, "Z"),
+      clientCreatedAt: openedAtClient.toISOString(),
       shiftId: syncShiftId,
       items: [
         {
@@ -4342,7 +4316,7 @@ test("password reset invalidates native access, refresh, offline, and web tokens
       }
     ).orders[0];
     assert.equal(syncOrder?.status, "REJECTED");
-    assert.equal(syncOrder?.code, "OFFLINE_TOKEN_EXPIRED");
+    assert.equal(syncOrder?.code, "UNAUTHENTICATED");
 
     const oldWeb = await graphql(
       server,
@@ -4578,32 +4552,7 @@ test("Android CASHIER refresh is forbidden", async () => {
       );
     }
 
-    const ownerTauri = await realNativeSession(
-      server,
-      owner,
-      "TAURI",
-      ownerWeb,
-    );
-    const cashierLogin = await nativeLoginAttempt(
-      server,
-      ownerTauri,
-      cashier,
-      "TAURI",
-    );
-    assert.equal(
-      cashierLogin.body.errors,
-      undefined,
-      JSON.stringify(cashierLogin.body),
-    );
-    const cashierPayload = cashierLogin.body.data!.login as {
-      accessToken: string;
-      refreshToken: string;
-    };
-    const cashierSession: NativeSession = {
-      ...ownerTauri,
-      accessToken: cashierPayload.accessToken,
-      refreshToken: cashierPayload.refreshToken,
-    };
+    const cashierSession = await rawTauriSession(server, cashier);
     const cashierRefresh = await nativeRefreshAttempt(
       server,
       cashierSession,

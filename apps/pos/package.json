@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "tauri": "tauri",
+    "bindings:export": "cargo test --manifest-path src-tauri/Cargo.toml --lib export_committed_bindings -- --ignored",
+    "check:bindings": "node scripts/check-bindings.mjs",
     "check:demo-bundle": "node scripts/check-demo-bundle.mjs"
   },
   "dependencies": {

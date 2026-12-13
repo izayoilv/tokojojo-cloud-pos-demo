@@ -1,0 +1,820 @@
+// @vitest-environment happy-dom
+import { PreferencesProvider, ToastProvider } from "@tokojojo/ui";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import App from "./App";
+import { PosProvider } from "./app/PosProvider";
+import { createPosStore } from "./app/store";
+import {
+  createFakeIpc,
+  type FakeIpc,
+  type FakeIpcHandler,
+  testAuth,
+  testBootstrap,
+  testPinLockout,
+  testProduct,
+  testSettings,
+  testShift,
+  testSyncStatus,
+  testUser,
+} from "./app/testIpc";
+import { IpcError } from "./lib/ipc";
+
+const click = (element: Element) => {
+  element.dispatchEvent(
+    new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+  );
+};
+
+const findButton = (
+  root: HTMLElement,
+  label: string,
+  scope: ParentNode = root,
+) =>
+  [...scope.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes(label),
+  );
+
+const inputByLabel = (root: HTMLElement, label: string) =>
+  root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+
+const setInput = (input: HTMLInputElement, value: string) => {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+const pressPin = (root: HTMLElement, pin: string) => {
+  for (const digit of pin) {
+    const button = root.querySelector<HTMLButtonElement>(
+      `[data-pin-digit="${digit}"]`,
+    );
+    expect(button).not.toBeNull();
+    click(button!);
+  }
+};
+
+let dispose: (() => void) | undefined;
+
+function mount(ipc: FakeIpc) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const store = createPosStore({ ipc });
+
+  dispose = render(
+    () => (
+      <PreferencesProvider defaultTheme="light">
+        <ToastProvider>
+          <PosProvider store={store}>
+            <App />
+          </PosProvider>
+        </ToastProvider>
+      </PreferencesProvider>
+    ),
+    root,
+  );
+
+  return { root, store };
+}
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+  window.localStorage.clear();
+});
+
+const lockedBootstrap = (overrides = {}) =>
+  testBootstrap({
+    deviceName: "POS-01",
+    deviceStatus: "ACTIVE",
+    auth: testAuth(),
+    state: { connection: "LOCKED", posState: "LOCK", reason: null },
+    sync: testSyncStatus({ connection: "LOCKED" }),
+    ...overrides,
+  });
+
+const unlockedBootstrap = (overrides = {}) => {
+  const user = testUser();
+  const shift = testShift();
+  return testBootstrap({
+    deviceName: "POS-01",
+    deviceStatus: "ACTIVE",
+    auth: testAuth({ unlocked: true, userId: "device-1" }),
+    session: { user, shift },
+    users: [user],
+    connection: "ONLINE",
+    state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+    sync: testSyncStatus({ connection: "ONLINE" }),
+    ...overrides,
+  });
+};
+
+const waitForLockedBootstrap = async (
+  store: ReturnType<typeof createPosStore>,
+) => {
+  await vi.waitFor(() => expect(store.state.device().name).toBe("POS-01"));
+};
+
+const fillEnrollment = (root: HTMLElement, pin: string) => {
+  setInput(inputByLabel(root, "Username admin")!, "owner");
+  setInput(inputByLabel(root, "Kata sandi admin")!, "secret");
+  setInput(inputByLabel(root, "Nama perangkat")!, "POS-BARU");
+  setInput(inputByLabel(root, "PIN baru")!, pin);
+  setInput(inputByLabel(root, "Konfirmasi PIN")!, pin);
+};
+
+async function enrollmentStore() {
+  const ipc = createFakeIpc();
+  let enrolled = false;
+  ipc.setHandler("bootstrap", () =>
+    enrolled
+      ? testBootstrap({
+          deviceName: null,
+          deviceStatus: null,
+          auth: testAuth(),
+          state: {
+            connection: "LOCKED",
+            posState: "PENDING",
+            reason: "device pending activation",
+          },
+          sync: testSyncStatus({ connection: "LOCKED" }),
+          supportPhone: "+62 812 0000 0000",
+          supportQr: "https://support.example.test/qr",
+        })
+      : testBootstrap({
+          deviceName: null,
+          deviceStatus: null,
+          auth: testAuth(),
+          state: {
+            connection: "LOCKED",
+            posState: "ENROLLMENT",
+            reason: "no device enrollment",
+          },
+          sync: testSyncStatus({ connection: "LOCKED" }),
+          supportPhone: "+62 812 0000 0000",
+          supportQr: "https://support.example.test/qr",
+        }),
+  );
+  ipc.setHandler("enroll", () => {
+    enrolled = true;
+    return {
+      deviceId: "device-1",
+      deviceStatus: "PENDING",
+    };
+  });
+  ipc.setHandler("pos_users", () => []);
+  return ipc;
+}
+
+describe("enrollment", () => {
+  it("submits the four device-account fields and shows pending", async () => {
+    const ipc = await enrollmentStore();
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    fillEnrollment(root, "1234");
+    click(findButton(root, "Daftarkan perangkat")!);
+
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "enroll")).toBe(true),
+    );
+    expect(ipc.calls.find((call) => call.command === "enroll")?.args).toEqual({
+      adminUsername: "owner",
+      adminPassword: "secret",
+      deviceName: "POS-BARU",
+      pin: "1234",
+    });
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("menunggu persetujuan admin"),
+    );
+    expect(root.textContent).toContain("POS-BARU");
+    expect(root.textContent).not.toContain("Daftarkan perangkat");
+    expect(root.textContent).not.toContain("Masukkan PIN");
+  });
+
+  it("accepts 4- and 6-digit PINs and rejects 3 or 7 digits", async () => {
+    const ipc = await enrollmentStore();
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    fillEnrollment(root, "123");
+    click(findButton(root, "Daftarkan perangkat")!);
+    expect(root.textContent).toContain("4–6 digit");
+    expect(ipc.calls.some((call) => call.command === "enroll")).toBe(false);
+
+    fillEnrollment(root, "1234567");
+    click(findButton(root, "Daftarkan perangkat")!);
+    expect(root.textContent).toContain("4–6 digit");
+    expect(ipc.calls.some((call) => call.command === "enroll")).toBe(false);
+
+    fillEnrollment(root, "123456");
+    click(findButton(root, "Daftarkan perangkat")!);
+    await vi.waitFor(() =>
+      expect(ipc.calls.find((call) => call.command === "enroll")?.args).toEqual(
+        expect.objectContaining({ pin: "123456" }),
+      ),
+    );
+  });
+
+  it("shows a typed enrollment error", async () => {
+    const ipc = await enrollmentStore();
+    ipc.setHandler("enroll", () => {
+      throw new IpcError("AUTH_INVALID", "Kredensial admin salah", false);
+    });
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    fillEnrollment(root, "1234");
+    click(findButton(root, "Daftarkan perangkat")!);
+
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Kredensial admin salah"),
+    );
+    expect(store.state.screen()).toBe("ENROLLMENT");
+    expect(store.state.errorCode()).toBe("AUTH_INVALID");
+  });
+
+  it("renders support contact without mailto or remote images", async () => {
+    const ipc = await enrollmentStore();
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    expect(root.textContent).toContain("+62 812 0000 0000");
+    expect(root.textContent).toContain("https://support.example.test/qr");
+    expect(root.innerHTML).not.toContain("mailto:");
+    expect(root.querySelector('img[src^="http"]')).toBeNull();
+  });
+});
+
+describe("PIN unlock", () => {
+  it("accepts a 4-digit PIN and enters the shift flow", async () => {
+    const ipc = createFakeIpc();
+    let unlocked = false;
+    ipc.setHandler("bootstrap", () =>
+      unlocked
+        ? unlockedBootstrap({
+            session: { user: testUser(), shift: null },
+            state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+          })
+        : lockedBootstrap(),
+    );
+    ipc.setHandler("unlock", () => {
+      unlocked = true;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+    ipc.setHandler("pos_users", () => [testUser()]);
+    ipc.setHandler("current_shift", () => null);
+
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    pressPin(root, "1234");
+    click(findButton(root, "Buka")!);
+
+    await vi.waitFor(() => expect(store.state.screen()).toBe("OPEN_SHIFT"));
+    expect(ipc.calls.find((call) => call.command === "unlock")?.args).toEqual({
+      pin: "1234",
+    });
+  });
+
+  it("accepts a 6-digit PIN", async () => {
+    const ipc = createFakeIpc();
+    let unlocked = false;
+    ipc.setHandler("bootstrap", () =>
+      unlocked ? unlockedBootstrap() : lockedBootstrap(),
+    );
+    ipc.setHandler("unlock", () => {
+      unlocked = true;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+    ipc.setHandler("pos_users", () => [testUser()]);
+    ipc.setHandler("current_shift", () => null);
+
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    pressPin(root, "123456");
+    expect(root.querySelector('[aria-label="PIN 6 digit"]')).not.toBeNull();
+    click(findButton(root, "Buka")!);
+
+    await vi.waitFor(() =>
+      expect(ipc.calls.find((call) => call.command === "unlock")?.args).toEqual(
+        { pin: "123456" },
+      ),
+    );
+  });
+
+  it("rejects 3 digits and caps entry at 6 digits", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => lockedBootstrap());
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    pressPin(root, "123");
+    expect((findButton(root, "Buka") as HTMLButtonElement).disabled).toBe(true);
+
+    pressPin(root, "4567");
+    expect(root.querySelector('[aria-label="PIN 6 digit"]')).not.toBeNull();
+    expect((findButton(root, "Buka") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("displays Rust attempt counts, lockout, and support states", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => lockedBootstrap());
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 4,
+      attemptsRemaining: 6,
+      lockedUntil: null,
+      supportRequired: false,
+    }));
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    pressPin(root, "0000");
+    click(findButton(root, "Buka")!);
+    await vi.waitFor(() => expect(store.state.pinAttempts()).toBe(4));
+    expect(store.state.pinAttemptsRemaining()).toBe(6);
+    expect(store.state.pinSupportRequired()).toBe(false);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("6 percobaan tersisa"),
+    );
+
+    const until = new Date(Date.now() + 5 * 60_000).toISOString();
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 5,
+      attemptsRemaining: 5,
+      lockedUntil: until,
+      supportRequired: false,
+    }));
+    pressPin(root, "0000");
+    click(findButton(root, "Buka")!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Coba lagi dalam"),
+    );
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-pin-digit="1"]')?.disabled,
+    ).toBe(true);
+
+    ipc.setHandler("unlock", () => ({
+      unlocked: false,
+      failedAttempts: 10,
+      attemptsRemaining: 0,
+      lockedUntil: null,
+      supportRequired: true,
+    }));
+    await store.actions.unlock("0000");
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+    expect(root.querySelector("[data-pin-digit]")).toBeNull();
+  });
+});
+
+describe("persisted PIN lockout", () => {
+  it("shows the Rust lockout countdown after a restart", async () => {
+    const ipc = createFakeIpc();
+    const until = new Date(Date.now() + 5 * 60_000).toISOString();
+    ipc.setHandler("bootstrap", () =>
+      lockedBootstrap({
+        pinLockout: testPinLockout({
+          failedAttempts: 5,
+          attemptsRemaining: 5,
+          lockedUntil: until,
+          supportRequired: false,
+        }),
+      }),
+    );
+
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    expect(root.textContent).toContain("Coba lagi dalam");
+    expect(root.textContent).toContain("5 percobaan gagal");
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-pin-digit="1"]')?.disabled,
+    ).toBe(true);
+  });
+
+  it("shows support-required after a restart and disables entry", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      lockedBootstrap({
+        supportPhone: "+62 812 0000 0000",
+        pinLockout: testPinLockout({
+          failedAttempts: 10,
+          attemptsRemaining: 0,
+          lockedUntil: null,
+          supportRequired: true,
+        }),
+      }),
+    );
+
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+
+    expect(root.textContent).toContain("Batas PIN tercapai");
+    expect(root.textContent).toContain("+62 812 0000 0000");
+    expect(
+      root.querySelector<HTMLButtonElement>('[data-pin-digit="1"]')?.disabled,
+    ).toBe(true);
+  });
+});
+
+describe("AUTH_REQUIRED routing", () => {
+  it("bootstraps and stays on device login, never the PIN pad", async () => {
+    const ipc = createFakeIpc();
+    const user = testUser();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-01",
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        state: {
+          connection: "LOCKED",
+          posState: "AUTH_REQUIRED",
+          reason: "device login required",
+        },
+        sync: testSyncStatus({ connection: "LOCKED" }),
+      }),
+    );
+    ipc.setHandler("login", () => ({
+      userId: "device-1",
+      deviceStatus: "ACTIVE",
+      tokensIssued: true,
+      accessExpiresAt: null,
+      refreshExpiresAt: null,
+      offlineExpiresAt: null,
+      graceUntil: null,
+    }));
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+    expect(inputByLabel(root, "Username perangkat")).not.toBeNull();
+    expect(root.querySelector("[data-pin-digit]")).toBeNull();
+
+    ipc.emit("auth", {
+      session: { user, shift: testShift() },
+      auth: testAuth({ unlocked: true, userId: "device-1" }),
+    });
+
+    expect(store.state.screen()).toBe("HARD_LOCK");
+    expect(root.querySelector("[data-pin-digit]")).toBeNull();
+    expect(inputByLabel(root, "Username perangkat")).not.toBeNull();
+  });
+});
+
+describe("local cashier picker", () => {
+  it("lists users and calls select_user for the chosen cashier", async () => {
+    const ipc = createFakeIpc();
+    const cashier = testUser();
+    const admin = testUser({
+      id: "user-2",
+      username: "siti",
+      name: "Siti Rahmawati",
+      role: "ADMIN",
+    });
+    const shift = testShift({ userId: "user-2", userName: "Siti Rahmawati" });
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        session: null,
+        users: [cashier, admin],
+        state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+      }),
+    );
+    ipc.setHandler("pos_users", () => [cashier, admin]);
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("select_user", () => {
+      ipc.emit("auth", {
+        session: { user: admin, shift },
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+      });
+      return admin;
+    });
+    ipc.setHandler("current_shift", () => shift);
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(root.textContent).toContain("Pilih kasir"));
+
+    expect(root.textContent).toContain("Dewi Lestari");
+    expect(root.textContent).toContain("Siti Rahmawati");
+    const pickerButton = root.querySelector<HTMLButtonElement>(
+      '[data-user-id="user-2"]',
+    );
+    expect(pickerButton).not.toBeNull();
+    click(pickerButton!);
+
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.find((call) => call.command === "select_user")?.args,
+      ).toEqual({ id: "user-2" }),
+    );
+    await vi.waitFor(() => expect(store.state.session()?.id).toBe("user-2"));
+  });
+
+  it("clears the cart when switching cashiers", async () => {
+    const ipc = createFakeIpc();
+    const admin = testUser({
+      id: "user-2",
+      username: "siti",
+      name: "Siti Rahmawati",
+      role: "ADMIN",
+    });
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("select_user", () => {
+      ipc.emit("auth", {
+        session: { user: admin, shift: testShift() },
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+      });
+      return admin;
+    });
+    ipc.setHandler("current_shift", () => testShift());
+
+    const { store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+    store.actions.addProduct("product-1", "unit-1");
+    expect(store.state.cart()).toHaveLength(1);
+
+    await store.actions.selectUser("user-2");
+
+    expect(store.state.session()?.id).toBe("user-2");
+    expect(store.state.cart()).toHaveLength(0);
+    expect(store.state.selectedCustomerId()).toBeNull();
+  });
+});
+
+describe("no local cashier", () => {
+  it("shows a support/reload state instead of looping on the PIN pad", async () => {
+    const ipc = createFakeIpc();
+    let unlocked = false;
+    ipc.setHandler("bootstrap", () =>
+      unlocked
+        ? unlockedBootstrap({
+            session: null,
+            users: [],
+            state: { connection: "ONLINE", posState: "ONLINE", reason: null },
+          })
+        : lockedBootstrap(),
+    );
+    ipc.setHandler("unlock", () => {
+      unlocked = true;
+      return {
+        unlocked: true,
+        failedAttempts: 0,
+        attemptsRemaining: 10,
+        lockedUntil: null,
+        supportRequired: false,
+      };
+    });
+    ipc.setHandler("pos_users", () => []);
+
+    const { root, store } = mount(ipc);
+    await waitForLockedBootstrap(store);
+    pressPin(root, "1234");
+    click(findButton(root, "Buka")!);
+
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Tidak ada kasir aktif"),
+    );
+    expect(root.querySelector("[data-pin-digit]")).toBeNull();
+    expect(findButton(root, "Muat ulang kasir")).toBeDefined();
+  });
+});
+
+describe("hard lock", () => {
+  it("logs in with the device account and restores the sale flow", async () => {
+    const ipc = createFakeIpc();
+    let loggedIn = false;
+    ipc.setHandler("bootstrap", () =>
+      loggedIn
+        ? unlockedBootstrap()
+        : testBootstrap({
+            deviceName: "POS-01",
+            deviceStatus: "ACTIVE",
+            auth: testAuth({ unlocked: true, userId: "device-1" }),
+            state: {
+              connection: "LOCKED",
+              posState: "AUTH_REQUIRED",
+              reason: "device login required",
+            },
+            sync: testSyncStatus({ connection: "LOCKED" }),
+          }),
+    );
+    ipc.setHandler("login", (args) => {
+      loggedIn = true;
+      expect(args).toEqual({ username: "device", password: "secret" });
+      return {
+        userId: "device-1",
+        deviceStatus: "ACTIVE",
+        tokensIssued: true,
+        accessExpiresAt: null,
+        refreshExpiresAt: null,
+        offlineExpiresAt: null,
+        graceUntil: null,
+      };
+    });
+    ipc.setHandler("products", () => []);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("pos_users", () => [testUser()]);
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+
+    setInput(inputByLabel(root, "Username perangkat")!, "device");
+    setInput(inputByLabel(root, "Kata sandi perangkat")!, "secret");
+    click(findButton(root, "Masuk")!);
+
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+    expect(ipc.calls.some((call) => call.command === "login")).toBe(true);
+  });
+
+  it("shows login errors and keeps the hard-lock screen", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        state: {
+          connection: "LOCKED",
+          posState: "HARD_LOCK",
+          reason: "offline authorization expired",
+        },
+        sync: testSyncStatus({ connection: "LOCKED" }),
+      }),
+    );
+    ipc.setHandler("login", () => {
+      throw new IpcError("AUTH_INVALID", "Kata sandi perangkat salah", false);
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+    setInput(inputByLabel(root, "Username perangkat")!, "device");
+    setInput(inputByLabel(root, "Kata sandi perangkat")!, "wrong");
+    click(findButton(root, "Masuk")!);
+
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Kata sandi perangkat salah"),
+    );
+    expect(store.state.screen()).toBe("HARD_LOCK");
+    expect(store.state.errorCode()).toBe("AUTH_INVALID");
+  });
+
+  it("renders a support-only blocked state without PIN or activation controls", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "POS-01",
+        deviceStatus: "ACTIVE",
+        auth: testAuth({ unlocked: true, userId: "device-1" }),
+        state: {
+          connection: "LOCKED",
+          posState: "BLOCKED",
+          reason: "unlock attempts exhausted",
+        },
+        sync: testSyncStatus({ connection: "LOCKED" }),
+        supportPhone: "+62 812 0000 0000",
+        supportQr: "https://support.example.test/qr",
+      }),
+    );
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("HARD_LOCK"));
+
+    expect(root.textContent).toContain("unlock attempts exhausted");
+    expect(root.textContent).toContain("+62 812 0000 0000");
+    expect(root.textContent).toContain("https://support.example.test/qr");
+    expect(inputByLabel(root, "Username perangkat")).toBeNull();
+    expect(root.querySelector("[data-pin-digit]")).toBeNull();
+    expect(root.textContent).not.toContain("Lanjutkan ke PIN");
+    expect(root.innerHTML).not.toContain("mailto:");
+  });
+});
+
+describe("PIN change", () => {
+  async function settingsStore(changePin?: FakeIpcHandler) {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    ipc.setHandler("local_settings", () => testSettings());
+    if (changePin) ipc.setHandler("change_pin", changePin);
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+    store.actions.go("SETTINGS");
+    await vi.waitFor(() => expect(root.textContent).toContain("Pengaturan"));
+    return { ipc, root, store };
+  }
+
+  it("validates PIN length and confirmation before calling change_pin", async () => {
+    const { ipc, root } = await settingsStore();
+    setInput(inputByLabel(root, "PIN saat ini")!, "123");
+    setInput(inputByLabel(root, "PIN baru")!, "1234");
+    setInput(inputByLabel(root, "Konfirmasi PIN baru")!, "1234");
+    click(findButton(root, "Ubah PIN")!);
+    expect(root.textContent).toContain("4–6 digit");
+
+    setInput(inputByLabel(root, "PIN saat ini")!, "1234");
+    setInput(inputByLabel(root, "PIN baru")!, "1234");
+    setInput(inputByLabel(root, "Konfirmasi PIN baru")!, "5678");
+    click(findButton(root, "Ubah PIN")!);
+    expect(root.textContent).toContain("tidak cocok");
+    expect(ipc.calls.some((call) => call.command === "change_pin")).toBe(false);
+  });
+
+  it("calls change_pin and reports success", async () => {
+    const { ipc, root, store } = await settingsStore();
+    setInput(inputByLabel(root, "PIN saat ini")!, "1234");
+    setInput(inputByLabel(root, "PIN baru")!, "123456");
+    setInput(inputByLabel(root, "Konfirmasi PIN baru")!, "123456");
+    click(findButton(root, "Ubah PIN")!);
+
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.find((call) => call.command === "change_pin")?.args,
+      ).toEqual({ oldPin: "1234", newPin: "123456" }),
+    );
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("PIN berhasil diubah"),
+    );
+    expect(store.state.error()).toBeNull();
+  });
+
+  it("shows the typed change_pin error", async () => {
+    const { root, store } = await settingsStore(() => {
+      throw new IpcError("PIN_INVALID", "PIN lama salah", false);
+    });
+    setInput(inputByLabel(root, "PIN saat ini")!, "9999");
+    setInput(inputByLabel(root, "PIN baru")!, "1234");
+    setInput(inputByLabel(root, "Konfirmasi PIN baru")!, "1234");
+    click(findButton(root, "Ubah PIN")!);
+
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("PIN lama salah"),
+    );
+    expect(store.state.errorCode()).toBe("PIN_INVALID");
+  });
+
+  it("shows device, support, and SQLCipher information without demo or keychain copy", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      unlockedBootstrap({
+        supportPhone: "+62 812 0000 0000",
+        supportQr: "https://support.example.test/qr",
+      }),
+    );
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+    store.actions.go("SETTINGS");
+    await vi.waitFor(() => expect(root.textContent).toContain("Pengaturan"));
+
+    expect(root.textContent).toContain("SQLCipher");
+    expect(root.textContent).toContain("+62 812 0000 0000");
+    expect(root.textContent).toContain("https://support.example.test/qr");
+    expect(root.textContent).not.toContain("keychain");
+    expect(root.textContent).not.toContain("mailto:");
+    expect(root.innerHTML).not.toContain("mailto:");
+    expect(root.textContent).not.toContain("Hanya untuk demo");
+    expect(root.textContent).not.toContain("4321");
+  });
+});
+
+describe("store secrets", () => {
+  it("does not expose token, password, or PIN values in state", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => unlockedBootstrap());
+    ipc.setHandler("products", () => [testProduct()]);
+    ipc.setHandler("customers", () => []);
+    const { store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("SELL"));
+
+    const keys = Object.keys(store.state);
+    for (const forbidden of [
+      "accessToken",
+      "refreshToken",
+      "offlineToken",
+      "password",
+      "pin",
+    ]) {
+      expect(keys).not.toContain(forbidden);
+    }
+  });
+});

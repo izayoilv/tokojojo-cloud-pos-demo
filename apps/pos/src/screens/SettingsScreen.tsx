@@ -2,7 +2,6 @@ import {
   Badge,
   Button,
   Input,
-  Modal,
   Select,
   Switch,
   type TextSize,
@@ -12,7 +11,6 @@ import {
 import {
   ArrowLeft,
   Info,
-  KeyRound,
   Printer,
   Settings2,
   ShieldCheck,
@@ -22,11 +20,11 @@ import {
 import type { JSX } from "solid-js";
 import { createSignal, For, Show } from "solid-js";
 
-import { demo } from "../app/demo";
-import { demoPinSettingsHint, demoPrinterHeading } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
 import { StateChip } from "../components/StateChip";
-import type { DeviceStatus } from "../data/types";
+import { SupportContact } from "../components/SupportContact";
+import type { DeviceStatus, PaperSize } from "../data/types";
+import { formatDateTime } from "../lib/format";
 
 const themes: Array<{ value: ThemeMode; label: string }> = [
   { value: "light", label: "Terang" },
@@ -48,8 +46,6 @@ const shortcuts: Array<[string, string]> = [
   ["Esc", "Kembali atau batalkan input"],
 ];
 
-const lockTimeouts = [1, 5, 10, 15];
-
 const statusTone: Record<DeviceStatus, "success" | "warning" | "danger"> = {
   ACTIVE: "success",
   PENDING: "warning",
@@ -65,39 +61,53 @@ const statusLabel: Record<DeviceStatus, string> = {
 export function SettingsScreen() {
   const pos = usePos();
   const preferences = usePreferences();
-  const [notice, setNotice] = createSignal<string | null>(null);
-  const [pinOpen, setPinOpen] = createSignal(false);
-  const [currentPin, setCurrentPin] = createSignal("");
-  const [nextPin, setNextPin] = createSignal("");
+  const [oldPin, setOldPin] = createSignal("");
+  const [newPin, setNewPin] = createSignal("");
   const [confirmPin, setConfirmPin] = createSignal("");
+  const [pinNotice, setPinNotice] = createSignal<string | null>(null);
   const [pinError, setPinError] = createSignal<string | null>(null);
+  const [pinBusy, setPinBusy] = createSignal(false);
 
-  const openPinModal = () => {
-    setCurrentPin("");
-    setNextPin("");
-    setConfirmPin("");
+  const deviceStatus = () => pos.state.device().status;
+  const themeValue = () =>
+    pos.state.settings().theme === "LIGHT"
+      ? "light"
+      : pos.state.settings().theme === "DARK"
+        ? "dark"
+        : "system";
+  const textValue = () =>
+    pos.state.settings().textScale === "LARGE" ? "large" : "normal";
+  const lastSync = () =>
+    pos.state.queue().lastSyncAt
+      ? formatDateTime(pos.state.queue().lastSyncAt!)
+      : "Belum pernah";
+
+  const savePin = async () => {
+    setPinNotice(null);
     setPinError(null);
-    setPinOpen(true);
-  };
-
-  const savePin = () => {
-    const current = pos.state.settings().localPin;
-    if (!current || currentPin() !== current) {
-      setPinError("PIN saat ini salah.");
+    if (!/^\d{4,6}$/.test(oldPin())) {
+      setPinError("PIN saat ini harus 4–6 digit angka.");
       return;
     }
-    if (nextPin().length !== 4) {
-      setPinError("PIN baru harus 4 digit.");
+    if (!/^\d{4,6}$/.test(newPin())) {
+      setPinError("PIN baru harus 4–6 digit angka.");
       return;
     }
-    if (nextPin() !== confirmPin()) {
+    if (newPin() !== confirmPin()) {
       setPinError("Konfirmasi PIN tidak cocok.");
       return;
     }
-
-    pos.actions.saveSettings({ localPin: nextPin() });
-    setPinOpen(false);
-    setNotice("PIN lokal diperbarui untuk perangkat ini.");
+    setPinBusy(true);
+    const changed = await pos.actions.changePin(oldPin(), newPin());
+    setPinBusy(false);
+    if (!changed) {
+      setPinError(pos.state.error() ?? "PIN gagal diubah.");
+      return;
+    }
+    setOldPin("");
+    setNewPin("");
+    setConfirmPin("");
+    setPinNotice("PIN berhasil diubah.");
   };
 
   return (
@@ -129,12 +139,12 @@ export function SettingsScreen() {
           </div>
         </div>
 
-        <Show when={notice()}>
+        <Show when={pos.state.error()}>
           <p
-            role="status"
-            class="rounded-[6px] bg-success-soft px-3 py-2 text-sm font-bold text-success"
+            role="alert"
+            class="rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
           >
-            {notice()}
+            {pos.state.error()}
           </p>
         </Show>
 
@@ -147,15 +157,25 @@ export function SettingsScreen() {
             <FieldLabel text="Tema" />
             <Segment
               options={themes}
-              value={preferences.theme()}
-              onChange={(value) => preferences.setTheme(value as ThemeMode)}
+              value={themeValue()}
+              onChange={(value) => {
+                preferences.setTheme(value as ThemeMode);
+                void pos.actions.updateSettings({
+                  theme: value.toUpperCase() as "SYSTEM" | "LIGHT" | "DARK",
+                });
+              }}
             />
             <div class="mt-3">
               <FieldLabel text="Ukuran teks" />
               <Segment
                 options={textSizes}
-                value={preferences.textSize()}
-                onChange={(value) => preferences.setTextSize(value as TextSize)}
+                value={textValue()}
+                onChange={(value) => {
+                  preferences.setTextSize(value as TextSize);
+                  void pos.actions.updateSettings({
+                    textScale: value === "large" ? "LARGE" : "NORMAL",
+                  });
+                }}
               />
             </div>
             <p class="mt-2 rounded-[6px] bg-subtle px-2.5 py-1.5 text-sm font-semibold text-ink-secondary">
@@ -173,13 +193,13 @@ export function SettingsScreen() {
             <FieldLabel text="Ukuran kertas" />
             <Segment
               options={[
-                { value: "58mm", label: "58 mm" },
-                { value: "80mm", label: "80 mm" },
+                { value: "MM58", label: "58 mm" },
+                { value: "MM80", label: "80 mm" },
               ]}
               value={pos.state.settings().paperSize}
               onChange={(value) =>
-                pos.actions.saveSettings({
-                  paperSize: value as "58mm" | "80mm",
+                void pos.actions.updateSettings({
+                  paperSize: value as PaperSize,
                 })
               }
             />
@@ -193,66 +213,14 @@ export function SettingsScreen() {
               <Switch
                 checked={pos.state.settings().autoPrint}
                 onChange={(value) =>
-                  pos.actions.saveSettings({ autoPrint: value })
+                  void pos.actions.updateSettings({ autoPrint: value })
                 }
                 label="Auto-print struk"
               />
             </div>
-            <div class="mt-3 flex items-center gap-2 rounded-[6px] border border-line px-2.5 py-2">
-              <div class="min-w-0 flex-1">
-                <div class="text-sm font-bold text-ink">Status printer</div>
-                <div class="text-sm font-semibold text-ink-muted">
-                  {pos.state.settings().printerStatus === "READY"
-                    ? "Siap menerima struk."
-                    : "Tidak tersedia. Cetak dinonaktifkan."}
-                </div>
-              </div>
-              <Badge
-                tone={
-                  pos.state.settings().printerStatus === "READY"
-                    ? "success"
-                    : "danger"
-                }
-              >
-                {pos.state.settings().printerStatus === "READY"
-                  ? "Siap"
-                  : "Tidak tersedia"}
-              </Badge>
-            </div>
-            <Show when={demo.build}>
-              <FieldLabel text={demoPrinterHeading} />
-              <Segment
-                options={[
-                  { value: "READY", label: "Siap" },
-                  { value: "UNAVAILABLE", label: "Tidak tersedia" },
-                ]}
-                value={pos.state.settings().printerStatus}
-                onChange={(value) =>
-                  pos.actions.saveSettings({
-                    printerStatus: value as "READY" | "UNAVAILABLE",
-                  })
-                }
-              />
-            </Show>
-            <Button
-              variant="secondary"
-              size="lg"
-              class="mt-2"
-              disabled={pos.state.settings().printerStatus !== "READY"}
-              title={
-                pos.state.settings().printerStatus === "READY"
-                  ? undefined
-                  : "Printer tidak tersedia."
-              }
-              onClick={() => setNotice("Tes cetak dikirim ke printer.")}
-            >
-              <Printer size={14} /> Tes cetak
-            </Button>
-            <Show when={pos.state.settings().printerStatus !== "READY"}>
-              <p class="mt-1 text-sm font-semibold text-danger">
-                Printer tidak tersedia. Tes cetak dinonaktifkan.
-              </p>
-            </Show>
+            <p class="mt-2 text-sm font-semibold text-ink-muted">
+              Struk dicetak melalui dialog sistem perangkat.
+            </p>
           </Section>
 
           <Section
@@ -284,36 +252,119 @@ export function SettingsScreen() {
             icon={<ShieldCheck size={17} />}
             description="PIN lokal dan kunci otomatis."
           >
-            <Show when={demo.build}>
-              <div class="flex items-center gap-3 rounded-[6px] border border-line px-2.5 py-2">
-                <KeyRound size={16} class="shrink-0 text-primary" />
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-bold text-ink">PIN lokal</div>
-                  <div class="font-mono text-sm text-ink-muted">••••</div>
+            <div class="flex items-center gap-3 rounded-[6px] border border-line px-2.5 py-2">
+              <ShieldCheck size={16} class="shrink-0 text-primary" />
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-bold text-ink">PIN lokal</div>
+                <div class="text-sm font-semibold text-ink-muted">
+                  {pos.state.pinSupportRequired()
+                    ? "Terkunci: hubungi admin."
+                    : "4–6 digit, dienkripsi SQLCipher di perangkat ini."}
                 </div>
-                <Button variant="secondary" size="lg" onClick={openPinModal}>
-                  Ubah PIN
-                </Button>
               </div>
-            </Show>
+            </div>
+
+            <div class="mt-2 space-y-2">
+              <div>
+                <label
+                  for="settings-old-pin"
+                  class="text-sm font-bold text-ink-secondary"
+                >
+                  PIN saat ini
+                </label>
+                <Input
+                  id="settings-old-pin"
+                  aria-label="PIN saat ini"
+                  type="password"
+                  inputmode="numeric"
+                  autocomplete="current-password"
+                  maxLength={6}
+                  value={oldPin()}
+                  onInput={(event) =>
+                    setOldPin(event.currentTarget.value.replace(/\D/g, ""))
+                  }
+                  class="mt-1 font-mono"
+                  style={{ height: "44px" }}
+                />
+              </div>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="settings-new-pin"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    PIN baru
+                  </label>
+                  <Input
+                    id="settings-new-pin"
+                    aria-label="PIN baru"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={newPin()}
+                    onInput={(event) =>
+                      setNewPin(event.currentTarget.value.replace(/\D/g, ""))
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+                <div>
+                  <label
+                    for="settings-confirm-pin"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    Konfirmasi PIN baru
+                  </label>
+                  <Input
+                    id="settings-confirm-pin"
+                    aria-label="Konfirmasi PIN baru"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={confirmPin()}
+                    onInput={(event) =>
+                      setConfirmPin(
+                        event.currentTarget.value.replace(/\D/g, ""),
+                      )
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                size="lg"
+                disabled={pinBusy()}
+                onClick={() => void savePin()}
+              >
+                {pinBusy() ? "Menyimpan…" : "Ubah PIN"}
+              </Button>
+              <Show when={pinNotice()}>
+                <p role="status" class="text-sm font-bold text-success">
+                  {pinNotice()}
+                </p>
+              </Show>
+              <Show when={pinError()}>
+                <p role="alert" class="text-sm font-bold text-danger">
+                  {pinError()}
+                </p>
+              </Show>
+            </div>
+
             <div class="mt-2">
               <FieldLabel text="Kunci otomatis" />
               <Select
                 id="lock-timeout"
                 aria-label="Kunci otomatis"
                 style={{ height: "44px" }}
-                value={String(pos.state.settings().lockTimeoutMinutes)}
-                onChange={(event) =>
-                  pos.actions.saveSettings({
-                    lockTimeoutMinutes: Number(event.currentTarget.value),
-                  })
-                }
+                value="5"
+                disabled
               >
-                <For each={lockTimeouts}>
-                  {(minutes) => (
-                    <option value={String(minutes)}>{minutes} menit</option>
-                  )}
-                </For>
+                <option value="5">5 menit</option>
               </Select>
             </div>
             <p class="mt-2 text-sm font-semibold text-ink-muted">
@@ -324,28 +375,67 @@ export function SettingsScreen() {
           <Section
             title="Perangkat & Sinkronisasi"
             icon={<Wifi size={17} />}
-            description="Diagnostik tanpa menampilkan token."
+            description="Diagnostik perangkat, antrean, dan dukungan."
           >
             <div class="space-y-1.5 text-sm">
-              <Row label="Perangkat" value={pos.state.device().name} mono />
-              <Row label="Platform" value={pos.state.device().platform} />
+              <Row
+                label="Perangkat"
+                value={pos.state.device().name ?? "Belum terdaftar"}
+                mono
+              />
               <div class="flex items-center justify-between gap-3">
                 <span class="text-ink-muted">Status</span>
-                <Badge tone={statusTone[pos.state.device().status]}>
-                  {statusLabel[pos.state.device().status]}
-                </Badge>
+                <Show
+                  when={deviceStatus()}
+                  fallback={<span class="font-semibold text-ink-muted">—</span>}
+                >
+                  {(status) => (
+                    <Badge tone={statusTone[status()]}>
+                      {statusLabel[status()]}
+                    </Badge>
+                  )}
+                </Show>
               </div>
-              <Row
-                label="Terakhir sinkron"
-                value={pos.state.queue().lastSync}
-              />
+              <Row label="Terakhir sinkron" value={lastSync()} />
               <Row
                 label="Antrean"
                 value={`${pos.state.queue().pending} transaksi`}
                 mono
               />
-              <Row label="Token offline" value="Tidak ditampilkan" />
+              <Row
+                label="Karantina"
+                value={`${pos.state.queue().quarantineCount} item`}
+                mono
+              />
+              <Row
+                label="Ditolak"
+                value={`${pos.state.queue().rejected} item`}
+                mono
+              />
+              <Row
+                label="Masa berlaku offline"
+                value={
+                  pos.state.queue().offlineExpiresAt
+                    ? formatDateTime(pos.state.queue().offlineExpiresAt!)
+                    : "Tidak tersedia"
+                }
+              />
+              <Show when={pos.state.queue().queueWarning}>
+                <p class="rounded-[6px] bg-warning-soft px-2.5 py-1.5 text-sm font-semibold text-warning">
+                  Antrean sinkronisasi mendekati batas.
+                </p>
+              </Show>
+              <Show when={pos.state.queue().queueBlocked}>
+                <p class="rounded-[6px] bg-danger-soft px-2.5 py-1.5 text-sm font-semibold text-danger">
+                  Antrean penuh: transaksi baru diblokir sampai sinkronisasi.
+                </p>
+              </Show>
             </div>
+            <SupportContact
+              class="mt-2"
+              phone={pos.state.supportPhone()}
+              qr={pos.state.supportQr()}
+            />
             <Button
               variant="secondary"
               size="lg"
@@ -362,68 +452,19 @@ export function SettingsScreen() {
             description="Versi dan batasan build."
           >
             <div class="space-y-1 text-sm text-ink-secondary">
-              <p class="font-bold text-ink">TokoJoJo POS · UI mock v0.1.0</p>
+              <p class="font-bold text-ink">TokoJoJo POS · v0.1.0</p>
               <p>Tauri 2.13 · SolidJS · Vite · Tailwind CSS</p>
               <p>
                 Design system Pandan/Kunyit · Plus Jakarta Sans + IBM Plex Mono.
               </p>
               <p class="font-semibold text-ink-muted">
-                Data hanya tersimpan di memori. Tidak ada auth, SQLite, outbox,
-                atau sinkronisasi server pada build ini.
+                Database lokal terenkripsi SQLCipher. Transaksi disinkronkan ke
+                server melalui antrean offline.
               </p>
             </div>
           </Section>
         </div>
       </div>
-
-      <Show when={demo.build}>
-        <Modal
-          open={pinOpen()}
-          onOpenChange={setPinOpen}
-          title="Ubah PIN lokal"
-          description="PIN ini hanya membuka sesi perangkat."
-          size="sm"
-          footer={
-            <>
-              <Button size="lg" onClick={() => setPinOpen(false)}>
-                Batal
-              </Button>
-              <Button variant="primary" size="lg" onClick={savePin}>
-                Simpan PIN
-              </Button>
-            </>
-          }
-        >
-          <div class="flex flex-col gap-2.5">
-            <PinField
-              id="current-pin"
-              label="PIN saat ini"
-              value={currentPin()}
-              onInput={setCurrentPin}
-            />
-            <PinField
-              id="new-pin"
-              label="PIN baru"
-              value={nextPin()}
-              onInput={setNextPin}
-            />
-            <PinField
-              id="confirm-pin"
-              label="Konfirmasi PIN baru"
-              value={confirmPin()}
-              onInput={setConfirmPin}
-            />
-            <Show when={pinError()}>
-              <p class="text-sm font-bold text-danger">{pinError()}</p>
-            </Show>
-            <Show when={demo.build}>
-              <p class="text-sm font-semibold text-ink-muted">
-                {demoPinSettingsHint}
-              </p>
-            </Show>
-          </div>
-        </Modal>
-      </Show>
     </div>
   );
 }
@@ -494,35 +535,6 @@ function Row(props: { label: string; value: string; mono?: boolean }) {
       >
         {props.value}
       </span>
-    </div>
-  );
-}
-
-function PinField(props: {
-  id: string;
-  label: string;
-  value: string;
-  onInput: (value: string) => void;
-}) {
-  return (
-    <div>
-      <label for={props.id} class="text-sm font-bold text-ink-secondary">
-        {props.label}
-      </label>
-      <Input
-        id={props.id}
-        type="password"
-        inputmode="numeric"
-        autocomplete="off"
-        maxLength={4}
-        value={props.value}
-        onInput={(event) =>
-          props.onInput(
-            event.currentTarget.value.replace(/\D/g, "").slice(0, 4),
-          )
-        }
-        class="mt-1 h-11 font-mono"
-      />
     </div>
   );
 }

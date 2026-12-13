@@ -134,6 +134,7 @@ const CreateSaleReturnInputRef = builder.inputType("CreateSaleReturnInput", {
     reason: t.string({ required: true }),
     items: t.field({ type: [CreateSaleReturnItemInputRef], required: true }),
     refundMethod: t.field({ type: PaymentMethodEnum }),
+    clientReturnId: t.string(),
   }),
 });
 
@@ -323,6 +324,7 @@ SaleReturnRef.implement({
     id: t.exposeID("id", { nullable: false }),
     returnNo: t.exposeString("returnNo", { nullable: false }),
     saleId: t.exposeID("saleId", { nullable: false }),
+    clientReturnId: t.exposeString("clientReturnId"),
     createdBy: t.field({
       type: UserRef,
       nullable: false,

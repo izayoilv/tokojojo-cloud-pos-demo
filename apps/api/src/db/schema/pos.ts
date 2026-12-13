@@ -324,6 +324,7 @@ export const saleReturns = pgTable(
     saleId: uuid("sale_id")
       .notNull()
       .references(() => sales.id, { onDelete: "restrict" }),
+    clientReturnId: text("client_return_id"),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -345,6 +346,10 @@ export const saleReturns = pgTable(
       table.createdAt,
     ),
     index("sale_returns_shift_id_idx").on(table.shiftId),
+    uniqueIndex("sale_returns_sale_client_return_id_unique").on(
+      table.saleId,
+      table.clientReturnId,
+    ),
     check(
       "sale_returns_return_no_not_blank",
       sql`btrim(${table.returnNo}) <> ''`,

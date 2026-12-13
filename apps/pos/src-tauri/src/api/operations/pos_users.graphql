@@ -1,0 +1,8 @@
+query PosUsers {
+  posUsers {
+    id
+    username
+    name
+    role
+  }
+}

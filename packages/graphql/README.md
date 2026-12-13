@@ -217,6 +217,7 @@ maps each code to plain Indonesian copy and a next action:
 | `SHIFT_CLOSED`          | Shift sudah ditutup.                                                  | Open a new shift.                             |
 | `SHIFT_SYNC_REQUIRED`   | Shift harus disinkronkan dulu.                                        | Sync shifts before sales.                     |
 | `INVALID_SHIFT`         | Shift tidak valid.                                                    | Re-open/verify.                               |
+| `CUSTOMER_INACTIVE`     | Customer dinonaktifkan. Pilih customer aktif.                         | Use another customer; support if it persists. |
 | `VALIDATION_FAILED`     | Periksa kembali isian.                                                | Inline field errors.                          |
 | `NOT_FOUND`             | Data tidak ditemukan.                                                 | 404/empty state.                              |
 | `CONFLICT`              | Data sudah berubah atau kunci permintaan dipakai dengan data berbeda. | Refresh and reconcile; do not blindly resend. |

@@ -15,10 +15,11 @@
 Cloud POS demo for TokoJojo: a SolidJS admin dashboard, a Kotlin Android stock app, a
 Tauri + Rust POS, and an Express GraphQL API.
 
-**This repository is in client integration.** The core and Phase 2 PostgreSQL
-schema, migrations, seed, schema tests, the Express/Yoga/Pothos API, and the shared
-GraphQL contract are implemented. Client integration is tracked separately (#8 POS,
-#12 Web, #13 Android).
+**Status:** the API, shared GraphQL contract, production POS (online/offline,
+sync, receipts, returns/voids, Nix package), and full web/Android UIs are
+implemented. Remaining client work is GraphQL/auth integration for web #12 and
+Android #13, plus manual kiosk hardware acceptance. Client integration is tracked
+separately (#12 Web, #13 Android).
 
 ## Stack
 
@@ -49,18 +50,29 @@ podman-compose -f compose.dev.yaml up -d
 pnpm db:migrate
 pnpm db:seed
 
+pnpm dev:api
 pnpm dev:web
 pnpm dev:pos
 (cd apps/android && ./gradlew :app:assembleDebug)
 ```
 
+Run these in separate terminals. The API loads the repo-root `.env` and listens
+on `http://localhost:3000` (`PORT` overrides it); `pnpm dev:web` proxies
+`/graphql` there. `pnpm dev:pos` bootstraps the POS debug credentials and kiosk
+paths described in
+[`apps/pos/README.md`](apps/pos/README.md#local-api-and-credentials).
+
+`pnpm dev:pos` creates/uses POS debug credential, data, and runtime directories
+outside the repo (defaults under `~/.config`, `~/.local/share`, and
+`XDG_RUNTIME_DIR` or `/tmp` on WSL/Linux). Native Windows is not yet verified
+for the POS build; use WSL for now.
+
 `pnpm db:*` delegates to `@tokojojo/api` and reads `DATABASE_URL` from the
 repo-root `.env`. `pnpm db:seed` is idempotent and creates the development
 store, staff accounts, catalog, suppliers, and opening stock.
 
-The API listens on `http://localhost:3000` by default (`PORT` overrides it);
-`pnpm dev:web` proxies `/graphql` to that address. The web dashboard still uses its
-local mock repository until API wiring lands in #12.
+The web dashboard still uses its local mock repository until API wiring lands in
+#12.
 
 Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
 development/test, and GraphiQL is at `/graphql`. See

@@ -1,4 +1,10 @@
-import { createContext, type JSX, useContext } from "solid-js";
+import {
+  createContext,
+  type JSX,
+  onCleanup,
+  onMount,
+  useContext,
+} from "solid-js";
 
 import { createPosStore, type PosStore } from "./store";
 
@@ -9,6 +15,24 @@ export function PosProvider(props: {
   children: JSX.Element;
 }) {
   const store = props.store ?? createPosStore();
+
+  onMount(() => {
+    let cleanup: (() => void) | undefined;
+    let cancelled = false;
+
+    void store.actions.start().then((stop) => {
+      if (cancelled) {
+        stop();
+        return;
+      }
+      cleanup = stop;
+    });
+
+    onCleanup(() => {
+      cancelled = true;
+      cleanup?.();
+    });
+  });
 
   return (
     <PosContext.Provider value={store}>{props.children}</PosContext.Provider>

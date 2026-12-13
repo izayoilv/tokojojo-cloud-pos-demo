@@ -1,0 +1,19 @@
+mutation CreateSale($input: CreateSaleInput!) {
+  createSale(input: $input) {
+    duplicate
+    sale {
+      id
+      invoiceNo
+      clientOrderId
+      clientSeq
+      subtotal
+      discount
+      totalAmount
+      settlementMethod
+      source
+      status
+      receivedAt
+      createdAt
+    }
+  }
+}

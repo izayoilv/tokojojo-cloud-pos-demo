@@ -4,21 +4,58 @@ import { createSignal, onMount, Show } from "solid-js";
 
 import { usePos } from "../app/PosProvider";
 import { ReceiptPreview } from "../components/ReceiptPreview";
+import type { PaperSize } from "../data/types";
+import { printReceiptHtml } from "../lib/print";
 
 export function ReceiptScreen() {
   const pos = usePos();
   const [printNotice, setPrintNotice] = createSignal<string | null>(null);
-  const printerReady = () => pos.state.settings().printerStatus === "READY";
+  const [printing, setPrinting] = createSignal(false);
+
+  const paperSize = (): PaperSize =>
+    pos.state.receiptPrint()?.receipt.receiptSettings.paperSize ??
+    pos.state.settings().paperSize;
+
+  const loadReceipt = async (autoPrint: boolean) => {
+    const sale = pos.state.receipt();
+    if (!sale) return null;
+    const view =
+      pos.state.receiptPrint() ??
+      (await pos.actions.loadReceipt(sale.clientOrderId));
+    if (!view) {
+      setPrintNotice("Struk belum dapat dimuat.");
+      return null;
+    }
+    if (
+      autoPrint &&
+      (view.document.autoPrint || pos.state.settings().autoPrint)
+    ) {
+      setPrinting(true);
+      await printReceiptHtml(view.document.html);
+      setPrinting(false);
+      setPrintNotice("Struk dikirim ke dialog cetak sistem.");
+    }
+    return view;
+  };
+
+  const printReceipt = async () => {
+    if (printing()) return;
+    setPrintNotice(null);
+    const view = await loadReceipt(false);
+    if (!view) return;
+    setPrinting(true);
+    await printReceiptHtml(view.document.html);
+    setPrinting(false);
+    setPrintNotice("Struk dikirim ke dialog cetak sistem.");
+  };
+
+  const setPaperSize = (paperSize: PaperSize) => {
+    void pos.actions.updateSettings({ paperSize });
+  };
 
   onMount(() => {
-    if (printerReady() && pos.state.settings().autoPrint) {
-      setPrintNotice("Auto-print aktif: struk dikirim ke printer.");
-    }
+    void loadReceipt(true);
   });
-
-  const setPaperSize = (paperSize: "58mm" | "80mm") => {
-    pos.actions.saveSettings({ paperSize });
-  };
 
   return (
     <div class="flex h-full min-h-0 flex-col bg-canvas">
@@ -27,9 +64,7 @@ export function ReceiptScreen() {
         <div>
           <h1 class="text-sm font-extrabold text-ink">Pembayaran berhasil</h1>
           <p class="text-sm font-semibold text-ink-muted">
-            {printerReady()
-              ? "Struk siap dicetak untuk pelanggan."
-              : "Printer tidak tersedia. Periksa pengaturan printer."}
+            Struk siap dicetak untuk pelanggan.
           </p>
         </div>
       </div>
@@ -40,7 +75,8 @@ export function ReceiptScreen() {
             {(sale) => (
               <ReceiptPreview
                 sale={sale()}
-                paperSize={pos.state.settings().paperSize}
+                receipt={pos.state.receiptPrint()?.receipt}
+                paperSize={paperSize()}
               />
             )}
           </Show>
@@ -53,11 +89,10 @@ export function ReceiptScreen() {
             <Button
               variant="primary"
               size="lg"
-              disabled={!printerReady()}
-              title={printerReady() ? undefined : "Printer tidak tersedia."}
-              onClick={() => setPrintNotice("Struk dikirim ke printer.")}
+              disabled={printing()}
+              onClick={() => void printReceipt()}
             >
-              <Printer size={16} /> Cetak Struk
+              <Printer size={16} /> {printing() ? "Mencetak…" : "Cetak Struk"}
             </Button>
             <Button
               variant="secondary"
@@ -73,7 +108,7 @@ export function ReceiptScreen() {
               <span class="text-sm font-bold text-ink-secondary">
                 Ukuran kertas
               </span>
-              {(["58mm", "80mm"] as const).map((size) => (
+              {(["MM58", "MM80"] as const).map((size) => (
                 <button
                   type="button"
                   aria-pressed={pos.state.settings().paperSize === size}
@@ -84,27 +119,20 @@ export function ReceiptScreen() {
                       : "text-ink-muted hover:bg-subtle hover:text-ink"
                   }`}
                 >
-                  {size}
+                  {size === "MM58" ? "58mm" : "80mm"}
                 </button>
               ))}
             </div>
 
-            <p
-              role="status"
-              class={`text-sm font-bold ${
-                printerReady() ? "text-success" : "text-danger"
-              }`}
-            >
-              {printerReady()
-                ? (printNotice() ?? "Printer siap.")
-                : "Printer tidak tersedia."}
+            <p role="status" class="text-sm font-bold text-success">
+              {printNotice() ?? "Struk siap."}
             </p>
           </div>
 
           <p class="text-center text-sm font-semibold text-ink-muted">
-            Pratinjau {pos.state.settings().paperSize}. Auto-print{" "}
-            {pos.state.settings().autoPrint ? "aktif" : "mati"} dan pengaturan
-            printer ada di Pengaturan.
+            Pratinjau {paperSize()}. Auto-print{" "}
+            {pos.state.settings().autoPrint ? "aktif" : "mati"}. Cetak melalui
+            dialog sistem perangkat.
           </p>
         </div>
       </div>

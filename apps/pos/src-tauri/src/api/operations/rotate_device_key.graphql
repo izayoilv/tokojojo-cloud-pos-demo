@@ -1,0 +1,8 @@
+mutation RotateDeviceKey($input: RotateDeviceKeyInput!) {
+  rotateDeviceKey(input: $input) {
+    id
+    name
+    platform
+    status
+  }
+}

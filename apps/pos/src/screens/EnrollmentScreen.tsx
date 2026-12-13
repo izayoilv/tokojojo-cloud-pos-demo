@@ -1,4 +1,4 @@
-import { Badge, type BadgeTone, Button } from "@tokojojo/ui";
+import { Badge, type BadgeTone, Button, Input } from "@tokojojo/ui";
 import {
   ArrowRight,
   CircleX,
@@ -7,14 +7,12 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "lucide-solid";
-import { Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 
-import { demo } from "../app/demo";
-import { demoDeviceHeading, demoDeviceNote } from "../app/demoCopy";
 import { usePos } from "../app/PosProvider";
+import { SupportContact } from "../components/SupportContact";
 import type { DeviceStatus } from "../data/types";
-import { formatDateTime } from "../lib/format";
 
 const statusMeta: Record<
   DeviceStatus,
@@ -30,14 +28,14 @@ const statusMeta: Record<
     label: "Menunggu persetujuan",
     tone: "warning",
     title: "Perangkat menunggu persetujuan admin.",
-    note: "Penjualan offline baru aktif setelah perangkat disetujui dan token offline diterbitkan.",
+    note: "Penjualan offline baru aktif setelah perangkat disetujui dan masa berlaku offline diterbitkan.",
     icon: TriangleAlert,
   },
   ACTIVE: {
     label: "Perangkat aktif",
     tone: "success",
     title: "Perangkat aktif dan siap dipakai.",
-    note: "PIN lokal hanya membuka sesi perangkat, bukan kredensial server. Kunci privat tetap berada di keychain perangkat.",
+    note: "Database lokal terenkripsi SQLCipher. PIN lokal hanya membuka sesi perangkat, bukan kredensial server.",
     icon: ShieldCheck,
   },
   REVOKED: {
@@ -49,17 +47,73 @@ const statusMeta: Record<
   },
 };
 
-const demoStates: Array<[DeviceStatus, string]> = [
-  ["PENDING", "Menunggu"],
-  ["ACTIVE", "Setujui perangkat"],
-  ["REVOKED", "Cabut"],
-];
+const pinPattern = /^\d{4,6}$/;
 
 export function EnrollmentScreen() {
   const pos = usePos();
+  const [adminUsername, setAdminUsername] = createSignal("");
+  const [adminPassword, setAdminPassword] = createSignal("");
+  const [deviceName, setDeviceName] = createSignal("");
+  const [pin, setPin] = createSignal("");
+  const [confirmPin, setConfirmPin] = createSignal("");
+  const [formError, setFormError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
 
   const status = () => pos.state.device().status;
-  const meta = () => statusMeta[status()];
+  const pendingWithoutStatus = () =>
+    status() === null && pos.state.posState() === "PENDING";
+  const effectiveStatus = () =>
+    status() ?? (pendingWithoutStatus() ? "PENDING" : null);
+  const meta = () =>
+    effectiveStatus() ? statusMeta[effectiveStatus()!] : null;
+  const notEnrolled = () => status() === null && !pendingWithoutStatus();
+  const displayDeviceName = () =>
+    pos.state.device().name ?? (deviceName().trim() || "Belum terdaftar");
+  const canProceedToPin = () =>
+    status() === "ACTIVE" &&
+    pos.state.posState() !== "BLOCKED" &&
+    pos.state.posState() !== "HARD_LOCK" &&
+    !pos.state.pinSupportRequired();
+
+  const updatePin = (value: string, setter: (pin: string) => void) => {
+    setter(value.replace(/\D/g, ""));
+  };
+
+  const submit = async (event: SubmitEvent) => {
+    event.preventDefault();
+    setFormError(null);
+
+    if (!adminUsername().trim() || !adminPassword()) {
+      setFormError("Username dan kata sandi admin wajib diisi.");
+      return;
+    }
+    if (!deviceName().trim()) {
+      setFormError("Nama perangkat wajib diisi.");
+      return;
+    }
+    if (!pinPattern.test(pin())) {
+      setFormError("PIN harus 4–6 digit angka.");
+      return;
+    }
+    if (pin() !== confirmPin()) {
+      setFormError("Konfirmasi PIN tidak cocok.");
+      return;
+    }
+
+    setBusy(true);
+    const outcome = await pos.actions.enroll({
+      adminUsername: adminUsername().trim(),
+      adminPassword: adminPassword(),
+      deviceName: deviceName().trim(),
+      pin: pin(),
+    });
+    setBusy(false);
+    if (outcome) {
+      setAdminPassword("");
+      setPin("");
+      setConfirmPin("");
+    }
+  };
 
   return (
     <div class="flex h-full items-start justify-center overflow-y-auto bg-canvas p-4">
@@ -75,9 +129,13 @@ export function EnrollmentScreen() {
               Aktivasi perangkat
             </div>
           </div>
-          <Badge tone={meta().tone} class="ml-auto">
-            {meta().label}
-          </Badge>
+          <Show when={meta()}>
+            {(current) => (
+              <Badge tone={current().tone} class="ml-auto">
+                {current().label}
+              </Badge>
+            )}
+          </Show>
         </div>
 
         <div class="px-5 py-4">
@@ -87,129 +145,210 @@ export function EnrollmentScreen() {
             </span>
             <div class="min-w-0">
               <h1 class="text-lg font-extrabold text-ink">
-                Aktifkan perangkat
+                {notEnrolled() ? "Daftarkan perangkat" : "Aktivasi perangkat"}
               </h1>
               <p class="mt-1 text-sm font-semibold text-ink-secondary">
-                {meta().title}
+                {meta()
+                  ? meta()!.title
+                  : "Hubungkan perangkat ke server dengan akun admin toko."}
               </p>
             </div>
           </div>
 
-          <div class="mt-4 flex items-start gap-2 rounded-[8px] border border-line bg-subtle px-3 py-2.5">
-            <Dynamic
-              component={meta().icon}
-              size={15}
-              class="mt-0.5 shrink-0 text-primary"
-            />
-            <p class="text-sm leading-relaxed text-ink-secondary">
-              {meta().note}
-            </p>
-          </div>
+          <Show when={meta()}>
+            {(current) => (
+              <div class="mt-4 flex items-start gap-2 rounded-[8px] border border-line bg-subtle px-3 py-2.5">
+                <Dynamic
+                  component={current().icon}
+                  size={15}
+                  class="mt-0.5 shrink-0 text-primary"
+                />
+                <p class="text-sm leading-relaxed text-ink-secondary">
+                  {current().note}
+                </p>
+              </div>
+            )}
+          </Show>
 
-          <dl class="mt-4 grid grid-cols-[132px_1fr] gap-x-4 gap-y-2 text-sm">
-            <dt class="text-ink-muted">Nama perangkat</dt>
-            <dd class="font-bold text-ink">{pos.state.device().name}</dd>
-            <dt class="text-ink-muted">Platform</dt>
-            <dd class="font-mono text-xs font-semibold text-ink">
-              {pos.state.device().platform}
-            </dd>
-            <dt class="text-ink-muted">Diminta</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {formatDateTime(pos.state.device().requestedAt)}
-            </dd>
-            <dt class="text-ink-muted">Terakhir diperiksa</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {formatDateTime(pos.state.device().lastCheck)}
-            </dd>
-            <dt class="text-ink-muted">Disetujui oleh</dt>
-            <dd class="font-semibold text-ink-secondary">
-              {pos.state.device().enrolledBy ?? "—"}
-            </dd>
-          </dl>
+          <Show when={notEnrolled()}>
+            <form class="mt-4 space-y-2.5" onSubmit={submit}>
+              <div>
+                <label
+                  for="enroll-username"
+                  class="text-sm font-bold text-ink-secondary"
+                >
+                  Username admin
+                </label>
+                <Input
+                  id="enroll-username"
+                  aria-label="Username admin"
+                  autocomplete="username"
+                  value={adminUsername()}
+                  onInput={(event) =>
+                    setAdminUsername(event.currentTarget.value)
+                  }
+                  class="mt-1"
+                  style={{ height: "44px" }}
+                />
+              </div>
+              <div>
+                <label
+                  for="enroll-password"
+                  class="text-sm font-bold text-ink-secondary"
+                >
+                  Kata sandi admin
+                </label>
+                <Input
+                  id="enroll-password"
+                  aria-label="Kata sandi admin"
+                  type="password"
+                  autocomplete="current-password"
+                  value={adminPassword()}
+                  onInput={(event) =>
+                    setAdminPassword(event.currentTarget.value)
+                  }
+                  class="mt-1"
+                  style={{ height: "44px" }}
+                />
+              </div>
+              <div>
+                <label
+                  for="enroll-device"
+                  class="text-sm font-bold text-ink-secondary"
+                >
+                  Nama perangkat
+                </label>
+                <Input
+                  id="enroll-device"
+                  aria-label="Nama perangkat"
+                  autocomplete="off"
+                  value={deviceName()}
+                  onInput={(event) => setDeviceName(event.currentTarget.value)}
+                  class="mt-1"
+                  style={{ height: "44px" }}
+                />
+              </div>
+              <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="enroll-pin"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    PIN baru
+                  </label>
+                  <Input
+                    id="enroll-pin"
+                    aria-label="PIN baru"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={pin()}
+                    onInput={(event) =>
+                      updatePin(event.currentTarget.value, setPin)
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+                <div>
+                  <label
+                    for="enroll-pin-confirm"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    Konfirmasi PIN
+                  </label>
+                  <Input
+                    id="enroll-pin-confirm"
+                    aria-label="Konfirmasi PIN"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="new-password"
+                    maxLength={6}
+                    value={confirmPin()}
+                    onInput={(event) =>
+                      updatePin(event.currentTarget.value, setConfirmPin)
+                    }
+                    class="mt-1 font-mono"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+              </div>
+              <p class="text-sm font-semibold text-ink-muted">
+                PIN 4–6 digit. Database lokal dienkripsi SQLCipher.
+              </p>
 
-          <div class="mt-5 flex flex-wrap items-center gap-2">
-            <Show when={status() === "PENDING"}>
-              <Show when={demo.build}>
+              <Show when={formError()}>
+                <p role="alert" class="text-sm font-bold text-danger">
+                  {formError()}
+                </p>
+              </Show>
+              <Show when={pos.state.error()}>
+                <p role="alert" class="text-sm font-bold text-danger">
+                  {pos.state.error()}
+                </p>
+              </Show>
+
+              <Button
+                variant="primary"
+                size="lg"
+                type="submit"
+                disabled={busy()}
+                full
+              >
+                {busy() ? "Mendaftarkan…" : "Daftarkan perangkat"}
+              </Button>
+            </form>
+          </Show>
+
+          <Show when={!notEnrolled()}>
+            <dl class="mt-4 grid grid-cols-[132px_1fr] gap-x-4 gap-y-2 text-sm">
+              <dt class="text-ink-muted">Nama perangkat</dt>
+              <dd class="font-bold text-ink">{displayDeviceName()}</dd>
+              <dt class="text-ink-muted">Status</dt>
+              <dd class="font-semibold text-ink-secondary">
+                {meta()?.label ?? "—"}
+              </dd>
+            </dl>
+
+            <Show when={pos.state.error()}>
+              <p
+                role="alert"
+                class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
+              >
+                {pos.state.error()}
+              </p>
+            </Show>
+
+            <div class="mt-5 flex flex-wrap items-center gap-2">
+              <Show when={status() === "ACTIVE"}>
                 <Button
                   variant="primary"
                   size="lg"
-                  onClick={() => pos.actions.approveDevice()}
+                  disabled={!canProceedToPin()}
+                  onClick={() => pos.actions.go("LOCK")}
                 >
-                  Aktifkan perangkat
+                  Lanjutkan ke PIN <ArrowRight size={16} />
                 </Button>
               </Show>
-              <Button
-                variant="secondary"
-                size="lg"
-                onClick={() => pos.actions.setDeviceStatus("PENDING")}
-              >
-                <RefreshCw size={15} /> Coba lagi
-              </Button>
-            </Show>
 
-            <Show when={status() === "ACTIVE"}>
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => pos.actions.go("LOCK")}
-              >
-                Lanjutkan ke PIN <ArrowRight size={16} />
-              </Button>
-              <Show when={demo.build}>
+              <Show when={status() !== "ACTIVE"}>
                 <Button
                   variant="secondary"
                   size="lg"
-                  onClick={() => pos.actions.setDeviceStatus("REVOKED")}
+                  onClick={() => void pos.actions.refresh()}
                 >
-                  Cabut perangkat
+                  <RefreshCw size={15} /> Cek status
                 </Button>
               </Show>
-            </Show>
-
-            <Show when={status() === "REVOKED"}>
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => pos.actions.setDeviceStatus("PENDING")}
-              >
-                <RefreshCw size={15} /> Coba lagi
-              </Button>
-            </Show>
-
-            <a
-              href="mailto:admin@tokojojo.local"
-              class="inline-flex h-12 items-center justify-center gap-2 rounded-[6px] px-4 text-sm font-semibold text-ink-secondary transition-colors hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-              Hubungi admin
-            </a>
-          </div>
-
-          <Show when={demo.build}>
-            <div class="mt-4 rounded-[8px] border border-dashed border-line-strong bg-subtle/60 px-3 py-2.5">
-              <div class="mb-2 text-sm font-extrabold tracking-[0.12em] text-ink-muted uppercase">
-                {demoDeviceHeading}
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                {demoStates.map(([value, label]) => (
-                  <button
-                    type="button"
-                    aria-pressed={status() === value}
-                    onClick={() => pos.actions.setDeviceStatus(value)}
-                    class={`inline-flex h-11 cursor-pointer items-center rounded-[5px] border px-3 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
-                      status() === value
-                        ? "border-primary bg-primary-soft text-primary"
-                        : "border-line-control bg-surface text-ink-secondary hover:bg-hover"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p class="mt-2 text-sm font-semibold text-ink-muted">
-                {demoDeviceNote}
-              </p>
             </div>
           </Show>
+
+          <SupportContact
+            class="mt-4"
+            phone={pos.state.supportPhone()}
+            qr={pos.state.supportQr()}
+          />
         </div>
       </div>
     </div>

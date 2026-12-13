@@ -1,7 +1,7 @@
 import type {
   CartLine,
   CartTotals,
-  PaymentMethod,
+  PaymentMode,
   PosConnection,
   PosProduct,
   PosProductUnit,
@@ -22,18 +22,16 @@ export function changeDue(total: number, received: number): number {
   return received - total;
 }
 
-export function expectedCash(
-  openingCash: number,
-  cashSales: number,
-  refunds: number,
-): number {
-  return openingCash + cashSales - refunds;
+export function expectedCash(openingCash: number, cashSales: number): number {
+  return openingCash + cashSales;
 }
 
-export function paymentMethodsFor(connection: PosConnection): PaymentMethod[] {
+export function paymentMethodsFor(connection: PosConnection): PaymentMode[] {
   if (connection === "LOCKED") return [];
-  if (connection === "OFFLINE" || connection === "GRACE") return ["TUNAI"];
-  return ["TUNAI", "QRIS", "DEBIT", "TRANSFER", "CAMPURAN", "HUTANG"];
+  if (connection === "OFFLINE" || connection === "GRACE") {
+    return ["CASH", "HUTANG"];
+  }
+  return ["CASH", "QRIS", "DEBIT", "TRANSFER", "CAMPURAN", "HUTANG"];
 }
 
 export function filterProducts(
@@ -54,7 +52,7 @@ export function filterProducts(
       product.name.toLowerCase().includes(needle) ||
       product.sku.toLowerCase().includes(needle) ||
       product.barcode.includes(needle) ||
-      product.units.some((unit) => unit.barcode.includes(needle));
+      product.units.some((unit) => unit.barcode?.includes(needle));
 
     return matchesCategory && matchesQuery;
   });

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { getPepper, hashPassword } from "../auth/passwords.ts";
 import {
   canManageUser,
+  hasPermission,
   type Role,
   type UserManagementAction,
 } from "../auth/permissions.ts";
@@ -41,6 +42,13 @@ import {
 export interface UserPageView {
   items: ContextUser[];
   pageInfo: PageInfo;
+}
+
+export interface PosUserView {
+  id: string;
+  username: string;
+  name: string;
+  role: Role;
 }
 
 export interface ResetUserPasswordView {
@@ -154,6 +162,23 @@ export async function listUsers(input: {
     items: rows.map((row) => toContext(row, row.lastLoginAt)),
     pageInfo: pageInfo(page, total),
   };
+}
+
+export async function listPosUsers(): Promise<PosUserView[]> {
+  const client = await getSqlClient();
+  const rows = await client`
+    select id, username, name, role
+    from users
+    where is_active = true
+    order by name, username`;
+  return rows
+    .map((row): PosUserView => ({
+      id: row.id,
+      username: row.username,
+      name: row.name,
+      role: row.role as Role,
+    }))
+    .filter((user) => hasPermission(user.role, "sales:create"));
 }
 
 export async function getUser(id: string): Promise<ContextUser | null> {

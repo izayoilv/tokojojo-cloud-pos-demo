@@ -1,0 +1,13 @@
+mutation CreateCustomer($input: CustomerInput!) {
+  createCustomer(input: $input) {
+    id
+    name
+    phone
+    address
+    notes
+    isActive
+    outstandingReceivable
+    createdAt
+    updatedAt
+  }
+}
