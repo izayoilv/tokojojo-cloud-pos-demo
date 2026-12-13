@@ -50,18 +50,23 @@ podman-compose -f compose.dev.yaml up -d
 pnpm db:migrate
 pnpm db:seed
 
+pnpm dev:api
 pnpm dev:web
 pnpm dev:pos
 (cd apps/android && ./gradlew :app:assembleDebug)
 ```
 
+Run these in separate terminals. The API loads the repo-root `.env` and listens
+on `http://localhost:3000` (`PORT` overrides it); `pnpm dev:web` proxies
+`/graphql` there. `pnpm dev:pos` bootstraps the POS debug credentials described
+in [`apps/pos/README.md`](apps/pos/README.md#local-api-and-credentials).
+
 `pnpm db:*` delegates to `@tokojojo/api` and reads `DATABASE_URL` from the
 repo-root `.env`. `pnpm db:seed` is idempotent and creates the development
 store, staff accounts, catalog, suppliers, and opening stock.
 
-The API listens on `http://localhost:3000` by default (`PORT` overrides it);
-`pnpm dev:web` proxies `/graphql` to that address. The web dashboard still uses its
-local mock repository until API wiring lands in #12.
+The web dashboard still uses its local mock repository until API wiring lands in
+#12.
 
 Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
 development/test, and GraphiQL is at `/graphql`. See

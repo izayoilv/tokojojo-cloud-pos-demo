@@ -8,6 +8,8 @@
     "node": ">=26.13.1"
   },
   "scripts": {
+    "dev:api": "pnpm --filter @tokojojo/api dev",
+    "start:api": "pnpm --filter @tokojojo/api start",
     "dev:web": "pnpm --filter @tokojojo/web dev",
     "dev:pos": "pnpm --filter @tokojojo/pos tauri dev",
     "build": "pnpm -r --if-present build",

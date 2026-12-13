@@ -98,6 +98,8 @@ peer address). Use `loopback` for `127.0.0.0/8`/`::1` rather than an IPv6 CIDR.
 
 | Command                                     | Purpose                                       |
 | ------------------------------------------- | --------------------------------------------- |
+| `pnpm dev:api`                              | Run the API with file watching and restart    |
+| `pnpm start:api`                            | Run the API without the watcher               |
 | `pnpm db:generate`                          | Generate a Drizzle migration                  |
 | `pnpm db:check`                             | Check migration consistency                   |
 | `pnpm db:migrate`                           | Apply pending migrations                      |
@@ -176,6 +178,32 @@ pnpm --filter @tokojojo/api test
 
 `down -v` deletes the local database volume. Do not run destructive commands
 against a shared or production database.
+
+## Run the server
+
+Start the API from the repository root:
+
+```bash
+pnpm dev:api
+```
+
+`pnpm dev:api` runs `src/server.ts` with Node's watcher and restarts on file
+changes. `pnpm start:api` runs the same server without the watcher. Inside the
+package these are `pnpm --filter @tokojojo/api dev` and
+`pnpm --filter @tokojojo/api start`.
+
+`src/server.ts` loads the repo-root `.env` automatically, so `APP_ENV`,
+`DATABASE_URL`, `PASSWORD_PEPPER`, and the PASETO keys come from that file
+without exporting them first. `PORT` defaults to `3000` and `HOST` defaults to
+`0.0.0.0`; override either in the environment, for example
+`PORT=3100 pnpm start:api`.
+
+`GET /healthz` returns `200` with `{ "status": "ok", ... }` when the database
+check passes, and `503` with `"status": "unavailable"` when it fails:
+
+```bash
+curl -fsS http://localhost:3000/healthz
+```
 
 ## Core schema
 
