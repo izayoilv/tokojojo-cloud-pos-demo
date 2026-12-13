@@ -101,15 +101,22 @@ const saleKeys: KeyFactory[] = [
   (userId) => queryKeys.dashboardAll(userId),
   (userId) => queryKeys.salesReportAll(userId),
   (userId) => queryKeys.financeReportAll(userId),
+  (userId) => queryKeys.inventoryReportAll(userId),
 ];
 const transferKeys: KeyFactory[] = [
   (userId) => queryKeys.transfers(userId),
+  (userId) => queryKeys.products(userId),
+  (userId) => queryKeys.lowStockProducts(userId),
   (userId) => queryKeys.stockBalances(userId),
   (userId) => queryKeys.stockMovements(userId),
   (userId) => queryKeys.stockSummary(userId),
+  (userId) => queryKeys.dashboardAll(userId),
+  (userId) => queryKeys.inventoryReportAll(userId),
 ];
 const opnameKeys: KeyFactory[] = [
   (userId) => queryKeys.opnames(userId),
+  (userId) => queryKeys.products(userId),
+  (userId) => queryKeys.lowStockProducts(userId),
   (userId) => queryKeys.stockBalances(userId),
   (userId) => queryKeys.stockMovements(userId),
   (userId) => queryKeys.stockSummary(userId),
