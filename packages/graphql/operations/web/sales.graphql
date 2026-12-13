@@ -39,23 +39,10 @@ query WebSales($filter: SaleFilter, $page: PageInput, $sort: SortInput) {
         subtotal
       }
       returns {
-        id
-        returnNo
-        items {
-          id
-          saleItemId
-          qty
-          qtyBase
-          refundAmount
-        }
+        ...WebSaleReturnSummary
       }
       payments {
-        id
-        method
-        amount
-        cashReceived
-        change
-        paidAt
+        ...WebSalePaymentSummary
       }
     }
   }
@@ -121,4 +108,26 @@ mutation WebCreateSaleReturn($input: CreateSaleReturnInput!) {
       refundAmount
     }
   }
+}
+
+fragment WebSaleReturnSummary on SaleReturn {
+  id
+  returnNo
+  totalRefund
+  items {
+    id
+    saleItemId
+    qty
+    qtyBase
+    refundAmount
+  }
+}
+
+fragment WebSalePaymentSummary on SalePayment {
+  id
+  method
+  amount
+  cashReceived
+  change
+  paidAt
 }

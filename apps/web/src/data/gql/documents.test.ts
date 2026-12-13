@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildSchema, parse, Source, validate } from "graphql";
+import { buildSchema, concatAST, parse, Source, validate } from "graphql";
 import { describe, expect, it } from "vitest";
 
 const repositoryRoot = fileURLToPath(
@@ -27,15 +27,12 @@ describe("web GraphQL documents", () => {
 
     expect(files.length).toBeGreaterThan(0);
 
-    for (const file of files) {
-      const source = readFileSync(file, "utf8");
-      const errors = validate(schema, parse(new Source(source, file)));
+    const document = concatAST(
+      files.map((file) => parse(new Source(readFileSync(file, "utf8"), file))),
+    );
+    const errors = validate(schema, document);
 
-      expect(
-        errors.map((error) => error.message),
-        file,
-      ).toEqual([]);
-    }
+    expect(errors.map((error) => error.message)).toEqual([]);
   });
 
   it("rejects an unknown field", () => {

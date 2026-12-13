@@ -374,8 +374,8 @@ function mapSaleCore(
   const cashTendered = payments.reduce((total, payment) => {
     return total + moneyToScaled(payment.cashReceived);
   }, 0n);
-  const totalRefunded = [...refunded.values()].reduce(
-    (sum, value) => sum + value,
+  const totalRefunded = returns.reduce(
+    (sum, entry) => sum + moneyToScaled(entry.totalRefund),
     0n,
   );
 
@@ -419,7 +419,7 @@ export function mapSale(node: WebSalesQuery["sales"]["items"][number]): Sale {
 export function mapRecentSale(
   node: WebDashboardSummaryQuery["dashboardSummary"]["recentSales"][number],
 ): Sale {
-  return mapSaleCore(node, [], []);
+  return mapSaleCore(node, node.returns, node.payments);
 }
 
 export function mapPurchase(

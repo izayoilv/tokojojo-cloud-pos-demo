@@ -79,6 +79,12 @@ query WebDashboardSummary($range: DateRangeInput) {
         discount
         subtotal
       }
+      returns {
+        ...WebSaleReturnSummary
+      }
+      payments {
+        ...WebSalePaymentSummary
+      }
     }
   }
 }

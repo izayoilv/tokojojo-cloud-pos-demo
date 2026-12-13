@@ -361,6 +361,26 @@ export type WebDashboardSummaryQuery = {
         discount: string;
         subtotal: string;
       }>;
+      returns: Array<{
+        id: string;
+        returnNo: string;
+        totalRefund: string;
+        items: Array<{
+          id: string;
+          saleItemId: string;
+          qty: string;
+          qtyBase: string;
+          refundAmount: string;
+        }>;
+      }>;
+      payments: Array<{
+        id: string;
+        method: Types.PaymentMethod;
+        amount: string;
+        cashReceived: string;
+        change: string;
+        paidAt: string;
+      }>;
     }>;
   };
 };
@@ -745,6 +765,7 @@ export type WebSalesQuery = {
       returns: Array<{
         id: string;
         returnNo: string;
+        totalRefund: string;
         items: Array<{
           id: string;
           saleItemId: string;
@@ -830,6 +851,28 @@ export type WebCreateSaleReturnMutation = {
       refundAmount: string;
     }>;
   };
+};
+
+export type WebSaleReturnSummaryFragment = {
+  id: string;
+  returnNo: string;
+  totalRefund: string;
+  items: Array<{
+    id: string;
+    saleItemId: string;
+    qty: string;
+    qtyBase: string;
+    refundAmount: string;
+  }>;
+};
+
+export type WebSalePaymentSummaryFragment = {
+  id: string;
+  method: Types.PaymentMethod;
+  amount: string;
+  cashReceived: string;
+  change: string;
+  paidAt: string;
 };
 
 export type WebStoreSettingsQueryVariables = Exact<{ [key: string]: never }>;
@@ -1660,6 +1703,68 @@ export const WebPurchaseFieldsFragmentDoc = {
     },
   ],
 } as unknown as DocumentNode<WebPurchaseFieldsFragment, unknown>;
+export const WebSaleReturnSummaryFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSaleReturnSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SaleReturn" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "returnNo" } },
+          { kind: "Field", name: { kind: "Name", value: "totalRefund" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "saleItemId" } },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "refundAmount" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebSaleReturnSummaryFragment, unknown>;
+export const WebSalePaymentSummaryFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSalePaymentSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SalePayment" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "method" } },
+          { kind: "Field", name: { kind: "Name", value: "amount" } },
+          { kind: "Field", name: { kind: "Name", value: "cashReceived" } },
+          { kind: "Field", name: { kind: "Name", value: "change" } },
+          { kind: "Field", name: { kind: "Name", value: "paidAt" } },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebSalePaymentSummaryFragment, unknown>;
 export const WebDeviceFieldsFragmentDoc = {
   kind: "Document",
   definitions: [
@@ -3508,12 +3613,96 @@ export const WebDashboardSummaryDocument = {
                           ],
                         },
                       },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "returns" },
+                        selectionSet: {
+                          kind: "SelectionSet",
+                          selections: [
+                            {
+                              kind: "FragmentSpread",
+                              name: {
+                                kind: "Name",
+                                value: "WebSaleReturnSummary",
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "payments" },
+                        selectionSet: {
+                          kind: "SelectionSet",
+                          selections: [
+                            {
+                              kind: "FragmentSpread",
+                              name: {
+                                kind: "Name",
+                                value: "WebSalePaymentSummary",
+                              },
+                            },
+                          ],
+                        },
+                      },
                     ],
                   },
                 },
               ],
             },
           },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSaleReturnSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SaleReturn" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "returnNo" } },
+          { kind: "Field", name: { kind: "Name", value: "totalRefund" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "saleItemId" } },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "refundAmount" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSalePaymentSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SalePayment" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "method" } },
+          { kind: "Field", name: { kind: "Name", value: "amount" } },
+          { kind: "Field", name: { kind: "Name", value: "cashReceived" } },
+          { kind: "Field", name: { kind: "Name", value: "change" } },
+          { kind: "Field", name: { kind: "Name", value: "paidAt" } },
         ],
       },
     },
@@ -5054,43 +5243,10 @@ export const WebSalesDocument = {
                           kind: "SelectionSet",
                           selections: [
                             {
-                              kind: "Field",
-                              name: { kind: "Name", value: "id" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "returnNo" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "items" },
-                              selectionSet: {
-                                kind: "SelectionSet",
-                                selections: [
-                                  {
-                                    kind: "Field",
-                                    name: { kind: "Name", value: "id" },
-                                  },
-                                  {
-                                    kind: "Field",
-                                    name: { kind: "Name", value: "saleItemId" },
-                                  },
-                                  {
-                                    kind: "Field",
-                                    name: { kind: "Name", value: "qty" },
-                                  },
-                                  {
-                                    kind: "Field",
-                                    name: { kind: "Name", value: "qtyBase" },
-                                  },
-                                  {
-                                    kind: "Field",
-                                    name: {
-                                      kind: "Name",
-                                      value: "refundAmount",
-                                    },
-                                  },
-                                ],
+                              kind: "FragmentSpread",
+                              name: {
+                                kind: "Name",
+                                value: "WebSaleReturnSummary",
                               },
                             },
                           ],
@@ -5103,28 +5259,11 @@ export const WebSalesDocument = {
                           kind: "SelectionSet",
                           selections: [
                             {
-                              kind: "Field",
-                              name: { kind: "Name", value: "id" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "method" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "amount" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "cashReceived" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "change" },
-                            },
-                            {
-                              kind: "Field",
-                              name: { kind: "Name", value: "paidAt" },
+                              kind: "FragmentSpread",
+                              name: {
+                                kind: "Name",
+                                value: "WebSalePaymentSummary",
+                              },
                             },
                           ],
                         },
@@ -5135,6 +5274,58 @@ export const WebSalesDocument = {
               ],
             },
           },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSaleReturnSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SaleReturn" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "returnNo" } },
+          { kind: "Field", name: { kind: "Name", value: "totalRefund" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "saleItemId" } },
+                { kind: "Field", name: { kind: "Name", value: "qty" } },
+                { kind: "Field", name: { kind: "Name", value: "qtyBase" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "refundAmount" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebSalePaymentSummary" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "SalePayment" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "method" } },
+          { kind: "Field", name: { kind: "Name", value: "amount" } },
+          { kind: "Field", name: { kind: "Name", value: "cashReceived" } },
+          { kind: "Field", name: { kind: "Name", value: "change" } },
+          { kind: "Field", name: { kind: "Name", value: "paidAt" } },
         ],
       },
     },

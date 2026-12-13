@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../data/graphql/errors";
-import type { DashboardData, Role } from "../../data/types";
+import type { DashboardData, Role, Sale } from "../../data/types";
 
 const mocks = vi.hoisted(() => ({
   role: "OWNER" as Role,
@@ -120,6 +120,42 @@ describe("dashboard section isolation", () => {
     expect(marginBadge?.className).toContain("bg-subtle");
     expect(marginBadge?.className).not.toContain("bg-warning-soft");
     expect(marginBadge?.className).not.toContain("bg-success-soft");
+  });
+
+  it("shows a return badge for recent sales", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        recentSales: [
+          {
+            id: "sale-1",
+            number: "INV-1",
+            time: "2026-12-08T01:00:00Z",
+            cashier: "Dewi",
+            terminal: "POS-1",
+            method: "TUNAI",
+            status: "PARTIAL_RETURN",
+            received: 22500,
+            paid: 22500,
+            items: [],
+            totals: {
+              subtotal: 22500,
+              discount: 0,
+              grandTotal: 22500,
+              cogs: 0,
+            },
+          } satisfies Sale,
+        ],
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Retur sebagian");
   });
 
   it("uses warning below 30 and success at 30 without float comparison", async () => {

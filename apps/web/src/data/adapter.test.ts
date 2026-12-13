@@ -16,6 +16,7 @@ import {
   mapPurchase,
   mapReceiptSettings,
   mapReceivable,
+  mapRecentSale,
   mapSale,
   mapSalesReport,
   mapSession,
@@ -221,6 +222,7 @@ describe("sale adapter", () => {
         {
           id: "ret-1",
           returnNo: "RET-1",
+          totalRefund: "22500.00",
           items: [
             {
               id: "ri-1",
@@ -240,6 +242,7 @@ describe("sale adapter", () => {
         {
           id: "ret-1",
           returnNo: "RET-1",
+          totalRefund: "7500.00",
           items: [
             {
               id: "ri-1",
@@ -289,6 +292,7 @@ describe("sale adapter", () => {
           {
             id: "ret-1",
             returnNo: "RET-1",
+            totalRefund: "7500.00",
             items: [
               {
                 id: "ri-1",
@@ -652,6 +656,8 @@ describe("dashboard and report adapters", () => {
           user: { id: "usr-1", name: "Kasir" },
           device: null,
           items: [saleItem()],
+          returns: [],
+          payments: [],
         },
       ],
     } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
@@ -667,6 +673,42 @@ describe("dashboard and report adapters", () => {
       cost: null,
     });
     expect(dashboard.recentSales[0]?.number).toBe("INV-1");
+  });
+
+  it("maps recent sale returns and payments instead of empty arrays", () => {
+    const recent = mapRecentSale({
+      ...saleNode(),
+      returns: [
+        {
+          id: "ret-1",
+          returnNo: "RET-1",
+          totalRefund: "7500.00",
+          items: [
+            {
+              id: "ri-1",
+              saleItemId: "si-1",
+              qty: "0.500",
+              qtyBase: "0.500",
+              refundAmount: "7500.00",
+            },
+          ],
+        },
+      ],
+      payments: [
+        {
+          id: "pay-1",
+          method: "QRIS",
+          amount: "22500.00",
+          cashReceived: "0.00",
+          change: "0.00",
+          paidAt: "2026-12-08T01:00:00Z",
+        },
+      ],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]["recentSales"][number]);
+
+    expect(recent.status).toBe("PARTIAL_RETURN");
+    expect(recent.received).toBe(22500);
+    expect(recent.totalRefund).toBe(7500);
   });
 
   it("derives HPP from the same server margin string", () => {
