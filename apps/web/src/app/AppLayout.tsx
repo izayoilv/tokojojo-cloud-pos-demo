@@ -113,10 +113,15 @@ export function AppLayout(props: { children?: JSX.Element }) {
     navigate(query ? `/produk?q=${encodeURIComponent(query)}` : "/produk");
   };
 
-  const logout = () => {
-    auth.logout();
+  const logout = async () => {
+    const result = await auth.logout();
     navigate("/login", { replace: true });
-    toast.notify("Sesi berakhir. Sampai jumpa.", "warning");
+    toast.notify(
+      result.serverRevoked
+        ? "Sesi berakhir. Sampai jumpa."
+        : "Sesi di server mungkin belum dicabut; masuk lalu keluar lagi bila perangkat bersama.",
+      result.serverRevoked ? "warning" : "danger",
+    );
   };
 
   return (

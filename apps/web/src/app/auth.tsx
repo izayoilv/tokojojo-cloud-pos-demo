@@ -33,7 +33,7 @@ type AuthContextValue = {
   notice: () => string | null;
   clearNotice: () => void;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: () => Promise<{ serverRevoked: boolean }>;
 };
 
 const [user, setUser] = createSignal<User | null>(null);
@@ -133,17 +133,23 @@ export function AuthProvider(props: { children: JSX.Element }) {
       }
     },
     async logout() {
+      setUser(null);
+      setNotice(null);
+      queryClient.clear();
+      resetKeyedIntents();
+
+      if (isMockDataSource()) {
+        return { serverRevoked: true };
+      }
+      if (!readCsrfToken()) {
+        return { serverRevoked: false };
+      }
+
       try {
-        if (!isMockDataSource() && readCsrfToken()) {
-          await requestLogout();
-        }
+        await requestLogout();
+        return { serverRevoked: true };
       } catch {
-        // Local state is cleared even when the server logout cannot complete.
-      } finally {
-        setUser(null);
-        setNotice(null);
-        queryClient.clear();
-        resetKeyedIntents();
+        return { serverRevoked: false };
       }
     },
   };

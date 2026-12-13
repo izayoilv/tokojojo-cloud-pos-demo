@@ -245,9 +245,10 @@ describe("logout", () => {
     await auth!.login("owner", fixtureInput);
 
     queryClient.setQueryData(["stale"], { value: 1 });
-    await auth!.logout();
+    const result = await auth!.logout();
 
     expect(auth!.user()).toBeNull();
+    expect(result).toEqual({ serverRevoked: true });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
     expect(stub.calls.some((request) => operation(request) === "Logout")).toBe(
       true,
@@ -270,9 +271,10 @@ describe("logout", () => {
     await auth!.login("owner", fixtureInput);
 
     queryClient.setQueryData(["stale"], { value: 1 });
-    await auth!.logout();
+    const result = await auth!.logout();
 
     expect(auth!.user()).toBeNull();
+    expect(result).toEqual({ serverRevoked: false });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
   });
 
@@ -293,9 +295,10 @@ describe("logout", () => {
     setCsrfCookie(null);
 
     queryClient.setQueryData(["stale"], { value: 1 });
-    await auth!.logout();
+    const result = await auth!.logout();
 
     expect(auth!.user()).toBeNull();
+    expect(result).toEqual({ serverRevoked: false });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
     expect(stub.calls.some((request) => operation(request) === "Logout")).toBe(
       false,
