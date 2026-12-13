@@ -61,6 +61,10 @@ on `http://localhost:3000` (`PORT` overrides it); `pnpm dev:web` proxies
 `/graphql` there. `pnpm dev:pos` bootstraps the POS debug credentials described
 in [`apps/pos/README.md`](apps/pos/README.md#local-api-and-credentials).
 
+`pnpm dev:pos` creates/uses a POS debug credential directory outside the repo
+(default: `~/.config/tokojojo-cloud-pos-demo` on WSL/Linux). Native Windows is
+not yet verified for the POS build; use WSL for now.
+
 `pnpm db:*` delegates to `@tokojojo/api` and reads `DATABASE_URL` from the
 repo-root `.env`. `pnpm db:seed` is idempotent and creates the development
 store, staff accounts, catalog, suppliers, and opening stock.

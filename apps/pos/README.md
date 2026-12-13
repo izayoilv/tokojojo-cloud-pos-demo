@@ -30,7 +30,7 @@ rpm-build
 ```
 
 ```bash
-pnpm --filter @tokojojo/pos tauri dev
+pnpm dev:pos
 pnpm --filter @tokojojo/pos build
 pnpm --filter @tokojojo/pos typecheck
 pnpm --filter @tokojojo/pos lint
@@ -38,9 +38,58 @@ pnpm --filter @tokojojo/pos test
 cargo check --workspace
 ```
 
+`pnpm dev:pos` bootstraps the debug credentials and starts Tauri. The advanced
+form requires the variable to be set explicitly:
+`POS_DEV_CREDENTIALS_DIR=<dir> pnpm --filter @tokojojo/pos tauri dev`.
+
 `cargo check` must run in an environment with the system dependencies above. Run
 the Rust checks and tests from the workspace; the frontend tests run in Vitest
 against typed IPC mocks and the calculators.
+
+## Local API and credentials
+
+Start the API with `pnpm dev:api`; the POS defaults to
+`http://localhost:3000/graphql`.
+
+`pnpm dev:pos` bootstraps the debug credentials, exports
+`POS_DEV_CREDENTIALS_DIR`, and starts Tauri. The bootstrap is idempotent and
+never overwrites existing files.
+
+The default directory is
+`${XDG_CONFIG_HOME:-$HOME/.config}/tokojojo-cloud-pos-demo` on WSL/Linux/macOS,
+and `%APPDATA%\tokojojo-cloud-pos-demo` on native Windows. WSL uses the Linux
+path. The native Windows POS build is unverified; use WSL for now.
+
+The directory holds two files:
+
+- `tokojojo-device-pepper` — exactly 32 raw bytes.
+- `tokojojo-config` — JSON with `api_base_url` and optional `support_phone` and
+  `support_qr` fields.
+
+On POSIX the directory mode is `700` and the files are `600`.
+
+`POS_DEV_CREDENTIALS_DIR` overrides the directory, so the existing manual
+workaround path keeps working. `POS_DEV_API_BASE_URL` overrides `api_base_url`
+only when a new config is created; an existing config is left unchanged. If the
+API runs on the Windows host and the POS runs in WSL, use the host address
+reachable from WSL; if both run in WSL, `localhost` works.
+
+`pnpm dev:pos:credentials` creates the files without starting Tauri.
+
+Release builds read both files from `$CREDENTIALS_DIRECTORY`; the
+`POS_DEV_CREDENTIALS_DIR` override is debug-only. Never commit the pepper, a
+config file, or a copied credential directory.
+
+### WSL smoke test
+
+After starting the API with `pnpm dev:api`, run `pnpm dev:pos` and confirm:
+
+1. `pnpm dev:pos:credentials` prints the credential directory and
+   `tokojojo-device-pepper` is 32 bytes.
+2. The Tauri window starts without credential errors.
+3. Enrollment, admin approval, login, and PIN unlock complete.
+
+Native Windows remains untested for the POS build.
 
 ## Architecture
 
@@ -114,12 +163,12 @@ nix build .#tokojojo-pos
 
 The systemd unit supplies the runtime contract:
 
-| Item        | Contract                                                                                                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Data        | `StateDirectory=tokojojo` (`0700`) provides `/var/lib/tokojojo`; the unit sets `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` under it.                                         |
-| Credentials | `tokojojo-device-pepper` is the 32-byte device pepper; `tokojojo-config` is JSON with `api_base_url` and optional `support_phone`/`support_qr`. The app reads both from `$CREDENTIALS_DIRECTORY`. |
-| Heartbeat   | `/run/tokojojo/heartbeat`, rewritten every 10 seconds; `RuntimeDirectory=tokojojo`.                                                                                                               |
-| Shutdown    | SIGTERM checkpoints and closes the database, removes the heartbeat, then exits 0. `kiosk-runner` restarts the POS or opens the support UI after repeated failures.                                |
+| Item        | Contract                                                                                                                                                                                                                                            |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data        | `StateDirectory=tokojojo` (`0700`) provides `/var/lib/tokojojo`; the unit sets `HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` under it.                                                                                           |
+| Credentials | `tokojojo-device-pepper` is the 32-byte device pepper; `tokojojo-config` is JSON with `api_base_url` and optional `support_phone`/`support_qr`. Release builds read both from `$CREDENTIALS_DIRECTORY`; debug builds use `POS_DEV_CREDENTIALS_DIR`. |
+| Heartbeat   | `/run/tokojojo/heartbeat`, rewritten every 10 seconds; `RuntimeDirectory=tokojojo`.                                                                                                                                                                 |
+| Shutdown    | SIGTERM checkpoints and closes the database, removes the heartbeat, then exits 0. `kiosk-runner` restarts the POS or opens the support UI after repeated failures.                                                                                  |
 
 ### Kiosk acceptance
 
