@@ -321,16 +321,6 @@ class RemoteStockRepository(
                             dev.hasino.tokojojo.stock.data.StockStatus.HABIS to dashboard.stockStatus.out,
                         ),
                     lowStock = dashboard.lowStock.map { it.stockBalanceFields.toDomain() },
-                    salesTotal = dashboard.salesTotal.toDecimalOrZero(),
-                    cogsTotal = dashboard.cogsTotal.toDecimalOrNull(),
-                    grossProfit = dashboard.grossProfit.toDecimalOrNull(),
-                    marginPercent = dashboard.marginPercent.toDecimalOrNull(),
-                    salesSeries =
-                        dashboard.salesSeries.map {
-                            DashboardSalesPoint(it.date, it.saleCount, it.total.toDecimalOrZero())
-                        },
-                    payablesCount = dashboard.payablesDue.size,
-                    recentSalesCount = dashboard.recentSales.size,
                     pendingTransferIds = dashboard.pendingTransfers.map { it.id },
                     pendingOpnameIds = dashboard.pendingOpnames.map { it.id },
                 ),

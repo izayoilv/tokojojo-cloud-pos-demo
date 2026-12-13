@@ -134,7 +134,7 @@ class RemoteStockRepositoryTest {
         }
 
     @Test
-    fun `android dashboard zero and null sales fields do not crash`() =
+    fun `android dashboard maps stock fields without sales`() =
         runTest {
             val server = MockServer()
             try {
@@ -145,13 +145,11 @@ class RemoteStockRepositoryTest {
 
                 assertTrue(result is StockResult.Success)
                 val dashboard = (result as StockResult.Success).data
-                assertEquals(BigDecimal.ZERO, dashboard.salesTotal)
-                assertNull(dashboard.cogsTotal)
-                assertNull(dashboard.grossProfit)
-                assertNull(dashboard.marginPercent)
-                assertTrue(dashboard.salesSeries.isEmpty())
-                assertTrue(dashboard.recentSalesCount == 0)
+                assertEquals("2026-12-02T10:00:00Z", dashboard.asOf)
                 assertEquals(2, dashboard.stockStatus[StockStatus.AMAN])
+                assertEquals(1, dashboard.stockStatus[StockStatus.MENIPIS])
+                assertEquals(listOf("transfer-1"), dashboard.pendingTransferIds)
+                assertEquals(listOf("opname-1"), dashboard.pendingOpnameIds)
             } finally {
                 server.close()
             }
@@ -287,7 +285,7 @@ class RemoteStockRepositoryTest {
     private fun dashboardResponse(): MockResponse =
         jsonResponse(
             """
-            "dashboardSummary":{"__typename":"DashboardSummary","asOf":"2026-12-02T10:00:00Z","salesTotal":"0","cogsTotal":null,"grossProfit":null,"marginPercent":null,"salesSeries":[],"stockStatus":{"__typename":"StockStatusCounts","ok":2,"low":1,"out":0},"lowStock":[],"payablesDue":[],"recentSales":[],"pendingTransfers":[],"pendingOpnames":[]}
+            "dashboardSummary":{"__typename":"DashboardSummary","asOf":"2026-12-02T10:00:00Z","stockStatus":{"__typename":"StockStatusCounts","ok":2,"low":1,"out":0},"lowStock":[],"pendingTransfers":[{"__typename":"StockTransfer","id":"transfer-1"}],"pendingOpnames":[{"__typename":"StockOpname","id":"opname-1"}]}
             """.trimIndent(),
         )
 

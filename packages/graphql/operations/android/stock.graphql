@@ -126,15 +126,6 @@ query StockSummary($location: StockLocation) {
 query DashboardSummary($location: StockLocation) {
   dashboardSummary(location: $location) {
     asOf
-    salesTotal
-    cogsTotal
-    grossProfit
-    marginPercent
-    salesSeries {
-      date
-      saleCount
-      total
-    }
     stockStatus {
       ok
       low
@@ -142,12 +133,6 @@ query DashboardSummary($location: StockLocation) {
     }
     lowStock {
       ...StockBalanceFields
-    }
-    payablesDue {
-      purchaseNo
-    }
-    recentSales {
-      id
     }
     pendingTransfers {
       id

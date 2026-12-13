@@ -92,23 +92,10 @@ data class StockSummaryData(
     val byLocation: List<StockLocationSummary>,
 )
 
-data class DashboardSalesPoint(
-    val date: String,
-    val saleCount: Int,
-    val total: BigDecimal,
-)
-
 data class DashboardData(
     val asOf: String,
     val stockStatus: Map<StockStatus, Int>,
     val lowStock: List<StockBalanceData>,
-    val salesTotal: BigDecimal,
-    val cogsTotal: BigDecimal?,
-    val grossProfit: BigDecimal?,
-    val marginPercent: BigDecimal?,
-    val salesSeries: List<DashboardSalesPoint>,
-    val payablesCount: Int,
-    val recentSalesCount: Int,
     val pendingTransferIds: List<String>,
     val pendingOpnameIds: List<String>,
 )
