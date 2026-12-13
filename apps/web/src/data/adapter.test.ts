@@ -141,6 +141,37 @@ const saleNode = (overrides: Record<string, unknown> = {}) =>
   }) as unknown as WebSalesQuery["sales"]["items"][number];
 
 describe("product adapter", () => {
+  it("selects the conversionQty=1 base unit for price and barcode", () => {
+    const product = mapProducts(
+      [
+        productNode({
+          units: [
+            {
+              id: "unit-pcs",
+              productId: "prd-1",
+              unitName: "Pcs",
+              conversionQty: "1.000",
+              sellingPrice: "500.00",
+              barcode: "PCS-1",
+            },
+            {
+              id: "unit-box",
+              productId: "prd-1",
+              unitName: "Karton",
+              conversionQty: "1000.000",
+              sellingPrice: "500000.00",
+              barcode: "BOX-1",
+            },
+          ],
+        }),
+      ],
+      [],
+    )[0]!;
+
+    expect(product.price).toBe(500);
+    expect(product.barcode).toBe("PCS-1");
+  });
+
   it("uses the base unit barcode/price, per-location stock, thresholds, and server status", () => {
     const [product] = mapProducts(
       [productNode()],

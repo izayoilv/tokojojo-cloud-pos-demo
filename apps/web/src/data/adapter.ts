@@ -106,11 +106,19 @@ const cashFlowCategoryLabels: Record<string, string> = {
 const paymentStatusFromApi = (status: string) =>
   status === "PAID" || status === "PARTIAL" ? status : "UNPAID";
 
+/**
+ * conversionQty is a numeric(12,3) string. At scale 3, 1000n is 1.000, the
+ * single base unit required by the server catalog invariant.
+ */
+const BASE_CONVERSION_SCALED = 1000n;
+
 function baseUnitNode(
   units: ApiProductNode["units"],
 ): ApiProductNode["units"][number] | undefined {
   return (
-    units.find((unit) => quantityToScaled(unit.conversionQty) === 1000n) ??
+    units.find(
+      (unit) => quantityToScaled(unit.conversionQty) === BASE_CONVERSION_SCALED,
+    ) ??
     units.reduce<ApiProductNode["units"][number] | undefined>(
       (base, unit) =>
         !base ||
