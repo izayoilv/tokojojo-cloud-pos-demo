@@ -18,7 +18,7 @@
     "lint": "pnpm -r --if-present lint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:scripts": "node --test scripts/lib/pos-dev-credentials.test.mjs",
+    "test:scripts": "node --test scripts/lib/pos-dev-credentials.test.mjs scripts/lib/pos-dev-runtime.test.mjs",
     "db:generate": "pnpm --filter @tokojojo/api db:generate",
     "db:check": "pnpm --filter @tokojojo/api db:check",
     "db:migrate": "pnpm --filter @tokojojo/api db:migrate",
