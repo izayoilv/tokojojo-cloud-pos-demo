@@ -81,6 +81,7 @@ export type Sale = {
   method: PaymentMethod;
   status: SaleStatus;
   received: number;
+  cashTendered?: number;
   paid: number | null;
   netTotal?: number;
   totalRefund?: number;

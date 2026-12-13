@@ -369,6 +369,9 @@ function mapSaleCore(
     return mapSaleCoreItem(item, back, refund);
   });
   const received = payments.reduce((total, payment) => {
+    return total + moneyToScaled(payment.amount);
+  }, 0n);
+  const cashTendered = payments.reduce((total, payment) => {
     return total + moneyToScaled(payment.cashReceived);
   }, 0n);
   const totalRefunded = [...refunded.values()].reduce(
@@ -385,6 +388,7 @@ function mapSaleCore(
     method: paymentMethodFromApi[node.settlementMethod] ?? "TUNAI",
     status: saleStatus(node.status, node.items, returns),
     received: scaledToNumber(received, 2),
+    cashTendered: scaledToNumber(cashTendered, 2),
     paid: node.paid === null ? null : moneyToNumber(node.paid),
     netTotal: scaledToNumber(
       scaledSubtract(moneyToScaled(node.totalAmount), totalRefunded),

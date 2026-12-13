@@ -274,6 +274,13 @@ describe("sale adapter", () => {
     ).toBe("COMPLETED");
   });
 
+  it("uses payment amounts for paid and keeps cash tendered separate", () => {
+    const sale = mapSale(saleNode());
+
+    expect(sale.received).toBe(22500);
+    expect(sale.cashTendered).toBe(30000);
+  });
+
   it("keeps nullable paid and derives net total from server returns", () => {
     const sale = mapSale(
       saleNode({

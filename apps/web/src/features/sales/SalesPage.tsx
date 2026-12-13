@@ -490,7 +490,7 @@ export function SalesPage() {
                   <b>{sale().status}</b>
                 </div>
                 <div>
-                  <div class="text-xs text-ink-muted">Diterima</div>
+                  <div class="text-xs text-ink-muted">Dibayar</div>
                   <b>{formatRupiah(sale().received)}</b>
                 </div>
               </div>
