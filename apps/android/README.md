@@ -20,6 +20,10 @@ Cost visibility: WAREHOUSE/ADMIN/OWNER may see product and receive cost; the
 dashboard never exposes COGS, profit, or margin. Nullable cost fields render a
 permission/empty state, never `0` as if it were real cost.
 
+The Android `DashboardSummary` operation selects only `asOf`, `stockStatus`,
+`lowStock`, `pendingTransfers`, and `pendingOpnames`; sales totals, sales
+series, payables, and recent sales are not requested.
+
 This app does **not** sell, does not create offline sales, and does not receive an
 offline token. It is online-only. A stock draft may be kept locally and retried, but
 that is not an authorization to sell offline. Android cannot call
@@ -69,10 +73,12 @@ platform work.
 - Release builds are R8-minified; `verifyReleaseDemoStrings` checks the APK for
   demo credentials/UI strings. No demo/mock data or demo approval controls ship
   in `src/main`; test doubles live only under `src/test` and `src/androidTest`.
-- A release build requires `-PTOKOJOJO_API_BASE_URL=https://<host>`; the build
-  fails with a clear error when it is missing, not HTTPS, contains credentials
-  or a query/fragment, or still points at `api.tokojojo.example`. Debug keeps
-  `http://10.0.2.2:3000`.
+- Every release task path, including `:app:build`, `:app:assembleRelease`,
+  `:app:bundleRelease`, and `:app:lintRelease`, requires
+  `-PTOKOJOJO_API_BASE_URL=https://<host>`. The build checks the task graph and
+  fails with a clear error when the property is missing, not HTTPS, contains
+  credentials or a query/fragment, or still points at `api.tokojojo.example`.
+  Debug builds do not require the property and keep `http://10.0.2.2:3000`.
 
 ## Auth flow
 
@@ -89,7 +95,12 @@ platform work.
    and device; `USER_DISABLED` wipes them with a warning, and `DEVICE_REVOKED`
    wipes them. User switch wipes other users’ drafts.
 
-## Device key decision (pending owner confirmation)
+Client-side PASETO verification checks only the signature and format.
+`PasetoAccessTokenVerifier` deliberately disables the `issuedInPast` and
+`notExpired` rules; the server is authoritative for expiry, and an expired token
+is rejected by the API and triggers the normal refresh/login flow.
+
+## Device key decision
 
 The author selected a hybrid device-key strategy for #13. `minSdk` stays 26 and
 must not be raised for this slice.
@@ -109,8 +120,16 @@ must not be raised for this slice.
   generates a replacement key.
 - Keystore aliases are per key id so a second key can later coexist for
   `rotateDeviceKey`; rotation is not implemented in this slice.
-
-This decision is marked **pending owner confirmation**.
+- Both `KEYSTORE_SOFTWARE` and `KEYSTORE_UNVERIFIED` are accepted. The app
+  attempts StrongBox first, then TEE, before falling back to the software-wrapped
+  seed; hardware preference is client behavior, not a server-side rejection rule.
+  The key security level is not sent to the server: `EnrollDeviceInput` carries
+  only `publicKey`, `keyId`, and `platform`.
+- `KEYSTORE_UNVERIFIED` means the Keystore `KeyInfo` read failed, so the app
+  cannot classify the key as hardware or software. Residual risk: a
+  software-level Keystore key may be extractable on a rooted device. Mitigation:
+  tokens are revocable through `DEVICE_REVOKED`/`USER_DISABLED`, and the app has
+  no offline token, so revocation takes effect on the next online request.
 
 Device evidence so far:
 
@@ -123,9 +142,7 @@ Device evidence so far:
 - Ed25519 KeyInfo is readable through `KeyFactory("EC")` and reports
   `securityLevel=SOFTWARE`, `secure=false`, `strongBox=false`. The probe labels
   this `KEYSTORE_SOFTWARE`; `KEYSTORE_UNVERIFIED` is reserved for KeyInfo read
-  failures. The policy choice between accepting software-level Keystore and
-  requiring `secure=true` plus the software-wrapped fallback is pending owner
-  confirmation.
+  failures. Both are accepted as described in the policy above.
 - The AES wrapping key for `SOFTWARE_WRAPPED` is in the TEE, not StrongBox:
   `isInsideSecureHardware=true`, `securityLevel=TEE`, `strongBox=false`.
 - StrongBox does not support EC `ed25519` on this device.
@@ -142,9 +159,9 @@ Device evidence so far:
   12 tests, 0 failures, including the Room replay and v2→v3 migration tests.
   It was run with `adb shell am instrument` after `adb install -r`, so existing
   app data was preserved.
-- Still unverified: policy decision on software-level Keystore, and anything on
-  hardware other than the Infinix. TRANSFER_CREATE with a lost response is JVM
-  only (the same send/replay path is used).
+- Still unverified: anything on hardware other than the Infinix.
+  TRANSFER_CREATE with a lost response is JVM only (the same send/replay path is
+  used).
 
 ## Local API testing
 

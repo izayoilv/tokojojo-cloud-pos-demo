@@ -33,6 +33,8 @@ class PasetoAccessTokenVerifier {
                                 },
                         ) {
                             rules {
+                                // Signature/format only: the server owns expiry. An expired
+                                // token is rejected by the API and triggers the refresh flow.
                                 issuedInPast = null
                                 notExpired = null
                             }
