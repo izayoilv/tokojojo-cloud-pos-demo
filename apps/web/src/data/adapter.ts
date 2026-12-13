@@ -313,7 +313,6 @@ function mapSaleCoreItem(
     unit: item.unitName,
     quantity: quantityToNumber(item.qty),
     price: moneyToNumber(item.unitPrice),
-    cost: 0,
     discount: moneyToNumber(item.discount),
     returned: returned === 0n ? 0 : scaledToNumber(returned, 3),
     remainingQuantity: scaledToNumber(
@@ -407,7 +406,6 @@ function mapSaleCore(
       subtotal: moneyToNumber(node.subtotal),
       discount: moneyToNumber(node.discount),
       grandTotal: moneyToNumber(node.totalAmount),
-      cogs: 0,
     },
   };
 }

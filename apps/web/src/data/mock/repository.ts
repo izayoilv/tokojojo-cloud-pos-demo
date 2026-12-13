@@ -1521,8 +1521,8 @@ const mockRepository = {
         const group = groups.get(key) ?? emptyGroup(key, key);
         group.saleCount += 1;
         group.sales += totals.grandTotal;
-        group.cogs += totals.cogs;
-        group.grossProfit += totals.grandTotal - totals.cogs;
+        group.cogs += totals.cogs ?? 0;
+        group.grossProfit += totals.grandTotal - (totals.cogs ?? 0);
         group.discount += totals.discount;
         groups.set(key, group);
         continue;
@@ -1533,8 +1533,8 @@ const mockRepository = {
           groups.get(sale.cashier) ?? emptyGroup(sale.cashier, sale.cashier);
         group.saleCount += 1;
         group.sales += totals.grandTotal;
-        group.cogs += totals.cogs;
-        group.grossProfit += totals.grandTotal - totals.cogs;
+        group.cogs += totals.cogs ?? 0;
+        group.grossProfit += totals.grandTotal - (totals.cogs ?? 0);
         group.discount += totals.discount;
         groups.set(sale.cashier, group);
         continue;
@@ -1545,8 +1545,9 @@ const mockRepository = {
         const group = groups.get(item.name) ?? emptyGroup(item.name, item.name);
         group.qtyBase += sold;
         group.sales += sold * (item.price - item.discount);
-        group.cogs += sold * item.cost;
-        group.grossProfit += sold * (item.price - item.discount - item.cost);
+        group.cogs += sold * (item.cost ?? 0);
+        group.grossProfit +=
+          sold * (item.price - item.discount - (item.cost ?? 0));
         group.discount += sold * item.discount;
         groups.set(item.name, group);
       }
@@ -1557,7 +1558,7 @@ const mockRepository = {
       (current, sale) => {
         const saleTotal = saleTotals(sale);
         current.salesTotal += saleTotal.grandTotal;
-        current.cogsTotal += saleTotal.cogs;
+        current.cogsTotal += saleTotal.cogs ?? 0;
         current.discountTotal += saleTotal.discount;
         current.saleCount += 1;
         return current;

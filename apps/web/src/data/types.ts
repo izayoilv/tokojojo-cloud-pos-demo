@@ -52,7 +52,7 @@ export type SaleItem = {
   unit: string;
   quantity: number;
   price: number;
-  cost: number;
+  cost?: number;
   discount: number;
   returned: number;
   subtotal?: number;
@@ -152,7 +152,7 @@ export type SaleTotals = {
   subtotal: number;
   discount: number;
   grandTotal: number;
-  cogs: number;
+  cogs?: number;
 };
 
 export type StockStatus = "AMAN" | "MENIPIS" | "HABIS";

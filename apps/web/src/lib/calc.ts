@@ -58,7 +58,7 @@ export function saleTotals(sale: Sale): SaleTotals {
         : 0;
     subtotal = moneyAdd(subtotal, moneyMultiplyByQuantity(item.price, sold));
     discount = moneyAdd(discount, moneyMultiplyByQuantity(item.discount, sold));
-    cogs = moneyAdd(cogs, moneyMultiplyByQuantity(item.cost, sold));
+    cogs = moneyAdd(cogs, moneyMultiplyByQuantity(item.cost ?? 0, sold));
   }
 
   return {
@@ -187,7 +187,7 @@ export function salesKpis(sales: Sale[]): SalesKpis {
   for (const sale of sales) {
     const totals = saleTotals(sale);
     revenue = moneyAdd(revenue, totals.grandTotal);
-    cogs = moneyAdd(cogs, totals.cogs);
+    cogs = moneyAdd(cogs, totals.cogs ?? 0);
   }
 
   const grossProfit = moneySubtract(revenue, cogs);
@@ -280,10 +280,10 @@ export function dailySalesSeries(
     };
 
     current.revenue = moneyAdd(current.revenue, totals.grandTotal);
-    current.cogs = moneyAdd(current.cogs, totals.cogs);
+    current.cogs = moneyAdd(current.cogs, totals.cogs ?? 0);
     current.grossProfit = moneyAdd(
       current.grossProfit,
-      moneySubtract(totals.grandTotal, totals.cogs),
+      moneySubtract(totals.grandTotal, totals.cogs ?? 0),
     );
     buckets.set(date, current);
   }
