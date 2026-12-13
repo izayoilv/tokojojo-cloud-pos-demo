@@ -103,7 +103,7 @@ data class StockUiState(
     val lastUsername: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
-    val lastSync: String = "24 Nov 2026, 14:30 WIB",
+    val lastSync: String = "—",
     val message: String? = null,
     val stockSummary: StockSummaryData? = null,
     val lowStock: List<StockBalanceData> = emptyList(),
@@ -484,7 +484,6 @@ class StockViewModel(
                         it.copy(
                             loading = false,
                             error = null,
-                            lastSync = "25 Nov 2026, 08:30 WIB",
                             message = "Data diperbarui.",
                         )
                     }

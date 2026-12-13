@@ -35,10 +35,10 @@ fun stockStatus(product: Product): StockStatus =
 fun lowStockProducts(products: List<Product>): List<Product> = products.filter { stockStatus(it) != StockStatus.AMAN }
 
 fun inventoryValue(products: List<Product>): Long? {
-    if (products.any { it.cost == null }) return null
-    return products
-        .fold(BigDecimal.ZERO) { total, product ->
-            total + totalStock(product) * (product.cost ?: 0).toBigDecimal()
+    val productsWithCost = products.map { product -> product to (product.cost ?: return null) }
+    return productsWithCost
+        .fold(BigDecimal.ZERO) { total, (product, cost) ->
+            total + totalStock(product) * cost.toBigDecimal()
         }.setScale(0, RoundingMode.HALF_UP)
         .toLong()
 }

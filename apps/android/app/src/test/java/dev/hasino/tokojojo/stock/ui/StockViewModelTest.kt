@@ -86,6 +86,19 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `refresh without session keeps last sync placeholder`() =
+        runTest {
+            val vm = viewModel(this)
+            assertEquals("—", vm.uiState.value.lastSync)
+
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals("—", vm.uiState.value.lastSync)
+            assertEquals("Data diperbarui.", vm.uiState.value.message)
+        }
+
+    @Test
     fun `login rejects bad credentials`() =
         runTest {
             val vm = viewModel(this)
