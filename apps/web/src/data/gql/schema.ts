@@ -240,6 +240,7 @@ export type CreateSaleItemInput = {
 };
 
 export type CreateSaleReturnInput = {
+  clientReturnId?: InputMaybe<Scalars["String"]["input"]>;
   items: Array<CreateSaleReturnItemInput>;
   reason: Scalars["String"]["input"];
   refundMethod?: InputMaybe<PaymentMethod>;
@@ -773,6 +774,14 @@ export enum PaymentStatus {
   Unpaid = "UNPAID",
 }
 
+export type PosUser = {
+  __typename?: "PosUser";
+  id: Scalars["ID"]["output"];
+  name: Scalars["String"]["output"];
+  role: UserRole;
+  username: Scalars["String"]["output"];
+};
+
 export type Product = {
   __typename?: "Product";
   avgCost?: Maybe<Scalars["String"]["output"]>;
@@ -923,6 +932,7 @@ export type Query = {
   opname?: Maybe<StockOpname>;
   opnames: OpnamePage;
   payables: PayablePage;
+  posUsers: Array<PosUser>;
   product?: Maybe<Product>;
   products: ProductPage;
   purchase?: Maybe<Purchase>;
@@ -1288,6 +1298,7 @@ export type SalePaymentInput = {
 export type SaleReturn = {
   __typename?: "SaleReturn";
   cashRefund: Scalars["String"]["output"];
+  clientReturnId?: Maybe<Scalars["String"]["output"]>;
   createdAt: Scalars["DateTime"]["output"];
   createdBy: User;
   id: Scalars["ID"]["output"];
