@@ -95,28 +95,22 @@ fun ReceiveScreen(
     }
     var supplierMenu by remember { mutableStateOf(false) }
     var scannerOpen by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(state.receiveDraft?.lines ?: emptyList()) }
+    var rowsState by remember {
+        mutableStateOf(ReceiveRowsState.fromLines(state.receiveDraft?.lines ?: emptyList()))
+    }
     var reference by remember { mutableStateOf(state.receiveDraft?.reference ?: "INV-SR-2026-1124") }
     var notes by remember { mutableStateOf(state.receiveDraft?.notes ?: "") }
-    var unitMenuLine by remember { mutableStateOf<Int?>(null) }
+    var unitMenuRow by remember { mutableStateOf<Long?>(null) }
     var draftSaved by remember { mutableStateOf(false) }
     var validation by remember { mutableStateOf<String?>(null) }
-    var quantityTexts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var baselineReceipts by remember { mutableStateOf(state.receipts.size) }
 
-    fun lineKey(line: ReceiveLine) = "${line.productId}:${line.unitId}"
-
-    fun quantityText(line: ReceiveLine) = quantityTexts[lineKey(line)] ?: formatQuantityDisplay(line.quantity)
-
-    val quantityError =
-        lines.firstNotNullOfOrNull { line ->
-            quantityInputError(quantityText(line), allowZero = false)
-        }
+    val quantityError = rowsState.quantityError()
 
     LaunchedEffect(state.receipts.size) {
         if (state.receipts.size > baselineReceipts) {
-            lines = emptyList()
-            quantityTexts = emptyMap()
+            rowsState = ReceiveRowsState()
+            unitMenuRow = null
             reference = ""
             notes = ""
             draftSaved = false
@@ -128,24 +122,19 @@ fun ReceiveScreen(
     fun addProduct(match: ScanMatch) {
         val product = match.product
         val unit = match.unit
-        val existing = lines.indexOfFirst { it.productId == product.id && it.unitId == unit.id }
-        lines =
-            if (existing >= 0) {
-                lines.toMutableList().also { it[existing] = it[existing].copy(quantity = it[existing].quantity + BigDecimal.ONE) }
-            } else {
-                lines +
-                    ReceiveLine(
-                        productId = product.id,
-                        unitId = unit.id,
-                        quantity = BigDecimal.ONE,
-                        unitCost =
-                            product.cost?.let {
-                                convertUnitCost(it, unit.conversionQty)
-                            } ?: 0,
-                        unitCostText = if (product.cost == null) "" else null,
-                    )
-            }
-        quantityTexts = quantityTexts - "${product.id}:${unit.id}"
+        rowsState =
+            rowsState.addOrIncrement(
+                ReceiveLine(
+                    productId = product.id,
+                    unitId = unit.id,
+                    quantity = BigDecimal.ONE,
+                    unitCost =
+                        product.cost?.let {
+                            convertUnitCost(it, unit.conversionQty)
+                        } ?: 0,
+                    unitCostText = if (product.cost == null) "" else null,
+                ),
+            )
         validation = null
     }
 
@@ -220,7 +209,7 @@ fun ReceiveScreen(
             onAction = { scannerOpen = true },
         )
 
-        if (lines.isEmpty()) {
+        if (rowsState.rows.isEmpty()) {
             TokoCard {
                 EmptyState(
                     title = "Belum ada baris barang",
@@ -230,25 +219,33 @@ fun ReceiveScreen(
                 )
             }
         } else {
-            lines.forEachIndexed { index, line ->
+            rowsState.rows.forEach { row ->
+                val line = row.line
                 val product = state.products.firstOrNull { it.id == line.productId }
                 if (product != null) {
                     ReceiveLineCard(
                         product = product,
                         line = line,
-                        quantityText = quantityText(line),
-                        quantityError = quantityInputError(quantityText(line), allowZero = false),
-                        unitMenuOpen = unitMenuLine == index,
-                        onUnitMenuChange = { unitMenuLine = if (it) index else null },
+                        quantityText = rowsState.quantityText(row),
+                        quantityError = quantityInputError(rowsState.quantityText(row), allowZero = false),
+                        unitMenuOpen = unitMenuRow == row.id,
+                        onUnitMenuChange = { open ->
+                            unitMenuRow =
+                                when {
+                                    open -> row.id
+                                    unitMenuRow == row.id -> null
+                                    else -> unitMenuRow
+                                }
+                        },
                         onQuantityTextChange = { raw ->
-                            quantityTexts = quantityTexts + (lineKey(line) to raw)
+                            rowsState = rowsState.setText(row.id, raw)
                         },
                         onChange = { updated ->
-                            lines = lines.toMutableList().also { it[index] = updated }
+                            rowsState = rowsState.update(row.id, updated)
                         },
                         onRemove = {
-                            quantityTexts = quantityTexts - lineKey(line)
-                            lines = lines.toMutableList().also { it.removeAt(index) }
+                            rowsState = rowsState.remove(row.id)
+                            if (unitMenuRow == row.id) unitMenuRow = null
                         },
                     )
                 }
@@ -263,7 +260,7 @@ fun ReceiveScreen(
             ) {
                 Text("Total faktur", color = colors.inkSecondary, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    formatRupiah(receiptTotal(lines)),
+                    formatRupiah(receiptTotal(rowsState.lines)),
                     color = colors.primary,
                     fontFamily = PlusJakarta,
                     fontSize = 22.sp,
@@ -314,7 +311,7 @@ fun ReceiveScreen(
                             supplierId = supplierId,
                             reference = reference,
                             notes = notes,
-                            lines = lines,
+                            lines = rowsState.lines,
                         ),
                     )
                     draftSaved = true
@@ -329,7 +326,7 @@ fun ReceiveScreen(
                             validation = "Supplier wajib dipilih."
                         }
 
-                        lines.isEmpty() -> {
+                        rowsState.lines.isEmpty() -> {
                             validation = "Tambahkan minimal satu baris barang."
                         }
 
@@ -337,17 +334,17 @@ fun ReceiveScreen(
                             validation = quantityError
                         }
 
-                        lines.any { it.quantity <= BigDecimal.ZERO } -> {
+                        rowsState.lines.any { it.quantity <= BigDecimal.ZERO } -> {
                             validation = "Jumlah harus lebih dari nol."
                         }
 
-                        lines.any { it.unitCost <= 0 } -> {
+                        rowsState.lines.any { it.unitCost <= 0 } -> {
                             validation = "Harga satuan wajib diisi."
                         }
 
                         else -> {
                             validation = null
-                            onSubmit(supplierId, reference, notes, lines)
+                            onSubmit(supplierId, reference, notes, rowsState.lines)
                         }
                     }
                 },
