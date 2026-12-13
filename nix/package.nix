@@ -28,7 +28,7 @@ let
     inherit pname version pnpm;
     src = ../.;
     fetcherVersion = 5;
-    hash = "sha256-BfnySmT9iGkWlVSQYhB+aay6mzDm5ekpX6OwoQFNE5c=";
+    hash = "sha256-QUCVCEPBXhi5fD0kl5JX4OAPlu5JyKdfQbfm+Gfz64k=";
   };
 in
 rustPlatform.buildRustPackage {
