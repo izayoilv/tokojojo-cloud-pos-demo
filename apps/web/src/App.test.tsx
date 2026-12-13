@@ -871,4 +871,40 @@ describe("app smoke", () => {
     await wait(350);
     expect(root.textContent).toContain("Halaman tidak ditemukan");
   }, 15_000);
+
+  it("logs out to the login screen without redirecting back", async () => {
+    const root = mount();
+    await login(root, "owner");
+    await wait(300);
+
+    const trigger = [...root.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("KJ"),
+    );
+    expect(trigger).toBeDefined();
+    trigger!.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+    );
+    trigger!.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+    click(trigger!);
+    await wait(180);
+
+    const logoutItem = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((item) => item.textContent?.includes("Keluar"));
+    expect(logoutItem).toBeDefined();
+    logoutItem!.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0 }),
+    );
+    logoutItem!.dispatchEvent(
+      new MouseEvent("mouseup", { bubbles: true, button: 0 }),
+    );
+    click(logoutItem!);
+    await wait(700);
+
+    expect(window.location.pathname).toBe("/login");
+    expect(root.textContent).toContain("Masuk ke TokoJoJo");
+    expect(root.textContent).not.toContain("Ringkasan");
+  }, 15_000);
 });
