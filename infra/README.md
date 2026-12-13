@@ -164,8 +164,14 @@ deployment is reachable.
 | `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                        |
 | `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                   |
 | `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                       |
-| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required by the example's connector service. Remove that service if you do not use a tunnel.                    |
+| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required even when the tunnel profile is off, passed as the connector's `TUNNEL_TOKEN` environment, not argv.   |
 | `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; pin a reviewed version.                                                                                  |
+
+The connector receives `CLOUDFLARE_TUNNEL_TOKEN` as `TUNNEL_TOKEN`, so the
+secret is absent from its argv/process list. `podman inspect` and
+`podman-compose config` still print environment values; for stronger isolation,
+mount a secret and set cloudflared's `TUNNEL_TOKEN_FILE` (or `--token-file`) in
+a future change. That secret-file path is not implemented in this example.
 
 The API refuses to start in production without the pepper and PASETO keys. Do not
 copy values from a developer `.env`; generate production secrets separately.
@@ -187,6 +193,7 @@ PASSWORD_PEPPER=CHANGE_ME_BEFORE_DEPLOY
 PASETO_ACTIVE_KID=CHANGE_ME_BEFORE_DEPLOY
 PASETO_ACTIVE_PRIVATE_KEY=CHANGE_ME_BEFORE_DEPLOY
 PASETO_ACTIVE_PUBLIC_KEY=CHANGE_ME_BEFORE_DEPLOY
+# Passed to the connector as TUNNEL_TOKEN, not on its argv.
 CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_BEFORE_DEPLOY
 ```
 
