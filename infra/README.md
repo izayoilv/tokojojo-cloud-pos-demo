@@ -135,37 +135,37 @@ deployment is reachable.
 
 ## Environment
 
-| Variable                     | Used by | Required | Notes                                                                                                                                |
-| ---------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `SITE_ADDRESS`               | Caddy   | yes      | `https://dashboard.example.com` for direct TLS, or `http://...` behind TLS termination. Never leave the local default in production. |
-| `API_UPSTREAM`               | Caddy   | yes      | Private API address, for example `api:3000`. Never the public API host.                                                              |
-| `WEB_ROOT`                   | Caddy   | no       | Built web bundle path; default `/srv/web`.                                                                                           |
-| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | CIDR(s) of the tunnel connector/load balancer. The default trusts nobody.                                                            |
-| `CADDY_IMAGE`                | Compose | no       | Caddy image; pin a reviewed version.                                                                                                 |
-| `CADDY_BIND_ADDRESS`         | Compose | no       | Host bind for Caddy; default `127.0.0.1`. Use `0.0.0.0` only for direct public TLS.                                                  |
-| `CADDY_HTTP_PORT`            | Compose | no       | Host HTTP port; default `8080`.                                                                                                      |
-| `CADDY_HTTPS_PORT`           | Compose | no       | Host HTTPS port; default `8443`.                                                                                                     |
-| `WEB_DIST_PATH`              | Compose | no       | Built web asset directory; default `../apps/web/dist`.                                                                               |
-| `API_IMAGE`                  | Compose | yes      | Built API image.                                                                                                                     |
-| `POSTGRES_IMAGE`             | Compose | no       | PostgreSQL image; default `postgres:19`.                                                                                             |
-| `POSTGRES_DB`                | Compose | no       | Database name; default `tokojojo`.                                                                                                   |
-| `POSTGRES_USER`              | Compose | no       | Database user; default `tokojojo`.                                                                                                   |
-| `POSTGRES_PASSWORD`          | Compose | yes      | Database password placeholder; generate a new secret.                                                                                |
-| `DATABASE_URL`               | API     | yes      | Full PostgreSQL URL using the private `postgres` hostname.                                                                           |
-| `PASSWORD_PEPPER`            | API     | yes      | 32-byte random secret placeholder; never reuse the development value.                                                                |
-| `PASSWORD_PEPPER_VERSION`    | API     | no       | Positive integer; default `1`.                                                                                                       |
-| `PASETO_ACTIVE_KID`          | API     | yes      | Active signing-key id.                                                                                                               |
-| `PASETO_ACTIVE_PRIVATE_KEY`  | API     | yes      | Base64url raw 32-byte Ed25519 seed, injected as a deployment secret.                                                                 |
-| `PASETO_ACTIVE_PUBLIC_KEY`   | API     | yes      | Matching base64url raw 32-byte public key.                                                                                           |
-| `PASETO_PREVIOUS_KID`        | API     | rotation | Previous key id while old tokens are still valid.                                                                                    |
-| `PASETO_PREVIOUS_PUBLIC_KEY` | API     | rotation | Previous public key only; never keep an old private key here.                                                                        |
-| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR, default `172.30.0.0/24` in the example.                                                                    |
-| `CORS_ORIGINS`               | API     | no       | Leave empty for same-origin web.                                                                                                     |
-| `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                        |
-| `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                   |
-| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                       |
-| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required even when the tunnel profile is off, passed as the connector's `TUNNEL_TOKEN` environment, not argv.   |
-| `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; pin a reviewed version.                                                                                  |
+| Variable                     | Used by | Required | Notes                                                                                                                                                                   |
+| ---------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SITE_ADDRESS`               | Caddy   | yes      | `https://dashboard.example.com` for direct TLS, or `http://...` behind TLS termination. Never leave the local default in production.                                    |
+| `API_UPSTREAM`               | Caddy   | yes      | Private API address, for example `api:3000`. Never the public API host.                                                                                                 |
+| `WEB_ROOT`                   | Caddy   | no       | Built web bundle path; default `/srv/web`.                                                                                                                              |
+| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | CIDR(s) of the tunnel connector/load balancer. The default trusts nobody.                                                                                               |
+| `CADDY_IMAGE`                | Compose | no       | Caddy image; default `caddy:2.11.9-alpine`. Operators may pin the index digest `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0`.               |
+| `CADDY_BIND_ADDRESS`         | Compose | no       | Host bind for Caddy; default `127.0.0.1`. Use `0.0.0.0` only for direct public TLS.                                                                                     |
+| `CADDY_HTTP_PORT`            | Compose | no       | Host HTTP port; default `8080`.                                                                                                                                         |
+| `CADDY_HTTPS_PORT`           | Compose | no       | Host HTTPS port; default `8443`.                                                                                                                                        |
+| `WEB_DIST_PATH`              | Compose | no       | Built web asset directory; default `../apps/web/dist`.                                                                                                                  |
+| `API_IMAGE`                  | Compose | yes      | Built API image.                                                                                                                                                        |
+| `POSTGRES_IMAGE`             | Compose | no       | PostgreSQL image; default `postgres:19`.                                                                                                                                |
+| `POSTGRES_DB`                | Compose | no       | Database name; default `tokojojo`.                                                                                                                                      |
+| `POSTGRES_USER`              | Compose | no       | Database user; default `tokojojo`.                                                                                                                                      |
+| `POSTGRES_PASSWORD`          | Compose | yes      | Database password placeholder; generate a new secret.                                                                                                                   |
+| `DATABASE_URL`               | API     | yes      | Full PostgreSQL URL using the private `postgres` hostname.                                                                                                              |
+| `PASSWORD_PEPPER`            | API     | yes      | 32-byte random secret placeholder; never reuse the development value.                                                                                                   |
+| `PASSWORD_PEPPER_VERSION`    | API     | no       | Positive integer; default `1`.                                                                                                                                          |
+| `PASETO_ACTIVE_KID`          | API     | yes      | Active signing-key id.                                                                                                                                                  |
+| `PASETO_ACTIVE_PRIVATE_KEY`  | API     | yes      | Base64url raw 32-byte Ed25519 seed, injected as a deployment secret.                                                                                                    |
+| `PASETO_ACTIVE_PUBLIC_KEY`   | API     | yes      | Matching base64url raw 32-byte public key.                                                                                                                              |
+| `PASETO_PREVIOUS_KID`        | API     | rotation | Previous key id while old tokens are still valid.                                                                                                                       |
+| `PASETO_PREVIOUS_PUBLIC_KEY` | API     | rotation | Previous public key only; never keep an old private key here.                                                                                                           |
+| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR, default `172.30.0.0/24` in the example.                                                                                                       |
+| `CORS_ORIGINS`               | API     | no       | Leave empty for same-origin web.                                                                                                                                        |
+| `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                                                           |
+| `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                                                      |
+| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`.                                                                                                                          |
+| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required even when the tunnel profile is off, passed as the connector's `TUNNEL_TOKEN` environment, not argv.                                      |
+| `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; default `cloudflare/cloudflared:2026.12.0`. May pin index digest `sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254`. |
 
 The connector receives `CLOUDFLARE_TUNNEL_TOKEN` as `TUNNEL_TOKEN`, so the
 secret is absent from its argv/process list. `podman inspect` and

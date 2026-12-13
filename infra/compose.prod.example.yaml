@@ -19,7 +19,7 @@
 
 services:
   caddy:
-    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine}
     restart: unless-stopped
     ports:
       - "${CADDY_BIND_ADDRESS:-127.0.0.1}:${CADDY_HTTP_PORT:-8080}:80"
@@ -109,7 +109,7 @@ services:
   # validation never accepts an unset production secret. The token is passed
   # through the environment, never through argv.
   cloudflared:
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0}
     profiles: ["tunnel"]
     restart: unless-stopped
     environment:
