@@ -581,6 +581,33 @@ outside the viewer's shift scope still returns the generic `CONFLICT` and does n
 disclose the sale. A sale with a client order key but no stored fingerprint is
 treated as a mismatch; there is no legacy compatibility or backfill.
 
+### Non-stock write replay keys
+
+`createPurchase`, `addPurchasePayment`, and `createCashFlow` accept an optional
+`clientRequestId` UUID. Sale returns do not use this key: they use
+`clientReturnId`, which is store-wide per sale (`(sale_id, client_return_id)`).
+The non-stock key is scoped to the effective actor, the device when present,
+the operation, the request ID, and a canonical payload fingerprint stored in
+`write_request_ledger` in the same transaction as the domain write. The unique
+key covers actor, device (with a sentinel for web requests), operation, and
+request ID. An invalid UUID returns `VALIDATION_FAILED` before any database
+work.
+
+Replay applies only when the retry uses the same actor and the same device (or
+both requests have no device), plus the same operation, `clientRequestId`, and
+payload. The same key and payload returns the existing entity and writes
+nothing; the same key with a different payload is `CONFLICT`; a different
+principal or device with the same key creates a new record. Omitting
+`clientRequestId` preserves the previous non-replay-safe behavior exactly: the
+write is accepted every time. `createCashFlow` now reads the open shift and
+writes the cash flow in one transaction; the business behavior is unchanged.
+
+Ledger rows are deleted after 90 days (a constant, not an environment
+variable) by the daily cleanup job. After a row is purged, the same key is
+treated as a new request. Clients must generate one ID per logical command and
+persist it with the draft until the outcome is known; the ledger row is written
+inside the domain transaction, so a failed write leaves no key behind.
+
 ### Inactive customers
 
 `createSale` requires the customer to exist whenever `customerId` is supplied.
