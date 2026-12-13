@@ -69,6 +69,24 @@ const methodTone = (method: string) =>
         ? "warning"
         : "violet";
 
+type ReturnIntent = { id: string; fingerprint: string };
+
+function returnIntentFingerprint(input: {
+  saleId: string;
+  items: Array<{ saleItemId: string; qty: string }>;
+  reason: string;
+  refundMethod: PaymentMethod | null;
+}): string {
+  return JSON.stringify({
+    saleId: input.saleId,
+    items: [...input.items].sort((left, right) =>
+      left.saleItemId.localeCompare(right.saleItemId),
+    ),
+    reason: input.reason.trim(),
+    refundMethod: input.refundMethod ?? null,
+  });
+}
+
 export function SalesPage() {
   const auth = useAuth();
   const toast = useToast();
@@ -88,6 +106,9 @@ export function SalesPage() {
     createSignal<PaymentMethod | null>(null);
   const [returnReason, setReturnReason] = createSignal("");
   const [returnError, setReturnError] = createSignal("");
+  const [returnIntent, setReturnIntent] = createSignal<ReturnIntent | null>(
+    null,
+  );
   const [voidOpen, setVoidOpen] = createSignal(false);
   const [voidReason, setVoidReason] = createSignal("");
   const [voidError, setVoidError] = createSignal("");
@@ -142,7 +163,14 @@ export function SalesPage() {
     setReturnRefundMethod(preselectRefundMethod(sale.payments));
     setReturnReason("");
     setReturnError("");
+    setReturnIntent({ id: crypto.randomUUID(), fingerprint: "" });
     setReturnOpen(true);
+  };
+
+  const closeReturn = () => {
+    setReturnOpen(false);
+    setReturnIntent(null);
+    setReturnError("");
   };
 
   const remainingFor = (item: Sale["items"][number]) =>
@@ -192,14 +220,28 @@ export function SalesPage() {
 
     const refundMethod =
       (sale.payments?.length ?? 0) > 0 ? returnRefundMethod() : null;
+    const reason = returnReason().trim();
+    const fingerprint = returnIntentFingerprint({
+      saleId: sale.id,
+      items,
+      reason,
+      refundMethod,
+    });
+    const previousIntent = returnIntent();
+    const clientReturnId =
+      previousIntent?.fingerprint === fingerprint
+        ? previousIntent.id
+        : crypto.randomUUID();
+    setReturnIntent({ id: clientReturnId, fingerprint });
 
     setSaving(true);
     setReturnError("");
     try {
       const result = await repository.createSaleReturn({
+        clientReturnId,
         saleId: sale.id,
         items,
-        reason: returnReason(),
+        reason,
         refundMethod,
       });
       await invalidateSales();
@@ -212,6 +254,7 @@ export function SalesPage() {
       } catch {
         netTotal = undefined;
       }
+      setReturnIntent(null);
       setReturnOpen(false);
       setSelected(null);
       toast.notify(
@@ -514,14 +557,13 @@ export function SalesPage() {
           <Modal
             open
             onOpenChange={(open) => {
-              setReturnOpen(open);
-              if (!open) setReturnError("");
+              if (!open) closeReturn();
             }}
             title="Retur penjualan"
             description={`${sale().number} · ${sale().cashier}`}
             footer={
               <>
-                <Button onClick={() => setReturnOpen(false)}>Batal</Button>
+                <Button onClick={closeReturn}>Batal</Button>
                 <Button
                   variant="primary"
                   loading={saving()}

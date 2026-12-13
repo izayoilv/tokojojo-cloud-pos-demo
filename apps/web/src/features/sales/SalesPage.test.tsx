@@ -4,19 +4,30 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+type ReturnInput = {
+  clientReturnId?: string;
+  saleId: string;
+  items: Array<{ saleItemId: string; qty: string }>;
+  reason: string;
+  refundMethod?: string | null;
+};
+
 const mocks = vi.hoisted(() => ({
   listSales: vi.fn(),
-  createSaleReturn: vi.fn(async () => ({
-    id: "ret-1",
-    returnNo: "RET-1",
-    saleId: "sale-1",
-    reason: "Rusak",
-    totalRefund: 15000,
-    cashRefund: 15000,
-    refundMethod: "QRIS",
-    refundedAt: "2026-12-08T00:00:00Z",
-    createdAt: "2026-12-08T00:00:00Z",
-  })),
+  createSaleReturn: vi.fn(async (input: ReturnInput) => {
+    void input;
+    return {
+      id: "ret-1",
+      returnNo: "RET-1",
+      saleId: "sale-1",
+      reason: "Rusak",
+      totalRefund: 15000,
+      cashRefund: 15000,
+      refundMethod: "QRIS",
+      refundedAt: "2026-12-08T00:00:00Z",
+      createdAt: "2026-12-08T00:00:00Z",
+    };
+  }),
   payments: [] as Array<{
     id: string;
     method: string;
@@ -156,6 +167,27 @@ async function openReturnForm(root: HTMLElement) {
   );
 }
 
+async function fillAndSubmitReturn(
+  dialog: HTMLElement,
+  quantityValue = "1.5",
+  reasonValue = "Rusak",
+) {
+  const quantity = dialog.querySelector<HTMLInputElement>(
+    'input[aria-label="Jumlah retur Beras"]',
+  )!;
+  quantity.value = quantityValue;
+  quantity.dispatchEvent(new Event("input", { bubbles: true }));
+  const reason = dialog.querySelector<HTMLTextAreaElement>("textarea")!;
+  reason.value = reasonValue;
+  reason.dispatchEvent(new Event("input", { bubbles: true }));
+  click(
+    [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan retur",
+    )!,
+  );
+  await wait(100);
+}
+
 beforeEach(() => {
   mocks.listSales.mockImplementation(async () => [saleData()]);
 });
@@ -211,15 +243,88 @@ describe("sale return form", () => {
     click(submit!);
     await wait(80);
 
-    expect(mocks.createSaleReturn).toHaveBeenCalledWith({
-      saleId: "sale-1",
-      items: [{ saleItemId: "si-1", qty: "1.500" }],
-      reason: "Rusak",
-      refundMethod: "QRIS",
-    });
+    expect(mocks.createSaleReturn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        saleId: "sale-1",
+        items: [{ saleItemId: "si-1", qty: "1.500" }],
+        reason: "Rusak",
+        refundMethod: "QRIS",
+      }),
+    );
+    const returnInput = mocks.createSaleReturn.mock.calls[0]?.[0] as {
+      clientReturnId?: string;
+    };
+    expect(returnInput.clientReturnId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
     const payload = JSON.stringify(mocks.createSaleReturn.mock.calls[0]);
     expect(payload).not.toContain("amount");
     expect(payload).not.toContain("refundAmount");
+  });
+
+  it("reuses one clientReturnId for an identical retry after failure", async () => {
+    mocks.createSaleReturn.mockRejectedValueOnce(new Error("jaringan putus"));
+    const root = mount();
+    const dialog = await openReturnForm(root);
+
+    await fillAndSubmitReturn(dialog!);
+    await fillAndSubmitReturn(dialog!);
+
+    expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
+    const ids = mocks.createSaleReturn.mock.calls.map(
+      (call) => (call[0] as { clientReturnId: string }).clientReturnId,
+    );
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("uses a new clientReturnId when the return payload is edited", async () => {
+    mocks.createSaleReturn.mockRejectedValueOnce(new Error("jaringan putus"));
+    const root = mount();
+    const dialog = await openReturnForm(root);
+
+    await fillAndSubmitReturn(dialog!, "1.5");
+    await fillAndSubmitReturn(dialog!, "2");
+
+    expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
+    const ids = mocks.createSaleReturn.mock.calls.map(
+      (call) => (call[0] as { clientReturnId: string }).clientReturnId,
+    );
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it("uses a new clientReturnId after success or after closing the form", async () => {
+    const root = mount();
+    const firstDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(firstDialog!);
+    const firstId = (
+      mocks.createSaleReturn.mock.calls[0]?.[0] as { clientReturnId: string }
+    ).clientReturnId;
+
+    const secondDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(secondDialog!);
+    const secondId = (
+      mocks.createSaleReturn.mock.calls[1]?.[0] as { clientReturnId: string }
+    ).clientReturnId;
+    expect(secondId).not.toBe(firstId);
+
+    mocks.createSaleReturn.mockRejectedValueOnce(new Error("jaringan putus"));
+    const thirdDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(thirdDialog!);
+    const thirdId = (
+      mocks.createSaleReturn.mock.calls[2]?.[0] as { clientReturnId: string }
+    ).clientReturnId;
+    const close = [...thirdDialog!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Batal",
+    );
+    click(close!);
+    await wait(60);
+
+    const fourthDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(fourthDialog!);
+    const fourthId = (
+      mocks.createSaleReturn.mock.calls[3]?.[0] as { clientReturnId: string }
+    ).clientReturnId;
+    expect(fourthId).not.toBe(thirdId);
   });
 
   it("shows the refund selector only when the sale has payments", async () => {

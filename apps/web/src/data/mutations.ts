@@ -18,8 +18,9 @@ import type { PaymentMethod } from "./types";
 
 /**
  * W3 is wired against the schema on this branch. PR #61 (optional
- * clientRequestId for non-stock writes) is not merged, so the four affected
- * writes are deliberately sent without a replay key and are tracked for W3b.
+ * clientRequestId for non-stock writes) is not merged, so the three affected
+ * purchase/cash writes are deliberately sent without a replay key and are
+ * tracked for W3b. Sale returns use the separate `clientReturnId` field.
  */
 export const KEYS_AVAILABLE = false;
 

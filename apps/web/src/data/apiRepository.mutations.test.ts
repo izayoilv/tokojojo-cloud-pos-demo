@@ -513,22 +513,13 @@ describe("non-keyed creates", () => {
 
   it("does not send clientRequestId on writes without replay keys", async () => {
     stub = stubFetch((request) => {
-      switch (operation(request)) {
-        case "WebCreateSaleReturn":
-          return graphqlData({ createSaleReturn: saleReturnNode });
-        case "WebCreateCashFlow":
-          return graphqlData({ createCashFlow: cashFlowNode });
-        default:
-          throw new Error(`unexpected ${operation(request)}`);
+      if (operation(request) === "WebCreateCashFlow") {
+        return graphqlData({ createCashFlow: cashFlowNode });
       }
+      throw new Error(`unexpected ${operation(request)}`);
     });
     const api = repository();
 
-    await api.createSaleReturn({
-      saleId: "sale-1",
-      items: [{ saleItemId: "si-1", qty: "1" }],
-      reason: "Rusak",
-    });
     await api.createCashFlow({
       time: "2026-12-08T00:00:00Z",
       type: "IN",
@@ -734,9 +725,13 @@ describe("sale returns", () => {
     });
 
     const input = stub.calls[0]?.body?.variables?.input as {
+      clientReturnId: string;
       items: Array<{ saleItemId: string; qty: string }>;
       refundMethod: string | null;
     };
+    expect(input.clientReturnId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
     expect(input.items).toEqual([
       { saleItemId: "si-1", qty: "1.200" },
       { saleItemId: "si-2", qty: "2.000" },
@@ -745,6 +740,47 @@ describe("sale returns", () => {
     expect(JSON.stringify(input)).not.toContain("amount");
     expect(JSON.stringify(input)).not.toContain("refundAmount");
     expect(JSON.stringify(input)).not.toContain("total");
+  });
+
+  it("uses the caller-provided clientReturnId in lowercase", async () => {
+    stub = stubFetch(() => graphqlData({ createSaleReturn: saleReturnNode }));
+
+    await repository().createSaleReturn({
+      clientReturnId: "ABCDEF12-3456-4789-ABCD-EF1234567890",
+      saleId: "sale-1",
+      items: [{ saleItemId: "si-1", qty: "1" }],
+      reason: "Rusak",
+    });
+
+    const input = stub.calls[0]?.body?.variables?.input as {
+      clientReturnId: string;
+    };
+    expect(input.clientReturnId).toBe("abcdef12-3456-4789-abcd-ef1234567890");
+  });
+
+  it("generates a fresh clientReturnId when none is provided", async () => {
+    stub = stubFetch(() => graphqlData({ createSaleReturn: saleReturnNode }));
+
+    await repository().createSaleReturn({
+      saleId: "sale-1",
+      items: [{ saleItemId: "si-1", qty: "1" }],
+      reason: "Rusak",
+    });
+    await repository().createSaleReturn({
+      saleId: "sale-1",
+      items: [{ saleItemId: "si-1", qty: "1" }],
+      reason: "Rusak",
+    });
+
+    const ids = stub.calls.map(
+      (call) =>
+        (call.body?.variables?.input as { clientReturnId: string })
+          .clientReturnId,
+    );
+    expect(ids[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(ids[1]).not.toBe(ids[0]);
   });
 
   it("sends no refundMethod for a sale without payments", async () => {

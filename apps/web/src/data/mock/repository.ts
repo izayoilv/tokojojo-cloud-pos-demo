@@ -481,6 +481,7 @@ const mockRepository = {
   },
 
   async createSaleReturn(input: {
+    clientReturnId?: string;
     saleId: string;
     items: Array<{ saleItemId: string; qty: string }>;
     reason: string;

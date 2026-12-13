@@ -166,7 +166,6 @@ import { fetchAllPages, type FetchAllPagesResult } from "./graphql/pagination";
 import {
   isUnknownOutcome,
   keyedClientRequestId,
-  KEYS_AVAILABLE,
   mapMutationError,
   moneyString,
   quantityString,
@@ -948,16 +947,12 @@ export function createApiRepository(): Repository {
     },
 
     async createSaleReturn(input): Promise<SaleReturnResult> {
-      if (KEYS_AVAILABLE) {
-        // W3b: send one clientRequestId with the canonical payload once the
-        // optional replay-key field is merged from PR #61.
-        throw new Error("Replay key belum tersedia untuk retur.");
-      }
-
       const sorted = [...input.items].sort((left, right) =>
         left.saleItemId.localeCompare(right.saleItemId),
       );
       const payload: CreateSaleReturnInput = {
+        clientReturnId:
+          input.clientReturnId?.toLowerCase() ?? crypto.randomUUID(),
         saleId: input.saleId,
         reason: input.reason.trim(),
         items: sorted.map((item) => ({

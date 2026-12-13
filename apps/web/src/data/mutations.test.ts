@@ -125,7 +125,7 @@ describe("central invalidation map", () => {
     }
   });
 
-  it("documents that non-stock replay keys are not available yet", () => {
+  it("documents that purchase and cash replay keys are not available yet", () => {
     expect(KEYS_AVAILABLE).toBe(false);
   });
 });
