@@ -168,8 +168,8 @@ GraphQL.js, so an unknown field fails the test.
   JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs.
 - `readCsrfToken()` reads `__Host-tokojojo_csrf` fresh for every mutation. No
   other code path reads `document.cookie`. A mutation with no CSRF cookie is not
-  sent and follows the lost-session path. Logout with no cookie only clears
-  local state.
+  sent and follows the lost-session path. Logout with no cookie clears local
+  state and skips server revoke; the UI warns that the server session may remain.
 - GraphQL failures stay HTTP 200 and carry `extensions.code`; they are mapped to
   typed UI errors. A pre-GraphQL HTTP 403 JSON body is an origin/CORS rejection,
   not an auth failure. HTTP 401 is never treated as a session signal.
@@ -178,7 +178,8 @@ GraphQL.js, so an unknown field fails the test.
   session handler runs instead.
 - `UNAUTHENTICATED` or `USER_DISABLED` clears the TanStack Query cache, resets
   the in-memory user, and returns to `/login` with a notice. Login and logout
-  also clear the cache so one user never sees another user's data.
+  also clear the cache; logout and session expiry clear replay keys so one user
+  never sees or replays another user's data.
 - The session lasts 60 minutes absolute with no refresh. An active user therefore
   sees the session-expired notice every hour; forms are never re-submitted
   automatically.
@@ -283,15 +284,20 @@ in `src/data/mutations.ts`:
 
 - Keyed stock writes (`createTransfer`, `createOpname`) send one
   `clientRequestId` per canonical payload. An identical retry reuses the id; an
-  edited payload gets a new id. `completeTransfer` and `cancelTransfer` are
+  edited payload gets a new id. The key is released after a successful write, is
+  kept after an error/unknown outcome so a retry can replay, and is cleared on
+  logout or session expiry. `completeTransfer` and `cancelTransfer` are
   status-idempotent and carry no key. A `CONFLICT` means the key was reused with
   a different payload; the client does not retry by itself.
-- `createPurchase`, `addPurchasePayment`, `createSaleReturn`, and
-  `createCashFlow` have no replay key yet. Their optional key is pending PR #61,
-  which is open. Until it merges, a lost response is an unknown outcome: the
-  client refreshes the affected lists and asks the user to inspect them before
-  submitting again. Purchases move stock and average cost, so a duplicate is
-  never submitted automatically.
+- Sale returns send `clientReturnId` once per form intent. An identical retry
+  reuses the id; editing items, quantity, reason, or refund method after a
+  failure creates a new id. The id is cleared after success or when the form is
+  closed.
+- `createPurchase`, `addPurchasePayment`, and `createCashFlow` have no replay key
+  yet. Their optional key is pending PR #61, which is open. Until it merges, a
+  lost response is an unknown outcome: the client refreshes the affected lists
+  and asks the user to inspect them before submitting again. Purchases move stock
+  and average cost, so a duplicate is never submitted automatically.
 - Other writes (product/customer/supplier/user/settings/device/session and sale
   void) have no key. They never auto-retry; an unknown outcome refreshes the
   owning lists before the user decides what to do.
@@ -307,6 +313,17 @@ method defaults to the single payment method, or the largest payment with the
 most recent payment breaking ties; a pure-debt sale sends no refund method. The
 server computes and returns the refund. Full vs partial status comes from the
 returned quantities; the toast's "net total" is a display preview only.
+
+A retry after a lost response reuses the same `clientReturnId`; editing items,
+quantity, reason, or refund method after a failure generates a new id. The id is
+cleared after success or when the form is closed. The server keys the return by
+`(sale_id, client_return_id)` and returns the existing record for a known key.
+
+Sale detail and reprints show gross server lines (original quantity and
+`SaleItem.subtotal`), then a separate return summary and net total when returns
+exist. `received` is the sum of `SalePayment.amount`, not cash tendered; the UI
+labels it "Dibayar". Dashboard recent sales include their returns and payments,
+so the status badge reflects partial/full returns.
 
 ### Session revoke
 
