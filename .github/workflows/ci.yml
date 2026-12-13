@@ -162,6 +162,7 @@ jobs:
           node-version: 26.13.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tokojojo/web codegen && git diff --exit-code
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check

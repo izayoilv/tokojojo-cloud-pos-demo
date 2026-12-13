@@ -143,8 +143,8 @@ pnpm --filter @tokojojo/web codegen
 pnpm --filter @tokojojo/web codegen && git diff --exit-code
 ```
 
-The second command is the staleness check; it is intentionally not part of CI,
-so generated files are committed with every operation change. The generated
+The second command is the staleness check. CI runs it in the `web` job, so
+generated files must be committed with every operation or SDL change. The generated
 files live in `src/data/gql/` and code only imports generated operation names
 and types, never hand-written API strings. `src/data/gql/documents.test.ts`
 parses every web document and validates it against `schema.graphql` with
