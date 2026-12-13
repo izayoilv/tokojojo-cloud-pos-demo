@@ -298,6 +298,7 @@ describe("sale adapter", () => {
 
     expect(sale.paid).toBeNull();
     expect(sale.netTotal).toBe(15000);
+    expect(sale.totalRefund).toBe(7500);
   });
 });
 

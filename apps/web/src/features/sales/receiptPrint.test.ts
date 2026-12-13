@@ -42,10 +42,12 @@ describe("buildReceiptHtml", () => {
     expect(html).toContain("147.000");
   });
 
-  it("nets returned quantities and shows per-unit discounts", () => {
+  it("shows gross lines and a returns summary", () => {
     const returned: Sale = {
       ...sale,
       status: "PARTIAL_RETURN",
+      netTotal: 74000,
+      totalRefund: 73000,
       items: [
         {
           ...sale.items[0]!,
@@ -58,9 +60,12 @@ describe("buildReceiptHtml", () => {
     };
     const html = buildReceiptHtml(returned, "TOKO JOJO");
 
-    expect(html).toContain("1 × Karung");
+    expect(html).toContain("2 × Karung");
     expect(html).toContain("Diskon");
-    expect(html).toContain("73.000");
+    expect(html).toContain("147.000");
+    expect(html).toContain("Retur");
+    expect(html).toContain("Total bersih");
+    expect(html).toContain("74.000");
   });
 
   it("stamps a voided receipt", () => {

@@ -390,6 +390,7 @@ function mapSaleCore(
       scaledSubtract(moneyToScaled(node.totalAmount), totalRefunded),
       2,
     ),
+    totalRefund: scaledToNumber(totalRefunded, 2),
     items,
     payments: payments.map((payment) => ({
       id: payment.id,

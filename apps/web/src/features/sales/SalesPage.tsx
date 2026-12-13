@@ -516,14 +516,21 @@ export function SalesPage() {
                                 per {item.unit}
                               </div>
                             </Td>
-                            <Td align="right">{item.quantity}</Td>
+                            <Td align="right">
+                              {item.quantity}
+                              <Show
+                                when={quantityCompare(item.returned, 0) > 0}
+                              >
+                                <div class="text-xs text-ink-muted">
+                                  Diretur {item.returned}
+                                </div>
+                              </Show>
+                            </Td>
                             <Td align="right">{formatRupiah(item.price)}</Td>
                             <Td align="right">
-                              {item.remainingSubtotal === undefined
-                                ? item.subtotal === undefined
-                                  ? "—"
-                                  : formatRupiah(item.subtotal)
-                                : formatRupiah(item.remainingSubtotal)}
+                              {item.subtotal === undefined
+                                ? "—"
+                                : formatRupiah(item.subtotal)}
                             </Td>
                           </tr>
                         )}
@@ -546,6 +553,23 @@ export function SalesPage() {
                   <span>Total</span>
                   <span>{formatRupiah(saleTotals(sale()).grandTotal)}</span>
                 </div>
+                <Show
+                  when={
+                    sale().totalRefund !== undefined &&
+                    moneyCompare(sale().totalRefund!, 0) > 0
+                  }
+                >
+                  <div class="flex justify-between">
+                    <span class="text-ink-muted">Retur</span>
+                    <span>-{formatRupiah(sale().totalRefund!)}</span>
+                  </div>
+                  <Show when={sale().netTotal !== undefined}>
+                    <div class="flex justify-between font-bold">
+                      <span>Total bersih</span>
+                      <span>{formatRupiah(sale().netTotal!)}</span>
+                    </div>
+                  </Show>
+                </Show>
               </div>
             </div>
           )}

@@ -8,8 +8,8 @@ export function buildReceiptHtml(sale: Sale, storeName: string): string {
   const totals = saleTotals(sale);
   const items = sale.items
     .map((item) => {
-      const sold = item.remainingQuantity ?? item.quantity;
-      const lineTotal = item.remainingSubtotal ?? item.subtotal;
+      const sold = item.quantity;
+      const lineTotal = item.subtotal;
 
       return `<tr>
         <td style="padding:4px 0">${escapeHtml(item.name)}<br><small>${sold} × ${escapeHtml(item.unit)}</small></td>
@@ -29,6 +29,18 @@ export function buildReceiptHtml(sale: Sale, storeName: string): string {
     sale.status === "VOIDED"
       ? `<p style="margin:0 0 6px;text-align:center;font-size:14px;font-weight:700;letter-spacing:0.08em">VOID</p>`
       : "";
+  const returnRows =
+    sale.totalRefund !== undefined && moneyCompare(sale.totalRefund, 0) > 0
+      ? `<p style="margin:4px 0 0;display:flex;justify-content:space-between;font-size:12px">
+          <span>Retur</span><span>-${formatRupiah(sale.totalRefund)}</span>
+        </p>${
+          sale.netTotal === undefined
+            ? ""
+            : `<p style="margin:4px 0 0;display:flex;justify-content:space-between;font-size:12px">
+          <span>Total bersih</span><b>${formatRupiah(sale.netTotal)}</b>
+        </p>`
+        }`
+      : "";
 
   return `<div style="max-width:360px;margin:0 auto;font-family:'IBM Plex Mono',monospace;color:#111">
     <h2 style="margin:0 0 4px;font-size:16px">${escapeHtml(storeName)}</h2>
@@ -45,6 +57,7 @@ export function buildReceiptHtml(sale: Sale, storeName: string): string {
           : formatRupiah(totals.grandTotal)
       }</b>
     </p>
+    ${returnRows}
     <p style="margin:4px 0 0;display:flex;justify-content:space-between;font-size:12px">
       <span>Metode</span><span>${escapeHtml(sale.method)}</span>
     </p>

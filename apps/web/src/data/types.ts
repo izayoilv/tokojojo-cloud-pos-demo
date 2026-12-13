@@ -83,6 +83,7 @@ export type Sale = {
   received: number;
   paid: number | null;
   netTotal?: number;
+  totalRefund?: number;
   items: SaleItem[];
   payments?: SalePayment[];
   totals?: SaleTotals;

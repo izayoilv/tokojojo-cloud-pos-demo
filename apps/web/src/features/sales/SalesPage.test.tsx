@@ -327,6 +327,36 @@ describe("sale return form", () => {
     expect(fourthId).not.toBe(thirdId);
   });
 
+  it("shows gross lines with a separate returns summary", async () => {
+    mocks.listSales.mockResolvedValue([
+      saleData({
+        status: "PARTIAL_RETURN",
+        netTotal: 15000,
+        totalRefund: 15000,
+        items: [
+          {
+            ...saleData().items[0],
+            returned: 1,
+            remainingQuantity: 1,
+            remainingSubtotal: 15000,
+          },
+        ],
+      }),
+    ]);
+    const root = mount();
+    await wait(80);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Detail",
+      )!,
+    );
+    await wait(60);
+
+    expect(document.body.textContent).toContain("Diretur 1");
+    expect(document.body.textContent).toContain("Total bersih");
+    expect(document.body.textContent).toContain("Rp 15.000");
+  });
+
   it("shows the refund selector only when the sale has payments", async () => {
     const root = mount();
     const dialog = await openReturnForm(root);
