@@ -783,20 +783,14 @@ export function createApiRepository(): Repository {
           }),
       ]);
 
-      if (!saved.isActive) {
-        await runMutation(async () =>
+      if (saved.isActive !== customer.active) {
+        const updated = await runMutation(async () =>
           requestGraphQL<WebSetCustomerActiveMutation>(
             WebSetCustomerActiveDocument,
-            { id: saved.id, active: false },
+            { id: saved.id, active: customer.active },
           ),
         );
-      } else if (!customer.id) {
-        await runMutation(async () =>
-          requestGraphQL<WebSetCustomerActiveMutation>(
-            WebSetCustomerActiveDocument,
-            { id: saved.id, active: true },
-          ),
-        );
+        return mapCustomer(updated.setCustomerActive);
       }
 
       return mapCustomer(saved);
@@ -835,20 +829,14 @@ export function createApiRepository(): Repository {
           }),
       ]);
 
-      if (!saved.isActive) {
-        await runMutation(async () =>
+      if (saved.isActive !== supplier.active) {
+        const updated = await runMutation(async () =>
           requestGraphQL<WebSetSupplierActiveMutation>(
             WebSetSupplierActiveDocument,
-            { id: saved.id, active: false },
+            { id: saved.id, active: supplier.active },
           ),
         );
-      } else if (!supplier.id) {
-        await runMutation(async () =>
-          requestGraphQL<WebSetSupplierActiveMutation>(
-            WebSetSupplierActiveDocument,
-            { id: saved.id, active: true },
-          ),
-        );
+        return mapSupplier(updated.setSupplierActive);
       }
 
       return mapSupplier(saved);

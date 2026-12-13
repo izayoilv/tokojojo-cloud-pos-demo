@@ -53,6 +53,16 @@ const supplierNode = {
   isActive: true,
 };
 
+const customerNode = {
+  id: "cus-1",
+  name: "Budi",
+  phone: null,
+  address: null,
+  notes: null,
+  isActive: true,
+  outstandingReceivable: "0.00",
+};
+
 const saleReturnNode = {
   id: "ret-1",
   returnNo: "RET-1",
@@ -953,5 +963,140 @@ describe("error mapping", () => {
     expect(error).toBeInstanceOf(MutationOutcomeUnknown);
     expect(isUnknownOutcome(error)).toBe(true);
     expect(error).not.toBeInstanceOf(AppError);
+  });
+});
+
+describe("customer and supplier active status", () => {
+  const customer = (overrides: Record<string, unknown> = {}) => ({
+    id: "",
+    name: "Budi",
+    phone: "",
+    address: "",
+    notes: "",
+    outstanding: 0,
+    active: true,
+    ...overrides,
+  });
+  const supplier = (overrides: Record<string, unknown> = {}) => ({
+    id: "",
+    code: "SUP-1",
+    name: "PT Sumber",
+    contact: "",
+    phone: "",
+    address: "",
+    termDays: 14,
+    payable: 0,
+    active: true,
+    ...overrides,
+  });
+
+  it("sets a newly created inactive customer to inactive", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateCustomer":
+          return graphqlData({ createCustomer: customerNode });
+        case "WebSetCustomerActive":
+          return graphqlData({
+            setCustomerActive: { ...customerNode, isActive: false },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const saved = await repository().saveCustomer(customer({ active: false }));
+
+    expect(saved.active).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCreateCustomer",
+      "WebSetCustomerActive",
+    ]);
+    expect(stub.calls[1]?.body?.variables).toEqual({
+      id: "cus-1",
+      active: false,
+    });
+  });
+
+  it("deactivates an active customer on edit", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateCustomer":
+          return graphqlData({ updateCustomer: customerNode });
+        case "WebSetCustomerActive":
+          return graphqlData({
+            setCustomerActive: { ...customerNode, isActive: false },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const saved = await repository().saveCustomer(
+      customer({ id: "cus-1", active: false }),
+    );
+
+    expect(saved.active).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateCustomer",
+      "WebSetCustomerActive",
+    ]);
+  });
+
+  it("activates an inactive customer on edit", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateCustomer":
+          return graphqlData({
+            updateCustomer: { ...customerNode, isActive: false },
+          });
+        case "WebSetCustomerActive":
+          return graphqlData({
+            setCustomerActive: { ...customerNode, isActive: true },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const saved = await repository().saveCustomer(
+      customer({ id: "cus-1", active: true }),
+    );
+
+    expect(saved.active).toBe(true);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateCustomer",
+      "WebSetCustomerActive",
+    ]);
+  });
+
+  it("does not call set-active when the status is unchanged", async () => {
+    stub = stubFetch(() => graphqlData({ updateCustomer: customerNode }));
+
+    await repository().saveCustomer(customer({ id: "cus-1", active: true }));
+
+    expect(stub.calls.map(operation)).toEqual(["WebUpdateCustomer"]);
+  });
+
+  it("sets a newly created inactive supplier to inactive", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateSupplier":
+          return graphqlData({ createSupplier: supplierNode });
+        case "WebSetSupplierActive":
+          return graphqlData({
+            setSupplierActive: { ...supplierNode, isActive: false },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const saved = await repository().saveSupplier(supplier({ active: false }));
+
+    expect(saved.active).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCreateSupplier",
+      "WebSetSupplierActive",
+    ]);
   });
 });
