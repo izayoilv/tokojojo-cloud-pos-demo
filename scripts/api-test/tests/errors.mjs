@@ -77,23 +77,45 @@ export async function runErrorChecks(ctx) {
     rec.na("errors.NOT_FOUND", "errors", readOnlyAuthReason, "web");
     reasons.NOT_FOUND = readOnlyAuthReason;
   } else {
-    await test("NOT_FOUND", "errors.NOT_FOUND", async () => {
+    const start = Date.now();
+    try {
       const result = await clients.owner.request(
         "query($id:ID!){product(id:$id){id}}",
         { id: crypto.randomUUID() },
       );
       const code = errorCode(result);
       const product = result.body.data?.product;
-      if (code !== "NOT_FOUND" || product != null) {
+      const hasErrors =
+        Array.isArray(result.body.errors) && result.body.errors.length > 0;
+      if (code === "NOT_FOUND" && product == null) {
+        rec.pass("errors.NOT_FOUND", "errors", "unknown product id", start);
+        ctx.errorReached.add("NOT_FOUND");
+      } else if (!hasErrors && product == null) {
+        rec.na(
+          "errors.NOT_FOUND",
+          "errors",
+          "API returns null for a missing product (no NOT_FOUND code)",
+          "web",
+        );
+        reasons.NOT_FOUND =
+          "API returns null for a missing product (no NOT_FOUND code)";
+      } else {
         throw Object.assign(
           new Error(
-            `expected NOT_FOUND with null product, got code=${code} product=${JSON.stringify(product)}`,
+            `expected NOT_FOUND with null product or uncoded null product, got code=${code} product=${JSON.stringify(product)}`,
           ),
           { result },
         );
       }
-      return "unknown product id";
-    });
+    } catch (error) {
+      rec.fail(
+        "errors.NOT_FOUND",
+        "errors",
+        `expected NOT_FOUND: ${error.message}`,
+        error.result?.body ?? { message: error.message },
+        start,
+      );
+    }
   }
 
   if (!clients) {

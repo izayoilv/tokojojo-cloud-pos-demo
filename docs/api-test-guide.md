@@ -45,7 +45,7 @@ Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis la
 - Tabel **Operation coverage** harus berisi semua operasi dari `packages/graphql/schema.graphql` (saat ini 87 operasi, termasuk `posUsers`). Jika ada yang hilang, `coverage.operations` FAIL.
 - Tabel **Role matrix** menunjukkan role yang diizinkan dan hasil probe `FORBIDDEN`.
 - Tabel **Error codes** menunjukkan kode yang berhasil dipicu atau alasannya tidak dapat dipicu.
-- Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap.
+- Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap. Sampai gap `GET /graphql` diperbaiki, `--spawn --showcase` diharapkan exit 1 karena `http.get-graphql` FAIL.
 
 ## 5. Demo showcase (5 menit)
 
@@ -70,6 +70,12 @@ Tambahkan test operation di `scripts/api-test/tests/` dan daftarkan lewat `ctx.c
 ## 8. Batasan yang diketahui
 
 UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak dicakup. Keputusan owner yang masih pending: cakupan piutang CASHIER (own-shift vs store-wide) dan kebijakan kunci perangkat (`KEYSTORE_SOFTWARE` vs `secure=true`/StrongBox). Pembelian dengan `unitCost` 0 masih diterima API dan dilacak di #78; metadata audit login gagal yang masih dapat memuat username mentah dilacak di #79.
+
+## Known API gaps
+
+- `GET /graphql` saat ini dieksekusi oleh Yoga dan membalas HTTP 200 (`{"data":{"__typename":"Query"}}`). Script menolak 200 tersebut; `http.get-graphql` akan FAIL dan `--spawn --showcase` diharapkan berakhir dengan exit 1 sampai API menolak eksekusi GET di `/graphql` (issue API terpisah).
+- `product(id: ...)` untuk produk yang tidak ada mengembalikan `null` tanpa error code `NOT_FOUND`; `errors.NOT_FOUND` ditandai NOT APPLICABLE dengan alasan "API returns null for a missing product (no NOT_FOUND code)" dan akan menjadi PASS bila API mulai mengembalikan `NOT_FOUND`.
+- `createSaleReturn` dengan refund CASH memerlukan shift OPEN milik aktor, sedangkan CASHIER tidak memiliki izin `sales:return`; showcase membuka shift OWNER singkat sebelum retur dan menutupnya sesudahnya (hanya saat mutasi aktif).
 
 ## 9. Daftar ID test
 
