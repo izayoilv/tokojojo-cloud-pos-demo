@@ -2,9 +2,52 @@ import { execFile, spawn } from "node:child_process";
 import { createWriteStream, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+const STOP_TIMEOUT_MS = 8000;
+const KILL_TIMEOUT_MS = 5000;
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function signalProcessGroup(pid, signal) {
+  try {
+    if (process.platform === "win32") process.kill(pid, signal);
+    else process.kill(-pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+function processGroupExists(pid) {
+  try {
+    if (process.platform === "win32") process.kill(pid, 0);
+    else process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+async function waitForProcessGroupExit(pid, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processGroupExists(pid)) return true;
+    await delay(100);
+  }
+  return !processGroupExists(pid);
+}
+
+export async function stopProcessGroup(child) {
+  if (!child?.pid || !processGroupExists(child.pid)) return;
+  signalProcessGroup(child.pid, "SIGTERM");
+  if (await waitForProcessGroupExit(child.pid, STOP_TIMEOUT_MS)) return;
+  signalProcessGroup(child.pid, "SIGKILL");
+  await waitForProcessGroupExit(child.pid, KILL_TIMEOUT_MS);
+}
 
 export async function freePort() {
   return new Promise((resolve, reject) => {
@@ -31,7 +74,7 @@ async function run(command, args, options) {
   }
 }
 
-export async function startThrowaway({ root, outDir }) {
+export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
   const runId = `tokojojo-showcase-${process.pid}-${Date.now().toString(36)}`;
   const container = runId;
   const volume = `${runId}-data`;
@@ -47,30 +90,28 @@ export async function startThrowaway({ root, outDir }) {
     HOST: "127.0.0.1",
     PORT: String(apiPort),
   };
-  let api;
-  let cleaned = false;
-  const cleanup = async () => {
-    if (cleaned) return;
-    cleaned = true;
-    if (api && !api.killed) {
-      api.kill("SIGTERM");
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          if (!api.killed) api.kill("SIGKILL");
-          resolve();
-        }, 8000);
-        api.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
+  let api = null;
+  let log = null;
+  let cleanupPromise = null;
+  const cleanup = () => {
+    if (!cleanupPromise) {
+      cleanupPromise = (async () => {
+        await stopProcessGroup(api).catch(() => {});
+        try {
+          log?.end();
+        } catch {}
+        await run("podman", ["rm", "-f", container]).catch(() => {});
+        await run("podman", ["volume", "rm", volume]).catch(() => {});
+      })();
     }
-    await run("podman", ["rm", "-f", container]).catch(() => {});
-    await run("podman", ["volume", "rm", volume]).catch(() => {});
+    return cleanupPromise;
   };
+  onCleanupReady?.(cleanup);
 
   try {
+    signal?.throwIfAborted();
     await run("podman", ["volume", "create", volume]);
+    signal?.throwIfAborted();
     await run("podman", [
       "run",
       "-d",
@@ -88,6 +129,7 @@ export async function startThrowaway({ root, outDir }) {
       `${volume}:/var/lib/postgresql`,
       "docker.io/library/postgres:19",
     ]);
+    signal?.throwIfAborted();
     let ready = false;
     for (let i = 0; i < 90; i += 1) {
       try {
@@ -102,7 +144,7 @@ export async function startThrowaway({ root, outDir }) {
         ]);
         // The image starts a temporary server for initdb, then restarts it.
         // Require two consecutive successful checks one second apart.
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await sleep(1000, undefined, { signal });
         await run("podman", [
           "exec",
           container,
@@ -114,21 +156,25 @@ export async function startThrowaway({ root, outDir }) {
         ]);
         ready = true;
         break;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        await sleep(1000, undefined, { signal });
       }
     }
+    signal?.throwIfAborted();
     if (!ready) throw new Error("PostgreSQL did not become ready");
     await run("pnpm", ["--filter", "@tokojojo/api", "db:migrate"], {
       cwd: root,
       env,
     });
+    signal?.throwIfAborted();
     await run("pnpm", ["--filter", "@tokojojo/api", "db:seed"], {
       cwd: root,
       env,
     });
+    signal?.throwIfAborted();
     mkdirSync(outDir, { recursive: true });
-    const log = createWriteStream(join(outDir, "api.log"));
+    log = createWriteStream(join(outDir, "api.log"));
     api = spawn(
       "pnpm",
       ["--filter", "@tokojojo/api", "exec", "tsx", "src/server.ts"],
@@ -136,12 +182,14 @@ export async function startThrowaway({ root, outDir }) {
         cwd: root,
         env,
         stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
       },
     );
     api.stdout.pipe(log);
     api.stderr.pipe(log);
     const baseUrl = `http://127.0.0.1:${apiPort}`;
     for (let i = 0; i < 120; i += 1) {
+      signal?.throwIfAborted();
       try {
         const response = await fetch(`${baseUrl}/healthz`);
         if (response.ok) {
@@ -156,9 +204,9 @@ export async function startThrowaway({ root, outDir }) {
           };
         }
       } catch {
-        // wait
+        if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await sleep(500, undefined, { signal });
     }
     throw new Error("API did not become healthy");
   } catch (error) {

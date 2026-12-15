@@ -53,14 +53,50 @@ const outDir = join(root, "scripts/api-test/out", stamp);
 mkdirSync(outDir, { recursive: true });
 const rec = new Recorder(clientProfile);
 const runId = newRunId("showcase");
+const abortController = new AbortController();
 let spawned = null;
+let spawnedCleanup = null;
+let startPromise = null;
+let cleanupPromise = null;
 let exitCode = 1;
+
+function cleanupAll() {
+  const cleanup = spawned?.cleanup ?? spawnedCleanup;
+  if (!cleanup) return Promise.resolve();
+  if (!cleanupPromise) cleanupPromise = cleanup();
+  return cleanupPromise;
+}
+
+let signalHandled = false;
+function handleSignal(signal, code) {
+  if (signalHandled) return;
+  signalHandled = true;
+  console.error(
+    `Received ${signal}; cleaning up spawned processes and podman resources...`,
+  );
+  abortController.abort(new Error(`Received ${signal}`));
+  void (async () => {
+    if (startPromise) await startPromise.catch(() => {});
+    await cleanupAll();
+    process.exit(code);
+  })().catch(() => process.exit(code));
+}
+process.on("SIGINT", () => handleSignal("SIGINT", 130));
+process.on("SIGTERM", () => handleSignal("SIGTERM", 143));
 
 try {
   let baseUrl = baseUrlArg;
   if (flag("--spawn")) {
     console.log("Starting throwaway PostgreSQL and API...");
-    spawned = await startThrowaway({ root, outDir });
+    startPromise = startThrowaway({
+      root,
+      outDir,
+      signal: abortController.signal,
+      onCleanupReady: (cleanup) => {
+        spawnedCleanup = cleanup;
+      },
+    });
+    spawned = await startPromise;
     baseUrl = spawned.baseUrl;
   }
   const health = await fetch(`${baseUrl}/healthz`);
@@ -195,6 +231,6 @@ try {
   } catch {}
   exitCode = 1;
 } finally {
-  if (spawned) await spawned.cleanup();
+  await cleanupAll();
 }
 process.exit(exitCode);
