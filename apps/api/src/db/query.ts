@@ -62,6 +62,9 @@ export function pageInfo(page: PageInput, total: number): PageInfo {
   };
 }
 
+// The tiebreaker alias is derived from each list's fallback and assumes a
+// simple `alias.column` expression. Complex sort expressions need explicit
+// handling.
 function sortTiebreaker(expression: string): string {
   const separator = expression.indexOf(".");
   if (separator <= 0) return "id";
