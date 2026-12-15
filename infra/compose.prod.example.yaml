@@ -10,8 +10,11 @@
 #
 # Only Caddy publishes host ports. The default bind is loopback-only so a
 # host-run Cloudflare Tunnel connector can reach it without exposing an origin
-# that bypasses Access. For direct public TLS, set CADDY_BIND_ADDRESS=0.0.0.0,
-# CADDY_HTTP_PORT=80, CADDY_HTTPS_PORT=443, and SITE_ADDRESS=https://...
+# that bypasses Access. The default SITE_ADDRESS below
+# (http://dashboard.example.com) is for the tunnel topology where Cloudflare
+# terminates TLS. For direct public TLS (no tunnel), set
+# CADDY_BIND_ADDRESS=0.0.0.0, CADDY_HTTP_PORT=80, CADDY_HTTPS_PORT=443, and
+# SITE_ADDRESS=https://...
 #
 # Build the web bundle before starting:
 #   pnpm --filter @tokojojo/web build
@@ -28,8 +31,10 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:-http://dashboard.example.com}
       API_UPSTREAM: ${API_UPSTREAM:-api:3000}
       WEB_ROOT: /srv/web
-      # CIDR of the Cloudflare Tunnel connector (or other trusted proxy) in
-      # front of Caddy. The default trusts nobody, so forwarded headers from a
+      # Space-separated IP/CIDR list of the Cloudflare Tunnel connector (or
+      # other trusted proxy) in front of Caddy; Caddy's static module rejects
+      # commas. This differs from the API's TRUSTED_PROXIES, which is
+      # comma-separated. The default trusts nobody, so forwarded headers from a
       # direct client cannot spoof the IP. With the tunnel profile below, set
       # this to the edge subnet, for example 172.31.0.0/24.
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-192.0.2.1/32}
