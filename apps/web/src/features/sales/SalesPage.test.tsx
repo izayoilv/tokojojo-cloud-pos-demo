@@ -117,6 +117,10 @@ vi.mock("../../data/repository", () => ({
   },
 }));
 
+import {
+  MutationOutcomeUnknown,
+  resetKeyedIntents,
+} from "../../data/mutations";
 import { SalesPage } from "./SalesPage";
 
 const wait = (milliseconds = 40) =>
@@ -292,7 +296,29 @@ describe("sale return form", () => {
     expect(ids[1]).not.toBe(ids[0]);
   });
 
-  it("uses a new clientReturnId after success or after closing the form", async () => {
+  it("keeps one pending clientReturnId across close and reopen after an unknown outcome", async () => {
+    mocks.createSaleReturn.mockRejectedValueOnce(new MutationOutcomeUnknown());
+    const root = mount();
+    const firstDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(firstDialog!);
+    expect(document.body.textContent).toContain("Status tidak diketahui");
+    click(
+      [...firstDialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Batal",
+      )!,
+    );
+    await wait(60);
+
+    const secondDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(secondDialog!);
+    expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
+    const ids = mocks.createSaleReturn.mock.calls.map(
+      (call) => (call[0] as { clientReturnId: string }).clientReturnId,
+    );
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("uses a new clientReturnId after success and for a new return", async () => {
     const root = mount();
     const firstDialog = await openReturnForm(root);
     await fillAndSubmitReturn(firstDialog!);
@@ -306,25 +332,29 @@ describe("sale return form", () => {
       mocks.createSaleReturn.mock.calls[1]?.[0] as { clientReturnId: string }
     ).clientReturnId;
     expect(secondId).not.toBe(firstId);
+  });
 
+  it("resets a pending clientReturnId on logout or session expiry", async () => {
     mocks.createSaleReturn.mockRejectedValueOnce(new Error("jaringan putus"));
-    const thirdDialog = await openReturnForm(root);
-    await fillAndSubmitReturn(thirdDialog!);
-    const thirdId = (
-      mocks.createSaleReturn.mock.calls[2]?.[0] as { clientReturnId: string }
-    ).clientReturnId;
-    const close = [...thirdDialog!.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Batal",
+    const root = mount();
+    const firstDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(firstDialog!);
+    click(
+      [...firstDialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Batal",
+      )!,
     );
-    click(close!);
     await wait(60);
 
-    const fourthDialog = await openReturnForm(root);
-    await fillAndSubmitReturn(fourthDialog!);
-    const fourthId = (
-      mocks.createSaleReturn.mock.calls[3]?.[0] as { clientReturnId: string }
-    ).clientReturnId;
-    expect(fourthId).not.toBe(thirdId);
+    resetKeyedIntents();
+
+    const secondDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(secondDialog!);
+    expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
+    const ids = mocks.createSaleReturn.mock.calls.map(
+      (call) => (call[0] as { clientReturnId: string }).clientReturnId,
+    );
+    expect(ids[1]).not.toBe(ids[0]);
   });
 
   it("shows gross lines with a separate returns summary", async () => {

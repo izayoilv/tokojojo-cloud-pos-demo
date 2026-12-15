@@ -401,6 +401,7 @@ function canonicalJson(value: unknown): string {
 }
 
 const keyedIntents = new Map<string, string>();
+const keyedIntentResetters = new Set<() => void>();
 
 /**
  * One UUID per user intent. The canonical payload is the key, so an identical
@@ -424,6 +425,15 @@ export function releaseKeyedIntent(operation: string, payload: unknown): void {
   keyedIntents.delete(`${operation}:${canonicalJson(payload)}`);
 }
 
+/** Register in-memory intent state that must also clear on logout/expiry. */
+export function onKeyedIntentsReset(listener: () => void): () => void {
+  keyedIntentResetters.add(listener);
+  return () => {
+    keyedIntentResetters.delete(listener);
+  };
+}
+
 export function resetKeyedIntents(): void {
   keyedIntents.clear();
+  for (const listener of keyedIntentResetters) listener();
 }

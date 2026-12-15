@@ -284,15 +284,17 @@ in `src/data/mutations.ts`:
 
 - Keyed stock writes (`createTransfer`, `createOpname`) send one
   `clientRequestId` per canonical payload. An identical retry reuses the id; an
-  edited payload gets a new id. The key is released after a successful write, is
-  kept after an error/unknown outcome so a retry can replay, and is cleared on
-  logout or session expiry. `completeTransfer` and `cancelTransfer` are
+  edited payload gets a new id. The key is released after a successful write
+  (for `createOpname`, only after submit succeeds), is kept after an
+  error/unknown outcome so a retry can replay, and is cleared on logout or
+  session expiry. `completeTransfer` and `cancelTransfer` are
   status-idempotent and carry no key. A `CONFLICT` means the key was reused with
   a different payload; the client does not retry by itself.
-- Sale returns send `clientReturnId` once per form intent. An identical retry
-  reuses the id; editing items, quantity, reason, or refund method after a
-  failure creates a new id. The id is cleared after success or when the form is
-  closed.
+- Sale returns send `clientReturnId` once per form intent, tracked in memory per
+  sale. An identical retry reuses the id even after the form is closed and
+  reopened; editing items, quantity, reason, or refund method after a failure
+  creates a new id. The id is cleared after success, on logout or session
+  expiry, and each sale keeps its own intent.
 - `createPurchase`, `addPurchasePayment`, and `createCashFlow` have no replay key
   yet. Their optional key is pending PR #61, which is open. Until it merges, a
   lost response is an unknown outcome: the client refreshes the affected lists
@@ -314,9 +316,10 @@ most recent payment breaking ties; a pure-debt sale sends no refund method. The
 server computes and returns the refund. Full vs partial status comes from the
 returned quantities; the toast's "net total" is a display preview only.
 
-A retry after a lost response reuses the same `clientReturnId`; editing items,
-quantity, reason, or refund method after a failure generates a new id. The id is
-cleared after success or when the form is closed. The server keys the return by
+A retry after a lost response reuses the same `clientReturnId`, including after
+closing and reopening the form for the same sale; editing items, quantity,
+reason, or refund method after a failure generates a new id. The id is cleared
+after success or on logout/session expiry. The server keys the return by
 `(sale_id, client_return_id)` and returns the existing record for a known key.
 
 Sale detail and reprints show gross server lines (original quantity and

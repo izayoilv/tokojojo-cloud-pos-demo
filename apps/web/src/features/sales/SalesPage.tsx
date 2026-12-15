@@ -21,7 +21,15 @@ import {
   useToast,
 } from "@tokojojo/ui";
 import { Printer, RefreshCcw, ShieldAlert } from "lucide-solid";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+} from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
@@ -29,6 +37,7 @@ import { canReverseSales } from "../../app/rbac";
 import {
   invalidateMutation,
   isUnknownOutcome,
+  onKeyedIntentsReset,
   parseReturnQuantity,
   preselectRefundMethod,
 } from "../../data/mutations";
@@ -106,13 +115,20 @@ export function SalesPage() {
     createSignal<PaymentMethod | null>(null);
   const [returnReason, setReturnReason] = createSignal("");
   const [returnError, setReturnError] = createSignal("");
-  const [returnIntent, setReturnIntent] = createSignal<ReturnIntent | null>(
-    null,
-  );
   const [voidOpen, setVoidOpen] = createSignal(false);
   const [voidReason, setVoidReason] = createSignal("");
   const [voidError, setVoidError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+
+  const returnIntents = new Map<string, ReturnIntent>();
+  onCleanup(onKeyedIntentsReset(() => returnIntents.clear()));
+  createEffect(
+    on(
+      () => auth.user()?.id ?? null,
+      () => returnIntents.clear(),
+      { defer: true },
+    ),
+  );
 
   const salesQuery = createQuery(() => ({
     queryKey: queryKeys.sales(auth.user()?.id),
@@ -163,13 +179,11 @@ export function SalesPage() {
     setReturnRefundMethod(preselectRefundMethod(sale.payments));
     setReturnReason("");
     setReturnError("");
-    setReturnIntent({ id: crypto.randomUUID(), fingerprint: "" });
     setReturnOpen(true);
   };
 
   const closeReturn = () => {
     setReturnOpen(false);
-    setReturnIntent(null);
     setReturnError("");
   };
 
@@ -227,12 +241,12 @@ export function SalesPage() {
       reason,
       refundMethod,
     });
-    const previousIntent = returnIntent();
+    const previousIntent = returnIntents.get(sale.id);
     const clientReturnId =
       previousIntent?.fingerprint === fingerprint
         ? previousIntent.id
         : crypto.randomUUID();
-    setReturnIntent({ id: clientReturnId, fingerprint });
+    returnIntents.set(sale.id, { id: clientReturnId, fingerprint });
 
     setSaving(true);
     setReturnError("");
@@ -244,6 +258,7 @@ export function SalesPage() {
         reason,
         refundMethod,
       });
+      returnIntents.delete(sale.id);
       await invalidateSales();
       let netTotal: number | undefined;
       try {
@@ -254,7 +269,6 @@ export function SalesPage() {
       } catch {
         netTotal = undefined;
       }
-      setReturnIntent(null);
       setReturnOpen(false);
       setSelected(null);
       toast.notify(
