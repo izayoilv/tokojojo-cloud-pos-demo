@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { makeClient, errorCode, errorMessage } from "../lib/graphql.mjs";
 
 export async function runErrorChecks(ctx) {
-  const { baseUrl, rec, clients, root, runId } = ctx;
+  const { baseUrl, rec, clients, root, runId, mutationsEnabled } = ctx;
+  const canMutate = mutationsEnabled === true;
+  const readOnlyReason =
+    "read-only mode: mutation skipped; use --spawn or --allow-throwaway-mutations against a throwaway API";
   const source = readFileSync(
     join(root, "apps/api/src/graphql/errors.ts"),
     "utf8",
@@ -167,46 +170,71 @@ export async function runErrorChecks(ctx) {
     return "unknown shift";
   });
 
-  await test("USER_DISABLED", "errors.USER_DISABLED", async () => {
-    const username = `disabled-${runId}`;
-    const created = await clients.owner.gql(
-      "mutation($input:CreateUserInput!){createUser(input:$input){id}}",
-      {
-        input: {
-          name: "Showcase disabled",
-          username,
-          password: "tokojojo_dev",
-          role: "CASHIER",
+  if (!canMutate) {
+    rec.na(
+      "errors.USER_DISABLED",
+      "errors",
+      `${readOnlyReason} (skipped user create/disable)`,
+      "web",
+    );
+    reasons.USER_DISABLED = "read-only mode: skipped user create/disable";
+  } else {
+    await test("USER_DISABLED", "errors.USER_DISABLED", async () => {
+      const username = `disabled-${runId}`;
+      const created = await clients.owner.gql(
+        "mutation($input:CreateUserInput!){createUser(input:$input){id}}",
+        {
+          input: {
+            name: "Showcase disabled",
+            username,
+            password: "tokojojo_dev",
+            role: "CASHIER",
+          },
         },
-      },
-    );
-    await clients.owner.gql(
-      "mutation($id:ID!,$active:Boolean!){setUserActive(id:$id,active:$active){id}}",
-      { id: created.createUser.id, active: false },
-    );
-    const result = await makeClient(baseUrl, {
-      "x-client-platform": "WEB",
-    }).request("mutation($input:LoginInput!){login(input:$input){user{id}}}", {
-      input: { username, password: "tokojojo_dev" },
-    });
-    const code = errorCode(result);
-    if (!["USER_DISABLED", "UNAUTHENTICATED"].includes(code))
-      throw new Error(`got ${code}`);
-    return `disabled login -> ${code}`;
-  });
-
-  await test("RATE_LIMITED", "errors.RATE_LIMITED", async () => {
-    const username = `rate-${runId}`;
-    let last = null;
-    for (let i = 0; i < 7; i += 1) {
-      last = await makeClient(baseUrl, { "x-client-platform": "WEB" }).request(
-        "mutation($input:LoginInput!){login(input:$input){user{id}}}",
-        { input: { username, password: "wrong" } },
       );
-      if (errorCode(last) === "RATE_LIMITED") return "6th failed login";
-    }
-    throw new Error(`rate limit not reached: ${errorCode(last)}`);
-  });
+      await clients.owner.gql(
+        "mutation($id:ID!,$active:Boolean!){setUserActive(id:$id,active:$active){id}}",
+        { id: created.createUser.id, active: false },
+      );
+      const result = await makeClient(baseUrl, {
+        "x-client-platform": "WEB",
+      }).request(
+        "mutation($input:LoginInput!){login(input:$input){user{id}}}",
+        {
+          input: { username, password: "tokojojo_dev" },
+        },
+      );
+      const code = errorCode(result);
+      if (!["USER_DISABLED", "UNAUTHENTICATED"].includes(code))
+        throw new Error(`got ${code}`);
+      return `disabled login -> ${code}`;
+    });
+  }
+
+  if (!canMutate) {
+    rec.na(
+      "errors.RATE_LIMITED",
+      "errors",
+      `${readOnlyReason} (skipped repeated failed-login probes)`,
+      "web",
+    );
+    reasons.RATE_LIMITED = "read-only mode: skipped failed-login probes";
+  } else {
+    await test("RATE_LIMITED", "errors.RATE_LIMITED", async () => {
+      const username = `rate-${runId}`;
+      let last = null;
+      for (let i = 0; i < 7; i += 1) {
+        last = await makeClient(baseUrl, {
+          "x-client-platform": "WEB",
+        }).request(
+          "mutation($input:LoginInput!){login(input:$input){user{id}}}",
+          { input: { username, password: "wrong" } },
+        );
+        if (errorCode(last) === "RATE_LIMITED") return "6th failed login";
+      }
+      throw new Error(`rate limit not reached: ${errorCode(last)}`);
+    });
+  }
 
   const notReachable = {
     OFFLINE_TOKEN_EXPIRED: "requires time travel/Tauri offline token",

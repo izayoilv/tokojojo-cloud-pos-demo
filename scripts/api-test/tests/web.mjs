@@ -4,12 +4,23 @@ import { webLogin } from "../lib/auth.mjs";
 const TYPENAME = " { __typename }";
 
 export async function runWebFlow(ctx) {
-  const { rec, clients, runId } = ctx;
+  const { rec, clients, runId, mutationsEnabled } = ctx;
   const owner = clients.owner;
   const admin = clients.admin;
   const cashier = clients.cashier;
   const warehouse = clients.warehouse;
   const ids = {};
+  const canMutate = mutationsEnabled === true;
+  const readOnlyReason =
+    "read-only mode: mutation skipped; use --spawn or --allow-throwaway-mutations against a throwaway API";
+
+  function skipMutationOp(field, area, client = "web") {
+    rec.na(`op.${field}`, area, readOnlyReason, client);
+    ctx.skippedOps?.add(field);
+    return null;
+  }
+
+  const isMutationQuery = (query) => /^\s*mutation\b/i.test(query);
 
   async function op(field, area, fn, client = owner) {
     const start = Date.now();
@@ -35,6 +46,23 @@ export async function runWebFlow(ctx) {
   }
 
   async function q(field, area, query, variables = {}, client = owner) {
+    if (isMutationQuery(query) && !canMutate) {
+      return skipMutationOp(field, area);
+    }
+    if (
+      !canMutate &&
+      !isMutationQuery(query) &&
+      Object.values(variables).some((value) => value === undefined)
+    ) {
+      rec.na(
+        `op.${field}`,
+        area,
+        "read-only mode: query depends on a skipped mutation",
+        "web",
+      );
+      ctx.skippedOps?.add(field);
+      return null;
+    }
     return op(
       field,
       area,
@@ -133,11 +161,13 @@ export async function runWebFlow(ctx) {
       },
     )
   )?.createProduct?.id;
-  ids.createdUnitId = (
-    await owner.gql("query($id:ID!){product(id:$id){units{id}}}", {
-      id: ids.createdProductId,
-    })
-  ).product.units[0].id;
+  if (ids.createdProductId) {
+    ids.createdUnitId = (
+      await owner.gql("query($id:ID!){product(id:$id){units{id}}}", {
+        id: ids.createdProductId,
+      })
+    ).product.units[0].id;
+  }
   await q(
     "updateProduct",
     "catalog",
@@ -241,22 +271,22 @@ export async function runWebFlow(ctx) {
 
   const costStart = Date.now();
   try {
+    const costProductId = ids.createdProductId ?? ids.productId;
+    if (!costProductId) throw new Error("cost fixture product unavailable");
     const cashierProducts = await cashier.gql(
-      "query { products(page:{page:1,pageSize:20}) { items { id avgCost } } }",
+      "query($id:ID!){product(id:$id){id avgCost}}",
+      { id: costProductId },
     );
-    const created = cashierProducts.products.items.find(
-      (p) => p.id === ids.createdProductId,
-    );
+    const created = cashierProducts.product;
     if (!created || created.avgCost !== null)
       throw new Error(
         `CASHIER avgCost expected null, got ${JSON.stringify(created?.avgCost)}`,
       );
     const ownerProducts = await owner.gql(
-      "query { products(page:{page:1,pageSize:20}) { items { id avgCost } } }",
+      "query($id:ID!){product(id:$id){id avgCost}}",
+      { id: costProductId },
     );
-    const owned = ownerProducts.products.items.find(
-      (p) => p.id === ids.createdProductId,
-    );
+    const owned = ownerProducts.product;
     if (!owned || owned.avgCost === null)
       throw new Error("OWNER avgCost expected a value, got null");
     rec.pass("cost.nullable", "cost", "CASHIER null; OWNER value", costStart);
@@ -270,92 +300,100 @@ export async function runWebFlow(ctx) {
     );
   }
 
-  const replayStart = Date.now();
-  try {
-    const key = crypto.randomUUID();
-    const replayInput = {
-      clientRequestId: key,
-      supplierId: ids.supplierId,
-      location: "WAREHOUSE",
-      items: [
-        {
-          productId: ids.createdProductId,
-          productUnitId: ids.createdUnitId,
-          qty: "1",
-          unitCost: "5000",
-        },
-      ],
-    };
-    const first = await owner.gql(
-      "mutation($input:ReceiveStockInput!){receiveStock(input:$input){purchase{id}}}",
-      { input: replayInput },
-    );
-    const second = await owner.gql(
-      "mutation($input:ReceiveStockInput!){receiveStock(input:$input){purchase{id}}}",
-      { input: replayInput },
-    );
-    if (first.receiveStock.purchase.id !== second.receiveStock.purchase.id)
-      throw new Error("replay returned a different purchase");
-    rec.pass(
-      "replay.receiveStock",
-      "replay",
-      "same key/payload returns same purchase",
-      replayStart,
-    );
-  } catch (error) {
-    rec.fail(
-      "replay.receiveStock",
-      "replay",
-      error.message,
-      { message: error.message },
-      replayStart,
-    );
+  if (!canMutate) {
+    rec.na("replay.receiveStock", "replay", readOnlyReason, "web");
+  } else {
+    const replayStart = Date.now();
+    try {
+      const key = crypto.randomUUID();
+      const replayInput = {
+        clientRequestId: key,
+        supplierId: ids.supplierId,
+        location: "WAREHOUSE",
+        items: [
+          {
+            productId: ids.createdProductId,
+            productUnitId: ids.createdUnitId,
+            qty: "1",
+            unitCost: "5000",
+          },
+        ],
+      };
+      const first = await owner.gql(
+        "mutation($input:ReceiveStockInput!){receiveStock(input:$input){purchase{id}}}",
+        { input: replayInput },
+      );
+      const second = await owner.gql(
+        "mutation($input:ReceiveStockInput!){receiveStock(input:$input){purchase{id}}}",
+        { input: replayInput },
+      );
+      if (first.receiveStock.purchase.id !== second.receiveStock.purchase.id)
+        throw new Error("replay returned a different purchase");
+      rec.pass(
+        "replay.receiveStock",
+        "replay",
+        "same key/payload returns same purchase",
+        replayStart,
+      );
+    } catch (error) {
+      rec.fail(
+        "replay.receiveStock",
+        "replay",
+        error.message,
+        { message: error.message },
+        replayStart,
+      );
+    }
   }
 
-  const validationStart = Date.now();
-  try {
-    const result = await owner.request(
-      "mutation($input:CreatePurchaseInput!){createPurchase(input:$input){id}}",
-      {
-        input: {
-          supplierId: ids.supplierId,
-          items: [
-            {
-              productId: ids.createdProductId,
-              productUnitId: ids.createdUnitId,
-              qty: "1",
-              unitCost: "0",
-            },
-          ],
+  if (!canMutate) {
+    rec.na("validation.unitCost-zero", "validation", readOnlyReason, "web");
+  } else {
+    const validationStart = Date.now();
+    try {
+      const result = await owner.request(
+        "mutation($input:CreatePurchaseInput!){createPurchase(input:$input){id}}",
+        {
+          input: {
+            supplierId: ids.supplierId,
+            items: [
+              {
+                productId: ids.createdProductId,
+                productUnitId: ids.createdUnitId,
+                qty: "1",
+                unitCost: "0",
+              },
+            ],
+          },
         },
-      },
-    );
-    const code = errorCode(result);
-    if (code === "VALIDATION_FAILED") {
-      rec.pass(
+      );
+      const code = errorCode(result);
+      if (code === "VALIDATION_FAILED") {
+        rec.pass(
+          "validation.unitCost-zero",
+          "validation",
+          "unitCost 0 rejected",
+          validationStart,
+        );
+      } else if (!code) {
+        rec.na(
+          "validation.unitCost-zero",
+          "validation",
+          "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); owner decision pending",
+          "web",
+        );
+      } else {
+        throw new Error(`unexpected ${code}`);
+      }
+    } catch (error) {
+      rec.fail(
         "validation.unitCost-zero",
         "validation",
-        "unitCost 0 rejected",
+        error.message,
+        { message: error.message },
         validationStart,
       );
-    } else if (!code) {
-      rec.na(
-        "validation.unitCost-zero",
-        "validation",
-        "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); owner decision pending",
-        "web",
-      );
-    } else {
-      throw new Error(`unexpected ${code}`);
     }
-  } catch (error) {
-    rec.fail(
-      "validation.unitCost-zero",
-      "validation",
-      error.message,
-      { message: error.message },
-      validationStart,
-    );
   }
 
   const pageStart = Date.now();
@@ -598,9 +636,11 @@ export async function runWebFlow(ctx) {
     },
   );
   ids.rejectOpnameId = reject?.createOpname?.id;
-  await owner.gql("mutation($id:ID!){submitOpname(id:$id){id}}", {
-    id: ids.rejectOpnameId,
-  });
+  if (canMutate) {
+    await owner.gql("mutation($id:ID!){submitOpname(id:$id){id}}", {
+      id: ids.rejectOpnameId,
+    });
+  }
   await q(
     "rejectOpname",
     "stock",
@@ -783,6 +823,7 @@ export async function runWebFlow(ctx) {
   await q("user", "users", "query($id:ID!){user(id:$id){id username role}}", {
     id: ids.ownerUserId,
   });
+  const createdUsername = `showcase-${runId}`;
   const createdUser = await q(
     "createUser",
     "users",
@@ -790,7 +831,7 @@ export async function runWebFlow(ctx) {
     {
       input: {
         name: `Showcase user ${runId}`,
-        username: `showcase-${runId}`,
+        username: createdUsername,
         password: "tokojojo_dev",
         role: "CASHIER",
       },
@@ -815,12 +856,14 @@ export async function runWebFlow(ctx) {
     "mutation($id:ID!,$active:Boolean!){setUserActive(id:$id,active:$active){id isActive}}",
     { id: ids.createdUserId, active: true },
   );
-  await q(
+  const resetPassword = await q(
     "resetUserPassword",
     "users",
     "mutation($id:ID!){resetUserPassword(id:$id){user{id} temporaryPassword}}",
     { id: ids.createdUserId },
   );
+  ids.createdUserTemporaryPassword =
+    resetPassword?.resetUserPassword?.temporaryPassword;
 
   await q(
     "auditEvents",
@@ -854,31 +897,54 @@ export async function runWebFlow(ctx) {
     "mutation($input:UpdateReceiptSettingsInput!){updateReceiptSettings(input:$input){paperSize showPrice autoPrint}}",
     { input: { paperSize: "MM58", showPrice: true, autoPrint: false } },
   );
-  await q(
+  if (canMutate) {
+    if (!ids.createdUserTemporaryPassword) {
+      throw new Error(
+        "showcase user temporary password unavailable for own-session revoke",
+      );
+    }
+    await webLogin(
+      ctx.baseUrl,
+      createdUsername,
+      ids.createdUserTemporaryPassword,
+    );
+  }
+  const sessions = await q(
     "sessions",
     "auth",
     "query { sessions { id user{username} revokedAt } }",
   );
-  ids.otherSessionId = (
-    await owner.gql("query { sessions { id user{username} revokedAt } }")
-  ).sessions.find((s) => s.user.username === "admin" && !s.revokedAt)?.id;
-  if (ids.otherSessionId) {
-    await q(
-      "revokeSession",
-      "auth",
-      "mutation($sessionId:ID!){revokeSession(sessionId:$sessionId)}",
-      { sessionId: ids.otherSessionId },
-    );
+  if (!canMutate) {
+    skipMutationOp("revokeSession", "auth");
   } else {
-    rec.na(
-      "op.revokeSession",
-      "auth",
-      "no second admin session available",
-      "web",
-    );
-    ctx.covered.add("revokeSession");
+    const ownSessionId = sessions?.sessions?.find(
+      (session) =>
+        session.user.username === createdUsername && !session.revokedAt,
+    )?.id;
+    if (!ownSessionId) {
+      rec.fail(
+        "op.revokeSession",
+        "auth",
+        "script-created session not found",
+        { username: createdUsername },
+        Date.now(),
+        "web",
+      );
+      ctx.failedOps?.add("revokeSession");
+    } else {
+      await q(
+        "revokeSession",
+        "auth",
+        "mutation($sessionId:ID!){revokeSession(sessionId:$sessionId)}",
+        { sessionId: ownSessionId },
+      );
+    }
   }
-  const logoutClient = await webLogin(ctx.baseUrl, "gudang");
-  await q("logout", "auth", "mutation { logout }", {}, logoutClient);
+  if (!canMutate) {
+    skipMutationOp("logout", "auth");
+  } else {
+    const logoutClient = await webLogin(ctx.baseUrl, "gudang");
+    await q("logout", "auth", "mutation { logout }", {}, logoutClient);
+  }
   ctx.ids = ids;
 }

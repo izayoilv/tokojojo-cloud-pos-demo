@@ -30,6 +30,8 @@ if (!["web", "android", "all"].includes(clientProfile)) {
   process.exit(2);
 }
 const baseUrlArg = value("--base-url", "http://localhost:3000");
+const allowThrowawayMutations = flag("--allow-throwaway-mutations");
+const mutationsEnabled = flag("--spawn") || allowThrowawayMutations;
 if (!isLocalUrl(baseUrlArg) && !flag("--i-know-this-is-not-production")) {
   console.error(
     "refusing non-local --base-url without --i-know-this-is-not-production",
@@ -43,6 +45,16 @@ if (
 ) {
   console.error("--spawn cannot be combined with a non-local --base-url");
   process.exit(2);
+}
+if (allowThrowawayMutations && !flag("--spawn")) {
+  console.warn(
+    "WARNING: --allow-throwaway-mutations is enabled. This writes to the target API/database; use it only against a disposable throwaway environment, never a shared dev/staging/production API.",
+  );
+}
+if (!mutationsEnabled) {
+  console.warn(
+    "Read-only mode: mutations are skipped. Use --spawn or --allow-throwaway-mutations only against a throwaway API/database to run mutating operations.",
+  );
 }
 
 const stamp = new Date()
@@ -119,7 +131,9 @@ try {
     rec,
     profile: clientProfile,
     covered: new Set(),
+    skippedOps: new Set(),
     errorReached: new Set(),
+    mutationsEnabled,
     ids: {},
     runId,
     errorCodes: [],
@@ -144,24 +158,33 @@ try {
     }
   }
   if (clientProfile === "android" || clientProfile === "all") {
-    try {
-      await runAndroidFlow(ctx);
-      rec.pass(
+    if (!mutationsEnabled) {
+      rec.na(
         "flow.android",
         "flow",
-        "android flow completed",
-        Date.now(),
+        "read-only mode: Android flow skipped because it enrolls a device and mutates stock; use --spawn or --allow-throwaway-mutations",
         "android",
       );
-    } catch (error) {
-      rec.fail(
-        "flow.android",
-        "flow",
-        "android flow crashed",
-        { message: error.message },
-        Date.now(),
-        "android",
-      );
+    } else {
+      try {
+        await runAndroidFlow(ctx);
+        rec.pass(
+          "flow.android",
+          "flow",
+          "android flow completed",
+          Date.now(),
+          "android",
+        );
+      } catch (error) {
+        rec.fail(
+          "flow.android",
+          "flow",
+          "android flow crashed",
+          { message: error.message },
+          Date.now(),
+          "android",
+        );
+      }
     }
   }
 
@@ -185,6 +208,7 @@ try {
     date: new Date().toISOString(),
     profile: clientProfile,
     baseUrl,
+    mutationsEnabled,
     records: rec.records,
     coverage,
     roleMatrix: ctx.roleMatrix,
@@ -220,6 +244,7 @@ try {
       date: new Date().toISOString(),
       profile: clientProfile,
       baseUrl: baseUrlArg,
+      mutationsEnabled,
       records: rec.records,
       coverage: [],
       roleMatrix: [],
