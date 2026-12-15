@@ -1072,7 +1072,6 @@ export function createApiRepository(): Repository {
           input: createInput,
         }),
       );
-      releaseKeyedIntent("createOpname", canonical);
 
       try {
         const submitted = await runMutation(() =>
@@ -1080,7 +1079,9 @@ export function createApiRepository(): Repository {
             id: created.createOpname.id,
           }),
         );
-        return mapOpname(submitted.submitOpname);
+        const opname = mapOpname(submitted.submitOpname);
+        releaseKeyedIntent("createOpname", canonical);
+        return opname;
       } catch (error) {
         await Promise.allSettled([
           requestGraphQL<WebOpnamesQuery>(WebOpnamesDocument, {

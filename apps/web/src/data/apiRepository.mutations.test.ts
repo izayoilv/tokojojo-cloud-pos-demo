@@ -463,6 +463,81 @@ describe("keyed stock writes", () => {
       "WebOpnames",
     ]);
   });
+
+  it("replays the same draft after submit failure and releases the key only after submit succeeds", async () => {
+    const createKeys: string[] = [];
+    const submitIds: string[] = [];
+    const drafts = new Map<string, typeof opnameNode>();
+    let submitAttempts = 0;
+
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateOpname": {
+          const input = request.body?.variables?.input as {
+            clientRequestId: string;
+          };
+          createKeys.push(input.clientRequestId);
+          let draft = drafts.get(input.clientRequestId);
+          if (!draft) {
+            draft = { ...opnameNode, id: `opn-${drafts.size + 1}` };
+            drafts.set(input.clientRequestId, draft);
+          }
+          return graphqlData({ createOpname: draft });
+        }
+        case "WebSubmitOpname": {
+          const id = request.body?.variables?.id as string;
+          submitIds.push(id);
+          submitAttempts += 1;
+          if (submitAttempts === 1) {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          return graphqlData({
+            submitOpname: { ...opnameNode, id, status: "PENDING" },
+          });
+        }
+        case "WebOpnames":
+          return graphqlData({
+            opnames: {
+              pageInfo: emptyPage,
+              items: [...drafts.values()],
+            },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const api = repository();
+    const input = {
+      location: "STORE-FRONT" as const,
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    };
+
+    const error = await api
+      .createOpname(input)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(
+      "Opname tersimpan sebagai draf dan belum diajukan",
+    );
+    expect(createKeys).toHaveLength(1);
+    expect(submitIds).toEqual(["opn-1"]);
+    expect(drafts.size).toBe(1);
+
+    const replayed = await api.createOpname(input);
+    expect(replayed.id).toBe("opn-1");
+    expect(createKeys).toHaveLength(2);
+    expect(createKeys[1]).toBe(createKeys[0]);
+    expect(submitIds).toEqual(["opn-1", "opn-1"]);
+    expect(drafts.size).toBe(1);
+
+    const fresh = await api.createOpname(input);
+    expect(fresh.id).toBe("opn-2");
+    expect(createKeys).toHaveLength(3);
+    expect(createKeys[2]).not.toBe(createKeys[0]);
+    expect(submitIds).toEqual(["opn-1", "opn-1", "opn-2"]);
+    expect(drafts.size).toBe(2);
+  });
 });
 
 describe("non-keyed creates", () => {
