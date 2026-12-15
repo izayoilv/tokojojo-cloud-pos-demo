@@ -725,19 +725,38 @@ export async function runWebFlow(ctx) {
     "sales",
     "query { sales(page:{page:1,pageSize:5}) { items { id invoiceNo } } }",
   );
-  await q(
-    "createSaleReturn",
-    "sales",
-    `mutation($input:CreateSaleReturnInput!){createSaleReturn(input:$input){id returnNo totalRefund cashRefund}}`,
-    {
-      input: {
-        saleId: ids.saleId,
-        reason: "showcase",
-        items: [{ saleItemId: ids.saleItemId, qty: "1" }],
-        refundMethod: "CASH",
+  // Cash refunds now require an open shift for the acting user, and CASHIER
+  // lacks sales:return; open a short-lived OWNER shift for the return.
+  let returnShiftId = null;
+  if (canMutate) {
+    const returnShift = await owner.gql(
+      "mutation($input:OpenShiftInput!){openShift(input:$input){id}}",
+      { input: { openingCash: "0" } },
+    );
+    returnShiftId = returnShift.openShift.id;
+  }
+  try {
+    await q(
+      "createSaleReturn",
+      "sales",
+      `mutation($input:CreateSaleReturnInput!){createSaleReturn(input:$input){id returnNo totalRefund cashRefund}}`,
+      {
+        input: {
+          saleId: ids.saleId,
+          reason: "showcase",
+          items: [{ saleItemId: ids.saleItemId, qty: "1" }],
+          refundMethod: "CASH",
+        },
       },
-    },
-  );
+    );
+  } finally {
+    if (returnShiftId) {
+      await owner.gql(
+        "mutation($input:CloseShiftInput!){closeShift(input:$input){id}}",
+        { input: { shiftId: returnShiftId, actualCash: "0" } },
+      );
+    }
+  }
   const voidable = await q(
     "createSale",
     "sales",
@@ -824,6 +843,7 @@ export async function runWebFlow(ctx) {
     "users",
     "query { users(page:{page:1,pageSize:5}) { items { id username role } } }",
   );
+  await q("posUsers", "users", "query { posUsers { id username name role } }");
   ids.ownerUserId = "00000000-0000-4000-8000-000000000101";
   await q("user", "users", "query($id:ID!){user(id:$id){id username role}}", {
     id: ids.ownerUserId,

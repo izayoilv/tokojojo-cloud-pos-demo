@@ -259,6 +259,8 @@ export async function runErrorChecks(ctx) {
     DEVICE_PENDING: "PENDING device returns null tokens; no bearer to probe",
     SHIFT_SYNC_REQUIRED: "Tauri offline sync only",
     INVALID_SHIFT: "requires shift user role race",
+    CUSTOMER_INACTIVE:
+      "requires inactive customer fixture in an active shift; not exercised here",
     STALE_CATALOG: "Tauri offline sync only",
     SYNC_REJECTED: "Tauri offline sync only",
   };

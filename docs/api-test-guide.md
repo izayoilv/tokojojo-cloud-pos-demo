@@ -40,7 +40,7 @@ Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis la
 - **PASS**: perilaku sesuai kontrak.
 - **FAIL**: perilaku tidak sesuai; lihat detail dan `report.md`.
 - **NOT APPLICABLE**: tidak dijalankan pada profil ini atau hanya untuk Tauri; alasannya tertulis.
-- Tabel **Operation coverage** harus berisi semua operasi dari `packages/graphql/schema.graphql`. Jika ada yang hilang, `coverage.operations` FAIL.
+- Tabel **Operation coverage** harus berisi semua operasi dari `packages/graphql/schema.graphql` (saat ini 87 operasi, termasuk `posUsers`). Jika ada yang hilang, `coverage.operations` FAIL.
 - Tabel **Role matrix** menunjukkan role yang diizinkan dan hasil probe `FORBIDDEN`.
 - Tabel **Error codes** menunjukkan kode yang berhasil dipicu atau alasannya tidak dapat dipicu.
 - Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap.
@@ -55,7 +55,7 @@ Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis la
 
 ## 6. Menambah test untuk operasi baru
 
-Tambahkan test operation di `scripts/api-test/tests/` dan daftarkan lewat `ctx.covered.add("<namaOperasi>")`. Coverage check akan FAIL sampai operasi baru muncul di report.
+Tambahkan test operation di `scripts/api-test/tests/` dan daftarkan lewat `ctx.covered.add("<namaOperasi>")` hanya setelah happy-path PASS. Coverage check akan FAIL sampai operasi baru muncul di report.
 
 ## 7. Troubleshooting
 
