@@ -122,9 +122,22 @@ export async function runHttpChecks(ctx) {
     const response = await fetch(
       `${baseUrl}/graphql?query=${encodeURIComponent("{ __typename }")}`,
     );
-    if (![200, 400, 405].includes(response.status))
-      throw new Error(`unexpected ${response.status}`);
-    return `GET status ${response.status}`;
+    const body = await response.json().catch(() => null);
+    const code =
+      body?.errors?.[0]?.extensions?.code ?? body?.error?.code ?? null;
+    // Observed API behavior: Yoga executes GET queries and returns
+    // HTTP 200 {"data":{"__typename":"Query"}}. GET /graphql must be rejected
+    // for this showcase contract, so 200 is never accepted; require an
+    // explicit 400/405 rejection with an error code.
+    if (response.status === 200) {
+      throw new Error(`GET /graphql executed with 200 ${JSON.stringify(body)}`);
+    }
+    if (![400, 405].includes(response.status) || !code) {
+      throw new Error(
+        `GET /graphql unexpected ${response.status} ${JSON.stringify(body)}`,
+      );
+    }
+    return `GET rejected ${response.status} ${code}`;
   });
 
   await check("altair.redirect", async () => {

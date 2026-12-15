@@ -40,7 +40,7 @@ export async function runWebFlow(ctx) {
         },
         start,
       );
-      ctx.covered.add(field);
+      ctx.failedOps?.add(field);
       return null;
     }
   }
@@ -375,15 +375,20 @@ export async function runWebFlow(ctx) {
           "unitCost 0 rejected",
           validationStart,
         );
-      } else if (!code) {
+      } else if (!result.body.errors && result.body.data?.createPurchase) {
         rec.na(
           "validation.unitCost-zero",
           "validation",
-          "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); owner decision pending",
+          "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); see #78 (owner decision: reject zero unitCost)",
           "web",
         );
       } else {
-        throw new Error(`unexpected ${code}`);
+        throw Object.assign(
+          new Error(
+            `unexpected zero-price response: ${errorMessage(result) || code || result.status}`,
+          ),
+          { result },
+        );
       }
     } catch (error) {
       rec.fail(

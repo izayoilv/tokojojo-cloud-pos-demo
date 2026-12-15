@@ -131,6 +131,7 @@ try {
     rec,
     profile: clientProfile,
     covered: new Set(),
+    failedOps: new Set(),
     skippedOps: new Set(),
     errorReached: new Set(),
     mutationsEnabled,
@@ -217,9 +218,9 @@ try {
     findings: [
       {
         id: "API-1",
-        severity: "behavior / owner decision",
+        severity: "tracked in #78 (owner decision)",
         detail:
-          "createPurchase accepts unitCost 0; the service rejects only values < 0",
+          "createPurchase accepts unitCost 0; the service rejects only values < 0; tracked in #78",
         file: "apps/api/src/purchasing/service.ts:384",
       },
     ],

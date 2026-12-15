@@ -32,7 +32,7 @@ export async function runAndroidFlow(ctx) {
         start,
         "android",
       );
-      ctx.covered.add(field);
+      ctx.failedOps?.add(field);
       return null;
     }
   }

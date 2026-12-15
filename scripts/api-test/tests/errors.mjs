@@ -68,8 +68,16 @@ export async function runErrorChecks(ctx) {
       "query($id:ID!){product(id:$id){id}}",
       { id: crypto.randomUUID() },
     );
-    if (errorCode(result) !== "NOT_FOUND" && result.body.data?.product !== null)
-      throw new Error(`got ${errorCode(result)}`);
+    const code = errorCode(result);
+    const product = result.body.data?.product;
+    if (code !== "NOT_FOUND" || product != null) {
+      throw Object.assign(
+        new Error(
+          `expected NOT_FOUND with null product, got code=${code} product=${JSON.stringify(product)}`,
+        ),
+        { result },
+      );
+    }
     return "unknown product id";
   });
 
@@ -205,8 +213,11 @@ export async function runErrorChecks(ctx) {
         },
       );
       const code = errorCode(result);
-      if (!["USER_DISABLED", "UNAUTHENTICATED"].includes(code))
-        throw new Error(`got ${code}`);
+      if (code !== "USER_DISABLED") {
+        throw Object.assign(new Error(`expected USER_DISABLED, got ${code}`), {
+          result,
+        });
+      }
       return `disabled login -> ${code}`;
     });
   }
