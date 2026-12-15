@@ -1,7 +1,7 @@
 import { makeClient, errorCode, errorMessage } from "../lib/graphql.mjs";
 
 export async function runHttpChecks(ctx) {
-  const { baseUrl, rec, clients, runId } = ctx;
+  const { baseUrl, rec, mutationsEnabled } = ctx;
   const start = (id) => Date.now();
 
   async function check(id, fn) {
@@ -172,58 +172,87 @@ export async function runHttpChecks(ctx) {
     return "plain POST query";
   });
 
-  await check("auth.cookie-flags", async () => {
-    const response = await fetch(`${baseUrl}/graphql`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-client-platform": "WEB",
-      },
-      body: JSON.stringify({
-        query: "mutation($input:LoginInput!){login(input:$input){user{id}}}",
-        variables: { input: { username: "gudang", password: "tokojojo_dev" } },
-      }),
-    });
-    const cookies = response.headers.getSetCookie();
-    const session = cookies.find((c) =>
-      c.startsWith("__Host-tokojojo_session="),
+  if (!mutationsEnabled) {
+    rec.na(
+      "auth.cookie-flags",
+      "http",
+      "read-only mode: authenticated login check skipped (no seed login or session changes)",
+      "web",
     );
-    const csrf = cookies.find((c) => c.startsWith("__Host-tokojojo_csrf="));
-    if (!session || !csrf) throw new Error("session/CSRF cookie missing");
-    for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) {
-      if (!session.includes(flag)) throw new Error(`session missing ${flag}`);
-    }
-    if (csrf.includes("HttpOnly"))
-      throw new Error("CSRF cookie unexpectedly HttpOnly");
-    return "HttpOnly+Secure+Lax session; readable CSRF";
-  });
-
-  await check("auth.logout-invalidates", async () => {
-    const web = await (
-      await import("../lib/auth.mjs")
-    ).webLogin(baseUrl, "gudang");
-    const logout = await web.request("mutation { logout }", undefined, {
-      headers: web.headers,
+  } else {
+    await check("auth.cookie-flags", async () => {
+      const response = await fetch(`${baseUrl}/graphql`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-client-platform": "WEB",
+        },
+        body: JSON.stringify({
+          query: "mutation($input:LoginInput!){login(input:$input){user{id}}}",
+          variables: {
+            input: { username: "gudang", password: "tokojojo_dev" },
+          },
+        }),
+      });
+      const cookies = response.headers.getSetCookie();
+      const session = cookies.find((c) =>
+        c.startsWith("__Host-tokojojo_session="),
+      );
+      const csrf = cookies.find((c) => c.startsWith("__Host-tokojojo_csrf="));
+      if (!session || !csrf) throw new Error("session/CSRF cookie missing");
+      for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) {
+        if (!session.includes(flag)) throw new Error(`session missing ${flag}`);
+      }
+      if (csrf.includes("HttpOnly"))
+        throw new Error("CSRF cookie unexpectedly HttpOnly");
+      return "HttpOnly+Secure+Lax session; readable CSRF";
     });
-    if (logout.body.errors) throw new Error(errorMessage(logout));
-    const me = await web.request("{ me { id } }", undefined, {
-      headers: web.headers,
-    });
-    if (errorCode(me) !== "UNAUTHENTICATED")
-      throw new Error(`expected UNAUTHENTICATED, got ${errorCode(me)}`);
-    return "logout invalidates session";
-  });
+  }
 
-  await check("security.no-secret-in-errors", async () => {
-    const client = makeClient(baseUrl, { "x-client-platform": "WEB" });
-    const result = await client.request(
-      "mutation($input:LoginInput!){login(input:$input){user{id}}}",
-      { input: { username: "owner", password: "wrong-password" } },
+  if (!mutationsEnabled) {
+    rec.na(
+      "auth.logout-invalidates",
+      "http",
+      "read-only mode: authenticated logout check skipped (no seed login or session changes)",
+      "web",
     );
-    const text = JSON.stringify(result.body);
-    for (const secret of ["tokojojo_dev", "wrong-password"]) {
-      if (text.includes(secret)) throw new Error(`error leaked ${secret}`);
-    }
-    return "no credential in error";
-  });
+  } else {
+    await check("auth.logout-invalidates", async () => {
+      const web = await (
+        await import("../lib/auth.mjs")
+      ).webLogin(baseUrl, "gudang");
+      const logout = await web.request("mutation { logout }", undefined, {
+        headers: web.headers,
+      });
+      if (logout.body.errors) throw new Error(errorMessage(logout));
+      const me = await web.request("{ me { id } }", undefined, {
+        headers: web.headers,
+      });
+      if (errorCode(me) !== "UNAUTHENTICATED")
+        throw new Error(`expected UNAUTHENTICATED, got ${errorCode(me)}`);
+      return "logout invalidates session";
+    });
+  }
+
+  if (!mutationsEnabled) {
+    rec.na(
+      "security.no-secret-in-errors",
+      "http",
+      "read-only mode: login attempt skipped (no seed login or session changes)",
+      "web",
+    );
+  } else {
+    await check("security.no-secret-in-errors", async () => {
+      const client = makeClient(baseUrl, { "x-client-platform": "WEB" });
+      const result = await client.request(
+        "mutation($input:LoginInput!){login(input:$input){user{id}}}",
+        { input: { username: "owner", password: "wrong-password" } },
+      );
+      const text = JSON.stringify(result.body);
+      for (const secret of ["tokojojo_dev", "wrong-password"]) {
+        if (text.includes(secret)) throw new Error(`error leaked ${secret}`);
+      }
+      return "no credential in error";
+    });
+  }
 }

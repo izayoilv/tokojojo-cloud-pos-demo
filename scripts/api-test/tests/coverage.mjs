@@ -49,7 +49,7 @@ export function checkCoverage(ctx) {
     } else if (!mutationsEnabled) {
       status = "NOT APPLICABLE";
       reason =
-        "read-only mode: flow skipped; use --spawn or --allow-throwaway-mutations";
+        "read-only mode: authenticated flow skipped (no login); use --spawn or --allow-throwaway-mutations";
     } else if (profile === "web" && nativeOnly.has(operation.name)) {
       status = "NOT APPLICABLE";
       reason = "native-device operation; covered by --client android/all";

@@ -19,21 +19,23 @@ node scripts/api-test/runner.mjs --spawn --client android
 node scripts/api-test/runner.mjs --spawn --client all
 ```
 
-Untuk API yang sudah berjalan lokal (mode read-only; mutasi dilewati dengan alasan jelas):
+Untuk API yang sudah berjalan lokal (mode read-only tanpa login; tidak ada akun seed yang dipakai, tidak ada session yang dibuat/dicabut, dan tidak ada mutasi):
 
 ```bash
 node scripts/api-test/runner.mjs --base-url http://127.0.0.1:3000 --client all
 ```
 
+Mode read-only hanya menjalankan health check, introspeksi/probe anonim, error anonim, dan cek HTTP/Altair tanpa autentikasi. Semua flow terautentikasi (web/Android, role matrix, login/logout HTTP, dan error terautentikasi) ditandai NOT APPLICABLE dengan alasan jelas.
+
 `--spawn` membuat PostgreSQL dan API sementara, menjalankan migrasi + seed, lalu membersihkan container, volume, proses group API, dan port saat selesai atau saat menerima SIGINT/SIGTERM. `--showcase` hanya menampilkan ringkasan area dan verdict akhir.
 
-`localhost:3000` tidak dianggap throwaway. Untuk mengizinkan mutasi pada API throwaway yang sudah berjalan, gunakan opt-in eksplisit `--allow-throwaway-mutations`; script akan mencetak peringatan terang. Contoh:
+`localhost:3000` tidak dianggap throwaway. Untuk mengizinkan login dan mutasi pada API throwaway yang sudah berjalan, gunakan opt-in eksplisit `--allow-throwaway-mutations`; script akan mencetak peringatan terang. Contoh:
 
 ```bash
 node scripts/api-test/runner.mjs --base-url http://127.0.0.1:3000 --allow-throwaway-mutations --client all
 ```
 
-Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis lain) hanya berjalan dengan `--spawn` atau `--allow-throwaway-mutations`. Setelah login, script hanya me-revoke session yang dibuatnya sendiri.
+Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis lain) hanya berjalan dengan `--spawn` atau `--allow-throwaway-mutations`. Saat mutasi diaktifkan, script login sebagai akun seed; setelah login, script hanya me-revoke session yang dibuatnya sendiri.
 
 ## 4. Cara membaca hasil
 

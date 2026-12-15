@@ -53,7 +53,7 @@ if (allowThrowawayMutations && !flag("--spawn")) {
 }
 if (!mutationsEnabled) {
   console.warn(
-    "Read-only mode: mutations are skipped. Use --spawn or --allow-throwaway-mutations only against a throwaway API/database to run mutating operations.",
+    "Read-only mode: no seed login, no mutations, and no session changes. Only anonymous checks run; use --spawn or --allow-throwaway-mutations against a throwaway API/database for authenticated flows.",
   );
 }
 
@@ -116,12 +116,14 @@ try {
 
   const schema = loadSchema(root);
   const operations = operationList(schema);
-  const clients = {
-    owner: await webLogin(baseUrl, "owner"),
-    admin: await webLogin(baseUrl, "admin"),
-    cashier: await webLogin(baseUrl, "kasir"),
-    warehouse: await webLogin(baseUrl, "gudang"),
-  };
+  const clients = mutationsEnabled
+    ? {
+        owner: await webLogin(baseUrl, "owner"),
+        admin: await webLogin(baseUrl, "admin"),
+        cashier: await webLogin(baseUrl, "kasir"),
+        warehouse: await webLogin(baseUrl, "gudang"),
+      }
+    : null;
   const ctx = {
     root,
     baseUrl,
@@ -142,20 +144,29 @@ try {
   };
 
   if (clientProfile === "web" || clientProfile === "all") {
-    try {
-      await runWebFlow(ctx);
-      // The logout test rotates the gudang session; restore the warehouse client
-      // before the role matrix uses it.
-      ctx.clients.warehouse = await webLogin(baseUrl, "gudang");
-      rec.pass("flow.web", "flow", "web business flow completed", Date.now());
-    } catch (error) {
-      rec.fail(
+    if (!mutationsEnabled) {
+      rec.na(
         "flow.web",
         "flow",
-        "web flow crashed",
-        { message: error.message },
-        Date.now(),
+        "read-only mode: authenticated web flow skipped (no seed login or mutations); use --spawn or --allow-throwaway-mutations",
+        "web",
       );
+    } else {
+      try {
+        await runWebFlow(ctx);
+        // The logout test rotates the gudang session; restore the warehouse client
+        // before the role matrix uses it.
+        ctx.clients.warehouse = await webLogin(baseUrl, "gudang");
+        rec.pass("flow.web", "flow", "web business flow completed", Date.now());
+      } catch (error) {
+        rec.fail(
+          "flow.web",
+          "flow",
+          "web flow crashed",
+          { message: error.message },
+          Date.now(),
+        );
+      }
     }
   }
   if (clientProfile === "android" || clientProfile === "all") {
@@ -163,7 +174,7 @@ try {
       rec.na(
         "flow.android",
         "flow",
-        "read-only mode: Android flow skipped because it enrolls a device and mutates stock; use --spawn or --allow-throwaway-mutations",
+        "read-only mode: authenticated Android flow skipped (no seed login or device mutations); use --spawn or --allow-throwaway-mutations",
         "android",
       );
     } else {
@@ -189,7 +200,16 @@ try {
     }
   }
 
-  await runRoleMatrix(ctx);
+  if (!mutationsEnabled) {
+    rec.na(
+      "role.matrix",
+      "matrix",
+      "read-only mode: authenticated role matrix skipped (no seed login); use --spawn or --allow-throwaway-mutations",
+      "web",
+    );
+  } else {
+    await runRoleMatrix(ctx);
+  }
   await runUnauthenticatedProbes(ctx);
   await runHttpChecks(ctx);
   await runErrorChecks(ctx);

@@ -5,8 +5,8 @@ import { makeClient, errorCode, errorMessage } from "../lib/graphql.mjs";
 export async function runErrorChecks(ctx) {
   const { baseUrl, rec, clients, root, runId, mutationsEnabled } = ctx;
   const canMutate = mutationsEnabled === true;
-  const readOnlyReason =
-    "read-only mode: mutation skipped; use --spawn or --allow-throwaway-mutations against a throwaway API";
+  const readOnlyAuthReason =
+    "read-only mode: authenticated error check skipped (no seed login)";
   const source = readFileSync(
     join(root, "apps/api/src/graphql/errors.ts"),
     "utf8",
@@ -44,44 +44,66 @@ export async function runErrorChecks(ctx) {
     return "anonymous me";
   });
 
-  await test("FORBIDDEN", "errors.FORBIDDEN", async () => {
-    const result = await clients.cashier.request(
-      "{ payables { items { purchaseNo } } }",
-    );
-    if (errorCode(result) !== "FORBIDDEN")
-      throw new Error(`got ${errorCode(result)}`);
-    return "CASHIER payables";
-  });
-
-  await test("VALIDATION_FAILED", "errors.VALIDATION_FAILED", async () => {
-    const result = await clients.owner.request(
-      "mutation($input:CategoryInput!){createCategory(input:$input){id}}",
-      { input: { name: "" } },
-    );
-    if (errorCode(result) !== "VALIDATION_FAILED")
-      throw new Error(`got ${errorCode(result)}`);
-    return "empty category name";
-  });
-
-  await test("NOT_FOUND", "errors.NOT_FOUND", async () => {
-    const result = await clients.owner.request(
-      "query($id:ID!){product(id:$id){id}}",
-      { id: crypto.randomUUID() },
-    );
-    const code = errorCode(result);
-    const product = result.body.data?.product;
-    if (code !== "NOT_FOUND" || product != null) {
-      throw Object.assign(
-        new Error(
-          `expected NOT_FOUND with null product, got code=${code} product=${JSON.stringify(product)}`,
-        ),
-        { result },
+  if (!clients) {
+    rec.na("errors.FORBIDDEN", "errors", readOnlyAuthReason, "web");
+    reasons.FORBIDDEN = readOnlyAuthReason;
+  } else {
+    await test("FORBIDDEN", "errors.FORBIDDEN", async () => {
+      const result = await clients.cashier.request(
+        "{ payables { items { purchaseNo } } }",
       );
-    }
-    return "unknown product id";
-  });
+      if (errorCode(result) !== "FORBIDDEN")
+        throw new Error(`got ${errorCode(result)}`);
+      return "CASHIER payables";
+    });
+  }
 
-  if (ctx.ids.createdProductId && ctx.ids.supplierId && ctx.ids.createdUnitId) {
+  if (!clients) {
+    rec.na("errors.VALIDATION_FAILED", "errors", readOnlyAuthReason, "web");
+    reasons.VALIDATION_FAILED = readOnlyAuthReason;
+  } else {
+    await test("VALIDATION_FAILED", "errors.VALIDATION_FAILED", async () => {
+      const result = await clients.owner.request(
+        "mutation($input:CategoryInput!){createCategory(input:$input){id}}",
+        { input: { name: "" } },
+      );
+      if (errorCode(result) !== "VALIDATION_FAILED")
+        throw new Error(`got ${errorCode(result)}`);
+      return "empty category name";
+    });
+  }
+
+  if (!clients) {
+    rec.na("errors.NOT_FOUND", "errors", readOnlyAuthReason, "web");
+    reasons.NOT_FOUND = readOnlyAuthReason;
+  } else {
+    await test("NOT_FOUND", "errors.NOT_FOUND", async () => {
+      const result = await clients.owner.request(
+        "query($id:ID!){product(id:$id){id}}",
+        { id: crypto.randomUUID() },
+      );
+      const code = errorCode(result);
+      const product = result.body.data?.product;
+      if (code !== "NOT_FOUND" || product != null) {
+        throw Object.assign(
+          new Error(
+            `expected NOT_FOUND with null product, got code=${code} product=${JSON.stringify(product)}`,
+          ),
+          { result },
+        );
+      }
+      return "unknown product id";
+    });
+  }
+
+  if (!clients) {
+    rec.na("errors.CONFLICT", "errors", readOnlyAuthReason, "web");
+    reasons.CONFLICT = readOnlyAuthReason;
+  } else if (
+    ctx.ids.createdProductId &&
+    ctx.ids.supplierId &&
+    ctx.ids.createdUnitId
+  ) {
     await test("CONFLICT", "errors.CONFLICT", async () => {
       const key = crypto.randomUUID();
       const input = {
@@ -116,29 +138,43 @@ export async function runErrorChecks(ctx) {
     reasons.CONFLICT = "stock setup unavailable";
   }
 
-  await test("INVALID_SIGNATURE", "errors.INVALID_SIGNATURE", async () => {
-    const result = await makeClient(baseUrl, {
-      "x-client-platform": "ANDROID",
-    }).request(
-      "mutation($input:LoginInput!){login(input:$input){user{id}}}",
-      { input: { username: "owner", password: "tokojojo_dev" } },
-      {
-        headers: {
-          "x-device-id": crypto.randomUUID(),
-          "x-device-key-id": "nope",
-          "x-nonce": "n",
-          "x-client-time": new Date().toISOString(),
-          "x-device-signature": "v1:AAAA",
-        },
-      },
+  if (!clients) {
+    rec.na(
+      "errors.INVALID_SIGNATURE",
+      "errors",
+      "read-only mode: authentication error probe skipped (no seed login)",
+      "web",
     );
-    const code = errorCode(result);
-    if (!["INVALID_SIGNATURE", "INVALID_NONCE"].includes(code))
-      throw new Error(`got ${code}`);
-    return `native proof rejected (${code})`;
-  });
+    reasons.INVALID_SIGNATURE =
+      "read-only mode: authentication error probe skipped (no seed login)";
+  } else {
+    await test("INVALID_SIGNATURE", "errors.INVALID_SIGNATURE", async () => {
+      const result = await makeClient(baseUrl, {
+        "x-client-platform": "ANDROID",
+      }).request(
+        "mutation($input:LoginInput!){login(input:$input){user{id}}}",
+        { input: { username: "owner", password: "tokojojo_dev" } },
+        {
+          headers: {
+            "x-device-id": crypto.randomUUID(),
+            "x-device-key-id": "nope",
+            "x-nonce": "n",
+            "x-client-time": new Date().toISOString(),
+            "x-device-signature": "v1:AAAA",
+          },
+        },
+      );
+      const code = errorCode(result);
+      if (!["INVALID_SIGNATURE", "INVALID_NONCE"].includes(code))
+        throw new Error(`got ${code}`);
+      return `native proof rejected (${code})`;
+    });
+  }
 
-  if (ctx.ids.shiftId && ctx.ids.productId && ctx.ids.productUnitId) {
+  if (!clients) {
+    rec.na("errors.SHIFT_CLOSED", "errors", readOnlyAuthReason, "web");
+    reasons.SHIFT_CLOSED = readOnlyAuthReason;
+  } else if (ctx.ids.shiftId && ctx.ids.productId && ctx.ids.productUnitId) {
     await test("SHIFT_CLOSED", "errors.SHIFT_CLOSED", async () => {
       const result = await clients.cashier.request(
         "mutation($input:CreateSaleInput!){createSale(input:$input){sale{id}}}",
@@ -168,24 +204,30 @@ export async function runErrorChecks(ctx) {
     reasons.SHIFT_CLOSED = "shift setup unavailable";
   }
 
-  await test("SHIFT_NOT_FOUND", "errors.SHIFT_NOT_FOUND", async () => {
-    const result = await clients.cashier.request(
-      "mutation($input:CreateSaleInput!){createSale(input:$input){sale{id}}}",
-      { input: { shiftId: crypto.randomUUID(), items: [], payments: [] } },
-    );
-    if (errorCode(result) !== "SHIFT_NOT_FOUND")
-      throw new Error(`got ${errorCode(result)}`);
-    return "unknown shift";
-  });
+  if (!clients) {
+    rec.na("errors.SHIFT_NOT_FOUND", "errors", readOnlyAuthReason, "web");
+    reasons.SHIFT_NOT_FOUND = readOnlyAuthReason;
+  } else {
+    await test("SHIFT_NOT_FOUND", "errors.SHIFT_NOT_FOUND", async () => {
+      const result = await clients.cashier.request(
+        "mutation($input:CreateSaleInput!){createSale(input:$input){sale{id}}}",
+        { input: { shiftId: crypto.randomUUID(), items: [], payments: [] } },
+      );
+      if (errorCode(result) !== "SHIFT_NOT_FOUND")
+        throw new Error(`got ${errorCode(result)}`);
+      return "unknown shift";
+    });
+  }
 
   if (!canMutate) {
     rec.na(
       "errors.USER_DISABLED",
       "errors",
-      `${readOnlyReason} (skipped user create/disable)`,
+      "read-only mode: authenticated user create/disable check skipped (no seed login)",
       "web",
     );
-    reasons.USER_DISABLED = "read-only mode: skipped user create/disable";
+    reasons.USER_DISABLED =
+      "read-only mode: authenticated user create/disable check skipped (no seed login)";
   } else {
     await test("USER_DISABLED", "errors.USER_DISABLED", async () => {
       const username = `disabled-${runId}`;
@@ -226,10 +268,11 @@ export async function runErrorChecks(ctx) {
     rec.na(
       "errors.RATE_LIMITED",
       "errors",
-      `${readOnlyReason} (skipped repeated failed-login probes)`,
+      "read-only mode: failed-login probes skipped (no seed login)",
       "web",
     );
-    reasons.RATE_LIMITED = "read-only mode: skipped failed-login probes";
+    reasons.RATE_LIMITED =
+      "read-only mode: failed-login probes skipped (no seed login)";
   } else {
     await test("RATE_LIMITED", "errors.RATE_LIMITED", async () => {
       const username = `rate-${runId}`;
