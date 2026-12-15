@@ -172,7 +172,8 @@ deployment is reachable.
 
 The connector receives `CLOUDFLARE_TUNNEL_TOKEN` as `TUNNEL_TOKEN`, so the
 secret is absent from its argv/process list. `podman inspect` and
-`podman-compose config` still print environment values; for stronger isolation,
+`podman-compose --env-file /dev/null config` still print environment values; for
+stronger isolation,
 mount a secret and set cloudflared's `TUNNEL_TOKEN_FILE` (or `--token-file`) in
 a future change. That secret-file path is not implemented in this example.
 
@@ -201,14 +202,26 @@ PASETO_ACTIVE_PUBLIC_KEY=CHANGE_ME_BEFORE_DEPLOY
 CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_BEFORE_DEPLOY
 ```
 
-`podman-compose -f infra/compose.prod.example.yaml config` fails while any
-required secret is unset. With podman-compose 1.6.0 this surfaces as a Python
-traceback whose final line is
+`podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config`
+fails while any required secret is unset. With podman-compose 1.6.0 this
+surfaces as a Python traceback whose final line is
 `ValueError: required variable <NAME> is missing a value: <message>`; the
 `set ... before starting` text is at the end of that line, not a clean
 standalone error. Setting every value to a placeholder only proves
-interpolation; replace the placeholders before starting the stack. The example
-does not read the development values in the repository-root `.env.example`.
+interpolation; replace the placeholders before starting the stack.
+
+Podman-compose 1.6.0 loads a `.env` file from both the compose-file directory
+and the current working directory, and shell environment values override
+`.env`. A stray `.env` can therefore satisfy the `${NAME:?}` required-secret
+checks and silently supply values to `config` or `up`. Verified with a
+temporary working directory containing dummy `DATABASE_URL`, `PASSWORD_PEPPER`,
+and `POSTGRES_PASSWORD`: plain `config` succeeded from that directory,
+`--env-file /dev/null` failed at `required variable DATABASE_URL is missing a
+value`, and a shell `DATABASE_URL` overrode the `.env` value. Production
+commands must pass `--env-file /dev/null` and supply intended values through
+the shell environment or a secret manager (or run from a clean directory with
+no `.env`; the explicit flag is the safer guard). The example does not read the
+development values in the repository-root `.env.example`.
 
 ## Direct TLS (tanpa tunnel)
 
@@ -275,8 +288,9 @@ pnpm --filter @tokojojo/web build
 node infra/check-csp-hash.mjs
 caddy validate --config infra/Caddyfile --adapter caddyfile
 
-# 2. Check the compose model with placeholders in the environment.
-podman-compose -f infra/compose.prod.example.yaml config
+# 2. Check the compose model with placeholders in the shell environment, not a
+#    stray working-directory or compose-directory .env.
+podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config
 
 # 3. Health through Caddy (if /healthz is intentionally exposed).
 curl -fsS https://dashboard.example.com/healthz | jq .
