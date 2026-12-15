@@ -238,7 +238,8 @@ SITE_ADDRESS=https://<host>
 CADDY_BIND_ADDRESS=0.0.0.0
 CADDY_HTTP_PORT=80
 CADDY_HTTPS_PORT=443
-# Leave the default no-trust sentinel when Caddy is directly exposed.
+# Placeholder no-trust sentinel (same as compose/Caddyfile default); replace
+# with a real proxy CIDR or remove this line when Caddy is directly exposed.
 TRUSTED_PROXY_CIDRS=192.0.2.1/32
 ```
 
