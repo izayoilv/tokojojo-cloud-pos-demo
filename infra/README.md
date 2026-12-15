@@ -185,9 +185,10 @@ Do not commit a filled copy. The compose file never reads `.env.example`; export
 these values in the deployment environment or a secret manager.
 
 ```dotenv
-# Non-secret deployment values
+# Non-secret deployment values (Cloudflare Tunnel topology: TLS terminates at
+# Cloudflare, so Caddy receives HTTP from the connector).
 API_IMAGE=CHANGE_ME_BEFORE_DEPLOY
-SITE_ADDRESS=https://dashboard.example.com
+SITE_ADDRESS=http://dashboard.example.com
 
 # Secrets: replace every CHANGE_ME_BEFORE_DEPLOY value.
 POSTGRES_PASSWORD=CHANGE_ME_BEFORE_DEPLOY
@@ -208,6 +209,36 @@ traceback whose final line is
 standalone error. Setting every value to a placeholder only proves
 interpolation; replace the placeholders before starting the stack. The example
 does not read the development values in the repository-root `.env.example`.
+
+## Direct TLS (tanpa tunnel)
+
+Use direct TLS when browsers reach Caddy without a Cloudflare Tunnel or another
+upstream TLS terminator. Caddy then owns the certificate and listens on the
+public HTTP/HTTPS ports:
+
+```dotenv
+SITE_ADDRESS=https://<host>
+CADDY_BIND_ADDRESS=0.0.0.0
+CADDY_HTTP_PORT=80
+CADDY_HTTPS_PORT=443
+# Leave the default no-trust sentinel when Caddy is directly exposed.
+TRUSTED_PROXY_CIDRS=192.0.2.1/32
+```
+
+`TRUSTED_PROXY_CIDRS` stays at the default sentinel (`192.0.2.1/32`), so
+forwarded headers from direct clients are ignored; add a proxy CIDR only if a
+separate load balancer sits in front of Caddy. Direct exposure also requires
+DNS for `<host>` to point at this host and firewall rules that allow ports 80
+and 443.
+
+Do not use `SITE_ADDRESS=https://...` in the Cloudflare Tunnel topology. There
+TLS terminates at Cloudflare, the browser still sees HTTPS, and the outbound
+connector reaches Caddy over HTTP on port 80. A `https://` site address makes
+Caddy try to obtain/verify a certificate for a host it does not terminate, or
+redirect the connector's HTTP traffic to an HTTPS listener that the tunnel does
+not publish; that produces redirect loops or certificate verification failures.
+The Production environment example above is for the tunnel topology; replace it
+with this direct-TLS block only when Caddy is the TLS endpoint.
 
 ## TRUSTED_PROXIES limits
 
