@@ -1,58 +1,93 @@
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 
-export function loadPermissions(root) {
-  const src = readFileSync(
-    join(root, "apps/api/src/auth/permissions.ts"),
-    "utf8",
-  );
-  const body = (name) => {
-    const start = src.indexOf(`const ${name}`);
-    const end = src.indexOf("]);", start);
-    return [...src.slice(start, end).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  };
-  const all = [
-    ...src
-      .slice(src.indexOf("export const PERMISSIONS"), src.indexOf("] as const"))
-      .matchAll(/"([^"]+)"/g),
-  ].map((m) => m[1]);
-  const sets = {
-    OWNER: new Set(all),
-    ADMIN: new Set(all),
-    CASHIER: new Set(body("CASHIER_PERMISSIONS")),
-    WAREHOUSE: new Set(body("WAREHOUSE_PERMISSIONS")),
-  };
-  const block = src.slice(
-    src.indexOf("export const OPERATION_POLICIES"),
-    src.indexOf("} satisfies"),
-  );
-  const policies = {};
-  for (const match of block.matchAll(/^  (\w+): (.*),$/gm)) {
-    const [, name, expr] = match;
-    if (expr.includes('kind: "public"')) policies[name] = { kind: "public" };
-    else if (expr.includes('kind: "authenticated"'))
-      policies[name] = { kind: "authenticated" };
-    else if (expr.includes('kind: "deviceSelf"'))
-      policies[name] = { kind: "deviceSelf" };
-    else if (expr.includes('kind: "device"'))
-      policies[name] = { kind: "device" };
-    else if (expr.includes('kind: "selfOrAdmin"'))
-      policies[name] = { kind: "selfOrAdmin" };
-    else {
-      const permission = expr.match(/permission\("([^"]+)"\)/)?.[1];
-      policies[name] = { kind: "permission", permission };
+const POLICY_KINDS = new Set([
+  "public",
+  "authenticated",
+  "permission",
+  "device",
+  "deviceSelf",
+  "selfOrAdmin",
+]);
+
+function validatePolicy(name, policy, permissions) {
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
+    throw new Error(`Policy ${name} is unparsed or empty`);
+  }
+  if (!POLICY_KINDS.has(policy.kind)) {
+    throw new Error(`Policy ${name} has unknown kind ${String(policy.kind)}`);
+  }
+  if (policy.kind === "permission") {
+    if (
+      typeof policy.permission !== "string" ||
+      !permissions.has(policy.permission)
+    ) {
+      throw new Error(
+        `Policy ${name} references unknown permission ${String(policy.permission)}`,
+      );
     }
   }
-  const android = new Set(
-    [
-      ...src
-        .slice(
-          src.indexOf("ANDROID_ALLOWED_OPERATIONS"),
-          src.indexOf("]);", src.indexOf("ANDROID_ALLOWED_OPERATIONS")),
-        )
-        .matchAll(/"([^"]+)"/g),
-    ].map((m) => m[1]),
-  );
+}
+
+export function loadPermissions(root) {
+  const require = createRequire(join(root, "package.json"));
+  let module;
+  try {
+    module = require(join(root, "apps/api/src/auth/permissions.ts"));
+  } catch (error) {
+    throw new Error(
+      `Could not import compiled permissions module: ${error.message}`,
+    );
+  }
+  if (!module || typeof module !== "object") {
+    throw new Error("Permissions module export is missing");
+  }
+
+  const permissions = new Set(module.PERMISSIONS ?? []);
+  if (permissions.size === 0) {
+    throw new Error("PERMISSIONS is empty or unparsed");
+  }
+  const policies = module.OPERATION_POLICIES ?? {};
+  const policyNames = Object.keys(policies);
+  if (policyNames.length === 0) {
+    throw new Error("OPERATION_POLICIES is empty or unparsed");
+  }
+  for (const name of policyNames) {
+    validatePolicy(name, policies[name], permissions);
+  }
+
+  const rolePermissions = module.ROLE_PERMISSIONS;
+  if (!rolePermissions || typeof rolePermissions !== "object") {
+    throw new Error("ROLE_PERMISSIONS is missing or unparsed");
+  }
+  const sets = {};
+  for (const role of ["OWNER", "ADMIN", "CASHIER", "WAREHOUSE"]) {
+    const values = new Set(rolePermissions[role] ?? []);
+    if (values.size === 0) {
+      throw new Error(`ROLE_PERMISSIONS.${role} is empty or unparsed`);
+    }
+    for (const value of values) {
+      if (!permissions.has(value)) {
+        throw new Error(
+          `ROLE_PERMISSIONS.${role} references unknown permission ${value}`,
+        );
+      }
+    }
+    sets[role] = values;
+  }
+
+  const android = new Set(module.ANDROID_ALLOWED_OPERATIONS ?? []);
+  if (android.size === 0) {
+    throw new Error("ANDROID_ALLOWED_OPERATIONS is empty or unparsed");
+  }
+  for (const operation of android) {
+    if (!(operation in policies)) {
+      throw new Error(
+        `ANDROID_ALLOWED_OPERATIONS references unknown operation ${operation}`,
+      );
+    }
+  }
+
   return { sets, policies, android };
 }
 

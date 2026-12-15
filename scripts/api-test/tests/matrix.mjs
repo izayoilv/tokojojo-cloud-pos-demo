@@ -2,8 +2,35 @@ import { buildProbe, errorCode, errorMessage } from "../lib/graphql.mjs";
 import { expectedAllowed, loadPermissions } from "../lib/permissions.mjs";
 
 export async function runRoleMatrix(ctx) {
-  const { schema, operations, clients, rec, root, baseUrl } = ctx;
-  const { sets, policies } = loadPermissions(root);
+  const { schema, operations, clients, rec, root } = ctx;
+  let sets;
+  let policies;
+  try {
+    ({ sets, policies } = loadPermissions(root));
+  } catch (error) {
+    rec.fail(
+      "role.permissions",
+      "matrix",
+      "permission policies unavailable",
+      { message: error.message },
+      Date.now(),
+      "web",
+    );
+    ctx.roleMatrix = [];
+    return;
+  }
+  if (Object.keys(policies).length === 0) {
+    rec.fail(
+      "role.permissions",
+      "matrix",
+      "permission policies are empty",
+      {},
+      Date.now(),
+      "web",
+    );
+    ctx.roleMatrix = [];
+    return;
+  }
   const roles = ["OWNER", "ADMIN", "CASHIER", "WAREHOUSE"];
   const byRole = {
     OWNER: clients.owner,
@@ -15,6 +42,25 @@ export async function runRoleMatrix(ctx) {
 
   for (const operation of operations) {
     const policy = policies[operation.name];
+    if (!policy) {
+      rec.fail(
+        `role.${operation.name}.policy`,
+        "matrix",
+        "missing or unparsed operation policy",
+        { operation: operation.name },
+        Date.now(),
+        "web",
+      );
+      rows.push({
+        operation: operation.name,
+        kind: operation.kind,
+        OWNER: "NO POLICY",
+        ADMIN: "NO POLICY",
+        CASHIER: "NO POLICY",
+        WAREHOUSE: "NO POLICY",
+      });
+      continue;
+    }
     const row = { operation: operation.name, kind: operation.kind };
     for (const role of roles) {
       row[role] = expectedAllowed(policy, role, sets) ? "allowed" : "forbidden";
@@ -30,7 +76,6 @@ export async function runRoleMatrix(ctx) {
         "logout",
         "device",
       ].includes(operation.name) ||
-      !policy ||
       policy.kind === "public" ||
       policy.kind === "device" ||
       policy.kind === "deviceSelf" ||
