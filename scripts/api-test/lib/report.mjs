@@ -4,6 +4,14 @@ import { join } from "node:path";
 const SECRET_KEYS =
   /password|token|cookie|nonce|signature|secret|pepper|authorization/i;
 
+function maskString(value) {
+  return value
+    .replace(/((?:set-)?cookie:\s*)[^\n]+/gi, "$1[masked]")
+    .replace(/\b(v[0-9]+\.[A-Za-z0-9._~+/=-]+)/g, "[masked]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[masked]")
+    .replace(/(__Host-tokojojo_(?:session|csrf)=)[^;\s"',]+/gi, "$1[masked]");
+}
+
 export function mask(value, depth = 0) {
   if (depth > 4) return "[deep]";
   if (Array.isArray(value)) return value.map((item) => mask(item, depth + 1));
@@ -14,8 +22,7 @@ export function mask(value, depth = 0) {
     }
     return out;
   }
-  if (typeof value === "string" && /^(v[0-9]+\.|Bearer\s)/.test(value))
-    return "[masked]";
+  if (typeof value === "string") return maskString(value);
   return value;
 }
 
@@ -31,7 +38,7 @@ export class Recorder {
       area: record.area ?? "general",
       client: record.client ?? this.profile,
       status: record.status,
-      detail: record.detail ?? "",
+      detail: mask(record.detail ?? ""),
       durationMs: Math.round(record.durationMs ?? 0),
       failure: record.failure ? mask(record.failure) : undefined,
     });
@@ -87,9 +94,14 @@ export class Recorder {
 export function writeReports(outDir, meta) {
   mkdirSync(outDir, { recursive: true });
   const { records, coverage, roleMatrix, errorCodes, summary } = meta;
+  const safeRecords = records.map((record) => ({
+    ...record,
+    detail: mask(record.detail ?? ""),
+    failure: record.failure ? mask(record.failure) : undefined,
+  }));
   const report = {
     ...meta,
-    records,
+    records: safeRecords,
     coverage,
     roleMatrix,
     errorCodes,
@@ -117,7 +129,7 @@ export function writeReports(outDir, meta) {
     "",
     "## Failures",
     "",
-    ...(records
+    ...(safeRecords
       .filter((r) => r.status === "FAIL")
       .map((r) => `- ${r.id}: ${r.detail}`) || ["- none"]),
     "",
@@ -160,7 +172,7 @@ export function writeReports(outDir, meta) {
     "",
     "| ID | Area | Status | ms | Detail |",
     "|---|---|---|---|---|",
-    ...records.map(
+    ...safeRecords.map(
       (r) =>
         `| ${r.id} | ${r.area} | ${r.status} | ${r.durationMs} | ${r.detail.replaceAll("|", "\\|")} |`,
     ),

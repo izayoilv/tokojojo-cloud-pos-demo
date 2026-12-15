@@ -178,8 +178,7 @@ export async function runHttpChecks(ctx) {
     const csrf = cookies.find((c) => c.startsWith("__Host-tokojojo_csrf="));
     if (!session || !csrf) throw new Error("session/CSRF cookie missing");
     for (const flag of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) {
-      if (!session.includes(flag))
-        throw new Error(`session missing ${flag}: ${session}`);
+      if (!session.includes(flag)) throw new Error(`session missing ${flag}`);
     }
     if (csrf.includes("HttpOnly"))
       throw new Error("CSRF cookie unexpectedly HttpOnly");
