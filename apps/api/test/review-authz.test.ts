@@ -5076,3 +5076,179 @@ test("deactivate then reactivate does not revive native tokens", async () => {
     await server.close();
   }
 });
+
+test("purchase writes reject non-positive unitCost without side effects", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const ownerWeb = await webLogin(server, owner);
+    const fixture = await createStockFixture(server, ownerWeb);
+    const createPurchaseMutation = `
+      mutation ($input: CreatePurchaseInput!) {
+        createPurchase(input: $input) {
+          id
+          totalAmount
+          items {
+            unitCost
+            subtotal
+            qty
+          }
+        }
+      }
+    `;
+    const receiveStockMutation = `
+      mutation ($input: ReceiveStockInput!) {
+        receiveStock(input: $input) {
+          purchase {
+            id
+            totalAmount
+            items {
+              unitCost
+              subtotal
+              qty
+            }
+          }
+        }
+      }
+    `;
+    const snapshot = async () => {
+      const [row] = await testSql`
+        select
+          (select count(*)::int from purchases
+            where supplier_id = ${fixture.supplierId}) as purchases,
+          (select count(*)::int from stock_movements
+            where product_id = ${fixture.productId}) as movements,
+          (select count(*)::int from write_request_ledger
+            where actor_user_id = ${owner.id}) as write_ledger,
+          (select count(*)::int from stock_request_ledger
+            where actor_user_id = ${owner.id}) as stock_ledger,
+          (select avg_cost::text from products
+            where id = ${fixture.productId}) as avg_cost`;
+      return {
+        purchases: row.purchases as number,
+        movements: row.movements as number,
+        writeLedger: row.write_ledger as number,
+        stockLedger: row.stock_ledger as number,
+        avgCost: row.avg_cost as string | null,
+      };
+    };
+    const before = await snapshot();
+
+    for (const unitCost of ["0", "0.00", "-1", "-1000"]) {
+      const result = await graphql(server, createPurchaseMutation, {
+        variables: {
+          input: {
+            clientRequestId: randomUUID(),
+            supplierId: fixture.supplierId,
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+                unitCost,
+              },
+            ],
+          },
+        },
+        headers: ownerWeb.headers,
+      });
+      assert.equal(
+        errorCode(result.body),
+        "VALIDATION_FAILED",
+        JSON.stringify(result.body),
+      );
+      assert.match(
+        result.body.errors?.[0]?.message ?? "",
+        /unitCost harus rupiah bulat lebih dari 0\./,
+      );
+      assert.deepEqual(await snapshot(), before);
+    }
+
+    for (const unitCost of ["0", "0.00", "-1", "-1000"]) {
+      const result = await graphql(server, receiveStockMutation, {
+        variables: {
+          input: {
+            clientRequestId: randomUUID(),
+            supplierId: fixture.supplierId,
+            location: "WAREHOUSE",
+            items: [
+              {
+                productId: fixture.productId,
+                productUnitId: fixture.productUnitId,
+                qty: "1",
+                unitCost,
+              },
+            ],
+          },
+        },
+        headers: ownerWeb.headers,
+      });
+      assert.equal(
+        errorCode(result.body),
+        "VALIDATION_FAILED",
+        JSON.stringify(result.body),
+      );
+      assert.match(
+        result.body.errors?.[0]?.message ?? "",
+        /unitCost harus rupiah bulat lebih dari 0\./,
+      );
+      assert.deepEqual(await snapshot(), before);
+    }
+
+    const created = await graphql(server, createPurchaseMutation, {
+      variables: {
+        input: {
+          supplierId: fixture.supplierId,
+          items: [
+            {
+              productId: fixture.productId,
+              productUnitId: fixture.productUnitId,
+              qty: "2",
+              unitCost: "1.00",
+            },
+          ],
+        },
+      },
+      headers: ownerWeb.headers,
+    });
+    assert.equal(created.body.errors, undefined, JSON.stringify(created.body));
+    const purchase = created.body.data!.createPurchase as {
+      totalAmount: string;
+      items: Array<{ unitCost: string; subtotal: string }>;
+    };
+    assert.equal(purchase.totalAmount, "2");
+    assert.equal(purchase.items[0]?.unitCost, "1");
+    assert.equal(purchase.items[0]?.subtotal, "2");
+
+    const received = await graphql(server, receiveStockMutation, {
+      variables: {
+        input: {
+          clientRequestId: randomUUID(),
+          supplierId: fixture.supplierId,
+          location: "WAREHOUSE",
+          items: [
+            {
+              productId: fixture.productId,
+              productUnitId: fixture.productUnitId,
+              qty: "2",
+              unitCost: "1000",
+            },
+          ],
+        },
+      },
+      headers: ownerWeb.headers,
+    });
+    assert.equal(
+      received.body.errors,
+      undefined,
+      JSON.stringify(received.body),
+    );
+    const receipt = received.body.data!.receiveStock as {
+      purchase: { totalAmount: string };
+    };
+    assert.equal(receipt.purchase.totalAmount, "2000");
+  } finally {
+    await server.close();
+  }
+});
