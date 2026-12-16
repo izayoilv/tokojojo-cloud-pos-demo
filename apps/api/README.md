@@ -643,6 +643,14 @@ treated as a new request. Clients must generate one ID per logical command and
 persist it with the draft until the outcome is known; the ledger row is written
 inside the domain transaction, so a failed write leaves no key behind.
 
+### Purchase and receive unit cost
+
+Purchase and receive lines (`CreatePurchaseInput`/`PurchaseItemInput` and
+`ReceiveStockInput`/`ReceiveStockItemInput`) require a whole-rupiah `unitCost`
+greater than zero. Zero, negative, or non-integer values return
+`VALIDATION_FAILED` (`unitCost harus rupiah bulat lebih dari 0.`) before any
+purchase, stock movement, payable, or request-ledger row is written.
+
 ### Inactive customers
 
 `createSale` requires the customer to exist whenever `customerId` is supplied.
