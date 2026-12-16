@@ -389,8 +389,8 @@ async function preparePurchaseLines(
     const qty = Number(item.qty);
     const unitCost = Number(item.unitCost);
     if (!(qty > 0)) throw validationFailed("qty harus lebih dari 0.");
-    if (!Number.isInteger(unitCost) || unitCost < 0) {
-      throw validationFailed("unitCost harus rupiah bulat non-negatif.");
+    if (!Number.isInteger(unitCost) || unitCost <= 0) {
+      throw validationFailed("unitCost harus rupiah bulat lebih dari 0.");
     }
 
     return {
