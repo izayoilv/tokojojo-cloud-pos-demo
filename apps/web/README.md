@@ -100,17 +100,23 @@ into `X-CSRF-Token`. The API provides these tools only outside production.
 
 ## Same-origin proxy and CORS
 
-The CSRF cookie is host-only, so the dashboard and `/graphql` must share a host.
-The production same-origin proxy is proposed in PR #62 (`infra/Caddyfile`,
-`infra/README.md`, `infra/compose.prod.example.yaml`). **PR #62 is an open draft
-and is not merged here**; do not assume the proxy exists until it lands.
+The prerequisite merge order (#58, #61, #62, #80) is complete on `main`. The
+CSRF cookie is host-only, so the dashboard and `/graphql` must share a host.
+PR #62 provides the production same-origin topology: Caddy serves the web build
+and proxies `/graphql` from the dashboard origin to the API on a private network
+(`infra/Caddyfile`, `infra/README.md`, `infra/compose.prod.example.yaml`). The
+browser calls `/graphql` on its own origin, and Caddy preserves the
+browser-facing `Host` so the API's same-origin check compares the `Origin` host
+with the request `Host`. Host-only session and CSRF cookies stay on that
+dashboard origin; do not call a separate API hostname from the browser.
 
 `CORS_ORIGINS` is the optional comma-separated list of exact browser origins
 (`scheme://host[:port]`) allowed to call the API with credentials. When unset,
 development/test allow the built-in local web/TAURI origins and production
 allows no cross-origin browser origin. Same-origin requests always work because
 the server compares the `Origin` host with the request `Host`. The `CORS_ORIGINS`
-documentation is in PR #58, which is also still open.
+documentation is in [`../../apps/api/README.md`](../../apps/api/README.md)
+(merged in PR #58); leave it empty for the same-origin production topology.
 
 ## Data source and mock isolation
 
@@ -220,11 +226,10 @@ never dashboard finance fields. The adapters map `null` cost to `null` and the
 UI renders `—`.
 
 CASHIER sales visibility is own-shift scoped by the server for `sales`,
-`sale(id)`, receivables, and `recentSales`. PR #58 (open) contains the author
-decision to extend that scope to dashboard `salesTotal` and `salesSeries` too;
-until #58 merges, only the sales/recent-sales paths are scoped. Regardless of
-PR state, CASHIER finance fields stay `null` and WAREHOUSE sales sections stay
-zero/empty.
+`sale(id)`, receivables, `recentSales`, and dashboard `salesTotal`/`salesSeries`
+(merged in PR #58). The dashboard labels the sales KPI and sales trend as the
+cashier's own shift. CASHIER finance fields stay `null` and WAREHOUSE sales
+sections stay zero/empty.
 
 ## Error handling
 
@@ -296,10 +301,11 @@ in `src/data/mutations.ts`:
   creates a new id. The id is cleared after success, on logout or session
   expiry, and each sale keeps its own intent.
 - `createPurchase`, `addPurchasePayment`, and `createCashFlow` have no replay key
-  yet. Their optional key is pending PR #61, which is open. Until it merges, a
-  lost response is an unknown outcome: the client refreshes the affected lists
-  and asks the user to inspect them before submitting again. Purchases move stock
-  and average cost, so a duplicate is never submitted automatically.
+  yet. The API accepts optional `clientRequestId` fields for these writes since
+  PR #61 merged, but the web client does not send them. A lost response is an
+  unknown outcome: the client refreshes the affected lists and asks the user to
+  inspect them before submitting again. Purchases move stock and average cost, so
+  a duplicate is never submitted automatically.
 - Other writes (product/customer/supplier/user/settings/device/session and sale
   void) have no key. They never auto-retry; an unknown outcome refreshes the
   owning lists before the user decides what to do.
