@@ -6,8 +6,11 @@ const SECRET_KEYS =
 
 function maskString(value) {
   return value
+    .replace(/("(?:set-)?cookie"\s*:\s*)("(?:[^"\\]|\\.)*")/gi, '$1"[masked]"')
+    .replace(/("(?:set-)?cookie"\s*:\s*)\[[^\]]*\]/gi, '$1"[masked]"')
     .replace(/((?:set-)?cookie:\s*)[^\n]+/gi, "$1[masked]")
     .replace(/\b(v[0-9]+\.[A-Za-z0-9._~+/=-]+)/g, "[masked]")
+    .replace(/\bv[0-9]+:[A-Za-z0-9._~+/=-]+/gi, "[masked]")
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[masked]")
     .replace(/(__Host-tokojojo_(?:session|csrf)=)[^;\s"',]+/gi, "$1[masked]");
 }
@@ -112,6 +115,9 @@ export function writeReports(outDir, meta) {
     `${JSON.stringify(report, null, 2)}\n`,
   );
 
+  const failureLines = safeRecords
+    .filter((r) => r.status === "FAIL")
+    .map((r) => `- ${r.id}: ${r.detail}`);
   const lines = [
     "# API showcase report",
     "",
@@ -129,9 +135,7 @@ export function writeReports(outDir, meta) {
     "",
     "## Failures",
     "",
-    ...(safeRecords
-      .filter((r) => r.status === "FAIL")
-      .map((r) => `- ${r.id}: ${r.detail}`) || ["- none"]),
+    ...(failureLines.length > 0 ? failureLines : ["- none"]),
     "",
     "## Operation coverage",
     "",
