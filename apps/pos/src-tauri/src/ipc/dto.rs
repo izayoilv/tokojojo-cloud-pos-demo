@@ -591,6 +591,7 @@ impl Default for PinLockoutView {
 pub struct AppBootstrap {
     pub device_name: Option<String>,
     pub device_status: Option<DeviceStatus>,
+    pub enrollment_reset_available: bool,
     pub session: Option<SessionView>,
     pub auth: AuthSessionView,
     pub users: Vec<PosUserView>,

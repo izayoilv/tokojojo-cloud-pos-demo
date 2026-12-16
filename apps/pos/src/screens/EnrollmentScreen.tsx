@@ -1,4 +1,4 @@
-import { Badge, type BadgeTone, Button, Input } from "@tokojojo/ui";
+import { Badge, type BadgeTone, Button, Input, Modal } from "@tokojojo/ui";
 import {
   ArrowRight,
   CircleX,
@@ -58,6 +58,9 @@ export function EnrollmentScreen() {
   const [confirmPin, setConfirmPin] = createSignal("");
   const [formError, setFormError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = createSignal(false);
+  const [resetNotice, setResetNotice] = createSignal<string | null>(null);
+  const [resetBusy, setResetBusy] = createSignal(false);
 
   const status = () => pos.state.device().status;
   const pendingWithoutStatus = () =>
@@ -112,6 +115,20 @@ export function EnrollmentScreen() {
       setAdminPassword("");
       setPin("");
       setConfirmPin("");
+      setResetNotice(null);
+    }
+  };
+
+  const confirmReset = async () => {
+    if (resetBusy()) return;
+    setResetBusy(true);
+    const quarantineDir = await pos.actions.resetLocalEnrollment();
+    setResetBusy(false);
+    setResetConfirmOpen(false);
+    if (quarantineDir) {
+      setResetNotice(
+        `Data lokal dipindahkan ke karantina: ${quarantineDir}. Jika server sempat membuat perangkat pending, minta admin revoke perangkat tersebut sebelum mendaftar ulang.`,
+      );
     }
   };
 
@@ -299,6 +316,36 @@ export function EnrollmentScreen() {
                 {busy() ? "Mendaftarkan…" : "Daftarkan perangkat"}
               </Button>
             </form>
+
+            <Show when={pos.state.enrollmentResetAvailable()}>
+              <div class="mt-4 rounded-[8px] border border-line bg-subtle px-3 py-3">
+                <p class="text-sm font-bold text-ink">
+                  Percobaan enrollment lokal sebelumnya terdeteksi.
+                </p>
+                <p class="mt-1 text-sm leading-relaxed text-ink-secondary">
+                  Gunakan PIN yang sama dengan percobaan sebelumnya untuk
+                  melanjutkan. Jika PIN sudah tidak tersedia, reset local
+                  enrollment akan memindahkan database lokal ke karantina tanpa
+                  menghapusnya.
+                </p>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  class="mt-3"
+                  onClick={() => setResetConfirmOpen(true)}
+                >
+                  Reset local enrollment
+                </Button>
+              </div>
+            </Show>
+
+            <Show when={resetNotice()}>
+              {(notice) => (
+                <p class="mt-3 rounded-[6px] border border-line bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary">
+                  {notice()}
+                </p>
+              )}
+            </Show>
           </Show>
 
           <Show when={!notEnrolled()}>
@@ -351,6 +398,47 @@ export function EnrollmentScreen() {
           />
         </div>
       </div>
+
+      <Modal
+        open={resetConfirmOpen()}
+        onOpenChange={setResetConfirmOpen}
+        title="Reset local enrollment?"
+        description="Tindakan ini tidak dapat dibatalkan dari aplikasi."
+        size="sm"
+        footer={
+          <>
+            <Button
+              size="lg"
+              disabled={resetBusy()}
+              onClick={() => setResetConfirmOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="lg"
+              disabled={resetBusy()}
+              data-action="confirm-reset-local-enrollment"
+              onClick={() => void confirmReset()}
+            >
+              {resetBusy() ? "Memindahkan…" : "Reset local enrollment"}
+            </Button>
+          </>
+        }
+      >
+        <div class="space-y-2 text-sm text-ink-secondary">
+          <p>
+            Database lokal, WAL/SHM, dan <code>db-meta.json</code> dari
+            percobaan enrollment sebelumnya akan dipindahkan ke folder karantina
+            bertimestamp, bukan dihapus.
+          </p>
+          <p>
+            Setelah itu Anda dapat mendaftar ulang dengan PIN baru. Jika
+            percobaan sebelumnya sempat membuat perangkat PENDING di server,
+            admin mungkin perlu revoke device pending tersebut terlebih dahulu.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

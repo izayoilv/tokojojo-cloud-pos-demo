@@ -117,6 +117,7 @@ pub fn run() -> Result<(), PosError> {
             app_info,
             ipc::commands::bootstrap,
             ipc::commands::enroll,
+            ipc::commands::reset_local_enrollment,
             ipc::commands::login,
             ipc::commands::unlock,
             ipc::commands::lock,

@@ -19,18 +19,32 @@ use crate::db::PosDatabase;
 use crate::db::repos::Repositories;
 use crate::db::repos::meta::DeviceStatus;
 use crate::error::{
-    CONFIG_MISSING, DB_META_INVALID, DB_META_MISSING, ENROLLMENT_RECONCILE, PosError,
-    STORAGE_FAILED,
+    CONFIG_MISSING, DB_KEY_INVALID, DB_META_INVALID, DB_META_MISSING, ENROLLMENT_PIN_MISMATCH,
+    ENROLLMENT_RECONCILE, ENROLLMENT_RESET_NOT_ALLOWED, PosError, STORAGE_FAILED,
 };
-use crate::metadata::{DbMeta, db_meta_path, read_db_meta, verify_db_meta, write_db_meta_atomic};
+use crate::metadata::{
+    DB_META_FILE_NAME, DB_META_NEXT_FILE_NAME, DbMeta, LOCK_STATE_FILE_NAME, db_meta_path,
+    read_db_meta, verify_db_meta, write_db_meta_atomic,
+};
 
 pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
 /// Settings key persisted at enrollment for `bootstrap` display.
 pub const DEVICE_NAME_KEY: &str = "device_name";
 pub const ENROLLMENT_MARKER_FILE_NAME: &str = "enrollment.json";
 pub const ENROLLMENT_STARTED_FILE_NAME: &str = "enrollment.started";
+pub const ENROLLMENT_QUARANTINE_DIR_NAME: &str = "quarantine";
 
 const MAX_ENROLLMENT_MARKER_BYTES: u64 = 4096;
+const ENROLLMENT_RESET_FILES: &[&str] = &[
+    DATABASE_FILE_NAME,
+    "pos.sqlite3-wal",
+    "pos.sqlite3-shm",
+    "pos.sqlite3-journal",
+    DB_META_FILE_NAME,
+    DB_META_NEXT_FILE_NAME,
+    LOCK_STATE_FILE_NAME,
+    ENROLLMENT_STARTED_FILE_NAME,
+];
 
 /// Non-secret proof that the device row, key, and API enrollment all completed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +130,136 @@ pub(crate) fn enrollment_complete(data_dir: &Path) -> bool {
         read_enrollment_marker(data_dir),
         Ok(Some(marker)) if marker.is_valid()
     )
+}
+
+/// A started enrollment without an `enrollment.json` marker is an incomplete
+/// local enrollment. The marker file itself must be absent before reset is
+/// allowed, even if its contents would not parse as a valid marker.
+pub(crate) fn enrollment_incomplete(data_dir: &Path) -> bool {
+    enrollment_started_marker_path(data_dir).is_file() && !enrollment_marker_path(data_dir).exists()
+}
+
+pub struct EnrollmentReset {
+    pub quarantine_dir: PathBuf,
+}
+
+pub fn reset_incomplete_enrollment(data_dir: &Path) -> Result<EnrollmentReset, PosError> {
+    if !enrollment_started_marker_path(data_dir).is_file() {
+        return Err(PosError::new(
+            ENROLLMENT_RESET_NOT_ALLOWED,
+            "Reset local enrollment hanya tersedia setelah percobaan enrollment lokal dimulai.",
+        ));
+    }
+    if enrollment_marker_path(data_dir).exists() {
+        return Err(PosError::new(
+            ENROLLMENT_RESET_NOT_ALLOWED,
+            "Reset local enrollment ditolak karena enrollment.json sudah ada.",
+        ));
+    }
+
+    let files: Vec<&str> = ENROLLMENT_RESET_FILES
+        .iter()
+        .copied()
+        .filter(|name| data_dir.join(*name).is_file())
+        .collect();
+    let quarantine_root = data_dir.join(ENROLLMENT_QUARANTINE_DIR_NAME);
+    fs::create_dir_all(&quarantine_root).map_err(|error| {
+        PosError::new(
+            STORAGE_FAILED,
+            format!(
+                "cannot create quarantine directory {}: {error}",
+                quarantine_root.display()
+            ),
+        )
+    })?;
+    let quarantine_dir = create_quarantine_dir(&quarantine_root)?;
+    move_reset_files_with(data_dir, &quarantine_dir, &files, |from, to| {
+        fs::rename(from, to)
+    })?;
+    Ok(EnrollmentReset { quarantine_dir })
+}
+
+fn create_quarantine_dir(root: &Path) -> Result<PathBuf, PosError> {
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
+    for attempt in 0..100 {
+        let name = if attempt == 0 {
+            format!("enrollment-reset-{stamp}")
+        } else {
+            format!("enrollment-reset-{stamp}-{attempt}")
+        };
+        let candidate = root.join(name);
+        let result = {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&candidate)
+        };
+        match result {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(PosError::new(
+                    STORAGE_FAILED,
+                    format!(
+                        "cannot create quarantine directory {}: {error}",
+                        candidate.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Err(PosError::new(
+        STORAGE_FAILED,
+        format!(
+            "cannot create a unique quarantine directory under {}",
+            root.display()
+        ),
+    ))
+}
+
+fn move_reset_files_with<F>(
+    data_dir: &Path,
+    quarantine_dir: &Path,
+    files: &[&str],
+    mut rename: F,
+) -> Result<(), PosError>
+where
+    F: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
+    let mut moved: Vec<&str> = Vec::new();
+    for &name in files {
+        let source = data_dir.join(name);
+        let destination = quarantine_dir.join(name);
+        if let Err(error) = rename(&source, &destination) {
+            let mut rollback_errors = Vec::new();
+            for &moved_name in moved.iter().rev() {
+                let moved_path = quarantine_dir.join(moved_name);
+                let original_path = data_dir.join(moved_name);
+                if let Err(rollback_error) = rename(&moved_path, &original_path) {
+                    rollback_errors.push(format!("{moved_name}: {rollback_error}"));
+                }
+            }
+            if rollback_errors.is_empty() {
+                let _ = fs::remove_dir(quarantine_dir);
+                return Err(PosError::new(
+                    STORAGE_FAILED,
+                    format!("cannot move {name} to quarantine: {error}; reset rolled back"),
+                ));
+            }
+            return Err(PosError::new(
+                STORAGE_FAILED,
+                format!(
+                    "cannot move {name} to quarantine: {error}; rollback incomplete: {}",
+                    rollback_errors.join("; ")
+                ),
+            ));
+        }
+        moved.push(name);
+    }
+    Ok(())
 }
 
 pub(crate) fn write_enrollment_marker(
@@ -315,7 +459,17 @@ async fn open_or_create_database(
 
     let pin_key = derive_pin_key(pin, &meta)?;
     let db_key = derive_db_key(pin_key.as_slice(), pepper);
-    let database = PosDatabase::open(&database_path, db_key.as_slice()).await?;
+    let database = match PosDatabase::open(&database_path, db_key.as_slice()).await {
+        Ok(database) => database,
+        Err(error) if error.code == DB_KEY_INVALID && enrollment_incomplete(data_dir) => {
+            return Err(PosError::new(
+                ENROLLMENT_PIN_MISMATCH,
+                "PIN tidak cocok dengan database lokal dari percobaan enrollment sebelumnya. \
+                 Gunakan PIN yang sama seperti percobaan sebelumnya, atau reset local enrollment.",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
     database.migrate().await?;
     Ok(database)
 }
@@ -1071,6 +1225,197 @@ mod tests {
                 .is_none()
         );
         database.close().await.expect("close database");
+    }
+
+    #[tokio::test]
+    async fn different_pin_after_failed_enrollment_returns_clear_pin_mismatch() {
+        let failed_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&failed_server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let failed_client = ApiClient::new(runtime_config(&failed_server)).expect("client");
+        let first = enroll_device(&failed_client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("first enrollment fails");
+        assert_eq!(first.code, API_UNAVAILABLE);
+
+        let success_server = MockServer::start().await;
+        mount_enrollment(&success_server).await;
+        let success_client = ApiClient::new(runtime_config(&success_server)).expect("client");
+        let error = enroll_device(
+            &success_client,
+            &store,
+            "owner",
+            "secret",
+            "Kasir",
+            "654321",
+        )
+        .await
+        .expect_err("different PIN must fail clearly");
+
+        assert_eq!(error.code, ENROLLMENT_PIN_MISMATCH);
+        assert!(error.message.contains("PIN"));
+        assert!(
+            error
+                .message
+                .to_lowercase()
+                .contains("reset local enrollment"),
+            "message should point to the reset recovery path: {}",
+            error.message
+        );
+        assert!(!error.message.contains("NOTADB"));
+        assert!(
+            success_server
+                .received_requests()
+                .await
+                .expect("requests")
+                .is_empty(),
+            "a PIN mismatch must fail before contacting the server"
+        );
+        assert!(!enrollment_complete(store.data_dir()));
+    }
+
+    #[tokio::test]
+    async fn reset_moves_incomplete_enrollment_to_quarantine_and_allows_new_pin() {
+        let failed_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&failed_server)
+            .await;
+
+        let directory = TempDir::new().expect("temp dir");
+        let store = store(&directory);
+        let failed_client = ApiClient::new(runtime_config(&failed_server)).expect("client");
+        enroll_device(&failed_client, &store, "owner", "secret", "Kasir", PIN)
+            .await
+            .expect_err("seed a failed enrollment");
+
+        let data_dir = store.data_dir();
+        std::fs::write(data_dir.join("pos.sqlite3-wal"), b"wal").expect("write wal");
+        std::fs::write(data_dir.join("pos.sqlite3-shm"), b"shm").expect("write shm");
+        std::fs::write(data_dir.join("db-meta.next.json"), b"{}").expect("write next");
+        std::fs::write(data_dir.join("lock-state.json"), b"{}").expect("write lock state");
+
+        let reset = reset_incomplete_enrollment(data_dir).expect("reset succeeds");
+        let quarantine_dir = reset.quarantine_dir;
+        assert!(quarantine_dir.starts_with(data_dir.join("quarantine")));
+        for name in [
+            DATABASE_FILE_NAME,
+            "pos.sqlite3-wal",
+            "pos.sqlite3-shm",
+            "db-meta.json",
+            "db-meta.next.json",
+            "lock-state.json",
+            ENROLLMENT_STARTED_FILE_NAME,
+        ] {
+            assert!(
+                quarantine_dir.join(name).is_file(),
+                "{name} must be preserved in quarantine"
+            );
+            assert!(
+                !data_dir.join(name).exists(),
+                "{name} must be moved out of the data dir"
+            );
+        }
+        assert!(!quarantine_dir.join(ENROLLMENT_MARKER_FILE_NAME).exists());
+
+        // The quarantined database can still be opened with the old PIN and
+        // device pepper; the private device key is inside the encrypted DB.
+        let meta = read_db_meta(&db_meta_path(&quarantine_dir)).expect("quarantined db-meta");
+        verify_db_meta(&meta, &TEST_PEPPER).expect("quarantined db-meta MAC");
+        let pin_key = derive_pin_key(PIN, &meta).expect("old pin key");
+        let db_key = derive_db_key(pin_key.as_slice(), &TEST_PEPPER);
+        let database =
+            PosDatabase::open_existing(&quarantine_dir.join(DATABASE_FILE_NAME), db_key.as_slice())
+                .await
+                .expect("quarantined database opens with the old PIN");
+        database.close().await.expect("close quarantined database");
+
+        let success_server = MockServer::start().await;
+        mount_enrollment(&success_server).await;
+        let success_client = ApiClient::new(runtime_config(&success_server)).expect("client");
+        let outcome = enroll_device(
+            &success_client,
+            &store,
+            "owner",
+            "secret",
+            "Kasir",
+            "654321",
+        )
+        .await
+        .expect("enroll with a new PIN after reset");
+        assert_eq!(outcome.device_id, "device-1");
+        assert!(enrollment_complete(data_dir));
+    }
+
+    #[test]
+    fn reset_is_rejected_when_enrollment_marker_exists() {
+        let directory = TempDir::new().expect("temp dir");
+        let data_dir = directory.path();
+        write_enrollment_started_marker(data_dir).expect("started marker");
+        write_enrollment_marker(
+            data_dir,
+            &EnrollmentMarker {
+                device_id: "device-1".to_owned(),
+                device_status: "PENDING".to_owned(),
+                completed_at: SERVER_TIME.to_owned(),
+            },
+        )
+        .expect("completion marker");
+        std::fs::write(data_dir.join(DATABASE_FILE_NAME), b"db").expect("write db");
+        std::fs::write(data_dir.join("db-meta.json"), b"{}").expect("write meta");
+
+        let error = reset_incomplete_enrollment(data_dir).expect_err("reset must be rejected");
+        assert_eq!(error.code, ENROLLMENT_RESET_NOT_ALLOWED);
+        for name in [
+            DATABASE_FILE_NAME,
+            "db-meta.json",
+            ENROLLMENT_STARTED_FILE_NAME,
+            ENROLLMENT_MARKER_FILE_NAME,
+        ] {
+            assert!(
+                data_dir.join(name).is_file(),
+                "{name} must remain untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn reset_rolls_back_when_a_move_fails_midway() {
+        let directory = TempDir::new().expect("temp dir");
+        let data_dir = directory.path();
+        let quarantine_dir = data_dir.join("quarantine").join("test");
+        std::fs::create_dir_all(&quarantine_dir).expect("quarantine dir");
+        let files = ["pos.sqlite3", "db-meta.json", "enrollment.started"];
+        for name in files {
+            std::fs::write(data_dir.join(name), b"data").expect("seed file");
+        }
+
+        let mut calls = 0;
+        let error = move_reset_files_with(data_dir, &quarantine_dir, &files, |from, to| {
+            calls += 1;
+            if calls == 2 {
+                return Err(std::io::Error::other("simulated move failure"));
+            }
+            std::fs::rename(from, to)
+        })
+        .expect_err("second move must fail");
+
+        assert_eq!(error.code, STORAGE_FAILED);
+        for name in files {
+            assert!(
+                data_dir.join(name).is_file(),
+                "{name} must be restored after rollback"
+            );
+            assert!(!quarantine_dir.join(name).exists());
+        }
+        assert!(!quarantine_dir.exists(), "empty quarantine dir is removed");
     }
 
     #[test]

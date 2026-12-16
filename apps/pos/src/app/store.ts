@@ -283,6 +283,8 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const [connection, setConnectionSignal] =
     createSignal<SyncSnapshot["connection"]>("LOCKED");
   const [posState, setPosState] = createSignal<PosStateView>("BOOT");
+  const [enrollmentResetAvailable, setEnrollmentResetAvailable] =
+    createSignal(false);
   const [stateReason, setStateReason] = createSignal<string | null>(null);
   const [authUnlocked, setAuthUnlocked] = createSignal(false);
   const [session, setSession] = createSignal<UserSession | null>(null);
@@ -434,6 +436,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setUsers(mappedUsers);
       setShift(mappedShift);
       setPosState(bootstrap.state.posState);
+      setEnrollmentResetAvailable(bootstrap.enrollmentResetAvailable);
       setStateReason(bootstrap.state.reason);
       setSupportPhone(bootstrap.supportPhone);
       setSupportQr(bootstrap.supportQr);
@@ -757,6 +760,17 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       const outcome = await ipc.invoke("enroll", input);
       await refresh();
       return outcome;
+    } catch (cause) {
+      fail(cause);
+      return null;
+    }
+  };
+
+  const resetLocalEnrollment = async (): Promise<string | null> => {
+    try {
+      const quarantineDir = await ipc.invoke("reset_local_enrollment");
+      await refresh();
+      return quarantineDir;
     } catch (cause) {
       fail(cause);
       return null;
@@ -1792,6 +1806,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       deviceStatus,
       connection,
       posState,
+      enrollmentResetAvailable,
       stateReason,
       authUnlocked,
       session,
@@ -1834,6 +1849,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       start,
       refresh,
       enroll,
+      resetLocalEnrollment,
       login,
       unlock,
       lock,

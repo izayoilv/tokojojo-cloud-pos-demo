@@ -245,6 +245,61 @@ describe("enrollment", () => {
     expect(root.innerHTML).not.toContain("mailto:");
     expect(root.querySelector('img[src^="http"]')).toBeNull();
   });
+
+  it("resets an incomplete local enrollment only after explicit confirmation", async () => {
+    const ipc = createFakeIpc();
+    let resetAvailable = true;
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: null,
+        deviceStatus: null,
+        enrollmentResetAvailable: resetAvailable,
+        auth: testAuth(),
+        state: {
+          connection: "LOCKED",
+          posState: "ENROLLMENT",
+          reason: "no device enrollment",
+        },
+        sync: testSyncStatus({ connection: "LOCKED" }),
+      }),
+    );
+    ipc.setHandler("reset_local_enrollment", () => {
+      resetAvailable = false;
+      return "/data/quarantine/enrollment-reset-20261217T000000000Z";
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    const openReset = findButton(root, "Reset local enrollment");
+    expect(openReset).toBeDefined();
+    click(openReset!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Reset local enrollment?"),
+    );
+    expect(document.body.textContent).toContain("admin mungkin perlu revoke");
+    expect(
+      ipc.calls.some((call) => call.command === "reset_local_enrollment"),
+    ).toBe(false);
+
+    const confirm = document.body.querySelector<HTMLButtonElement>(
+      '[data-action="confirm-reset-local-enrollment"]',
+    );
+    expect(confirm).not.toBeNull();
+    click(confirm!);
+
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.some((call) => call.command === "reset_local_enrollment"),
+      ).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain(
+        "enrollment-reset-20261217T000000000Z",
+      ),
+    );
+    expect(findButton(root, "Reset local enrollment")).toBeUndefined();
+  });
 });
 
 describe("PIN unlock", () => {

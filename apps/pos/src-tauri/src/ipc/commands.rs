@@ -12,7 +12,8 @@ use tauri::{AppHandle, State};
 use crate::api::HealthStatus;
 use crate::api::error::{DEVICE_REVOKED, USER_DISABLED};
 use crate::auth::enroll::{
-    EnrollmentMarker, enroll_device, enrollment_complete, write_enrollment_marker,
+    EnrollmentMarker, enroll_device, enrollment_complete, enrollment_incomplete,
+    reset_incomplete_enrollment, write_enrollment_marker,
 };
 use crate::auth::local_users::{
     LAST_LOCAL_USER_KEY, refresh_local_users, verify_device_account_active, view_from_local,
@@ -86,6 +87,7 @@ pub async fn bootstrap_impl(state: &AppState) -> Result<AppBootstrap, PosError> 
     Ok(AppBootstrap {
         device_name,
         device_status: sync.device_status,
+        enrollment_reset_available: enrollment_incomplete(state.data_dir()),
         session,
         auth,
         users,
@@ -1071,6 +1073,21 @@ pub async fn enroll(
     events::emit_auth(&app, state.inner()).await;
     events::emit_sync(&app, state.inner()).await;
     result.map_err(PosErrorView::from)
+}
+
+#[tauri::command]
+pub fn reset_local_enrollment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, PosErrorView> {
+    let result = reset_incomplete_enrollment(state.data_dir());
+    if result.is_ok() {
+        state.set_state(PosState::Enrollment, Some("local enrollment reset"));
+    }
+    events::emit_state(&app, state.inner());
+    result
+        .map(|reset| reset.quarantine_dir.display().to_string())
+        .map_err(PosErrorView::from)
 }
 
 #[tauri::command]

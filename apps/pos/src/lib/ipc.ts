@@ -58,6 +58,7 @@ export type IpcCommandArgs = {
     deviceName: string;
     pin: string;
   };
+  reset_local_enrollment: undefined;
   login: { username: string; password: string };
   unlock: { pin: string };
   lock: undefined;
@@ -92,6 +93,7 @@ export type IpcCommandArgs = {
 export type IpcCommandResults = {
   bootstrap: AppBootstrap;
   enroll: EnrollmentView;
+  reset_local_enrollment: string;
   login: AuthOutcome;
   unlock: UnlockOutcome;
   lock: void;

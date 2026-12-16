@@ -8,4 +8,4 @@ import type { SessionView } from "./SessionView";
 import type { StateEvent } from "./StateEvent";
 import type { SyncStatusView } from "./SyncStatusView";
 
-export type AppBootstrap = { deviceName: string | null, deviceStatus: DeviceStatus | null, session: SessionView | null, auth: AuthSessionView, users: Array<PosUserView>, connection: ConnectionState, sync: SyncStatusView, supportPhone: string | null, supportQr: string | null, pinLockout: PinLockoutView, state: StateEvent, };
+export type AppBootstrap = { deviceName: string | null, deviceStatus: DeviceStatus | null, enrollmentResetAvailable: boolean, session: SessionView | null, auth: AuthSessionView, users: Array<PosUserView>, connection: ConnectionState, sync: SyncStatusView, supportPhone: string | null, supportQr: string | null, pinLockout: PinLockoutView, state: StateEvent, };
