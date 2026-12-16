@@ -68,6 +68,10 @@ const NULLABLE_CONVERSION = new RegExp(
   `\\b(?:${CONVERSION_FUNCTIONS.join("|")})\\([^\\n)]*\\b(?:${NULLABLE_ONLY_FIELDS.join("|")})\\b`,
 );
 
+const WRAPPED_ZERO_FALLBACK = new RegExp(
+  `\\b(?:moneyString|${CONVERSION_FUNCTIONS.join("|")})\\s*\\([^\\n)]*\\)\\s*(?:\\?\\?|\\|\\|)\\s*(?:0(?:\\.0+)?n?|["']0(?:\\.0+)?["'])(?![.\\d])`,
+);
+
 const NULL_GUARD = /(?:===|!==)\s*null\b|\?\?/;
 
 const MOCK_ONLY_FILES = new Set([
@@ -79,6 +83,7 @@ const MOCK_ONLY_FILES = new Set([
 type AllowEntry = {
   file: string;
   functionName: string;
+  code?: string;
   reason: string;
 };
 
@@ -123,6 +128,27 @@ const ALLOWLIST: AllowEntry[] = [
     functionName: "segments",
     reason: "chart JSX percentage label display only",
   },
+  {
+    file: "data/apiRepository.ts",
+    functionName: "*",
+    code: 'sellingPrice: moneyString(unit.sellingPrice) ?? "0.00",',
+    reason:
+      "numeric form input already required by UI validation; not a nullable server field",
+  },
+  {
+    file: "data/apiRepository.ts",
+    functionName: "*",
+    code: 'amount: moneyString(amount) ?? "0.00",',
+    reason:
+      "numeric form input already required by UI validation; not a nullable server field",
+  },
+  {
+    file: "data/apiRepository.ts",
+    functionName: "*",
+    code: 'amount: moneyString(input.amount) ?? "0.00",',
+    reason:
+      "numeric form input already required by UI validation; not a nullable server field",
+  },
 ];
 
 function sourceFiles(directory: string): string[] {
@@ -149,11 +175,12 @@ function functionNameAt(lines: string[], lineIndex: number): string {
   return "<module>";
 }
 
-function isAllowed(file: string, functionName: string): boolean {
+function isAllowed(file: string, functionName: string, line: string): boolean {
   return ALLOWLIST.some(
     (entry) =>
       entry.file === file &&
-      (entry.functionName === "*" || entry.functionName === functionName),
+      (entry.functionName === "*" || entry.functionName === functionName) &&
+      (entry.code === undefined || line.trim() === entry.code),
   );
 }
 
@@ -161,7 +188,8 @@ function guardHits(file: string, lines: string[]): string[] {
   const hits: string[] = [];
 
   lines.forEach((line, index) => {
-    const isNullableZero = NULLABLE_ZERO.test(line);
+    const isNullableZero =
+      NULLABLE_ZERO.test(line) || WRAPPED_ZERO_FALLBACK.test(line);
     const isNullableConversion =
       NULLABLE_CONVERSION.test(line) && !NULL_GUARD.test(line);
     if (
@@ -173,7 +201,7 @@ function guardHits(file: string, lines: string[]): string[] {
       return;
     }
     const functionName = functionNameAt(lines, index);
-    if (isAllowed(file, functionName)) return;
+    if (isAllowed(file, functionName, line)) return;
     hits.push(
       `${file}:${index + 1} in ${functionName}: ${line.trim()}${
         isNullableZero ? " [nullable zero]" : ""
@@ -207,6 +235,18 @@ describe("money/quantity float guard", () => {
 
     expect(hits).toEqual([
       "features/injected.ts:2 in load: return payload.marginPercent ?? 0; [nullable zero]",
+    ]);
+  });
+
+  it("flags a wrapped nullable fallback to zero", () => {
+    const hits = guardHits("features/injected.ts", [
+      "function load(item: PurchaseItem) {",
+      '  return moneyString(item.unitCost) ?? "0.00";',
+      "}",
+    ]);
+
+    expect(hits).toEqual([
+      'features/injected.ts:2 in load: return moneyString(item.unitCost) ?? "0.00"; [nullable zero]',
     ]);
   });
 
