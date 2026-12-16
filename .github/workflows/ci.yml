@@ -35,6 +35,7 @@ jobs:
       android: ${{ steps.filter.outputs.android || steps.force.outputs.android }}
       api: ${{ steps.filter.outputs.api || steps.force.outputs.api }}
       graphql: ${{ steps.filter.outputs.graphql || steps.force.outputs.graphql }}
+      infra: ${{ steps.filter.outputs.infra || steps.force.outputs.infra }}
       nix: ${{ steps.filter.outputs.nix || steps.force.outputs.nix }}
     steps:
       - uses: dorny/paths-filter@v4
@@ -109,6 +110,10 @@ jobs:
               - '!**/*.md'
               - '!**/*.mdx'
               - '!LICENSE'
+            infra:
+              - 'infra/**'
+              - 'apps/web/index.html'
+              - '.github/workflows/ci.yml'
             nix:
               - 'flake.nix'
               - 'flake.lock'
@@ -135,6 +140,7 @@ jobs:
             echo "android=true"
             echo "api=true"
             echo "graphql=true"
+            echo "infra=true"
             echo "nix=true"
           } >> "$GITHUB_OUTPUT"
 
@@ -301,6 +307,78 @@ jobs:
         run: pnpm --filter @tokojojo/api schema:check
       - run: pnpm --filter @tokojojo/graphql check
 
+  infra:
+    name: infra
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.13.1
+      - name: Check Caddy CSP script hash
+        run: node infra/check-csp-hash.mjs
+      - name: Prepare podman tooling
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          if ! command -v podman-compose >/dev/null 2>&1 || ! podman-compose --version 2>&1 | grep -q '1\.6\.0'; then
+            if ! python3 -m venv /tmp/podman-compose-venv; then
+              sudo apt-get update
+              sudo apt-get install -y python3-venv
+              python3 -m venv /tmp/podman-compose-venv
+            fi
+            /tmp/podman-compose-venv/bin/pip install --disable-pip-version-check podman-compose==1.6.0
+            echo "/tmp/podman-compose-venv/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Validate Caddyfile (defaults)
+        run: |
+          podman run --rm --security-opt label=disable \
+            -v "$PWD/infra:/srv/infra:ro" \
+            caddy:2.11.9-alpine \
+            caddy validate --config /srv/infra/Caddyfile --adapter caddyfile
+      - name: Validate Caddyfile (prod-like trusted proxies)
+        env:
+          SITE_ADDRESS: https://dashboard.example.com
+          API_UPSTREAM: api:3000
+          TRUSTED_PROXY_CIDRS: "172.31.0.0/24 10.0.0.0/8"
+        run: |
+          podman run --rm --security-opt label=disable \
+            -e SITE_ADDRESS -e API_UPSTREAM -e TRUSTED_PROXY_CIDRS \
+            -v "$PWD/infra:/srv/infra:ro" \
+            caddy:2.11.9-alpine \
+            caddy validate --config /srv/infra/Caddyfile --adapter caddyfile
+      - name: Verify prod compose rejects missing secrets
+        run: |
+          if output="$(podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config 2>&1)"; then
+            echo "expected compose config to fail without required secrets"
+            printf '%s\n' "$output"
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          if ! printf '%s\n' "$output" | grep -q "required variable"; then
+            echo "compose config failed for an unexpected reason"
+            exit 1
+          fi
+      - name: Verify prod compose accepts dummy secrets
+        env:
+          API_IMAGE: ci-placeholder-api:latest
+          DATABASE_URL: postgresql://tokojojo:ci-placeholder@postgres:5432/tokojojo
+          PASSWORD_PEPPER: ci-placeholder-pepper
+          PASETO_ACTIVE_KID: ci-placeholder-kid
+          PASETO_ACTIVE_PRIVATE_KEY: ci-placeholder-private-key
+          PASETO_ACTIVE_PUBLIC_KEY: ci-placeholder-public-key
+          POSTGRES_PASSWORD: ci-placeholder-password
+          CLOUDFLARE_TUNNEL_TOKEN: ci-placeholder-token
+        run: |
+          podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config >/dev/null
+
   nix:
     name: nix
     needs: changes
@@ -325,7 +403,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [changes, web, rust, android, api, graphql, nix]
+    needs: [changes, web, rust, android, api, graphql, infra, nix]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -338,6 +416,7 @@ jobs:
           echo "android=${{ needs.android.result }}"
           echo "api=${{ needs.api.result }}"
           echo "graphql=${{ needs.graphql.result }}"
+          echo "infra=${{ needs.infra.result }}"
           echo "nix=${{ needs.nix.result }}"
           for result in \
             "${{ needs.changes.result }}" \
@@ -346,6 +425,7 @@ jobs:
             "${{ needs.android.result }}" \
             "${{ needs.api.result }}" \
             "${{ needs.graphql.result }}" \
+            "${{ needs.infra.result }}" \
             "${{ needs.nix.result }}"; do
             if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
               exit 1
