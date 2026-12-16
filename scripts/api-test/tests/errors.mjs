@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeClient, errorCode, errorMessage } from "../lib/graphql.mjs";
+import { classifyNotFoundProductResult } from "../lib/validation.mjs";
 
 export async function runErrorChecks(ctx) {
   const { baseUrl, rec, clients, root, runId, mutationsEnabled } = ctx;
@@ -83,29 +84,15 @@ export async function runErrorChecks(ctx) {
         "query($id:ID!){product(id:$id){id}}",
         { id: crypto.randomUUID() },
       );
-      const code = errorCode(result);
-      const product = result.body.data?.product;
-      const hasErrors =
-        Array.isArray(result.body.errors) && result.body.errors.length > 0;
-      if (code === "NOT_FOUND" && product == null) {
-        rec.pass("errors.NOT_FOUND", "errors", "unknown product id", start);
+      const check = classifyNotFoundProductResult(result);
+      if (check.outcome === "pass") {
+        rec.pass("errors.NOT_FOUND", "errors", check.detail, start);
         ctx.errorReached.add("NOT_FOUND");
-      } else if (!hasErrors && product == null) {
-        rec.na(
-          "errors.NOT_FOUND",
-          "errors",
-          "API returns null for a missing product (no NOT_FOUND code)",
-          "web",
-        );
-        reasons.NOT_FOUND =
-          "API returns null for a missing product (no NOT_FOUND code)";
+      } else if (check.outcome === "na") {
+        rec.na("errors.NOT_FOUND", "errors", check.detail, "web");
+        reasons.NOT_FOUND = check.detail;
       } else {
-        throw Object.assign(
-          new Error(
-            `expected NOT_FOUND with null product or uncoded null product, got code=${code} product=${JSON.stringify(product)}`,
-          ),
-          { result },
-        );
+        throw Object.assign(new Error(check.detail), { result });
       }
     } catch (error) {
       rec.fail(
@@ -187,8 +174,7 @@ export async function runErrorChecks(ctx) {
         },
       );
       const code = errorCode(result);
-      if (!["INVALID_SIGNATURE", "INVALID_NONCE"].includes(code))
-        throw new Error(`got ${code}`);
+      if (code !== "INVALID_SIGNATURE") throw new Error(`got ${code}`);
       return `native proof rejected (${code})`;
     });
   }

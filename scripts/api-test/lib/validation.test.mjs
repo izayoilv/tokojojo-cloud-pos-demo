@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyUnitCostZeroResult } from "./validation.mjs";
+import {
+  classifyNotFoundProductResult,
+  classifyUnitCostZeroResult,
+} from "./validation.mjs";
 
 test("unitCost zero check passes when API returns VALIDATION_FAILED", () => {
   const outcome = classifyUnitCostZeroResult({
@@ -38,4 +41,43 @@ test("unitCost zero check fails when the error has no code", () => {
 
   assert.equal(outcome.outcome, "fail");
   assert.match(outcome.detail, /boom/);
+});
+
+test("NOT_FOUND check is NOT APPLICABLE only for a clean HTTP 200 null product", () => {
+  const outcome = classifyNotFoundProductResult({
+    status: 200,
+    body: { data: { product: null } },
+  });
+
+  assert.equal(outcome.outcome, "na");
+  assert.match(outcome.detail, /returns null for a missing product/);
+});
+
+test("NOT_FOUND check passes when the API returns the NOT_FOUND code", () => {
+  const outcome = classifyNotFoundProductResult({
+    status: 200,
+    body: {
+      data: null,
+      errors: [
+        {
+          message: "Produk tidak ditemukan.",
+          extensions: { code: "NOT_FOUND" },
+        },
+      ],
+    },
+  });
+
+  assert.equal(outcome.outcome, "pass");
+});
+
+test("NOT_FOUND check fails on HTTP 500, HTML, or empty errors without data", () => {
+  for (const result of [
+    { status: 500, body: { data: { product: null } } },
+    { status: 200, body: { raw: "<html>proxy</html>" } },
+    { status: 200, body: { errors: [] } },
+    { status: 200, body: { data: {}, errors: [] } },
+  ]) {
+    const outcome = classifyNotFoundProductResult(result);
+    assert.equal(outcome.outcome, "fail", JSON.stringify(result));
+  }
 });
