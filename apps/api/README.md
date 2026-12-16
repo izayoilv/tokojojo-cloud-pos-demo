@@ -188,13 +188,15 @@ unless `SEED_ALLOW=1` is set.
 ### Fresh database
 
 The core schema ships as migrations `0000`–`0004`. Phase 2 auth/device/offline
-adds `0005`, store/receipt settings and auth nonces add `0006`,
-credential-version token columns add `0007_credential_version_tokens`, and stock
-request idempotency adds `0008_stock_request_idempotency`, stock metadata adds
-`0009_stock_metadata`, and the sale replay fingerprint adds
-`0010_sale_replay_fingerprint`. They are intended for a new database. A pre-merge
-dev database that applied the earlier incremental chain must be reset with the
-compose `down -v` flow before `pnpm db:migrate`.
+adds `0005_phase2_auth_offline`, store/receipt settings and auth nonces add
+`0006_store_settings_auth_nonces`, credential-version token columns add
+`0007_credential_version_tokens`, stock request idempotency adds
+`0008_stock_request_idempotency`, stock metadata adds `0009_stock_metadata`,
+the sale replay fingerprint adds `0010_sale_replay_fingerprint`, sale return
+replay keys add `0011_typical_paper_doll`, and non-stock write request
+idempotency adds `0012_write_request_idempotency`. They are intended for a new
+database. A pre-merge dev database that applied the earlier incremental chain
+must be reset with the compose `down -v` flow before `pnpm db:migrate`.
 
 Tests expect the migrations to be applied. To replay from scratch on the
 disposable local compose database:
