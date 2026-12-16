@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { classifyUnitCostZeroResult } from "./validation.mjs";
+
+test("unitCost zero check passes when API returns VALIDATION_FAILED", () => {
+  const outcome = classifyUnitCostZeroResult({
+    status: 200,
+    body: {
+      errors: [
+        {
+          message: "unitCost harus rupiah bulat lebih dari 0.",
+          extensions: { code: "VALIDATION_FAILED" },
+        },
+      ],
+    },
+  });
+
+  assert.equal(outcome.outcome, "pass");
+  assert.equal(outcome.detail, "unitCost 0 rejected");
+});
+
+test("unitCost zero check is NOT APPLICABLE when API accepts zero without error", () => {
+  const outcome = classifyUnitCostZeroResult({
+    status: 200,
+    body: { data: { createPurchase: { id: "purchase-id" } } },
+  });
+
+  assert.equal(outcome.outcome, "na");
+  assert.match(outcome.detail, /#78/);
+});
+
+test("unitCost zero check fails when the error has no code", () => {
+  const outcome = classifyUnitCostZeroResult({
+    status: 500,
+    body: { errors: [{ message: "boom" }] },
+  });
+
+  assert.equal(outcome.outcome, "fail");
+  assert.match(outcome.detail, /boom/);
+});

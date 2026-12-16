@@ -1,5 +1,6 @@
 import { errorCode, errorMessage } from "../lib/graphql.mjs";
 import { webLogin } from "../lib/auth.mjs";
+import { classifyUnitCostZeroResult } from "../lib/validation.mjs";
 
 const TYPENAME = " { __typename }";
 
@@ -367,28 +368,18 @@ export async function runWebFlow(ctx) {
           },
         },
       );
-      const code = errorCode(result);
-      if (code === "VALIDATION_FAILED") {
+      const check = classifyUnitCostZeroResult(result);
+      if (check.outcome === "pass") {
         rec.pass(
           "validation.unitCost-zero",
           "validation",
-          "unitCost 0 rejected",
+          check.detail,
           validationStart,
         );
-      } else if (!result.body.errors && result.body.data?.createPurchase) {
-        rec.na(
-          "validation.unitCost-zero",
-          "validation",
-          "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); see #78 (owner decision: reject zero unitCost)",
-          "web",
-        );
+      } else if (check.outcome === "na") {
+        rec.na("validation.unitCost-zero", "validation", check.detail, "web");
       } else {
-        throw Object.assign(
-          new Error(
-            `unexpected zero-price response: ${errorMessage(result) || code || result.status}`,
-          ),
-          { result },
-        );
+        throw Object.assign(new Error(check.detail), { result });
       }
     } catch (error) {
       rec.fail(
