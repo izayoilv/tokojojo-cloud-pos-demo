@@ -208,6 +208,7 @@ export function DashboardPage() {
   const canSales = () => can(role(), "sales:read");
   const canSeeProfit = () => can(role(), "finance:read");
   const canEditProducts = () => role() === "OWNER" || role() === "ADMIN";
+  const isCashier = () => role() === "CASHIER";
 
   const refresh = () => {
     void summaryQuery.refetch();
@@ -305,7 +306,7 @@ export function DashboardPage() {
             >
               <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <KpiCard
-                  label="Penjualan"
+                  label={isCashier() ? "Penjualan shift saya" : "Penjualan"}
                   value={formatCompactRupiah(data()?.salesTotal ?? 0)}
                   foot={`${salesCount()} transaksi`}
                 />
@@ -378,7 +379,11 @@ export function DashboardPage() {
               <Show when={canSales()}>
                 <Panel>
                   <PanelHeader
-                    title="Tren penjualan"
+                    title={
+                      isCashier()
+                        ? "Tren penjualan shift saya"
+                        : "Tren penjualan"
+                    }
                     description={ranges.find((r) => r.value === range())?.label}
                     actions={
                       <Show when={canSeeProfit()}>

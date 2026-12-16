@@ -215,6 +215,20 @@ describe("dashboard section isolation", () => {
     expect(root.textContent).toContain("53,3% dari penjualan");
   });
 
+  it("labels CASHIER dashboard sales metrics as own-shift", async () => {
+    mocks.role = "CASHIER";
+    mocks.summary.mockResolvedValue(summary());
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Penjualan shift saya");
+    expect(root.textContent).toContain("Tren penjualan shift saya");
+  });
+
   it("does not fire payables for a CASHIER", async () => {
     mocks.role = "CASHIER";
     mocks.summary.mockResolvedValue(summary());
