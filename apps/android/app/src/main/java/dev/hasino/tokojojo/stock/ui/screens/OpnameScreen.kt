@@ -36,6 +36,10 @@ import androidx.compose.ui.window.Dialog
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Opname
 import dev.hasino.tokojojo.stock.data.OpnameItem
+import dev.hasino.tokojojo.stock.data.StockDraftOperation
+import dev.hasino.tokojojo.stock.data.formatQuantity
+import dev.hasino.tokojojo.stock.data.isReviewPending
+import dev.hasino.tokojojo.stock.data.parseQuantity
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -52,11 +56,15 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 @Composable
 fun OpnameScreen(
     state: StockUiState,
     onCreate: (Location, List<OpnameItem>) -> Boolean,
+    onResendDraft: (String) -> Unit,
+    onEditDraft: (String) -> Unit,
+    onDiscardDraft: (String) -> Unit,
 ) {
     val colors = LocalTokoColors.current
     var showCreate by remember { mutableStateOf(false) }
@@ -81,10 +89,17 @@ fun OpnameScreen(
     ) {
         InfoBanner(
             title = "Opname",
-            body = "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web.",
+            body = "Hitung stok fisik lalu kirim untuk persetujuan OWNER/ADMIN di Admin Web. Item opname terkunci setelah dikirim.",
             tone = dev.hasino.tokojojo.stock.ui.components.BannerTone.INFO,
         )
-        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true })
+        DraftActions(
+            operation = StockDraftOperation.OPNAME_CREATE,
+            drafts = state.drafts,
+            onResend = onResendDraft,
+            onEdit = onEditDraft,
+            onDiscard = onDiscardDraft,
+        )
+        PrimaryButton(text = "Buat Opname", onClick = { showCreate = true }, enabled = state.canWriteStock)
         Text("Sesi opname", color = colors.ink, fontFamily = PlusJakarta, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (state.opnames.isEmpty()) {
             TokoCard { EmptyState(title = "Belum ada opname", body = "Buat sesi hitung fisik pertama.") }
@@ -108,26 +123,18 @@ private fun OpnameRow(opname: Opname) {
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
+                val badge =
+                    when {
+                        opname.status == "APPROVED" -> "DISETUJUI" to (colors.success to colors.successSoft)
+                        opname.status == "REJECTED" -> "DITOLAK" to (colors.danger to colors.dangerSoft)
+                        opname.isReviewPending -> "MENUNGGU REVIEW" to (colors.warning to colors.warningSoft)
+                        opname.status == "PENDING" -> "DRAFT" to (colors.inkMuted to colors.subtle)
+                        else -> opname.status to (colors.warning to colors.warningSoft)
+                    }
                 TextBadge(
-                    label =
-                        when (opname.status) {
-                            "PENDING_REVIEW" -> "PENDING"
-                            "APPROVED" -> "DISETUJUI"
-                            "REJECTED" -> "DITOLAK"
-                            else -> opname.status
-                        },
-                    foreground =
-                        when (opname.status) {
-                            "APPROVED" -> colors.success
-                            "REJECTED" -> colors.danger
-                            else -> colors.warning
-                        },
-                    background =
-                        when (opname.status) {
-                            "APPROVED" -> colors.successSoft
-                            "REJECTED" -> colors.dangerSoft
-                            else -> colors.warningSoft
-                        },
+                    label = badge.first,
+                    foreground = badge.second.first,
+                    background = badge.second.second,
                 )
             }
             Text(
@@ -163,7 +170,7 @@ private fun OpnameCreateDialog(
     var items by remember { mutableStateOf(emptyList<OpnameItem>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val product = state.products.firstOrNull { it.id == productId }
-    val systemQty = product?.let { stockAt(it, location) } ?: 0
+    val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
 
     fun addItem() {
         val selected =
@@ -171,9 +178,9 @@ private fun OpnameCreateDialog(
                 error = "Pilih produk terlebih dahulu."
                 return
             }
-        val physical = physicalText.toIntOrNull()
-        if (physical == null || physical < 0) {
-            error = "Jumlah fisik harus angka bulat nol atau lebih."
+        val physical = parseQuantity(physicalText, allowZero = true)
+        if (physical == null) {
+            error = "Jumlah fisik harus angka nol atau lebih dengan maksimal 3 desimal."
             return
         }
         items =
@@ -255,7 +262,7 @@ private fun OpnameCreateDialog(
                     }
                 }
                 Text(
-                    "Stok sistem: $systemQty ${product?.baseUnit?.name.orEmpty()}",
+                    "Stok sistem: ${formatQuantity(systemQty)} ${product?.baseUnit?.name.orEmpty()}",
                     color = colors.inkMuted,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -265,14 +272,14 @@ private fun OpnameCreateDialog(
                 OutlinedTextField(
                     value = physicalText,
                     onValueChange = {
-                        physicalText = it.filter(Char::isDigit)
+                        physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' }
                         error = null
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     placeholder = { Text("0", fontSize = 14.sp) },
                     shape = RoundedCornerShape(Dimens.radiusSm),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = tokoFieldColors(),
                 )
                 SecondaryButton(
@@ -287,7 +294,9 @@ private fun OpnameCreateDialog(
                             val diff = item.physicalQty - item.systemQty
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "${itemProduct?.name ?: item.productId} · sistem ${item.systemQty} · fisik ${item.physicalQty} ($diff)",
+                                    "${itemProduct?.name ?: item.productId} · sistem ${formatQuantity(
+                                        item.systemQty,
+                                    )} · fisik ${formatQuantity(item.physicalQty)} (${formatQuantity(diff)})",
                                     color = colors.inkSecondary,
                                     fontFamily = PlusJakarta,
                                     fontSize = 14.sp,
@@ -328,6 +337,7 @@ private fun OpnameCreateDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        enabled = state.canWriteStock,
                     )
                 }
             }

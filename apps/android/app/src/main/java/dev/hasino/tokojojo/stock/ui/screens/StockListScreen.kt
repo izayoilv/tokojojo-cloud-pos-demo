@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.Location
+import dev.hasino.tokojojo.stock.data.catalogCountLabel
 import dev.hasino.tokojojo.stock.data.filterStockProducts
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
@@ -61,6 +62,7 @@ fun StockListScreen(
             statusFilter = statusFilter,
             location = locationFilter,
         )
+    val filteredLocally = query.isNotBlank() || statusFilter != "SEMUA" || locationFilter != Location.WAREHOUSE
 
     Column(modifier = Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -114,7 +116,12 @@ fun StockListScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${products.size} produk",
+                text =
+                    catalogCountLabel(
+                        loaded = state.products.size,
+                        total = state.catalogTotal ?: state.products.size,
+                        filteredLocally = filteredLocally,
+                    ),
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,

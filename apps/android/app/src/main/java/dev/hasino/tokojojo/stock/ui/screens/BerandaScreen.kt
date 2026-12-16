@@ -28,13 +28,16 @@ import androidx.compose.ui.unit.sp
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
+import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockStatus
 import dev.hasino.tokojojo.stock.data.formatCompactRupiah
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
-import dev.hasino.tokojojo.stock.data.inventoryValue
-import dev.hasino.tokojojo.stock.data.lowStockProducts
+import dev.hasino.tokojojo.stock.data.isReviewPending
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.data.stockStatus
+import dev.hasino.tokojojo.stock.data.toRupiahLong
+import dev.hasino.tokojojo.stock.data.toUiProduct
 import dev.hasino.tokojojo.stock.ui.StockUiState
 import dev.hasino.tokojojo.stock.ui.components.ApprovalBanner
 import dev.hasino.tokojojo.stock.ui.components.BannerTone
@@ -62,9 +65,13 @@ fun BerandaScreen(
     onRefresh: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
-    val lowStock = lowStockProducts(state.products)
+    val lowStock = state.lowStock.map { it.product.toUiProduct() }.distinctBy { it.id }
     val priority = lowStock.take(3)
-    val stockValue = inventoryValue(state.products)
+    val stockValue = state.stockSummary?.totalValue
+    val draftAttention =
+        state.drafts.count {
+            it.state == StockDraftState.UNKNOWN_OUTCOME || it.state == StockDraftState.REJECTED
+        }
 
     if (state.loading && state.products.isEmpty()) {
         BerandaSkeleton()
@@ -93,6 +100,15 @@ fun BerandaScreen(
                         tone = if (state.connection == ConnectionState.ERROR) BannerTone.DANGER else BannerTone.WARNING,
                         actionLabel = "Coba lagi",
                         onAction = onRefresh,
+                    )
+                }
+            }
+            if (draftAttention > 0) {
+                item {
+                    InfoBanner(
+                        title = "Draft perlu perhatian",
+                        body = "$draftAttention draft menunggu kirim ulang atau edit. Buka layar operasinya.",
+                        tone = BannerTone.WARNING,
                     )
                 }
             }
@@ -126,7 +142,7 @@ fun BerandaScreen(
                         )
                         StatCard(
                             label = "Nilai stok",
-                            value = stockValue?.let { formatCompactRupiah(it) } ?: "—",
+                            value = stockValue?.let { formatCompactRupiah(it.toRupiahLong()) } ?: "—",
                             hint = if (stockValue == null) "Tidak tersedia" else "Gudang + area toko",
                             accent = colors.primary,
                             modifier = Modifier.weight(1f).padding(top = 8.dp),
@@ -186,7 +202,7 @@ fun BerandaScreen(
                 }
             }
 
-            item { ApprovalBanner(count = state.adjustments.count { it.status == "PENDING_REVIEW" }) }
+            item { ApprovalBanner(count = state.adjustments.count { it.isReviewPending }) }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,6 +240,15 @@ fun BerandaScreen(
                                             fontFamily = PlusJakarta,
                                             fontSize = 14.sp,
                                         )
+                                        receipt.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                                            Text(
+                                                text = notes,
+                                                color = colors.inkMuted,
+                                                fontFamily = PlusJakarta,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = formatRupiah(receipt.total),
@@ -303,13 +328,13 @@ private fun PriorityRow(
                 maxLines = 1,
             )
             Text(
-                "Gudang ${stockAt(product, Location.WAREHOUSE)} · Toko ${stockAt(product, Location.STORE)}",
+                "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))} · Toko ${formatQuantity(stockAt(product, Location.STORE))}",
                 color = colors.inkMuted,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
             )
         }
-        StatusBadge(stockStatus(product))
+        StatusBadge(product.serverStatus ?: stockStatus(product))
     }
 }
 

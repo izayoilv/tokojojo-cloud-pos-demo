@@ -1,5 +1,7 @@
 package dev.hasino.tokojojo.stock.data
 
+import java.math.BigDecimal
+
 enum class Location(
     val label: String,
 ) {
@@ -39,7 +41,7 @@ enum class DeviceStatus {
 data class ProductUnit(
     val id: String,
     val name: String,
-    val conversionQty: Int,
+    val conversionQty: BigDecimal,
     val sellingPrice: Long,
     val barcode: String,
 )
@@ -53,20 +55,22 @@ data class Product(
     val units: List<ProductUnit>,
     val cost: Long?,
     val price: Long,
-    val warehouseStock: Int,
-    val storeStock: Int,
-    val minWarehouse: Int,
-    val minStore: Int,
+    val warehouseStock: BigDecimal,
+    val storeStock: BigDecimal,
+    val minWarehouse: BigDecimal,
+    val minStore: BigDecimal,
+    val isNegative: Boolean = false,
+    val serverStatus: StockStatus? = null,
 ) {
     val baseUnit: ProductUnit
-        get() = units.first { it.conversionQty == 1 }
+        get() = units.firstOrNull { it.conversionQty.compareTo(BigDecimal.ONE) == 0 } ?: units.first()
 }
 
 data class StockMovement(
     val time: String,
     val type: String,
     val location: Location,
-    val quantity: Int,
+    val quantity: BigDecimal,
     val reference: String,
 )
 
@@ -79,8 +83,10 @@ data class Supplier(
 data class ReceiveLine(
     val productId: String,
     val unitId: String,
-    val quantity: Int,
+    val quantity: BigDecimal,
     val unitCost: Long,
+    /** Raw input text; null means show the numeric value. Empty means unknown. */
+    val unitCostText: String? = null,
 )
 
 data class ReceiveDraft(
@@ -90,15 +96,6 @@ data class ReceiveDraft(
     val lines: List<ReceiveLine>,
 )
 
-data class PendingReceipt(
-    val receiptId: String,
-    val supplierName: String,
-    val reference: String,
-    val notes: String,
-    val lines: List<ReceiveLine>,
-    val time: String,
-)
-
 data class Receipt(
     val id: String,
     val number: String,
@@ -106,7 +103,7 @@ data class Receipt(
     val time: String,
     val total: Long,
     val status: String,
-    val queued: Boolean = false,
+    val notes: String? = null,
 )
 
 data class Adjustment(
@@ -114,17 +111,19 @@ data class Adjustment(
     val productId: String,
     val productName: String,
     val location: Location,
-    val systemQty: Int,
-    val physicalQty: Int,
+    val systemQty: BigDecimal,
+    val physicalQty: BigDecimal,
     val reason: String,
     val time: String,
-    val status: String = "PENDING_REVIEW",
+    val status: String = "PENDING",
+    val submittedAt: String? = null,
+    val number: String = "",
 )
 
 data class TransferLine(
     val productId: String,
     val unitId: String,
-    val quantity: Int,
+    val quantity: BigDecimal,
 )
 
 data class Transfer(
@@ -140,8 +139,9 @@ data class Transfer(
 
 data class OpnameItem(
     val productId: String,
-    val systemQty: Int,
-    val physicalQty: Int,
+    val systemQty: BigDecimal,
+    val physicalQty: BigDecimal,
+    val productName: String = "",
 )
 
 data class Opname(
@@ -152,7 +152,15 @@ data class Opname(
     val createdBy: String,
     val time: String,
     val items: List<OpnameItem>,
+    val reason: String? = null,
+    val submittedAt: String? = null,
 )
+
+val Opname.isReviewPending: Boolean
+    get() = status == "PENDING" && submittedAt != null
+
+val Adjustment.isReviewPending: Boolean
+    get() = status == "PENDING" && submittedAt != null
 
 data class UserSession(
     val name: String,

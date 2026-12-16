@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,8 +79,7 @@ fun TokoJojoApp(viewModel: StockViewModel) {
             state.device.status != DeviceStatus.APPROVED -> {
                 DevicePendingScreen(
                     state = state,
-                    onRetry = viewModel::refresh,
-                    onDemoApprove = { viewModel.setDeviceStatus(DeviceStatus.APPROVED) },
+                    onRetry = viewModel::retryPendingDeviceApproval,
                     onLogout = viewModel::logout,
                 )
             }
@@ -126,9 +127,33 @@ private fun MainShell(
         viewModel.setConnection(next)
     }
 
+    if (state.logoutPrompt) {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelLogoutConfirmation,
+            title = { Text("Keluar dari aplikasi?") },
+            text = { Text("Draft stok yang belum selesai dapat disimpan untuk pengguna dan perangkat ini, atau dihapus.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmLogout(keepDrafts = true) }) {
+                    Text("Simpan draft")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = viewModel::cancelLogoutConfirmation) {
+                        Text("Batal")
+                    }
+                    TextButton(onClick = { viewModel.confirmLogout(keepDrafts = false) }) {
+                        Text("Hapus draft")
+                    }
+                }
+            },
+        )
+    }
+
     if (scannerOpen) {
         ScannerDialog(
             products = state.products,
+            onLookup = viewModel::lookupBarcode,
             onDismiss = { scannerOpen = false },
             onProductPicked = { match ->
                 scannerOpen = false
@@ -214,9 +239,13 @@ private fun MainShell(
                         entry<ReceiveKey> {
                             ReceiveScreen(
                                 state = state,
+                                onLookup = viewModel::lookupBarcode,
                                 onSubmit = viewModel::submitReceipt,
                                 onSaveDraft = viewModel::saveReceiveDraft,
                                 onClearDraft = viewModel::clearReceiveDraft,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<MoreKey> {
@@ -228,19 +257,19 @@ private fun MainShell(
                                 onScannerVibrate = viewModel::setScannerVibrate,
                                 onDefaultLocation = viewModel::setDefaultLocation,
                                 onBiometric = viewModel::setBiometricEnabled,
-                                onConnection = viewModel::setConnection,
-                                onDeviceStatus = viewModel::setDeviceStatus,
                                 onRefresh = viewModel::refresh,
                                 onTransfers = { backStack.add(TransferKey) },
                                 onOpname = { backStack.add(OpnameKey) },
-                                onLogout = viewModel::logout,
+                                onLogout = viewModel::requestLogout,
                             )
                         }
                         entry<StockDetailKey> { key ->
+                            LaunchedEffect(key.productId) { viewModel.loadProductDetail(key.productId) }
                             val product = state.products.firstOrNull { it.id == key.productId }
                             StockDetailScreen(
                                 product = product,
                                 movements = state.movements[key.productId].orEmpty(),
+                                stockSummary = state.stockSummary,
                                 onReceive = { goTopLevel(ReceiveKey) },
                                 onAdjust = { productId -> backStack.add(AdjustKey(productId)) },
                             )
@@ -248,8 +277,12 @@ private fun MainShell(
                         entry<AdjustKey> { key ->
                             AdjustScreen(
                                 state = state,
+                                onLookup = viewModel::lookupBarcode,
                                 initialProductId = key.productId,
                                 onSubmit = viewModel::submitAdjustment,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<TransferKey> {
@@ -257,12 +290,19 @@ private fun MainShell(
                                 state = state,
                                 onCreate = viewModel::createTransfer,
                                 onComplete = viewModel::completeTransfer,
+                                onCancel = viewModel::cancelTransfer,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                         entry<OpnameKey> {
                             OpnameScreen(
                                 state = state,
                                 onCreate = viewModel::createOpname,
+                                onResendDraft = viewModel::resendDraft,
+                                onEditDraft = viewModel::editRejectedDraft,
+                                onDiscardDraft = viewModel::discardDraft,
                             )
                         }
                     },

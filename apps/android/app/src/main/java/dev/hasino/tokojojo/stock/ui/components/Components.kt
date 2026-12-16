@@ -60,6 +60,7 @@ import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.Location
 import dev.hasino.tokojojo.stock.data.Product
 import dev.hasino.tokojojo.stock.data.StockStatus
+import dev.hasino.tokojojo.stock.data.formatQuantity
 import dev.hasino.tokojojo.stock.data.formatRupiah
 import dev.hasino.tokojojo.stock.data.stockAt
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
@@ -71,6 +72,7 @@ import dev.hasino.tokojojo.stock.ui.theme.Dimens
 import dev.hasino.tokojojo.stock.ui.theme.IbmPlexMono
 import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
+import java.math.BigDecimal
 
 data class BottomDestination(
     val key: NavKey,
@@ -700,13 +702,13 @@ fun StockRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    "Gudang ${stockAt(product, Location.WAREHOUSE)}",
+                    "Gudang ${formatQuantity(stockAt(product, Location.WAREHOUSE))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
                 )
                 Text(
-                    "Toko ${stockAt(product, Location.STORE)}",
+                    "Toko ${formatQuantity(stockAt(product, Location.STORE))}",
                     color = colors.inkSecondary,
                     fontFamily = PlusJakarta,
                     fontSize = 14.sp,
@@ -715,7 +717,7 @@ fun StockRow(
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             StatusBadge(
-                dev.hasino.tokojojo.stock.data
+                product.serverStatus ?: dev.hasino.tokojojo.stock.data
                     .stockStatus(product),
             )
             Icon(TokoIcons.Rounded.ChevronRight, contentDescription = null, tint = colors.inkMuted, modifier = Modifier.size(20.dp))
@@ -728,7 +730,7 @@ fun MovementRow(
     time: String,
     type: String,
     location: Location,
-    quantity: Int,
+    quantity: java.math.BigDecimal,
     reference: String,
 ) {
     val colors = LocalTokoColors.current
@@ -741,12 +743,21 @@ fun MovementRow(
             modifier =
                 Modifier
                     .size(34.dp)
-                    .background(if (quantity >= 0) colors.successSoft else colors.dangerSoft, RoundedCornerShape(Dimens.radiusSm)),
+                    .background(
+                        if (quantity >=
+                            java.math.BigDecimal.ZERO
+                        ) {
+                            colors.successSoft
+                        } else {
+                            colors.dangerSoft
+                        },
+                        RoundedCornerShape(Dimens.radiusSm),
+                    ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (quantity >= 0) "+" else "−",
-                color = if (quantity >= 0) colors.success else colors.danger,
+                text = if (quantity >= java.math.BigDecimal.ZERO) "+" else "−",
+                color = if (quantity >= java.math.BigDecimal.ZERO) colors.success else colors.danger,
                 fontFamily = PlusJakarta,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -769,8 +780,8 @@ fun MovementRow(
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = if (quantity >= 0) "+$quantity" else quantity.toString(),
-                color = if (quantity >= 0) colors.success else colors.danger,
+                text = if (quantity >= java.math.BigDecimal.ZERO) "+${formatQuantity(quantity)}" else formatQuantity(quantity),
+                color = if (quantity >= java.math.BigDecimal.ZERO) colors.success else colors.danger,
                 fontFamily = PlusJakarta,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -832,11 +843,12 @@ fun <T> SegmentedControl(
 
 @Composable
 fun QuantityStepper(
-    value: Int,
-    onValueChange: (Int) -> Unit,
+    value: BigDecimal,
+    onValueChange: (BigDecimal) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokoColors.current
+    val step = BigDecimal("0.5")
     Row(
         modifier =
             modifier
@@ -845,19 +857,21 @@ fun QuantityStepper(
                 .background(colors.surface, RoundedCornerShape(Dimens.radiusSm)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { onValueChange((value - 1).coerceAtLeast(0)) }) {
+        IconButton(onClick = { onValueChange((value - step).coerceAtLeast(step)) }) {
             Icon(TokoIcons.Rounded.Remove, contentDescription = "Kurangi", tint = colors.inkSecondary)
         }
         Text(
-            text = value.toString(),
+            text =
+                dev.hasino.tokojojo.stock.data
+                    .formatQuantity(value),
             color = colors.ink,
             fontFamily = PlusJakarta,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(40.dp),
+            modifier = Modifier.width(68.dp),
         )
-        IconButton(onClick = { onValueChange(value + 1) }) {
+        IconButton(onClick = { onValueChange(value + step) }) {
             Icon(TokoIcons.Rounded.Add, contentDescription = "Tambah", tint = colors.primary)
         }
     }
