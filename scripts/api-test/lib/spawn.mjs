@@ -103,8 +103,20 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
         // An aborted `podman run` can still finish creating the container after
         // its CLI process is killed, so retry until both resources are gone.
         for (let attempt = 0; attempt < 50; attempt += 1) {
-          await run("podman", ["rm", "-f", container]).catch(() => {});
-          await run("podman", ["volume", "rm", volume]).catch(() => {});
+          try {
+            await run("podman", ["rm", "-f", container]);
+          } catch (error) {
+            console.error(
+              `Cleanup podman rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+          try {
+            await run("podman", ["volume", "rm", volume]);
+          } catch (error) {
+            console.error(
+              `Cleanup podman volume rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
           const containerExists = await run("podman", [
             "container",
             "exists",
@@ -125,7 +137,7 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
     }
     return cleanupPromise;
   };
-  onCleanupReady?.(cleanup);
+  onCleanupReady?.(cleanup, { container, volume });
   const runStartup = (command, args, options = {}) =>
     run(command, args, { ...options, signal });
 

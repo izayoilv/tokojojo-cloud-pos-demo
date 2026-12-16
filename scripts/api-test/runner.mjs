@@ -68,6 +68,7 @@ const runId = newRunId("showcase");
 const abortController = new AbortController();
 let spawned = null;
 let spawnedCleanup = null;
+let spawnedResources = null;
 let startPromise = null;
 let cleanupPromise = null;
 let exitCode = 1;
@@ -79,11 +80,42 @@ function cleanupAll() {
   return cleanupPromise;
 }
 
+function remainingResourceCommands() {
+  const container = spawned?.container ?? spawnedResources?.container;
+  const volume = spawned?.volume ?? spawnedResources?.volume;
+  const lines = [
+    "Forced exit; cleanup may still be running. Possible remaining resources:",
+  ];
+  if (container) {
+    lines.push(
+      `- container: ${container}`,
+      `  cleanup: podman rm -f ${container}`,
+    );
+  }
+  if (volume) {
+    lines.push(`- volume: ${volume}`, `  cleanup: podman volume rm ${volume}`);
+  }
+  if (!container && !volume) {
+    lines.push("- no podman container/volume recorded yet");
+  }
+  lines.push(
+    "- API process (if running): pgrep -af 'tsx src/server.ts'",
+    "  cleanup: pkill -f 'tsx src/server.ts'",
+  );
+  return lines.join("\n");
+}
+
 let signalHandled = false;
 let signalExitCode = null;
 let signalExitPromise = null;
 function handleSignal(signal, code) {
-  if (signalHandled) return;
+  if (signalHandled) {
+    console.error(
+      `Received second ${signal}; forcing exit with code ${code} without waiting for cleanup.`,
+    );
+    console.error(remainingResourceCommands());
+    process.exit(code);
+  }
   signalHandled = true;
   signalExitCode = code;
   console.error(
@@ -112,8 +144,9 @@ try {
       root,
       outDir,
       signal: abortController.signal,
-      onCleanupReady: (cleanup) => {
+      onCleanupReady: (cleanup, resources) => {
         spawnedCleanup = cleanup;
+        spawnedResources = resources;
       },
     });
     spawned = await startPromise;
