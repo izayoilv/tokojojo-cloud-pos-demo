@@ -60,7 +60,7 @@ export async function freePort() {
   });
 }
 
-async function run(command, args, options) {
+async function run(command, args, options = {}) {
   try {
     return await exec(command, args, {
       maxBuffer: 20 * 1024 * 1024,
@@ -100,19 +100,40 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
         try {
           log?.end();
         } catch {}
-        await run("podman", ["rm", "-f", container]).catch(() => {});
-        await run("podman", ["volume", "rm", volume]).catch(() => {});
+        // An aborted `podman run` can still finish creating the container after
+        // its CLI process is killed, so retry until both resources are gone.
+        for (let attempt = 0; attempt < 50; attempt += 1) {
+          await run("podman", ["rm", "-f", container]).catch(() => {});
+          await run("podman", ["volume", "rm", volume]).catch(() => {});
+          const containerExists = await run("podman", [
+            "container",
+            "exists",
+            container,
+          ])
+            .then(() => true)
+            .catch(() => false);
+          const volumeExists = await run("podman", ["volume", "exists", volume])
+            .then(() => true)
+            .catch(() => false);
+          if (!containerExists && !volumeExists) return;
+          await delay(200);
+        }
+        console.error(
+          `Cleanup could not remove podman container ${container} or volume ${volume}.`,
+        );
       })();
     }
     return cleanupPromise;
   };
   onCleanupReady?.(cleanup);
+  const runStartup = (command, args, options = {}) =>
+    run(command, args, { ...options, signal });
 
   try {
     signal?.throwIfAborted();
-    await run("podman", ["volume", "create", volume]);
+    await runStartup("podman", ["volume", "create", volume]);
     signal?.throwIfAborted();
-    await run("podman", [
+    await runStartup("podman", [
       "run",
       "-d",
       "--name",
@@ -133,7 +154,7 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
     let ready = false;
     for (let i = 0; i < 90; i += 1) {
       try {
-        await run("podman", [
+        await runStartup("podman", [
           "exec",
           container,
           "pg_isready",
@@ -145,7 +166,7 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
         // The image starts a temporary server for initdb, then restarts it.
         // Require two consecutive successful checks one second apart.
         await sleep(1000, undefined, { signal });
-        await run("podman", [
+        await runStartup("podman", [
           "exec",
           container,
           "pg_isready",
@@ -163,12 +184,12 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
     }
     signal?.throwIfAborted();
     if (!ready) throw new Error("PostgreSQL did not become ready");
-    await run("pnpm", ["--filter", "@tokojojo/api", "db:migrate"], {
+    await runStartup("pnpm", ["--filter", "@tokojojo/api", "db:migrate"], {
       cwd: root,
       env,
     });
     signal?.throwIfAborted();
-    await run("pnpm", ["--filter", "@tokojojo/api", "db:seed"], {
+    await runStartup("pnpm", ["--filter", "@tokojojo/api", "db:seed"], {
       cwd: root,
       env,
     });
@@ -191,7 +212,7 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
     for (let i = 0; i < 120; i += 1) {
       signal?.throwIfAborted();
       try {
-        const response = await fetch(`${baseUrl}/healthz`);
+        const response = await fetch(`${baseUrl}/healthz`, { signal });
         if (response.ok) {
           return {
             baseUrl,

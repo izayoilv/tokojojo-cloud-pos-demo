@@ -80,18 +80,26 @@ function cleanupAll() {
 }
 
 let signalHandled = false;
+let signalExitCode = null;
+let signalExitPromise = null;
 function handleSignal(signal, code) {
   if (signalHandled) return;
   signalHandled = true;
+  signalExitCode = code;
   console.error(
     `Received ${signal}; cleaning up spawned processes and podman resources...`,
   );
   abortController.abort(new Error(`Received ${signal}`));
-  void (async () => {
+  signalExitPromise = (async () => {
     if (startPromise) await startPromise.catch(() => {});
     await cleanupAll();
     process.exit(code);
-  })().catch(() => process.exit(code));
+  })().catch((error) => {
+    console.error(
+      `Cleanup failed after ${signal}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(code);
+  });
 }
 process.on("SIGINT", () => handleSignal("SIGINT", 130));
 process.on("SIGTERM", () => handleSignal("SIGTERM", 143));
@@ -256,27 +264,33 @@ try {
       ? 0
       : 1;
 } catch (error) {
-  console.error(`FATAL: ${error.message}`);
-  console.error(error.stack);
-  try {
-    const fallback = {
-      gitSha: "unknown",
-      branch: "unknown",
-      date: new Date().toISOString(),
-      profile: clientProfile,
-      baseUrl: baseUrlArg,
-      mutationsEnabled,
-      records: rec.records,
-      coverage: [],
-      roleMatrix: [],
-      errorCodes: [],
-      summary: rec.summary(),
-      outDir,
-    };
-    writeReports(outDir, fallback);
-  } catch {}
+  if (!signalHandled) {
+    console.error(`FATAL: ${error.message}`);
+    console.error(error.stack);
+    try {
+      const fallback = {
+        gitSha: "unknown",
+        branch: "unknown",
+        date: new Date().toISOString(),
+        profile: clientProfile,
+        baseUrl: baseUrlArg,
+        mutationsEnabled,
+        records: rec.records,
+        coverage: [],
+        roleMatrix: [],
+        errorCodes: [],
+        summary: rec.summary(),
+        outDir,
+      };
+      writeReports(outDir, fallback);
+    } catch {}
+  }
   exitCode = 1;
 } finally {
+  if (signalHandled) {
+    await signalExitPromise;
+    process.exit(signalExitCode ?? 1);
+  }
   await cleanupAll();
 }
 process.exit(exitCode);
