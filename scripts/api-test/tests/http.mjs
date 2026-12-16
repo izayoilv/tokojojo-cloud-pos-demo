@@ -125,7 +125,7 @@ export async function runHttpChecks(ctx) {
     const body = await response.json().catch(() => null);
     const code =
       body?.errors?.[0]?.extensions?.code ?? body?.error?.code ?? null;
-    // Observed API behavior: Yoga executes GET queries and returns
+    // Observed API behavior (#81): Yoga executes GET queries and returns
     // HTTP 200 {"data":{"__typename":"Query"}}. GET /graphql must be rejected
     // for this showcase contract, so 200 is never accepted; require an
     // explicit 400/405 rejection with an error code.
