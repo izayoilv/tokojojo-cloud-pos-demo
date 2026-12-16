@@ -139,6 +139,7 @@ pub(crate) fn enrollment_incomplete(data_dir: &Path) -> bool {
     enrollment_started_marker_path(data_dir).is_file() && !enrollment_marker_path(data_dir).exists()
 }
 
+#[derive(Debug)]
 pub struct EnrollmentReset {
     pub quarantine_dir: PathBuf,
 }
