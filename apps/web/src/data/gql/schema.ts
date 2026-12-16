@@ -12,6 +12,7 @@ export type Scalars = {
 
 export type AddPurchasePaymentInput = {
   amount: Scalars["String"]["input"];
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   paidAt?: InputMaybe<Scalars["DateTime"]["input"]>;
   paymentMethod: PaymentMethod;
   purchaseId: Scalars["ID"]["input"];
@@ -193,6 +194,7 @@ export type CloseShiftInput = {
 export type CreateCashFlowInput = {
   amount: Scalars["String"]["input"];
   category: CashFlowCategory;
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   notes?: InputMaybe<Scalars["String"]["input"]>;
   paymentMethod: PaymentMethod;
   type: CashFlowType;
@@ -214,6 +216,7 @@ export type CreateProductInput = {
 };
 
 export type CreatePurchaseInput = {
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   dueDate?: InputMaybe<Scalars["String"]["input"]>;
   items: Array<PurchaseItemInput>;
   supplierId: Scalars["ID"]["input"];
