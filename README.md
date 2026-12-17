@@ -16,10 +16,9 @@ Cloud POS demo for TokoJojo: a SolidJS admin dashboard, a Kotlin Android stock a
 Tauri + Rust POS, and an Express GraphQL API.
 
 **Status:** the API, shared GraphQL contract, production POS (online/offline,
-sync, receipts, returns/voids, Nix package), and full web/Android UIs are
-implemented. Remaining client work is GraphQL/auth integration for web #12 and
-Android #13, plus manual kiosk hardware acceptance. Client integration is tracked
-separately (#12 Web, #13 Android).
+sync, receipts, returns/voids, Nix package), and web/Android clients with
+GraphQL integration are implemented. Remaining work is manual kiosk hardware
+acceptance.
 
 ## Stack
 
@@ -71,8 +70,9 @@ for the POS build; use WSL for now.
 repo-root `.env`. `pnpm db:seed` is idempotent and creates the development
 store, staff accounts, catalog, suppliers, and opening stock.
 
-The web dashboard still uses its local mock repository until API wiring lands in
-#12.
+The web dashboard uses the API through the same-origin `/graphql` proxy in
+development and production; the mock repository is dev-only behind
+`VITE_DATA_SOURCE=mock`. See [`apps/web/README.md`](apps/web/README.md).
 
 Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
 development/test, and GraphiQL is at `/graphql`. See
@@ -86,7 +86,7 @@ development/test, and GraphiQL is at `/graphql`. See
 | `apps/web/`         | SolidJS admin dashboard                              |
 | `apps/pos/`         | Tauri + Rust POS                                     |
 | `apps/android/`     | Kotlin Android stock app                             |
-| `packages/graphql/` | Generated SDL, contract validator, future operations |
+| `packages/graphql/` | Generated SDL, contract validator, client operations |
 | `packages/ui/`      | Shared SolidJS UI primitives, tokens, and fonts      |
 | `packages/config/`  | Future shared config; not in the workspace yet       |
 | `infra/`            | Compose, Caddy, Cloudflare Tunnel, backup            |

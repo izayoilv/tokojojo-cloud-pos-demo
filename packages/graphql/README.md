@@ -26,12 +26,12 @@ does not compare the SDL to Pothos; `schema:check` owns that gate.
 packages/graphql/
   schema.graphql          # generated from Pothos; do not edit by hand
   scripts/check-schema.mjs
-  operations/             # client operation documents, added by client integration
+  operations/             # client operation documents (web/, android/)
 ```
 
-Operation documents (`.graphql` queries/mutations per client) are added by the
-client integration work (web #12, Android #13, POS #8), not here. This package
-owns only the generated SDL and its validation.
+Operation documents live under `operations/web/` and `operations/android/` and
+are generated into each client from this SDL. This package owns the shared SDL,
+the client operation documents, and their validation.
 
 ## Schema authorship
 
