@@ -17,13 +17,17 @@ const groups = {
     "lowStockProducts",
     "stockSummary",
     "stockBalances",
+    "dashboard",
+    "inventoryReport",
   ],
   customer: ["customers", "customer", "receivables"],
-  supplier: ["suppliers", "supplier"],
+  supplier: ["suppliers", "supplier", "payables"],
   purchase: [
     "purchases",
     "purchase",
     "payables",
+    "suppliers",
+    "products",
     "stockBalances",
     "movements",
     "lowStockProducts",
@@ -37,6 +41,8 @@ const groups = {
     "sales",
     "sale",
     "receivables",
+    "customers",
+    "products",
     "stockBalances",
     "movements",
     "lowStockProducts",
@@ -134,6 +140,35 @@ describe("central invalidation map", () => {
     );
     for (const call of invalidateQueries.mock.calls as unknown[][]) {
       expect(call[0]).toHaveProperty("queryKey");
+    }
+  });
+
+  it("invalidates products after sale returns/voids and purchase create/cancel", () => {
+    for (const mutation of [
+      "voidSale",
+      "createSaleReturn",
+      "createPurchase",
+      "cancelPurchase",
+    ] as const) {
+      expect(names(mutation)).toContain("products");
+    }
+  });
+
+  it("invalidates dependent master, payable, and report caches", () => {
+    expect(names("voidSale")).toContain("customers");
+    expect(names("createSaleReturn")).toContain("customers");
+    expect(names("createPurchase")).toContain("suppliers");
+    expect(names("cancelPurchase")).toContain("suppliers");
+    expect(names("addPurchasePayment")).toContain("suppliers");
+    expect(names("createSupplier")).toContain("payables");
+    for (const mutation of [
+      "createProduct",
+      "updateProduct",
+      "setProductActive",
+    ] as const) {
+      expect(names(mutation)).toEqual(
+        expect.arrayContaining(["dashboard", "inventoryReport"]),
+      );
     }
   });
 
