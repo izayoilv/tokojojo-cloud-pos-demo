@@ -78,7 +78,9 @@ platform work.
   `-PTOKOJOJO_API_BASE_URL=https://<host>`. The build checks the task graph and
   fails with a clear error when the property is missing, not HTTPS, contains
   credentials or a query/fragment, or still points at `api.tokojojo.example`.
-  Debug builds do not require the property and keep `http://10.0.2.2:3000`.
+  Debug builds default to `http://10.0.2.2:3000` and can override it with
+  `-PTOKOJOJO_DEBUG_API_BASE_URL=http://127.0.0.1:3000` (plain HTTP or HTTPS URL
+  without credentials, query, or fragment).
 
 ## Auth flow
 
@@ -176,7 +178,8 @@ The app is online-only. For local development:
 3. Run the debug app on an emulator. The debug build uses
    `http://10.0.2.2:3000` and permits cleartext HTTP only in the debug manifest;
    release uses HTTPS and keeps cleartext disabled. For a physical phone, run
-   `adb reverse tcp:3000 tcp:3000` and use `http://127.0.0.1:3000`.
+   `adb reverse tcp:3000 tcp:3000` and rebuild with
+   `-PTOKOJOJO_DEBUG_API_BASE_URL=http://127.0.0.1:3000`.
 4. The first login enrolls the device and returns `PENDING` with no tokens. An
    OWNER/ADMIN web login is required to approve it. Open GraphiQL at `/graphql`
    or Altair at `/altair/` (both available only in explicit development/test),

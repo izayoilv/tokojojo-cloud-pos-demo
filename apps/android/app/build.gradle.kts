@@ -15,6 +15,35 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+fun validatedDebugApiBaseUrl(): String {
+    val value =
+        providers
+            .gradleProperty("TOKOJOJO_DEBUG_API_BASE_URL")
+            .orNull
+            ?.trim()
+            .orEmpty()
+    if (value.isEmpty()) {
+        throw GradleException(
+            "TOKOJOJO_DEBUG_API_BASE_URL must not be blank; omit it for the emulator default.",
+        )
+    }
+    val uri =
+        runCatching { URI(value) }.getOrNull()
+            ?: throw GradleException("TOKOJOJO_DEBUG_API_BASE_URL must be a valid URL.")
+    if (uri.scheme !in setOf("http", "https") ||
+        uri.host.isNullOrBlank() ||
+        uri.userInfo != null ||
+        uri.query != null ||
+        uri.fragment != null
+    ) {
+        throw GradleException(
+            "TOKOJOJO_DEBUG_API_BASE_URL must be a plain http(s):// host URL without " +
+                "credentials, query, or fragment.",
+        )
+    }
+    return value.trimEnd('/')
+}
+
 fun validatedReleaseApiBaseUrl(): String {
     val value =
         providers
@@ -51,6 +80,13 @@ val releaseApiBaseUrl =
         validatedReleaseApiBaseUrl()
     } else {
         "https://api.tokojojo.example"
+    }
+
+val debugApiBaseUrl =
+    if (providers.gradleProperty("TOKOJOJO_DEBUG_API_BASE_URL").isPresent) {
+        validatedDebugApiBaseUrl()
+    } else {
+        "http://10.0.2.2:3000"
     }
 
 gradle.taskGraph.whenReady {
@@ -100,7 +136,7 @@ android {
             buildConfigField(
                 "String",
                 "API_BASE_URL",
-                "\"http://10.0.2.2:3000\"",
+                "\"$debugApiBaseUrl\"",
             )
         }
         release {
