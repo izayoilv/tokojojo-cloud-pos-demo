@@ -79,10 +79,13 @@ SSH key and assign a public IPv4.
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  podman passt uidmap python3 python3-venv python3-pip openssl ca-certificates
+  podman catatonit netavark dbus-user-session passt uidmap \
+  python3 python3-venv python3-pip openssl ca-certificates
 
-sudo useradd --create-home --shell /bin/bash deploy
+sudo useradd --create-home --shell /bin/bash --user-group deploy
 sudo loginctl enable-linger deploy
+sudo install -d -o deploy -g deploy -m 755 /opt/tokojojo
+sudo install -d -o deploy -g deploy -m 700 /var/backups/tokojojo
 
 sudo python3 -m venv /opt/podman-compose-venv
 sudo /opt/podman-compose-venv/bin/pip install --disable-pip-version-check \
@@ -97,19 +100,40 @@ Debian trixie's apt `podman-compose` is 1.3.0; the venv keeps the deployment on
 1.6.0 to match CI. All container commands below run as the `deploy` user
 (rootless Podman store and secrets).
 
-```bash
-sudo -iu deploy
-mkdir -p /opt/tokojojo /var/backups/tokojojo
-```
-
 ## 3. Deploy files and Podman secrets
 
-Copy `infra/compose.prod.example.yaml` from the repository to
-`/opt/tokojojo/compose.yaml`, and create the non-secret `/opt/tokojojo/.env`
-(mode `600`; see `infra/ec2/env.production.example`). Set `PASETO_ACTIVE_KID`,
-`PASETO_ACTIVE_PUBLIC_KEY`, and image tags there; leave all secrets out of it.
+From the admin workstation at the repository root, upload the deployment files
+to `/tmp` on the instance (replace `ADMIN_USER` with the Debian cloud-image SSH
+user, usually `admin`, and `EC2_HOST` with the instance public IP or DNS):
 
-Create the Podman secrets as the `deploy` user:
+```bash
+scp infra/compose.prod.example.yaml \
+  infra/ec2/env.production.example \
+  infra/ec2/tokojojo-compose.service.example \
+  infra/scripts/backup-postgres.sh \
+  infra/ec2/tokojojo-backup.service.example \
+  infra/ec2/tokojojo-backup.timer.example \
+  "$ADMIN_USER@$EC2_HOST:/tmp/"
+```
+
+On the EC2 host as the admin user, install them for `deploy`:
+
+```bash
+sudo install -o deploy -g deploy -m 600 /tmp/compose.prod.example.yaml /opt/tokojojo/compose.yaml
+sudo install -o deploy -g deploy -m 600 /tmp/env.production.example /opt/tokojojo/.env
+sudo install -o deploy -g deploy -m 644 /tmp/tokojojo-compose.service.example /opt/tokojojo/tokojojo-compose.service
+sudo install -o deploy -g deploy -m 644 /tmp/tokojojo-backup.service.example /opt/tokojojo/tokojojo-backup.service
+sudo install -o deploy -g deploy -m 644 /tmp/tokojojo-backup.timer.example /opt/tokojojo/tokojojo-backup.timer
+sudo install -o deploy -g deploy -m 755 /tmp/backup-postgres.sh /opt/tokojojo/backup-postgres.sh
+rm -f /tmp/compose.prod.example.yaml /tmp/env.production.example \
+  /tmp/tokojojo-compose.service.example /tmp/backup-postgres.sh \
+  /tmp/tokojojo-backup.service.example /tmp/tokojojo-backup.timer.example
+sudo -iu deploy
+```
+
+The non-secret `/opt/tokojojo/.env` starts from `infra/ec2/env.production.example`.
+Set `PASETO_ACTIVE_KID`, `PASETO_ACTIVE_PUBLIC_KEY`, and image tags there; leave
+all secrets out of it. Create the Podman secrets as the `deploy` user:
 
 ```bash
 umask 077
@@ -126,7 +150,8 @@ openssl pkey -in "$tmp/paseto.pem" -outform DER \
 openssl pkey -in "$tmp/paseto.pem" -pubout -outform DER \
   | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=' \
   > "$tmp/paseto_public"
-printf 'PASETO_ACTIVE_PUBLIC_KEY=%s\n' "$(cat "$tmp/paseto_public")" >> /opt/tokojojo/.env
+sed -i "s|^PASETO_ACTIVE_PUBLIC_KEY=.*|PASETO_ACTIVE_PUBLIC_KEY=$(cat "$tmp/paseto_public")|" \
+  /opt/tokojojo/.env
 
 # Read the tunnel token from the Cloudflare dashboard (remotely managed tunnel)
 vi "$tmp/cloudflare_tunnel_token"
@@ -182,7 +207,9 @@ passwords in a password manager. Never reuse `.env.example` development
 passwords or pepper in this deployment.
 
 Install the example systemd user unit so the stack starts on boot after the
-`deploy` user's linger session is active:
+`deploy` user's linger session is active. If the shell does not set
+`XDG_RUNTIME_DIR`, export `XDG_RUNTIME_DIR="/run/user/$(id -u)"` before the
+`systemctl --user` commands:
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -244,6 +271,10 @@ Verify native clients against the same host:
   the files as systemd credentials for the kiosk). The POS release build does
   not bake an API URL into the binary.
 
+Before creating a `v*` tag, align the Android `versionCode`/`versionName` and
+the POS Tauri/Cargo/package versions with the release version; tag runs attach
+the built artifacts to the GitHub Release for that tag.
+
 Also confirm the API proxy keeps the real client IP by checking the sessions
 rate-limit/audit behavior; `TRUSTED_PROXY_CIDRS` must match the edge subnet and
 `TRUSTED_PROXIES` must include the app subnet. For a production edge hardening,
@@ -275,16 +306,15 @@ or set them separately as prompted. On macOS use
 
 ## 7. Daily backup and restore
 
-Copy `infra/scripts/backup-postgres.sh` to `/opt/tokojojo/backup-postgres.sh`
-(mode `755`) and the two backup unit examples to
-`~/.config/systemd/user/`, then enable the timer:
+The backup script and unit files are already installed under `/opt/tokojojo/`
+from section 3. As the `deploy` user, install the units into the user systemd
+directory and enable the timer:
 
 ```bash
-install -m 755 infra/scripts/backup-postgres.sh /opt/tokojojo/backup-postgres.sh
 mkdir -p ~/.config/systemd/user
-install -m 644 infra/ec2/tokojojo-backup.service.example \
+install -m 644 /opt/tokojojo/tokojojo-backup.service \
   ~/.config/systemd/user/tokojojo-backup.service
-install -m 644 infra/ec2/tokojojo-backup.timer.example \
+install -m 644 /opt/tokojojo/tokojojo-backup.timer \
   ~/.config/systemd/user/tokojojo-backup.timer
 systemctl --user daemon-reload
 systemctl --user enable --now tokojojo-backup.timer
@@ -326,6 +356,10 @@ podman pull ghcr.io/izayoilv/tokojojo-pos-demo-web:latest
 
 For each update:
 
+```bash
+cd /opt/tokojojo
+```
+
 1. Set `API_IMAGE` and `WEB_IMAGE` in `/opt/tokojojo/.env` to the desired
    immutable `sha-<short>` tags (or a GHCR digest).
 2. `podman-compose --env-file .env -f compose.yaml pull`
@@ -333,10 +367,11 @@ For each update:
    migration.
 4. `podman-compose --env-file .env -f compose.yaml up -d`
 
-Rollback: set `API_IMAGE`/`WEB_IMAGE` back to the previous immutable tags,
-`podman-compose pull && up -d`. Database migrations are forward-only; there is
-no downgrade guarantee. Restore the pre-update dump if a migration must be
-reverted.
+Rollback: set `API_IMAGE`/`WEB_IMAGE` back to the previous immutable tags, then
+run `podman-compose --env-file .env -f compose.yaml pull` and
+`podman-compose --env-file .env -f compose.yaml up -d`. Database migrations are
+forward-only; there is no downgrade guarantee. Restore the pre-update dump if a
+migration must be reverted.
 
 ## 9. Security checklist and demo vs production
 
