@@ -33,6 +33,22 @@ use crate::metadata::{
 pub const DATABASE_FILE_NAME: &str = "pos.sqlite3";
 /// Settings key persisted at enrollment for `bootstrap` display.
 pub const DEVICE_NAME_KEY: &str = "device_name";
+pub const DEFAULT_DEVICE_NAME: &str = "TokoJojo POS";
+
+pub fn automatic_device_name() -> String {
+    let raw = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok());
+    normalize_device_name(raw.as_deref())
+}
+
+fn normalize_device_name(raw: Option<&str>) -> String {
+    raw.map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_DEVICE_NAME)
+        .to_owned()
+}
 pub const ENROLLMENT_MARKER_FILE_NAME: &str = "enrollment.json";
 pub const ENROLLMENT_STARTED_FILE_NAME: &str = "enrollment.started";
 pub const ENROLLMENT_QUARANTINE_DIR_NAME: &str = "quarantine";
@@ -1065,6 +1081,17 @@ fn now_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn automatic_device_name_normalizes_hostname_and_falls_back() {
+        assert_eq!(
+            normalize_device_name(Some("  kasir-depan \n")),
+            "kasir-depan"
+        );
+        assert_eq!(normalize_device_name(Some("   ")), DEFAULT_DEVICE_NAME);
+        assert_eq!(normalize_device_name(None), DEFAULT_DEVICE_NAME);
+        assert!(!automatic_device_name().trim().is_empty());
+    }
+
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use wiremock::matchers::{body_partial_json, method, path};

@@ -756,7 +756,6 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const enroll = async (input: {
     adminUsername: string;
     adminPassword: string;
-    deviceName: string;
     pin: string;
   }): Promise<EnrollmentView | null> => {
     try {

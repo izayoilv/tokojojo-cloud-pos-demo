@@ -53,10 +53,10 @@ export function EnrollmentScreen() {
   const pos = usePos();
   const [adminUsername, setAdminUsername] = createSignal("");
   const [adminPassword, setAdminPassword] = createSignal("");
-  const [deviceName, setDeviceName] = createSignal("");
   const [pin, setPin] = createSignal("");
   const [confirmPin, setConfirmPin] = createSignal("");
   const [formError, setFormError] = createSignal<string | null>(null);
+  const [statusNotice, setStatusNotice] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [resetConfirmOpen, setResetConfirmOpen] = createSignal(false);
   const [resetNotice, setResetNotice] = createSignal<string | null>(null);
@@ -72,8 +72,7 @@ export function EnrollmentScreen() {
     effectiveStatus() ? statusMeta[effectiveStatus()!] : null;
   const notEnrolled = () => status() === null && !pendingWithoutStatus();
   const reconcileRequired = () => pos.state.enrollmentReconcileRequired();
-  const displayDeviceName = () =>
-    pos.state.device().name ?? (deviceName().trim() || "Belum terdaftar");
+  const displayDeviceName = () => pos.state.device().name ?? "Belum terdaftar";
   const canProceedToPin = () =>
     status() === "ACTIVE" &&
     pos.state.posState() !== "BLOCKED" &&
@@ -88,13 +87,10 @@ export function EnrollmentScreen() {
     event.preventDefault();
     if (busy() || resetBusy()) return;
     setFormError(null);
+    setStatusNotice(null);
 
     if (!adminUsername().trim() || !adminPassword()) {
       setFormError("Username dan kata sandi admin wajib diisi.");
-      return;
-    }
-    if (!deviceName().trim()) {
-      setFormError("Nama perangkat wajib diisi.");
       return;
     }
     if (!pinPattern.test(pin())) {
@@ -110,15 +106,32 @@ export function EnrollmentScreen() {
     const outcome = await pos.actions.enroll({
       adminUsername: adminUsername().trim(),
       adminPassword: adminPassword(),
-      deviceName: deviceName().trim(),
       pin: pin(),
     });
     setBusy(false);
     if (outcome) {
-      setAdminPassword("");
       setPin("");
       setConfirmPin("");
       setResetNotice(null);
+    }
+  };
+
+  const checkStatus = async () => {
+    if (busy() || resetBusy()) return;
+    setFormError(null);
+    setStatusNotice(null);
+    if (!adminUsername().trim() || !adminPassword()) {
+      setFormError("Username dan kata sandi admin wajib diisi.");
+      return;
+    }
+    setBusy(true);
+    const outcome = await pos.actions.login(
+      adminUsername().trim(),
+      adminPassword(),
+    );
+    setBusy(false);
+    if (outcome?.deviceStatus === "PENDING") {
+      setStatusNotice("Status masih menunggu persetujuan admin.");
     }
   };
 
@@ -261,23 +274,6 @@ export function EnrollmentScreen() {
                   style={{ height: "44px" }}
                 />
               </div>
-              <div>
-                <label
-                  for="enroll-device"
-                  class="text-sm font-bold text-ink-secondary"
-                >
-                  Nama perangkat
-                </label>
-                <Input
-                  id="enroll-device"
-                  aria-label="Nama perangkat"
-                  autocomplete="off"
-                  value={deviceName()}
-                  onInput={(event) => setDeviceName(event.currentTarget.value)}
-                  class="mt-1"
-                  style={{ height: "44px" }}
-                />
-              </div>
               <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label
@@ -325,7 +321,8 @@ export function EnrollmentScreen() {
                 </div>
               </div>
               <p class="text-sm font-semibold text-ink-muted">
-                PIN 4–6 digit. Database lokal dienkripsi SQLCipher.
+                Nama perangkat dideteksi otomatis dari host. PIN 4–6 digit.
+                Database lokal dienkripsi SQLCipher.
               </p>
 
               <Show when={formError()}>
@@ -392,12 +389,74 @@ export function EnrollmentScreen() {
               </dd>
             </dl>
 
+            <Show when={effectiveStatus() === "PENDING"}>
+              <div class="mt-4 space-y-2.5">
+                <div>
+                  <label
+                    for="pending-username"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    Username admin
+                  </label>
+                  <Input
+                    id="pending-username"
+                    aria-label="Username admin"
+                    autocomplete="username"
+                    value={adminUsername()}
+                    onInput={(event) =>
+                      setAdminUsername(event.currentTarget.value)
+                    }
+                    class="mt-1"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+                <div>
+                  <label
+                    for="pending-password"
+                    class="text-sm font-bold text-ink-secondary"
+                  >
+                    Kata sandi admin
+                  </label>
+                  <Input
+                    id="pending-password"
+                    aria-label="Kata sandi admin"
+                    type="password"
+                    autocomplete="current-password"
+                    value={adminPassword()}
+                    onInput={(event) =>
+                      setAdminPassword(event.currentTarget.value)
+                    }
+                    class="mt-1"
+                    style={{ height: "44px" }}
+                  />
+                </div>
+              </div>
+            </Show>
+
+            <Show when={formError()}>
+              <p
+                role="alert"
+                class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
+              >
+                {formError()}
+              </p>
+            </Show>
+
             <Show when={pos.state.error()}>
               <p
                 role="alert"
                 class="mt-3 rounded-[6px] bg-danger-soft px-3 py-2 text-sm font-bold text-danger"
               >
                 {pos.state.error()}
+              </p>
+            </Show>
+
+            <Show when={statusNotice()}>
+              <p
+                role="status"
+                class="mt-3 rounded-[6px] border border-line bg-subtle px-3 py-2 text-sm font-semibold text-ink-secondary"
+              >
+                {statusNotice()}
               </p>
             </Show>
 
@@ -413,13 +472,14 @@ export function EnrollmentScreen() {
                 </Button>
               </Show>
 
-              <Show when={status() !== "ACTIVE"}>
+              <Show when={effectiveStatus() === "PENDING"}>
                 <Button
                   variant="secondary"
                   size="lg"
-                  onClick={() => void pos.actions.refresh()}
+                  disabled={busy() || resetBusy()}
+                  onClick={() => void checkStatus()}
                 >
-                  <RefreshCw size={15} /> Cek status
+                  <RefreshCw size={15} /> {busy() ? "Memeriksa…" : "Cek status"}
                 </Button>
               </Show>
             </div>

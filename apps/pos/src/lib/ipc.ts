@@ -55,7 +55,6 @@ export type IpcCommandArgs = {
   enroll: {
     adminUsername: string;
     adminPassword: string;
-    deviceName: string;
     pin: string;
   };
   reset_local_enrollment: undefined;

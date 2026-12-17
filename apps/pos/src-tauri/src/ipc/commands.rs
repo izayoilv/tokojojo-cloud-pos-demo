@@ -12,8 +12,9 @@ use tauri::{AppHandle, State};
 use crate::api::HealthStatus;
 use crate::api::error::{DEVICE_REVOKED, USER_DISABLED};
 use crate::auth::enroll::{
-    EnrollmentMarker, enroll_device, enrollment_complete, enrollment_incomplete,
-    enrollment_reconcile_required, reset_incomplete_enrollment, write_enrollment_marker,
+    EnrollmentMarker, automatic_device_name, enroll_device, enrollment_complete,
+    enrollment_incomplete, enrollment_reconcile_required, reset_incomplete_enrollment,
+    write_enrollment_marker,
 };
 use crate::auth::local_users::{
     LAST_LOCAL_USER_KEY, refresh_local_users, verify_device_account_active, view_from_local,
@@ -105,19 +106,26 @@ pub async fn enroll_impl(
     state: &AppState,
     admin_username: &str,
     admin_password: &str,
-    device_name: &str,
     pin: &str,
 ) -> Result<EnrollmentView, PosError> {
     let _enrollment_guard = state.enrollment_guard().await;
+    let device_name = automatic_device_name();
     let outcome = enroll_device(
         state.client(),
         state.enrollment(),
         admin_username,
         admin_password,
-        device_name,
+        &device_name,
         pin,
     )
     .await?;
+    let unlocked = state.session().unlock(pin).await?;
+    if !unlocked.unlocked {
+        return Err(PosError::new(
+            crate::error::DB_KEY_INVALID,
+            "the new terminal PIN could not open the local database",
+        ));
+    }
     match outcome.device_status {
         DbDeviceStatus::Pending => {
             set_state_unless_blocked(state, PosState::Pending, "device pending activation");
@@ -1060,17 +1068,9 @@ pub async fn enroll(
     state: State<'_, AppState>,
     admin_username: String,
     admin_password: String,
-    device_name: String,
     pin: String,
 ) -> Result<EnrollmentView, PosErrorView> {
-    let result = enroll_impl(
-        state.inner(),
-        &admin_username,
-        &admin_password,
-        &device_name,
-        &pin,
-    )
-    .await;
+    let result = enroll_impl(state.inner(), &admin_username, &admin_password, &pin).await;
     events::emit_state(&app, state.inner());
     events::emit_auth(&app, state.inner()).await;
     events::emit_sync(&app, state.inner()).await;
@@ -3947,15 +3947,9 @@ mod tests {
             .await;
         let fixture = empty_fixture(&server).await;
 
-        let enrollment = enroll_impl(
-            &fixture.state,
-            "owner",
-            "admin-password",
-            "Kasir Depan",
-            "123456",
-        )
-        .await
-        .expect("enrollment");
+        let enrollment = enroll_impl(&fixture.state, "owner", "admin-password", "123456")
+            .await
+            .expect("enrollment");
 
         assert_eq!(enrollment.device_id, "device-1");
         assert_eq!(
@@ -3987,13 +3981,7 @@ mod tests {
         crate::auth::enroll::write_enrollment_started_marker(&data_dir)
             .expect("legacy started marker");
 
-        let enroll = enroll_impl(
-            &fixture.state,
-            "owner",
-            "admin-password",
-            "Kasir Depan",
-            PIN,
-        );
+        let enroll = enroll_impl(&fixture.state, "owner", "admin-password", PIN);
         let reset = async {
             while !db_path.is_file() {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -4048,6 +4036,193 @@ mod tests {
         fixture.shutdown().await;
     }
 
+    async fn mount_pending_nonce(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/auth/nonce"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "nonce": "server-nonce",
+                "serverTime": LOGIN_SERVER_TIME,
+                "expiresAt": "2026-12-09T10:02:00.000Z"
+            })))
+            .mount(server)
+            .await;
+    }
+
+    fn pending_login_body() -> Value {
+        json!({
+            "data": {
+                "login": {
+                    "accessToken": null,
+                    "refreshToken": null,
+                    "offlineToken": null,
+                    "accessExpiresAt": LOGIN_SERVER_TIME,
+                    "refreshExpiresAt": null,
+                    "offlineExpiresAt": null,
+                    "graceUntil": null,
+                    "serverTime": LOGIN_SERVER_TIME,
+                    "keySet": [],
+                    "user": {
+                        "id": "user-1",
+                        "username": "owner",
+                        "name": "Owner",
+                        "role": "OWNER",
+                        "isActive": true
+                    },
+                    "device": {
+                        "id": "device-1",
+                        "name": "Kasir Depan",
+                        "platform": "TAURI",
+                        "status": "PENDING"
+                    }
+                }
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn pending_enrollment_keeps_the_session_for_status_checks() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("PENDING")))
+            .mount(&server)
+            .await;
+        mount_pending_nonce(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation Login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pending_login_body()))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
+
+        let auth = fixture.state.auth_view().await;
+        assert!(auth.unlocked);
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Pending)
+        );
+        assert_eq!(fixture.state.pos_state(), PosState::Pending);
+
+        let login = login_impl(&fixture.state, "owner", "admin-password")
+            .await
+            .expect("pending login check");
+        assert!(!login.tokens_issued);
+        assert_eq!(login.device_status, crate::ipc::dto::DeviceStatus::Pending);
+        assert_eq!(fixture.state.pos_state(), PosState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn revoked_device_is_blocked_by_the_pending_status_check() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("PENDING")))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/auth/nonce"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "error": {
+                    "code": "DEVICE_REVOKED",
+                    "message": "Perangkat ini sudah dicabut aksesnya.",
+                    "requestId": "request-1"
+                }
+            })))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
+
+        let error = login_impl(&fixture.state, "owner", "admin-password")
+            .await
+            .expect_err("revoked status check");
+        assert_eq!(error.code, BLOCKED);
+        assert_eq!(fixture.state.pos_state(), PosState::Blocked);
+        let auth = fixture.state.auth_view().await;
+        assert!(!auth.has_access);
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Revoked)
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn approved_device_logs_in_from_the_pending_status_check() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("PENDING")))
+            .mount(&server)
+            .await;
+        mount_login(&server).await;
+        let fixture = empty_fixture(&server).await;
+
+        enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
+        let outcome = login_impl(&fixture.state, "owner", "admin-password")
+            .await
+            .expect("approved login check");
+
+        assert!(outcome.tokens_issued);
+        assert_eq!(outcome.device_status, crate::ipc::dto::DeviceStatus::Active);
+        assert_eq!(fixture.state.pos_state(), PosState::Online);
+        let auth = fixture.state.auth_view().await;
+        assert!(auth.has_access);
+        assert_eq!(
+            auth.device_status,
+            Some(crate::ipc::dto::DeviceStatus::Active)
+        );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn enrollment_uses_the_automatic_host_device_name() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(enrollment_body("PENDING")))
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+
+        enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
+
+        let requests = server.received_requests().await.expect("requests");
+        let request: Value =
+            serde_json::from_slice(&requests[0].body).expect("enrollment request body");
+        assert_eq!(
+            request["variables"]["input"]["name"],
+            automatic_device_name()
+        );
+        let bootstrap = bootstrap_impl(&fixture.state).await.expect("bootstrap");
+        assert_eq!(
+            bootstrap.device_name.as_deref(),
+            Some(automatic_device_name().as_str())
+        );
+
+        fixture.shutdown().await;
+    }
+
     #[tokio::test]
     async fn active_enrollment_moves_to_lock() {
         let server = MockServer::start().await;
@@ -4059,15 +4234,9 @@ mod tests {
             .await;
         let fixture = empty_fixture(&server).await;
 
-        let enrollment = enroll_impl(
-            &fixture.state,
-            "owner",
-            "admin-password",
-            "Kasir Depan",
-            PIN,
-        )
-        .await
-        .expect("enrollment");
+        let enrollment = enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
 
         assert_eq!(
             enrollment.device_status,
@@ -4089,15 +4258,9 @@ mod tests {
             .await;
         let fixture = empty_fixture(&server).await;
 
-        let enrollment = enroll_impl(
-            &fixture.state,
-            "owner",
-            "admin-password",
-            "Kasir Depan",
-            PIN,
-        )
-        .await
-        .expect("enrollment");
+        let enrollment = enroll_impl(&fixture.state, "owner", "admin-password", PIN)
+            .await
+            .expect("enrollment");
 
         assert_eq!(
             enrollment.device_status,

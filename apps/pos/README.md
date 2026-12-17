@@ -159,6 +159,12 @@ in `$POS_DATA_DIR/.enrollment-staging/` (mode `0700` on POSIX). The final
 directory does not receive `pos.sqlite3`, `db-meta.json`, `enrollment.started`,
 or `enrollment.json` until the server accepts `enrollDevice`.
 
+The device name is derived automatically from the host name; the enrollment
+form only asks for the admin credentials and PIN. While a device is `PENDING`,
+**Cek status** retries the signed device-account login with those credentials:
+approval issues tokens, a still-pending result stays on the pending screen, and
+a revoked device blocks the terminal.
+
 - Definite enrollment failures (for example validation or authentication
   rejection) discard staging without leaving a keyed database, so a fresh PIN
   and key can be used immediately without reset or quarantine.

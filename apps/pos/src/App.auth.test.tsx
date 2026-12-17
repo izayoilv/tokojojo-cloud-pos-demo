@@ -119,7 +119,6 @@ const waitForLockedBootstrap = async (
 const fillEnrollment = (root: HTMLElement, pin: string) => {
   setInput(inputByLabel(root, "Username admin")!, "owner");
   setInput(inputByLabel(root, "Kata sandi admin")!, "secret");
-  setInput(inputByLabel(root, "Nama perangkat")!, "POS-BARU");
   setInput(inputByLabel(root, "PIN baru")!, pin);
   setInput(inputByLabel(root, "Konfirmasi PIN")!, pin);
 };
@@ -130,9 +129,9 @@ async function enrollmentStore() {
   ipc.setHandler("bootstrap", () =>
     enrolled
       ? testBootstrap({
-          deviceName: null,
-          deviceStatus: null,
-          auth: testAuth(),
+          deviceName: "pos-host",
+          deviceStatus: "PENDING",
+          auth: testAuth({ unlocked: true }),
           state: {
             connection: "LOCKED",
             posState: "PENDING",
@@ -168,11 +167,12 @@ async function enrollmentStore() {
 }
 
 describe("enrollment", () => {
-  it("submits the four device-account fields and shows pending", async () => {
+  it("submits the admin credentials and PIN without asking for a device name", async () => {
     const ipc = await enrollmentStore();
     const { root, store } = mount(ipc);
     await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
 
+    expect(inputByLabel(root, "Nama perangkat")).toBeNull();
     fillEnrollment(root, "1234");
     click(findButton(root, "Daftarkan perangkat")!);
 
@@ -182,15 +182,99 @@ describe("enrollment", () => {
     expect(ipc.calls.find((call) => call.command === "enroll")?.args).toEqual({
       adminUsername: "owner",
       adminPassword: "secret",
-      deviceName: "POS-BARU",
       pin: "1234",
     });
     await vi.waitFor(() =>
       expect(root.textContent).toContain("menunggu persetujuan admin"),
     );
-    expect(root.textContent).toContain("POS-BARU");
+    expect(root.textContent).toContain("pos-host");
     expect(root.textContent).not.toContain("Daftarkan perangkat");
     expect(root.textContent).not.toContain("Masukkan PIN");
+  });
+
+  it("checks pending status by retrying signed login", async () => {
+    const ipc = await enrollmentStore();
+    ipc.setHandler("login", () => ({
+      userId: "user-1",
+      deviceStatus: "PENDING",
+      tokensIssued: false,
+      accessExpiresAt: null,
+      refreshExpiresAt: null,
+      offlineExpiresAt: null,
+      graceUntil: null,
+    }));
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    fillEnrollment(root, "1234");
+    click(findButton(root, "Daftarkan perangkat")!);
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("menunggu persetujuan admin"),
+    );
+
+    expect(inputByLabel(root, "Username admin")?.value).toBe("owner");
+    expect(inputByLabel(root, "Kata sandi admin")?.value).toBe("secret");
+    click(findButton(root, "Cek status")!);
+
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "login")).toBe(true),
+    );
+    expect(ipc.calls.find((call) => call.command === "login")?.args).toEqual({
+      username: "owner",
+      password: "secret",
+    });
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain(
+        "Status masih menunggu persetujuan admin.",
+      ),
+    );
+    expect(store.state.screen()).toBe("ENROLLMENT");
+  });
+
+  it("asks for credentials before checking a pending device after restart", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () =>
+      testBootstrap({
+        deviceName: "pos-host",
+        deviceStatus: "PENDING",
+        auth: testAuth({ unlocked: true }),
+        state: {
+          connection: "LOCKED",
+          posState: "PENDING",
+          reason: "device pending activation",
+        },
+        sync: testSyncStatus({ connection: "LOCKED" }),
+      }),
+    );
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    click(findButton(root, "Cek status")!);
+    expect(root.textContent).toContain(
+      "Username dan kata sandi admin wajib diisi.",
+    );
+    expect(ipc.calls.some((call) => call.command === "login")).toBe(false);
+
+    setInput(inputByLabel(root, "Username admin")!, "owner");
+    setInput(inputByLabel(root, "Kata sandi admin")!, "secret");
+    ipc.setHandler("login", () => ({
+      userId: "user-1",
+      deviceStatus: "PENDING",
+      tokensIssued: false,
+      accessExpiresAt: null,
+      refreshExpiresAt: null,
+      offlineExpiresAt: null,
+      graceUntil: null,
+    }));
+    click(findButton(root, "Cek status")!);
+
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "login")).toBe(true),
+    );
+    expect(ipc.calls.find((call) => call.command === "login")?.args).toEqual({
+      username: "owner",
+      password: "secret",
+    });
   });
 
   it("accepts 4- and 6-digit PINs and rejects 3 or 7 digits", async () => {
