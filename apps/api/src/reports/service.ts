@@ -363,15 +363,14 @@ export async function getDashboardSummary(input: {
       },
       {
         filter: {
+          status: "COMPLETED",
           range: { from: iso(bounds.from), to: iso(bounds.to) },
         },
-        page: { page: 1, pageSize: 10 },
+        page: { page: 1, pageSize: 5 },
         sort: { field: "createdAt", direction: "DESC" },
       },
     );
-    recentSales = recent.items
-      .filter((sale) => sale.status === "COMPLETED")
-      .slice(0, 5);
+    recentSales = recent.items;
   }
   if (canViewPayables) {
     payablesDue = await allDuePayables();

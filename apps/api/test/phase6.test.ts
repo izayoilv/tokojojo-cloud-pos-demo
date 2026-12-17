@@ -361,6 +361,7 @@ async function insertCompletedSale(
   userId: string,
   invoiceNo: string,
   createdAt: string,
+  status = "COMPLETED",
 ): Promise<string> {
   const [shift] = await testSql`
     insert into cashier_shifts (
@@ -373,15 +374,19 @@ async function insertCompletedSale(
       ${createdAt}::timestamptz, ${createdAt}::timestamptz
     )
     returning id`;
+  const voidedAt = status === "VOIDED" ? createdAt : null;
+  const voidedBy = status === "VOIDED" ? userId : null;
+  const voidReason = status === "VOIDED" ? "test void" : null;
   const [sale] = await testSql`
     insert into sales (
       invoice_no, shift_id, user_id, subtotal, discount, total_amount,
-      settlement_method, status, created_at, updated_at
+      settlement_method, status, voided_at, voided_by, void_reason,
+      created_at, updated_at
     )
     values (
       ${invoiceNo}, ${shift.id}, ${userId}, 1000, 0, 1000,
-      'CASH', 'COMPLETED', ${createdAt}::timestamptz,
-      ${createdAt}::timestamptz
+      'CASH', ${status}, ${voidedAt}::timestamptz, ${voidedBy}, ${voidReason},
+      ${createdAt}::timestamptz, ${createdAt}::timestamptz
     )
     returning id`;
   return sale.id as string;
@@ -1920,6 +1925,49 @@ test("dashboard recent sales keep cashier scope inside a range", async () => {
       [ownInsideId],
     );
     assert.ok(!result.recentSales.some((sale) => sale.id === ownOutsideId));
+  } finally {
+    await server.close();
+  }
+});
+
+test("dashboard recent sales return five completed rows when newer voided rows fill the candidate page", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const suffix = randomSuffix();
+    const day = randomLegacyDay();
+    const midnight = new Date(`${day}T00:00:00.000Z`).getTime();
+    const completedIds: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      completedIds.push(
+        await insertCompletedSale(
+          owner.id,
+          `INV-COMPLETED-${index}-${suffix}`,
+          new Date(midnight + (10 + index) * 60 * 60 * 1000).toISOString(),
+        ),
+      );
+    }
+    for (let index = 0; index < 6; index += 1) {
+      await insertCompletedSale(
+        owner.id,
+        `INV-VOIDED-${index}-${suffix}`,
+        new Date(midnight + (16 + index) * 60 * 60 * 1000).toISOString(),
+        "VOIDED",
+      );
+    }
+
+    const result = await dashboardRecentSales(server, auth.headers, {
+      from: day,
+      to: day,
+    });
+
+    assert.deepEqual(
+      result.recentSales.map((sale) => sale.id),
+      [...completedIds].reverse(),
+    );
+    assert.ok(result.recentSales.every((sale) => sale.status === "COMPLETED"));
   } finally {
     await server.close();
   }
