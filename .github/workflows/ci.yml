@@ -342,43 +342,40 @@ jobs:
         run: |
           podman run --rm --security-opt label=disable \
             -v "$PWD/infra:/srv/infra:ro" \
-            caddy:2.11.9-alpine \
+            docker.io/library/caddy:2.11.9-alpine \
             caddy validate --config /srv/infra/Caddyfile --adapter caddyfile
       - name: Validate Caddyfile (prod-like trusted proxies)
         env:
-          SITE_ADDRESS: https://dashboard.example.com
+          SITE_ADDRESS: http://tokojojo-demo.hasino.dev
           API_UPSTREAM: api:3000
-          TRUSTED_PROXY_CIDRS: "172.31.0.0/24 10.0.0.0/8"
+          TRUSTED_PROXY_CIDRS: "10.200.10.0/24 10.0.0.0/8"
         run: |
           podman run --rm --security-opt label=disable \
             -e SITE_ADDRESS -e API_UPSTREAM -e TRUSTED_PROXY_CIDRS \
             -v "$PWD/infra:/srv/infra:ro" \
-            caddy:2.11.9-alpine \
+            docker.io/library/caddy:2.11.9-alpine \
             caddy validate --config /srv/infra/Caddyfile --adapter caddyfile
-      - name: Verify prod compose rejects missing secrets
-        run: |
-          if output="$(podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config 2>&1)"; then
-            echo "expected compose config to fail without required secrets"
-            printf '%s\n' "$output"
-            exit 1
-          fi
-          printf '%s\n' "$output"
-          if ! printf '%s\n' "$output" | grep -q "required variable"; then
-            echo "compose config failed for an unexpected reason"
-            exit 1
-          fi
-      - name: Verify prod compose accepts dummy secrets
+      - name: Verify prod compose with external podman secrets
         env:
-          API_IMAGE: ci-placeholder-api:latest
-          DATABASE_URL: postgresql://tokojojo:ci-placeholder@postgres:5432/tokojojo
-          PASSWORD_PEPPER: ci-placeholder-pepper
-          PASETO_ACTIVE_KID: ci-placeholder-kid
-          PASETO_ACTIVE_PRIVATE_KEY: ci-placeholder-private-key
-          PASETO_ACTIVE_PUBLIC_KEY: ci-placeholder-public-key
-          POSTGRES_PASSWORD: ci-placeholder-password
-          CLOUDFLARE_TUNNEL_TOKEN: ci-placeholder-token
+          API_IMAGE: ghcr.io/izayoilv/tokojojo-pos-demo-api:ci
+          WEB_IMAGE: ghcr.io/izayoilv/tokojojo-pos-demo-web:ci
+          PASETO_ACTIVE_KID: ci-kid
+          PASETO_ACTIVE_PUBLIC_KEY: ci-public-key
+          SITE_ADDRESS: http://tokojojo-demo.hasino.dev
         run: |
-          podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config >/dev/null
+          for name in postgres_password password_pepper paseto_active_private_key cloudflare_tunnel_token; do
+            printf 'ci-only-secret-placeholder' > "/tmp/$name"
+            podman secret create --replace "$name" "/tmp/$name" >/dev/null
+            rm -f "/tmp/$name"
+          done
+          output="$(podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config)"
+          if printf '%s\n' "$output" | grep -q 'ci-only-secret-placeholder'; then
+            echo "secret value leaked into compose config"
+            exit 1
+          fi
+          for name in postgres_password password_pepper paseto_active_private_key cloudflare_tunnel_token; do
+            podman secret rm "$name" >/dev/null
+          done
 
   nix:
     name: nix

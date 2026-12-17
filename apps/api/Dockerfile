@@ -1,4 +1,4 @@
-FROM node:26.13.1-trixie-slim AS deps
+FROM docker.io/library/node:26.13.1-trixie-slim AS deps
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ COPY packages/graphql/package.json packages/graphql/package.json
 
 RUN pnpm install --frozen-lockfile --filter @tokojojo/api...
 
-FROM node:26.13.1-trixie-slim AS runtime
+FROM docker.io/library/node:26.13.1-trixie-slim AS runtime
 
 WORKDIR /app
 

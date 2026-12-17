@@ -1,48 +1,39 @@
-# Production-shaped example. Copy it outside the repository, fill the
-# placeholders in your deployment environment, and review every value before
-# starting it. It is not a drop-in production secret store.
+# Production deployment template for the public demo.
 #
 # Topology:
-#   browser -> https://<dashboard-host> -> [Cloudflare Access/Tunnel] -> caddy
-#   caddy -> static SPA + /graphql -> api (private app network)
-#   api -> postgres (private data network)
-#   native clients -> separate API host -> api (bearer tokens, not cookies)
+#   browser / Android / POS
+#       -> https://tokojojo-demo.hasino.dev -> Cloudflare Tunnel (outbound)
+#       -> caddy (SPA + /graphql proxy) -> api -> postgres
 #
-# Only Caddy publishes host ports. The default bind is loopback-only so a
-# host-run Cloudflare Tunnel connector can reach it without exposing an origin
-# that bypasses Access. The default SITE_ADDRESS below
-# (http://dashboard.example.com) is for the tunnel topology where Cloudflare
-# terminates TLS. For direct public TLS (no tunnel), set
-# CADDY_BIND_ADDRESS=0.0.0.0, CADDY_HTTP_PORT=80, CADDY_HTTPS_PORT=443, and
-# SITE_ADDRESS=https://...
+# Values:
+#   - API_IMAGE and WEB_IMAGE are public GHCR images built by CI.
+#   - Secret values live in external Podman secrets (never in this file):
+#       postgres_password, password_pepper, paseto_active_private_key,
+#       cloudflare_tunnel_token
+#     Create them once as the same user that runs podman-compose:
+#       podman secret create postgres_password <file>
+#       ...
+#   - Non-secret runtime values come from this file or a deployment .env.
+#   - Caddyfile and the SPA are baked into WEB_IMAGE; podman-compose 1.6.0 does
+#     not implement Compose configs, so there is no config bind mount.
 #
-# Build the web bundle before starting:
-#   pnpm --filter @tokojojo/web build
-# or point WEB_DIST_PATH at an extracted release artifact.
+# Run with:
+#   podman-compose --env-file .env -f compose.yaml up -d
+#
+# Run one-off database tasks with the API image, for example:
+#   podman-compose --env-file .env -f compose.yaml run --rm api \
+#     pnpm --filter @tokojojo/api db:migrate
 
 services:
   caddy:
-    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine}
+    image: ${WEB_IMAGE:?set WEB_IMAGE to the built web image}
     restart: unless-stopped
-    ports:
-      - "${CADDY_BIND_ADDRESS:-127.0.0.1}:${CADDY_HTTP_PORT:-8080}:80"
-      - "${CADDY_BIND_ADDRESS:-127.0.0.1}:${CADDY_HTTPS_PORT:-8443}:443"
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:-http://dashboard.example.com}
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://tokojojo-demo.hasino.dev}
       API_UPSTREAM: ${API_UPSTREAM:-api:3000}
       WEB_ROOT: /srv/web
-      # Space-separated IP/CIDR list of the Cloudflare Tunnel connector (or
-      # other trusted proxy) in front of Caddy; Caddy's static module rejects
-      # commas. This differs from the API's TRUSTED_PROXIES, which is
-      # comma-separated. The default trusts nobody, so forwarded headers from a
-      # direct client cannot spoof the IP. With the tunnel profile below, set
-      # this to the edge subnet, for example 172.31.0.0/24.
-      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-192.0.2.1/32}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
-      - ${WEB_DIST_PATH:-../apps/web/dist}:/srv/web:ro,Z
-      - caddy-data:/data
-      - caddy-config:/config
+      # Space-separated list trusted by Caddy; defaults to the edge subnet.
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-${EDGE_SUBNET:-10.200.10.0/24}}
     depends_on:
       api:
         condition: service_healthy
@@ -51,30 +42,29 @@ services:
       - app
 
   api:
-    # Build or pull the API image from this repository outside this example.
     image: ${API_IMAGE:?set API_IMAGE to the built API image}
     restart: unless-stopped
     environment:
       APP_ENV: production
       HOST: 0.0.0.0
       PORT: "3000"
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to postgresql://user:password@postgres:5432/database}
-      PASSWORD_PEPPER: ${PASSWORD_PEPPER:?set PASSWORD_PEPPER to a 32-byte random secret}
       PASSWORD_PEPPER_VERSION: ${PASSWORD_PEPPER_VERSION:-1}
       PASETO_ACTIVE_KID: ${PASETO_ACTIVE_KID:?set PASETO_ACTIVE_KID}
-      PASETO_ACTIVE_PRIVATE_KEY: ${PASETO_ACTIVE_PRIVATE_KEY:?set PASETO_ACTIVE_PRIVATE_KEY}
       PASETO_ACTIVE_PUBLIC_KEY: ${PASETO_ACTIVE_PUBLIC_KEY:?set PASETO_ACTIVE_PUBLIC_KEY}
       PASETO_PREVIOUS_KID: ${PASETO_PREVIOUS_KID:-}
       PASETO_PREVIOUS_PUBLIC_KEY: ${PASETO_PREVIOUS_PUBLIC_KEY:-}
-      # Caddy reaches the API over the app network. The default follows the app
-      # subnet so the API trusts only Caddy's forwarded headers. If
-      # TRUSTED_PROXIES is set explicitly, it must still include the app subnet;
-      # otherwise forwarded-IP trust is silently disabled and every client
-      # shares Caddy's IP in the rate limiters.
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${APP_SUBNET:-172.30.0.0/24}}
-      # Same-origin web traffic does not need CORS. Keep empty in production.
+      POSTGRES_USER: ${POSTGRES_USER:-tokojojo}
+      POSTGRES_DB: ${POSTGRES_DB:-tokojojo}
+      POSTGRES_HOST: postgres
+      # Caddy reaches the API over the app network.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${APP_SUBNET:-10.200.11.0/24}}
+      # Same-origin traffic does not need CORS; keep empty in production.
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       JSON_BODY_LIMIT: ${JSON_BODY_LIMIT:-1mb}
+    secrets:
+      - postgres_password
+      - password_pepper
+      - paseto_active_private_key
     expose:
       - "3000"
     depends_on:
@@ -94,12 +84,14 @@ services:
       - data
 
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:19}
+    image: ${POSTGRES_IMAGE:-docker.io/library/postgres:19}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tokojojo}
       POSTGRES_USER: ${POSTGRES_USER:-tokojojo}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -110,40 +102,47 @@ services:
     networks:
       - data
 
-  # Optional outbound-only connector. The token is a deployment secret; never
-  # commit it. Enable with:
-  # podman-compose --env-file /dev/null --profile tunnel up -d
-  # Then set TRUSTED_PROXY_CIDRS to the edge subnet (172.31.0.0/24 here).
-  # The example requires the token even when the profile is off so config
-  # validation never accepts an unset production secret. The token is passed
-  # through the environment, never through argv.
   cloudflared:
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.12.0}
-    profiles: ["tunnel"]
+    image: ${CLOUDFLARED_IMAGE:-docker.io/cloudflare/cloudflared:2026.12.1}
     restart: unless-stopped
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN before starting}
+      TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token
+    secrets:
+      - cloudflare_tunnel_token
     command:
       - tunnel
       - --no-autoupdate
       - run
+    depends_on:
+      - caddy
     networks:
       - edge
 
+secrets:
+  postgres_password:
+    external: true
+  password_pepper:
+    external: true
+  paseto_active_private_key:
+    external: true
+  cloudflare_tunnel_token:
+    external: true
+
 volumes:
-  caddy-data:
-  caddy-config:
   postgres-data:
 
 networks:
   edge:
     ipam:
       config:
-        - subnet: ${EDGE_SUBNET:-172.31.0.0/24}
+        - subnet: ${EDGE_SUBNET:-10.200.10.0/24}
   app:
     internal: true
     ipam:
       config:
-        - subnet: ${APP_SUBNET:-172.30.0.0/24}
+        - subnet: ${APP_SUBNET:-10.200.11.0/24}
   data:
     internal: true
+    ipam:
+      config:
+        - subnet: ${DATA_SUBNET:-10.200.12.0/24}
