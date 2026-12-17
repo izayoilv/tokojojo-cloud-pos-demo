@@ -70,9 +70,26 @@ async function run(command, args, options = {}) {
     });
   } catch (error) {
     const detail = error.stderr || error.stdout || error.message;
-    throw new Error(
+    const wrapped = new Error(
       `${command} ${args.join(" ")} failed: ${String(detail).slice(-1200)}`,
     );
+    wrapped.code = error.code;
+    wrapped.killed = error.killed;
+    wrapped.signal = error.signal;
+    throw wrapped;
+  }
+}
+
+async function resourceExists(runCommand, kind, name) {
+  try {
+    await runCommand("podman", [kind, "exists", name]);
+    return true;
+  } catch (error) {
+    if (error && error.code === 1 && !error.killed && !error.signal) {
+      return false;
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`podman ${kind} exists failed: ${detail}`);
   }
 }
 
@@ -120,20 +137,12 @@ export async function cleanupThrowawayResources({
         `Cleanup podman volume rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const containerExists = await runCommand("podman", [
+    const containerExists = await resourceExists(
+      runCommand,
       "container",
-      "exists",
       container,
-    ])
-      .then(() => true)
-      .catch(() => false);
-    const volumeExists = await runCommand("podman", [
-      "volume",
-      "exists",
-      volume,
-    ])
-      .then(() => true)
-      .catch(() => false);
+    );
+    const volumeExists = await resourceExists(runCommand, "volume", volume);
     if (!containerExists && !volumeExists) {
       if (stopError) throw stopError;
       return;

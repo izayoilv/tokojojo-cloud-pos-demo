@@ -41,7 +41,7 @@ test("cleanup rejects when podman resources remain", async () => {
   }
 });
 
-test("cleanup succeeds when resources are already absent", async () => {
+test("cleanup succeeds only when podman confirms resources are absent", async () => {
   const originalError = console.error;
   console.error = () => {};
   try {
@@ -52,11 +52,43 @@ test("cleanup succeeds when resources are already absent", async () => {
       wait: async () => {},
       runCommand: async (_command, args) => {
         if (args[0] === "rm" || args[1] === "rm") {
-          throw new Error("no such resource");
+          throw Object.assign(new Error("no such resource"), { code: 1 });
         }
-        throw new Error("resource does not exist");
+        throw Object.assign(new Error("resource does not exist"), { code: 1 });
       },
     });
+  } finally {
+    console.error = originalError;
+  }
+});
+
+test("cleanup rejects when a podman exists probe fails unexpectedly", async () => {
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(
+      () =>
+        cleanupThrowawayResources({
+          container: "c1",
+          volume: "v1",
+          attempts: 1,
+          wait: async () => {},
+          runCommand: async (_command, args) => {
+            if (args[0] === "rm" || args[1] === "rm") {
+              throw Object.assign(new Error("no such resource"), { code: 1 });
+            }
+            if (args[0] === "container") {
+              throw Object.assign(new Error("cannot connect to podman"), {
+                code: 125,
+              });
+            }
+            throw Object.assign(new Error("resource does not exist"), {
+              code: 1,
+            });
+          },
+        }),
+      /podman container exists failed: cannot connect to podman/,
+    );
   } finally {
     console.error = originalError;
   }
@@ -78,9 +110,9 @@ test("cleanup rejects when stopping the API process fails", async () => {
           },
           runCommand: async (_command, args) => {
             if (args[0] === "rm" || args[1] === "rm") {
-              throw new Error("absent");
+              throw Object.assign(new Error("absent"), { code: 1 });
             }
-            throw new Error("absent");
+            throw Object.assign(new Error("absent"), { code: 1 });
           },
         }),
       /api did not stop/,

@@ -27,7 +27,7 @@ node scripts/api-test/runner.mjs --base-url http://127.0.0.1:3000 --client all
 
 Mode read-only hanya menjalankan health check, introspeksi/probe anonim, error anonim, dan cek HTTP/Altair tanpa autentikasi. Semua flow terautentikasi (web/Android, role matrix, login/logout HTTP, dan error terautentikasi) ditandai NOT APPLICABLE dengan alasan jelas.
 
-`--spawn` membuat PostgreSQL dan API sementara, menjalankan migrasi + seed, lalu membersihkan container, volume, proses group API, dan port saat selesai atau saat menerima SIGINT/SIGTERM. `--showcase` hanya menampilkan ringkasan area dan verdict akhir.
+`--spawn` membuat PostgreSQL dan API sementara, menjalankan migrasi + seed, lalu membersihkan container, volume, proses group API, dan port saat selesai atau saat menerima SIGINT/SIGTERM. Cleanup hanya dianggap sukses jika `podman container exists` / `podman volume exists` mengonfirmasi resource sudah tidak ada (exit code 1); kegagalan probe atau resource yang tersisa membuat exit code non-zero. `--showcase` hanya menampilkan ringkasan area dan verdict akhir.
 
 `localhost:3000` tidak dianggap throwaway. Untuk mengizinkan login dan mutasi pada API throwaway yang sudah berjalan, gunakan opt-in eksplisit `--allow-throwaway-mutations`; script akan mencetak peringatan terang. Contoh:
 
