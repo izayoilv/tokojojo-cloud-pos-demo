@@ -4,6 +4,8 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PartialSaveError } from "../../data/mutations";
+
 const mocks = vi.hoisted(() => ({
   resetUserPassword: vi.fn(async () => "tj-rahasia-sekali"),
   saveUser: vi.fn(async () => {
@@ -145,5 +147,64 @@ describe("temporary password", () => {
     await wait(40);
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
+  });
+});
+
+describe("user create retry", () => {
+  it("retains the created user id when set-active fails", async () => {
+    mocks.saveUser
+      .mockRejectedValueOnce(
+        new PartialSaveError("usr-new", new Error("active failed")),
+      )
+      .mockResolvedValueOnce({
+        id: "usr-new",
+        name: "Kasir Baru",
+        username: "kasirbaru",
+        role: "CASHIER",
+        email: "",
+        phone: "",
+        active: true,
+        lastLogin: "",
+      });
+    const { root } = mount();
+    await wait(80);
+
+    const addButton = [...root.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Tambah Pengguna"),
+    );
+    expect(addButton).toBeDefined();
+    click(addButton!);
+    await wait(40);
+
+    const setField = (label: string, value: string) => {
+      const labelElement = [...document.querySelectorAll("label")].find(
+        (entry) => entry.textContent?.trim().startsWith(label),
+      );
+      expect(labelElement).toBeDefined();
+      const input = document.getElementById(
+        labelElement!.htmlFor,
+      ) as HTMLInputElement | null;
+      expect(input).not.toBeNull();
+      input!.value = value;
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    setField("Nama", "Kasir Baru");
+    setField("Username", "kasirbaru");
+    const saveButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan",
+    );
+    expect(saveButton).toBeDefined();
+
+    click(saveButton!);
+    await wait(60);
+    expect(mocks.saveUser).toHaveBeenCalledTimes(1);
+    expect(saveButton!.isConnected).toBe(true);
+
+    click(saveButton!);
+    await wait(60);
+    expect(mocks.saveUser).toHaveBeenCalledTimes(2);
+    expect(mocks.saveUser.mock.calls[1]?.[0]).toMatchObject({
+      id: "usr-new",
+    });
   });
 });

@@ -13,7 +13,7 @@ import { Plus, Trash2 } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
 
 import { isMockDataSource } from "../../app/dataSource";
-import { isUnknownOutcome } from "../../data/mutations";
+import { isUnknownOutcome, partialSaveId } from "../../data/mutations";
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
 import {
@@ -61,6 +61,7 @@ export function ProductFormModal(props: {
     return options.length > 0 ? options : ["Lainnya"];
   };
   const [saving, setSaving] = createSignal(false);
+  const [persistedId, setPersistedId] = createSignal(props.product?.id ?? "");
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const [form, setForm] = createSignal<FormState>({
     name: props.product?.name ?? "",
@@ -148,7 +149,7 @@ export function ProductFormModal(props: {
     const minStockText = values.minStock.trim();
     const minStoreStockText = values.minStoreStock.trim();
     const input = {
-      id: props.product?.id ?? "",
+      id: persistedId(),
       sku: values.sku.trim(),
       barcode: base?.barcode ?? values.barcode.trim(),
       name: values.name.trim(),
@@ -187,7 +188,9 @@ export function ProductFormModal(props: {
       props.onSaved();
       props.onClose();
     } catch (caught) {
-      if (isUnknownOutcome(caught)) props.onSaved();
+      const savedId = partialSaveId(caught);
+      if (savedId) setPersistedId(savedId);
+      if (isUnknownOutcome(caught) || savedId) props.onSaved();
       toast.notify(
         caught instanceof Error ? caught.message : "Produk gagal disimpan.",
         "danger",

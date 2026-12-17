@@ -25,7 +25,11 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
-import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import {
+  invalidateMutation,
+  isUnknownOutcome,
+  partialSaveId,
+} from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type {
@@ -118,6 +122,7 @@ export function PurchasingPage() {
     createSignal<PaymentMethod>("TUNAI");
   const [paymentError, setPaymentError] = createSignal("");
   const [cancelTarget, setCancelTarget] = createSignal<Purchase | null>(null);
+  const [createdSupplierId, setCreatedSupplierId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
 
   const purchasesQuery = createQuery(() => ({
@@ -192,7 +197,7 @@ export function PurchasingPage() {
     setSaving(true);
     try {
       await repository.saveSupplier({
-        id: "",
+        id: createdSupplierId(),
         code: `SUP-${Date.now().toString().slice(-4)}`,
         name: form().name.trim(),
         contact: "",
@@ -203,6 +208,7 @@ export function PurchasingPage() {
         active: true,
       });
       await invalidateMutation(queryClient, auth.user()?.id, "createSupplier");
+      setCreatedSupplierId("");
       setModal(null);
       setForm({
         supplier: "",
@@ -214,7 +220,9 @@ export function PurchasingPage() {
       });
       toast.notify("Supplier tersimpan.");
     } catch (caught) {
-      if (isUnknownOutcome(caught)) {
+      const savedId = partialSaveId(caught);
+      if (savedId) setCreatedSupplierId(savedId);
+      if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
@@ -559,7 +567,10 @@ export function PurchasingPage() {
                   <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => setModal("supplier")}
+                    onClick={() => {
+                      setCreatedSupplierId("");
+                      setModal("supplier");
+                    }}
                   >
                     <Plus size={14} /> Tambah Supplier
                   </Button>
@@ -960,11 +971,23 @@ export function PurchasingPage() {
         <Show when={modal() === "supplier"}>
           <Modal
             open
-            onOpenChange={(open) => !open && setModal(null)}
+            onOpenChange={(open) => {
+              if (!open) {
+                setCreatedSupplierId("");
+                setModal(null);
+              }
+            }}
             title="Tambah Supplier"
             footer={
               <>
-                <Button onClick={() => setModal(null)}>Batal</Button>
+                <Button
+                  onClick={() => {
+                    setCreatedSupplierId("");
+                    setModal(null);
+                  }}
+                >
+                  Batal
+                </Button>
                 <Button variant="primary" onClick={() => void saveSupplier()}>
                   Simpan
                 </Button>

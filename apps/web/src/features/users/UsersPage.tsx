@@ -26,7 +26,11 @@ import { useAuth } from "../../app/auth";
 import { isMockDataSource } from "../../app/dataSource";
 import { can } from "../../app/permissions";
 import { assignableRoles, canAssignRole, roleMeta } from "../../app/rbac";
-import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import {
+  invalidateMutation,
+  isUnknownOutcome,
+  partialSaveId,
+} from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Role, User } from "../../data/types";
@@ -45,6 +49,7 @@ export function UsersPage() {
     null,
   );
   const [newPassword, setNewPassword] = createSignal("");
+  const [createdUserId, setCreatedUserId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const mockMode = isMockDataSource();
   const [form, setForm] = createSignal({
@@ -95,6 +100,7 @@ export function UsersPage() {
 
   const openEditor = (user: User | null) => {
     setNewPassword("");
+    setCreatedUserId(user?.id ?? "");
     setForm({
       name: user?.name ?? "",
       username: user?.username ?? "",
@@ -129,7 +135,7 @@ export function UsersPage() {
     try {
       await repository.saveUser(
         {
-          id: editing()?.id ?? "",
+          id: editing()?.id ?? createdUserId(),
           name: form().name.trim(),
           username: form().username.trim().toLowerCase(),
           role: form().role,
@@ -141,11 +147,13 @@ export function UsersPage() {
         newPassword() || undefined,
       );
     } catch (caught) {
-      if (isUnknownOutcome(caught)) {
+      const savedId = partialSaveId(caught);
+      if (savedId) setCreatedUserId(savedId);
+      if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
-          editing() ? "updateUser" : "createUser",
+          editing() || savedId ? "updateUser" : "createUser",
         );
       }
       toast.notify(
@@ -162,6 +170,7 @@ export function UsersPage() {
       editing() ? "updateUser" : "createUser",
     );
     setNewPassword("");
+    setCreatedUserId("");
     setEditing(undefined);
     toast.notify("Pengguna tersimpan.");
   };
@@ -378,6 +387,7 @@ export function UsersPage() {
             onOpenChange={(open) => {
               if (!open) {
                 setNewPassword("");
+                setCreatedUserId("");
                 setEditing(undefined);
               }
             }}
@@ -388,6 +398,7 @@ export function UsersPage() {
                 <Button
                   onClick={() => {
                     setNewPassword("");
+                    setCreatedUserId("");
                     setEditing(undefined);
                   }}
                 >

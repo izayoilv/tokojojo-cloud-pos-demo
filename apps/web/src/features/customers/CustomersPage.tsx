@@ -24,7 +24,11 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
-import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
+import {
+  invalidateMutation,
+  isUnknownOutcome,
+  partialSaveId,
+} from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { Customer } from "../../data/types";
@@ -37,6 +41,7 @@ export function CustomersPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = createSignal("");
   const [editing, setEditing] = createSignal<Customer | null | undefined>();
+  const [createdId, setCreatedId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
 
   const customersQuery = createQuery(() => ({
@@ -70,6 +75,7 @@ export function CustomersPage() {
   });
 
   const openEditor = (customer: Customer | null) => {
+    setCreatedId(customer?.id ?? "");
     setForm({
       name: customer?.name ?? "",
       phone: customer?.phone ?? "",
@@ -90,7 +96,7 @@ export function CustomersPage() {
     try {
       const current = editing();
       await repository.saveCustomer({
-        id: current?.id ?? "",
+        id: current?.id ?? createdId(),
         name: values.name.trim(),
         phone: values.phone.trim(),
         address: values.address.trim(),
@@ -104,13 +110,16 @@ export function CustomersPage() {
         current ? "updateCustomer" : "createCustomer",
       );
       toast.notify("Pelanggan tersimpan.");
+      setCreatedId("");
       setEditing(undefined);
     } catch (caught) {
-      if (isUnknownOutcome(caught)) {
+      const savedId = partialSaveId(caught);
+      if (savedId) setCreatedId(savedId);
+      if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
-          editing() ? "updateCustomer" : "createCustomer",
+          editing() || savedId ? "updateCustomer" : "createCustomer",
         );
       }
       toast.notify(

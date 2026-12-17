@@ -226,10 +226,35 @@ export class MutationOutcomeUnknown extends Error {
   }
 }
 
+export class PartialSaveError extends Error {
+  readonly name = "PartialSaveError";
+  readonly code = "PARTIAL_SAVE";
+  readonly savedId: string;
+  readonly cause: unknown;
+  readonly unknownOutcome: boolean;
+
+  constructor(savedId: string, cause: unknown) {
+    super(
+      "Data tersimpan, tetapi status aktif gagal diubah. Muat ulang lalu coba simpan lagi.",
+    );
+    this.savedId = savedId;
+    this.cause = cause;
+    this.unknownOutcome = cause instanceof MutationOutcomeUnknown;
+    Object.setPrototypeOf(this, PartialSaveError.prototype);
+  }
+}
+
 export function isUnknownOutcome(
   error: unknown,
-): error is MutationOutcomeUnknown {
-  return error instanceof MutationOutcomeUnknown;
+): error is MutationOutcomeUnknown | PartialSaveError {
+  return (
+    error instanceof MutationOutcomeUnknown ||
+    (error instanceof PartialSaveError && error.unknownOutcome)
+  );
+}
+
+export function partialSaveId(error: unknown): string | null {
+  return error instanceof PartialSaveError ? error.savedId : null;
 }
 
 export function mapMutationError(error: unknown): Error {

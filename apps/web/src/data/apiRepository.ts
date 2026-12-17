@@ -168,6 +168,7 @@ import {
   keyedClientRequestId,
   mapMutationError,
   moneyString,
+  PartialSaveError,
   quantityString,
   refundMethodToApi,
   releaseKeyedIntent,
@@ -361,6 +362,27 @@ async function runMutationWithRefresh<T>(
   } catch (error) {
     if (isUnknownOutcome(error)) {
       await Promise.allSettled(refresh.map((load) => load()));
+    }
+    throw error;
+  }
+}
+
+async function syncActiveStatus<T>(options: {
+  created: boolean;
+  savedId: string;
+  savedActive: boolean;
+  desiredActive: boolean;
+  work: () => Promise<T>;
+  refresh: Array<() => Promise<unknown>>;
+}): Promise<T | null> {
+  if (options.savedActive === options.desiredActive) return null;
+
+  try {
+    return await runMutation(options.work);
+  } catch (error) {
+    await Promise.allSettled(options.refresh.map((load) => load()));
+    if (options.created) {
+      throw new PartialSaveError(options.savedId, error);
     }
     throw error;
   }
@@ -697,6 +719,19 @@ export function createApiRepository(): Repository {
 
     async saveProduct(product: Product): Promise<Product> {
       const categoryId = await categoryIdFor(product.category);
+      const created = !product.id;
+      const refresh = [
+        () =>
+          requestGraphQL<WebProductsQuery>(WebProductsDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "name", direction: "ASC" },
+          }),
+        () =>
+          requestGraphQL<WebStockBalancesQuery>(WebStockBalancesDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "productName", direction: "ASC" },
+          }),
+      ];
 
       const saved = await runMutationWithRefresh(async () => {
         const data = product.id
@@ -714,38 +749,25 @@ export function createApiRepository(): Repository {
         return "updateProduct" in data
           ? data.updateProduct
           : data.createProduct;
-      }, [
-        () =>
-          requestGraphQL<WebProductsQuery>(WebProductsDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "name", direction: "ASC" },
-          }),
-        () =>
-          requestGraphQL<WebStockBalancesQuery>(WebStockBalancesDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "productName", direction: "ASC" },
-          }),
-      ]);
+      }, refresh);
 
-      if (product.active === false) {
-        await runMutation(async () =>
-          requestGraphQL<WebSetProductActiveMutation>(
+      const mapped = mapProduct(saved);
+      const updated = await syncActiveStatus({
+        created,
+        savedId: saved.id,
+        savedActive: mapped.active,
+        desiredActive: product.active,
+        refresh,
+        work: async () => {
+          const data = await requestGraphQL<WebSetProductActiveMutation>(
             WebSetProductActiveDocument,
-            { id: saved.id, active: false },
-          ),
-        );
-        return { ...mapProduct(saved), active: false };
-      }
-      if (product.active === true) {
-        await runMutation(async () =>
-          requestGraphQL<WebSetProductActiveMutation>(
-            WebSetProductActiveDocument,
-            { id: saved.id, active: true },
-          ),
-        );
-      }
+            { id: saved.id, active: product.active },
+          );
+          return mapProduct(data.setProductActive);
+        },
+      });
 
-      return mapProduct(saved);
+      return updated ?? mapped;
     },
 
     async setProductActive(
@@ -763,6 +785,14 @@ export function createApiRepository(): Repository {
 
     async saveCustomer(customer): Promise<ReturnType<typeof mapCustomer>> {
       const input = customerInput(customer);
+      const created = !customer.id;
+      const refresh = [
+        () =>
+          requestGraphQL<WebCustomersQuery>(WebCustomersDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "name", direction: "ASC" },
+          }),
+      ];
       const saved = await runMutationWithRefresh(async () => {
         if (customer.id) {
           const data = await requestGraphQL<WebUpdateCustomerMutation>(
@@ -776,25 +806,25 @@ export function createApiRepository(): Repository {
           { input },
         );
         return data.createCustomer;
-      }, [
-        () =>
-          requestGraphQL<WebCustomersQuery>(WebCustomersDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "name", direction: "ASC" },
-          }),
-      ]);
+      }, refresh);
 
-      if (saved.isActive !== customer.active) {
-        const updated = await runMutation(async () =>
-          requestGraphQL<WebSetCustomerActiveMutation>(
+      const mapped = mapCustomer(saved);
+      const updated = await syncActiveStatus({
+        created,
+        savedId: saved.id,
+        savedActive: mapped.active,
+        desiredActive: customer.active,
+        refresh,
+        work: async () => {
+          const data = await requestGraphQL<WebSetCustomerActiveMutation>(
             WebSetCustomerActiveDocument,
             { id: saved.id, active: customer.active },
-          ),
-        );
-        return mapCustomer(updated.setCustomerActive);
-      }
+          );
+          return mapCustomer(data.setCustomerActive);
+        },
+      });
 
-      return mapCustomer(saved);
+      return updated ?? mapped;
     },
 
     async setCustomerActive(id: string, active: boolean) {
@@ -809,6 +839,14 @@ export function createApiRepository(): Repository {
 
     async saveSupplier(supplier): Promise<ReturnType<typeof mapSupplier>> {
       const input = supplierInput(supplier);
+      const created = !supplier.id;
+      const refresh = [
+        () =>
+          requestGraphQL<WebSuppliersQuery>(WebSuppliersDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "name", direction: "ASC" },
+          }),
+      ];
       const saved = await runMutationWithRefresh(async () => {
         if (supplier.id) {
           const data = await requestGraphQL<WebUpdateSupplierMutation>(
@@ -822,25 +860,25 @@ export function createApiRepository(): Repository {
           { input },
         );
         return data.createSupplier;
-      }, [
-        () =>
-          requestGraphQL<WebSuppliersQuery>(WebSuppliersDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "name", direction: "ASC" },
-          }),
-      ]);
+      }, refresh);
 
-      if (saved.isActive !== supplier.active) {
-        const updated = await runMutation(async () =>
-          requestGraphQL<WebSetSupplierActiveMutation>(
+      const mapped = mapSupplier(saved);
+      const updated = await syncActiveStatus({
+        created,
+        savedId: saved.id,
+        savedActive: mapped.active,
+        desiredActive: supplier.active,
+        refresh,
+        work: async () => {
+          const data = await requestGraphQL<WebSetSupplierActiveMutation>(
             WebSetSupplierActiveDocument,
             { id: saved.id, active: supplier.active },
-          ),
-        );
-        return mapSupplier(updated.setSupplierActive);
-      }
+          );
+          return mapSupplier(data.setSupplierActive);
+        },
+      });
 
-      return mapSupplier(saved);
+      return updated ?? mapped;
     },
 
     async setSupplierActive(id: string, active: boolean) {
@@ -1158,6 +1196,14 @@ export function createApiRepository(): Repository {
       if (!user.id && !password) {
         throw new Error("Password awal wajib diisi.");
       }
+      const created = !user.id;
+      const refresh = [
+        () =>
+          requestGraphQL<WebUsersQuery>(WebUsersDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "name", direction: "ASC" },
+          }),
+      ];
       const saved = await runMutationWithRefresh(async () => {
         if (user.id) {
           const input: UpdateUserInput = {
@@ -1181,21 +1227,25 @@ export function createApiRepository(): Repository {
           { input },
         );
         return data.createUser;
-      }, [
-        () =>
-          requestGraphQL<WebUsersQuery>(WebUsersDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "name", direction: "ASC" },
-          }),
-      ]);
+      }, refresh);
 
-      await runMutation(() =>
-        requestGraphQL<WebSetUserActiveMutation>(WebSetUserActiveDocument, {
-          id: saved.id,
-          active: user.active,
-        }),
-      );
-      return { ...mapUser(saved), active: user.active };
+      const mapped = mapUser(saved);
+      const updated = await syncActiveStatus({
+        created,
+        savedId: saved.id,
+        savedActive: mapped.active,
+        desiredActive: user.active,
+        refresh,
+        work: async () => {
+          const data = await requestGraphQL<WebSetUserActiveMutation>(
+            WebSetUserActiveDocument,
+            { id: saved.id, active: user.active },
+          );
+          return mapUser(data.setUserActive);
+        },
+      });
+
+      return updated ?? mapped;
     },
 
     async setUserActive(id: string, active: boolean): Promise<void> {

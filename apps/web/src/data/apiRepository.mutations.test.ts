@@ -1111,4 +1111,152 @@ describe("customer and supplier active status", () => {
       "WebSetSupplierActive",
     ]);
   });
+
+  it("keeps the created supplier id when set-active response is lost", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateSupplier":
+          return graphqlData({ createSupplier: supplierNode });
+        case "WebSetSupplierActive":
+          return jsonResponse({ message: "boom" }, 503);
+        case "WebSuppliers":
+          return graphqlData({ suppliers: { pageInfo: emptyPage, items: [] } });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveSupplier(supplier({ active: false }))
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "sup-1",
+    });
+    expect(isUnknownOutcome(error)).toBe(true);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCreateSupplier",
+      "WebSetSupplierActive",
+      "WebSuppliers",
+    ]);
+  });
+
+  it("keeps the created customer id when set-active response is lost", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateCustomer":
+          return graphqlData({ createCustomer: customerNode });
+        case "WebSetCustomerActive":
+          return jsonResponse({ message: "boom" }, 503);
+        case "WebCustomers":
+          return graphqlData({
+            customers: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveCustomer(customer({ active: false }))
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "cus-1",
+    });
+    expect(isUnknownOutcome(error)).toBe(true);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCreateCustomer",
+      "WebSetCustomerActive",
+      "WebCustomers",
+    ]);
+  });
+});
+
+describe("partial product creation", () => {
+  it("keeps the created product id when set-active response is lost", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCategories":
+          return graphqlData({
+            categories: [{ id: "cat-1", name: "Sembako" }],
+          });
+        case "WebCreateProduct":
+          return graphqlData({ createProduct: productNode });
+        case "WebSetProductActive":
+          return jsonResponse({ message: "boom" }, 503);
+        case "WebProducts":
+          return graphqlData({ products: { pageInfo: emptyPage, items: [] } });
+        case "WebStockBalances":
+          return graphqlData({
+            stockBalances: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveProduct({ ...product, active: false })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "prd-1",
+    });
+    expect(isUnknownOutcome(error)).toBe(true);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCategories",
+      "WebCreateProduct",
+      "WebSetProductActive",
+      "WebProducts",
+      "WebStockBalances",
+    ]);
+  });
+});
+
+describe("partial user creation", () => {
+  it("keeps the created user id when set-active response is lost", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateUser":
+          return graphqlData({ createUser: userNode });
+        case "WebSetUserActive":
+          return jsonResponse({ message: "boom" }, 503);
+        case "WebUsers":
+          return graphqlData({ users: { pageInfo: emptyPage, items: [] } });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveUser(
+        {
+          id: "",
+          name: "Kasir",
+          username: "kasir",
+          role: "CASHIER",
+          email: "",
+          phone: "",
+          active: false,
+          lastLogin: "",
+        },
+        "rahasia",
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "usr-1",
+    });
+    expect(isUnknownOutcome(error)).toBe(true);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCreateUser",
+      "WebSetUserActive",
+      "WebUsers",
+    ]);
+  });
 });

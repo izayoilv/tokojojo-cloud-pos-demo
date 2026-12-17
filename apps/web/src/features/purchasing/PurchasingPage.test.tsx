@@ -4,6 +4,8 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PartialSaveError } from "../../data/mutations";
+
 const mocks = vi.hoisted(() => ({
   listPurchases: vi.fn(async () => []),
   listSuppliers: vi.fn(async () => [
@@ -21,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   ]),
   listPayables: vi.fn(async () => []),
   listProducts: vi.fn(),
+  saveSupplier: vi.fn(),
   createPurchase: vi.fn(async () => ({
     id: "pur-1",
     number: "PUR-1",
@@ -68,6 +71,7 @@ vi.mock("../../data/repository", () => ({
     listSuppliers: mocks.listSuppliers,
     listPayables: mocks.listPayables,
     listProducts: mocks.listProducts,
+    saveSupplier: mocks.saveSupplier,
     createPurchase: mocks.createPurchase,
   },
 }));
@@ -244,5 +248,62 @@ describe("purchase cost prefill", () => {
       'input[aria-label="Harga satuan"]',
     )!;
     expect(cost.value).toBe("12000");
+  });
+});
+
+describe("supplier create retry", () => {
+  it("retains the created supplier id when set-active fails", async () => {
+    mocks.saveSupplier
+      .mockRejectedValueOnce(
+        new PartialSaveError("sup-new", new Error("active failed")),
+      )
+      .mockResolvedValueOnce({
+        id: "sup-new",
+        name: "Supplier Baru",
+        active: true,
+      });
+    mount();
+    await wait(90);
+
+    const supplierTab = [
+      ...document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ].find((tab) => tab.textContent?.includes("Supplier"));
+    expect(supplierTab).toBeDefined();
+    click(supplierTab!);
+    await wait(60);
+
+    const addButton = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Tambah Supplier"),
+    );
+    expect(addButton).toBeDefined();
+    click(addButton!);
+    await wait(40);
+
+    const labelElement = [...document.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith("Nama supplier"),
+    );
+    expect(labelElement).toBeDefined();
+    const nameInput = document.getElementById(
+      labelElement!.htmlFor,
+    ) as HTMLInputElement;
+    nameInput.value = "Supplier Baru";
+    nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const saveButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan",
+    );
+    expect(saveButton).toBeDefined();
+
+    click(saveButton!);
+    await wait(60);
+    expect(mocks.saveSupplier).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(saveButton!.isConnected).toBe(true);
+
+    click(saveButton!);
+    await wait(60);
+    expect(mocks.saveSupplier).toHaveBeenCalledTimes(2);
+    expect(mocks.saveSupplier.mock.calls[1]?.[0]).toMatchObject({
+      id: "sup-new",
+    });
   });
 });
