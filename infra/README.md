@@ -172,9 +172,14 @@ podman-compose --env-file .env -f compose.yaml run --rm -e SEED_ALLOW=1 api \
 podman-compose --env-file .env -f compose.yaml up -d
 ```
 
-Rotate the seeded OWNER/demo credentials immediately after seeding and before
-sharing the public URL. Never reuse `.env.example` development passwords or
-pepper in this deployment.
+Rotate the seeded accounts immediately after seeding and before sharing the
+public URL. Once the stack and tunnel are up, log in at
+`https://tokojojo-demo.hasino.dev` as `owner` / `tokojojo_dev` (the seed
+password), open Users, and use the reset-password action for `admin`, `kasir`,
+`gudang`, and finally `owner` (resetting `owner` revokes the current session;
+log in again with the temporary owner password). Save the one-time temporary
+passwords in a password manager. Never reuse `.env.example` development
+passwords or pepper in this deployment.
 
 Install the example systemd user unit so the stack starts on boot after the
 `deploy` user's linger session is active:
@@ -225,8 +230,8 @@ Verify native clients against the same host:
   artifact (or `v*` Release asset); the APK is built with
   `https://tokojojo-demo.hasino.dev`. Enroll the device in the app, then
   approve it as OWNER/ADMIN in the web dashboard. If signing secrets are not
-  configured, the `android-artifact` job skips the APK with a warning; see
-  `apps/android/README.md`.
+  configured, the `android-artifact` job skips the APK with a warning; tag
+  builds fail without signing secrets. See `apps/android/README.md`.
 - **POS**: download a `v*` Release bundle or build/install the `.deb`/AppImage.
   Create a `CREDENTIALS_DIRECTORY` with `tokojojo-device-pepper` (32 random
   bytes) and `tokojojo-config`:
@@ -244,12 +249,53 @@ rate-limit/audit behavior; `TRUSTED_PROXY_CIDRS` must match the edge subnet and
 `TRUSTED_PROXIES` must include the app subnet. For a production edge hardening,
 remove the optional public `/healthz` Caddy route if you do not want it public.
 
+### One-time Android signing setup (admin workstation)
+
+Signed demo APKs are produced by the `android-artifact` CI job from four
+repository secrets. Generate the upload keystore once on an admin workstation
+and keep the keystore and passwords backed up offline; never commit them:
+
+```bash
+keytool -genkeypair -v -keystore release.jks -alias tokojojo-demo \
+  -keyalg RSA -keysize 4096 -validity 10000
+keytool -list -v -keystore release.jks -alias tokojojo-demo
+
+base64 -w0 release.jks | gh secret set ANDROID_KEYSTORE_BASE64 \
+  -R izayoilv/tokojojo-cloud-pos-demo
+gh secret set ANDROID_KEYSTORE_PASSWORD -R izayoilv/tokojojo-cloud-pos-demo
+gh secret set ANDROID_KEY_ALIAS -R izayoilv/tokojojo-cloud-pos-demo \
+  --body 'tokojojo-demo'
+gh secret set ANDROID_KEY_PASSWORD -R izayoilv/tokojojo-cloud-pos-demo
+```
+
+The two `gh secret set` commands without `--body` prompt for the value so it
+does not enter shell history. Use the same password for the keystore and key,
+or set them separately as prompted. On macOS use
+`base64 -i release.jks | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64 -R ...`.
+
 ## 7. Daily backup and restore
 
 Copy `infra/scripts/backup-postgres.sh` to `/opt/tokojojo/backup-postgres.sh`
-(mode `755`) and run it daily as `deploy`, for example with a systemd timer or
-cron at `02:30` UTC (`30 2 * * *`). The script writes compressed `pg_dump` files
-to `/var/backups/tokojojo`, keeps 7 days by default, and never prints secrets.
+(mode `755`) and the two backup unit examples to
+`~/.config/systemd/user/`, then enable the timer:
+
+```bash
+install -m 755 infra/scripts/backup-postgres.sh /opt/tokojojo/backup-postgres.sh
+mkdir -p ~/.config/systemd/user
+install -m 644 infra/ec2/tokojojo-backup.service.example \
+  ~/.config/systemd/user/tokojojo-backup.service
+install -m 644 infra/ec2/tokojojo-backup.timer.example \
+  ~/.config/systemd/user/tokojojo-backup.timer
+systemctl --user daemon-reload
+systemctl --user enable --now tokojojo-backup.timer
+systemctl --user list-timers tokojojo-backup.timer --no-pager
+```
+
+The timer runs daily at `02:30` UTC with `Persistent=true`. To run it manually:
+`systemctl --user start tokojojo-backup.service`. The script writes compressed
+`pg_dump` files to `/var/backups/tokojojo`, keeps 7 days by default, and never
+prints secrets. For a cron alternative, run
+`/opt/tokojojo/backup-postgres.sh` as `deploy` at `30 2 * * *`.
 
 Restore procedure (stop API first so no writes occur during restore):
 
@@ -267,6 +313,18 @@ or another server) — off-host backup is a follow-up production need, not built
 in here.
 
 ## 8. Updates and rollback
+
+After the first successful `publish` run on `main`, make both GHCR packages
+public in the repository owner's GitHub package settings (GitHub -> Packages ->
+the package -> Package settings -> Change visibility -> Public). Then confirm
+EC2 can pull anonymously as `deploy`:
+
+```bash
+podman pull ghcr.io/izayoilv/tokojojo-pos-demo-api:latest
+podman pull ghcr.io/izayoilv/tokojojo-pos-demo-web:latest
+```
+
+For each update:
 
 1. Set `API_IMAGE` and `WEB_IMAGE` in `/opt/tokojojo/.env` to the desired
    immutable `sha-<short>` tags (or a GHCR digest).

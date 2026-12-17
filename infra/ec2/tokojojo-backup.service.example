@@ -1,0 +1,7 @@
+[Unit]
+Description=Backup TokoJojo demo PostgreSQL
+
+[Service]
+Type=oneshot
+Environment=PODMAN_COMPOSE=/usr/local/bin/podman-compose
+ExecStart=/opt/tokojojo/backup-postgres.sh
