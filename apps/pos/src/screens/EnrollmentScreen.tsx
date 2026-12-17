@@ -60,6 +60,7 @@ export function EnrollmentScreen() {
   const [busy, setBusy] = createSignal(false);
   const [resetConfirmOpen, setResetConfirmOpen] = createSignal(false);
   const [resetNotice, setResetNotice] = createSignal<string | null>(null);
+  const [resetError, setResetError] = createSignal<string | null>(null);
   const [resetBusy, setResetBusy] = createSignal(false);
 
   const status = () => pos.state.device().status;
@@ -119,17 +120,30 @@ export function EnrollmentScreen() {
     }
   };
 
+  const openResetConfirm = () => {
+    setResetError(null);
+    setResetConfirmOpen(true);
+  };
+
+  const closeResetConfirm = () => {
+    setResetError(null);
+    setResetConfirmOpen(false);
+  };
+
   const confirmReset = async () => {
     if (resetBusy()) return;
+    setResetError(null);
     setResetBusy(true);
     const quarantineDir = await pos.actions.resetLocalEnrollment();
     setResetBusy(false);
-    setResetConfirmOpen(false);
-    if (quarantineDir) {
-      setResetNotice(
-        `Data lokal dipindahkan ke karantina: ${quarantineDir}. Jika server sempat membuat perangkat pending, minta admin revoke perangkat tersebut sebelum mendaftar ulang.`,
-      );
+    if (!quarantineDir) {
+      setResetError(pos.state.error() ?? "Reset local enrollment gagal.");
+      return;
     }
+    setResetConfirmOpen(false);
+    setResetNotice(
+      `Data lokal dipindahkan ke karantina: ${quarantineDir}. Jika server sempat membuat perangkat pending, minta admin revoke perangkat tersebut sebelum mendaftar ulang.`,
+    );
   };
 
   return (
@@ -332,7 +346,7 @@ export function EnrollmentScreen() {
                   variant="secondary"
                   size="md"
                   class="mt-3"
-                  onClick={() => setResetConfirmOpen(true)}
+                  onClick={openResetConfirm}
                 >
                   Reset local enrollment
                 </Button>
@@ -401,7 +415,9 @@ export function EnrollmentScreen() {
 
       <Modal
         open={resetConfirmOpen()}
-        onOpenChange={setResetConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open) closeResetConfirm();
+        }}
         title="Reset local enrollment?"
         description="Tindakan ini tidak dapat dibatalkan dari aplikasi."
         size="sm"
@@ -410,7 +426,7 @@ export function EnrollmentScreen() {
             <Button
               size="lg"
               disabled={resetBusy()}
-              onClick={() => setResetConfirmOpen(false)}
+              onClick={closeResetConfirm}
             >
               Batal
             </Button>
@@ -427,6 +443,14 @@ export function EnrollmentScreen() {
         }
       >
         <div class="space-y-2 text-sm text-ink-secondary">
+          <Show when={resetError()}>
+            <p
+              role="alert"
+              class="rounded-[6px] border border-danger/20 bg-danger-soft px-3 py-2 text-sm font-semibold text-danger"
+            >
+              {resetError()}
+            </p>
+          </Show>
           <p>
             Database lokal, WAL/SHM, dan <code>db-meta.json</code> dari
             percobaan enrollment sebelumnya akan dipindahkan ke folder karantina

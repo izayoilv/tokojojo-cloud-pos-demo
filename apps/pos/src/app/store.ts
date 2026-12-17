@@ -761,20 +761,29 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       await refresh();
       return outcome;
     } catch (cause) {
+      await refresh();
       fail(cause);
       return null;
     }
   };
 
   const resetLocalEnrollment = async (): Promise<string | null> => {
+    let quarantineDir: string;
     try {
-      const quarantineDir = await ipc.invoke("reset_local_enrollment");
-      await refresh();
-      return quarantineDir;
+      quarantineDir = await ipc.invoke("reset_local_enrollment");
     } catch (cause) {
       fail(cause);
       return null;
     }
+
+    try {
+      await refresh();
+    } catch (cause) {
+      // The files are already quarantined; a refresh failure must not hide
+      // the successful quarantine result.
+      fail(cause);
+    }
+    return quarantineDir;
   };
 
   const login = async (

@@ -302,6 +302,145 @@ describe("enrollment", () => {
   });
 });
 
+const enrollmentBootstrap = (resetAvailable: boolean) =>
+  testBootstrap({
+    deviceName: null,
+    deviceStatus: null,
+    enrollmentResetAvailable: resetAvailable,
+    auth: testAuth(),
+    state: {
+      connection: "LOCKED",
+      posState: "ENROLLMENT",
+      reason: "no device enrollment",
+    },
+    sync: testSyncStatus({ connection: "LOCKED" }),
+  });
+
+describe.each([
+  [
+    "API_UNAVAILABLE",
+    "Server 503 atau tidak dapat dihubungi.",
+    "server 503/unreachable",
+  ],
+  [
+    "ENROLLMENT_RECONCILE",
+    "Perangkat pending mungkin sudah dibuat server.",
+    "lost response",
+  ],
+  [
+    "ENROLLMENT_PIN_MISMATCH",
+    "PIN tidak cocok; reset local enrollment.",
+    "wrong PIN",
+  ],
+])("failed enrollment recovery (%s)", (code, message, label) => {
+  it(`shows the reset action right after a failed enroll (${label})`, async () => {
+    const ipc = createFakeIpc();
+    let failed = false;
+    ipc.setHandler("bootstrap", () => enrollmentBootstrap(failed));
+    ipc.setHandler("enroll", () => {
+      failed = true;
+      throw new IpcError(code, message, false);
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+    expect(store.state.enrollmentResetAvailable()).toBe(false);
+    expect(findButton(root, "Reset local enrollment")).toBeUndefined();
+
+    fillEnrollment(root, "1234");
+    click(findButton(root, "Daftarkan perangkat")!);
+
+    await vi.waitFor(() => expect(store.state.error()).toContain(message));
+    await vi.waitFor(() =>
+      expect(store.state.enrollmentResetAvailable()).toBe(true),
+    );
+    expect(findButton(root, "Reset local enrollment")).toBeDefined();
+    expect(root.textContent).toContain(message);
+  });
+});
+
+describe("reset local enrollment failures", () => {
+  it("keeps the confirmation modal open and shows the reset error", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => enrollmentBootstrap(true));
+    ipc.setHandler("reset_local_enrollment", () => {
+      throw new IpcError(
+        "STORAGE_FAILED",
+        "Reset lokal gagal dipindahkan.",
+        false,
+      );
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+    click(findButton(root, "Reset local enrollment")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Reset local enrollment?"),
+    );
+    const confirm = document.body.querySelector<HTMLButtonElement>(
+      '[data-action="confirm-reset-local-enrollment"]',
+    );
+    expect(confirm).not.toBeNull();
+    click(confirm!);
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Reset lokal gagal dipindahkan.",
+      ),
+    );
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.hasAttribute("data-closed")).toBe(false);
+    expect(dialog?.hasAttribute("data-expanded")).toBe(true);
+    expect(dialog?.textContent).toContain("Reset lokal gagal dipindahkan.");
+    expect(
+      dialog?.querySelector('[data-action="confirm-reset-local-enrollment"]'),
+    ).not.toBeNull();
+    expect(store.state.enrollmentResetAvailable()).toBe(true);
+    expect(root.textContent).not.toContain(
+      "Data lokal dipindahkan ke karantina",
+    );
+  });
+
+  it("keeps the quarantine notice when refreshing bootstrap fails after reset", async () => {
+    const ipc = createFakeIpc();
+    let resetDone = false;
+    ipc.setHandler("bootstrap", () => {
+      if (resetDone) {
+        throw new IpcError(
+          "API_UNAVAILABLE",
+          "Gagal memuat ulang status.",
+          true,
+        );
+      }
+      return enrollmentBootstrap(true);
+    });
+    ipc.setHandler("reset_local_enrollment", () => {
+      resetDone = true;
+      return "/data/quarantine/enrollment-reset-20261217T000000000Z";
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+    click(findButton(root, "Reset local enrollment")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Reset local enrollment?"),
+    );
+    const confirm = document.body.querySelector<HTMLButtonElement>(
+      '[data-action="confirm-reset-local-enrollment"]',
+    );
+    expect(confirm).not.toBeNull();
+    click(confirm!);
+
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain(
+        "enrollment-reset-20261217T000000000Z",
+      ),
+    );
+    expect(root.textContent).toContain("Data lokal dipindahkan ke karantina");
+  });
+});
+
 describe("PIN unlock", () => {
   it("accepts a 4-digit PIN and enters the shift flow", async () => {
     const ipc = createFakeIpc();

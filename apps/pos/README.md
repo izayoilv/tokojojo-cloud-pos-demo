@@ -130,6 +130,29 @@ home, `XDG_RUNTIME_DIR`, or the system temp directory.
 
 Native Windows remains untested for the POS build.
 
+## Incomplete enrollment and quarantine
+
+If enrollment fails after the local database is created, the data directory
+keeps `enrollment.started`, `pos.sqlite3`, and `db-meta.json` so a retry with
+the same PIN can continue. The enrollment screen shows **Reset local
+enrollment** after that failed attempt and on restart when
+`enrollment.started` exists without `enrollment.json`.
+
+Confirming reset moves the database, WAL/SHM/journal, `db-meta.json`,
+`db-meta.next.json`, `lock-state.json`, and `enrollment.started` into
+`$POS_DATA_DIR/quarantine/enrollment-reset-<timestamp>/` (mode `0700` on
+POSIX). No file is deleted, and the quarantined files remain reopenable with
+the old PIN and device pepper. If the server may have created a PENDING device,
+revoke that device in the dashboard before enrolling again.
+
+Quarantined directories are retained indefinitely and are never cleaned up
+automatically. After confirming the old local data is no longer needed for
+recovery, an administrator may delete old `enrollment-reset-*` directories
+under `$POS_DATA_DIR/quarantine/`; do not delete them while an enrollment reset
+or manual recovery is in progress. If the app crashes mid-reset, inspect both
+the data directory and the newest quarantine directory before retrying, since a
+process interruption can leave files split between the two locations.
+
 ## Architecture
 
 The Rust core owns security and sync:
