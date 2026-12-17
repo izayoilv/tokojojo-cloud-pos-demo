@@ -244,4 +244,25 @@ describe("dashboard section isolation", () => {
     expect(mocks.transfers).not.toHaveBeenCalled();
     expect(mocks.opnames).not.toHaveBeenCalled();
   });
+
+  it("shows the server profit formula including returns", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        cogsTotal: 12000,
+        grossProfit: 8000,
+        marginPercent: 40,
+        hppPercent: 60,
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Penjualan − Retur − HPP");
+    expect(root.textContent).not.toContain("Penjualan − HPP");
+  });
 });

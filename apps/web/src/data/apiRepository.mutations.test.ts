@@ -1260,3 +1260,37 @@ describe("partial user creation", () => {
     ]);
   });
 });
+
+describe("product active status", () => {
+  it("does not call setProductActive when the saved product already matches", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCategories":
+          return graphqlData({
+            categories: [{ id: "cat-1", name: "Sembako" }],
+          });
+        case "WebCreateProduct":
+          return graphqlData({ createProduct: productNode });
+        case "WebUpdateProduct":
+          return graphqlData({ updateProduct: productNode });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+
+    await api.saveProduct({ ...product, active: true });
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCategories",
+      "WebCreateProduct",
+    ]);
+
+    await api.saveProduct({ ...product, id: "prd-1", active: true });
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCategories",
+      "WebCreateProduct",
+      "WebCategories",
+      "WebUpdateProduct",
+    ]);
+  });
+});

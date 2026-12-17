@@ -271,19 +271,19 @@ Every key starts with `["web", userId]`, so two users never share entries.
 `src/data/queryKeys.ts` is the single key factory. Mutations use the central map
 in `src/data/mutations.ts`:
 
-| Mutation group                             | Invalidates                                                                                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| product create/update/active               | products, product detail, low-stock, stock summary, stock balances                                                                 |
-| customer create/update/active              | customers, customer detail, receivables                                                                                            |
-| supplier create/update/active              | suppliers, supplier detail                                                                                                         |
-| purchase create/cancel/payment             | purchases, purchase detail, payables, stock balances/movements/summary/low-stock, cash flows, dashboard, finance/inventory reports |
-| sale void/return                           | sales, sale detail, receivables, stock balances/movements/summary/low-stock, cash flows, dashboard, sales/finance reports          |
-| transfer create/complete/cancel            | transfers, stock balances/movements/summary                                                                                        |
-| opname create/submit/approve/reject/update | opnames, stock balances/movements/summary, dashboard, inventory report                                                             |
-| cash-flow create                           | cash flows, finance report, dashboard                                                                                              |
-| user create/update/active/reset            | users, user detail, audit events                                                                                                   |
-| store/receipt settings                     | store settings, receipt settings                                                                                                   |
-| device approve/revoke, session revoke      | devices, sessions, audit events                                                                                                    |
+| Mutation group                             | Invalidates                                                                                                                                              |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| product create/update/active               | products, product detail, low-stock, stock summary, stock balances, dashboard, inventory report                                                          |
+| customer create/update/active              | customers, customer detail, receivables                                                                                                                  |
+| supplier create/update/active              | suppliers, supplier detail, payables                                                                                                                     |
+| purchase create/cancel/payment             | purchases, purchase detail, payables, suppliers, products, stock balances/movements/summary/low-stock, cash flows, dashboard, finance/inventory reports  |
+| sale void/return                           | sales, sale detail, receivables, customers, products, stock balances/movements/summary/low-stock, cash flows, dashboard, sales/finance/inventory reports |
+| transfer create/complete/cancel            | transfers, products, low-stock, stock balances/movements/summary, dashboard, inventory report                                                            |
+| opname create/submit/approve/reject/update | opnames, products, low-stock, stock balances/movements/summary, dashboard, inventory report                                                              |
+| cash-flow create                           | cash flows, finance report, dashboard                                                                                                                    |
+| user create/update/active/reset            | users, user detail, audit events                                                                                                                         |
+| store/receipt settings                     | store settings, receipt settings                                                                                                                         |
+| device approve/revoke, session revoke      | devices, sessions, audit events                                                                                                                          |
 
 ## Mutations, replay, and unknown outcomes
 

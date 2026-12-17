@@ -336,7 +336,7 @@ export function DashboardPage() {
                         ? "—"
                         : formatCompactRupiah(data()!.grossProfit!)
                     }
-                    foot="Penjualan − HPP"
+                    foot="Penjualan − Retur − HPP"
                     tone="success"
                   />
                   <KpiCard

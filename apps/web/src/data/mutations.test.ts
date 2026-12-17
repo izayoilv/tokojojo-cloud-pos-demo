@@ -9,6 +9,7 @@ import {
   parseReturnQuantity,
   preselectRefundMethod,
 } from "./mutations";
+import { queryKeys } from "./queryKeys";
 
 const groups = {
   product: [
@@ -151,6 +152,20 @@ describe("central invalidation map", () => {
       "cancelPurchase",
     ] as const) {
       expect(names(mutation)).toContain("products");
+    }
+  });
+
+  it("invalidates the exact AppLayout notification products key after sales and purchases", () => {
+    for (const mutation of [
+      "voidSale",
+      "createSaleReturn",
+      "createPurchase",
+      "cancelPurchase",
+      "addPurchasePayment",
+    ] as const) {
+      expect(invalidationKeys("usr-1", mutation)).toContainEqual(
+        queryKeys.products("usr-1"),
+      );
     }
   });
 
