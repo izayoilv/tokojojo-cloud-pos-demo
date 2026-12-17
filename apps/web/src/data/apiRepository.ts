@@ -371,14 +371,17 @@ async function syncActiveStatus<T>(options: {
   created: boolean;
   savedId: string;
   savedActive: boolean;
-  desiredActive: boolean;
-  work: () => Promise<T>;
+  desiredActive: boolean | undefined;
+  work: (active: boolean) => Promise<T>;
   refresh: Array<() => Promise<unknown>>;
 }): Promise<T | null> {
-  if (options.savedActive === options.desiredActive) return null;
+  const desiredActive = options.desiredActive;
+  if (desiredActive === undefined || options.savedActive === desiredActive) {
+    return null;
+  }
 
   try {
-    return await runMutation(options.work);
+    return await runMutation(() => options.work(desiredActive));
   } catch (error) {
     await Promise.allSettled(options.refresh.map((load) => load()));
     if (options.created) {
@@ -752,16 +755,16 @@ export function createApiRepository(): Repository {
       }, refresh);
 
       const mapped = mapProduct(saved);
-      const updated = await syncActiveStatus({
+      const updated = await syncActiveStatus<Product>({
         created,
         savedId: saved.id,
-        savedActive: mapped.active,
+        savedActive: mapped.active === true,
         desiredActive: product.active,
         refresh,
-        work: async () => {
+        work: async (active) => {
           const data = await requestGraphQL<WebSetProductActiveMutation>(
             WebSetProductActiveDocument,
-            { id: saved.id, active: product.active },
+            { id: saved.id, active },
           );
           return mapProduct(data.setProductActive);
         },
@@ -809,16 +812,16 @@ export function createApiRepository(): Repository {
       }, refresh);
 
       const mapped = mapCustomer(saved);
-      const updated = await syncActiveStatus({
+      const updated = await syncActiveStatus<ReturnType<typeof mapCustomer>>({
         created,
         savedId: saved.id,
         savedActive: mapped.active,
         desiredActive: customer.active,
         refresh,
-        work: async () => {
+        work: async (active) => {
           const data = await requestGraphQL<WebSetCustomerActiveMutation>(
             WebSetCustomerActiveDocument,
-            { id: saved.id, active: customer.active },
+            { id: saved.id, active },
           );
           return mapCustomer(data.setCustomerActive);
         },
@@ -863,16 +866,16 @@ export function createApiRepository(): Repository {
       }, refresh);
 
       const mapped = mapSupplier(saved);
-      const updated = await syncActiveStatus({
+      const updated = await syncActiveStatus<ReturnType<typeof mapSupplier>>({
         created,
         savedId: saved.id,
         savedActive: mapped.active,
         desiredActive: supplier.active,
         refresh,
-        work: async () => {
+        work: async (active) => {
           const data = await requestGraphQL<WebSetSupplierActiveMutation>(
             WebSetSupplierActiveDocument,
-            { id: saved.id, active: supplier.active },
+            { id: saved.id, active },
           );
           return mapSupplier(data.setSupplierActive);
         },
@@ -1230,16 +1233,16 @@ export function createApiRepository(): Repository {
       }, refresh);
 
       const mapped = mapUser(saved);
-      const updated = await syncActiveStatus({
+      const updated = await syncActiveStatus<User>({
         created,
         savedId: saved.id,
         savedActive: mapped.active,
         desiredActive: user.active,
         refresh,
-        work: async () => {
+        work: async (active) => {
           const data = await requestGraphQL<WebSetUserActiveMutation>(
             WebSetUserActiveDocument,
-            { id: saved.id, active: user.active },
+            { id: saved.id, active },
           );
           return mapUser(data.setUserActive);
         },

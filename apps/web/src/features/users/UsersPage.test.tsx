@@ -8,7 +8,8 @@ import { PartialSaveError } from "../../data/mutations";
 
 const mocks = vi.hoisted(() => ({
   resetUserPassword: vi.fn(async () => "tj-rahasia-sekali"),
-  saveUser: vi.fn(async () => {
+  saveUser: vi.fn(async (...args: unknown[]): Promise<unknown> => {
+    void args;
     throw new Error("tidak dipakai");
   }),
 }));
