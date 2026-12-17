@@ -5,6 +5,13 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  devices: [] as Array<{
+    id: string;
+    name: string;
+    platform: "WEB" | "POS" | "ANDROID";
+    status: "APPROVED" | "PENDING" | "REVOKED";
+    lastSeen: string;
+  }>,
   revokeSession: vi.fn(async () => undefined),
 }));
 
@@ -54,7 +61,7 @@ vi.mock("../../data/repository", () => ({
       footer: "",
       autoPrint: false,
     }),
-    listDevices: async () => [],
+    listDevices: async () => mocks.devices,
     listSessions: async () => [
       {
         id: "ses-1",
@@ -100,6 +107,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
+  mocks.devices = [];
   vi.clearAllMocks();
 });
 
@@ -133,5 +141,46 @@ describe("session self-revoke", () => {
     await wait(50);
 
     expect(mocks.revokeSession).toHaveBeenCalledWith("ses-1");
+  });
+});
+
+describe("device approval actions", () => {
+  it("only offers Setujui for pending devices", async () => {
+    mocks.devices = [
+      {
+        id: "dev-pending",
+        name: "POS-PENDING",
+        platform: "POS",
+        status: "PENDING",
+        lastSeen: "2026-12-08T01:00:00Z",
+      },
+      {
+        id: "dev-revoked",
+        name: "POS-REVOKED",
+        platform: "POS",
+        status: "REVOKED",
+        lastSeen: "2026-12-08T01:00:00Z",
+      },
+    ];
+    const root = mount();
+    await wait(100);
+
+    const rows = [...root.querySelectorAll("tbody tr")];
+    const pending = rows.find((row) =>
+      row.textContent?.includes("POS-PENDING"),
+    );
+    const revoked = rows.find((row) =>
+      row.textContent?.includes("POS-REVOKED"),
+    );
+    expect(pending).toBeDefined();
+    expect(revoked).toBeDefined();
+
+    const hasButton = (row: Element, label: string) =>
+      [...row.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === label,
+      );
+    expect(hasButton(pending!, "Setujui")).toBe(true);
+    expect(hasButton(revoked!, "Setujui")).toBe(false);
+    expect(hasButton(revoked!, "Cabut")).toBe(false);
   });
 });

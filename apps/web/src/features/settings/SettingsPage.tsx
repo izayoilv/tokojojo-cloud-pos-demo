@@ -686,7 +686,7 @@ export function SettingsPage() {
                                       <Td align="center">
                                         <div class="flex justify-center gap-1">
                                           <Show
-                                            when={device.status !== "APPROVED"}
+                                            when={device.status === "PENDING"}
                                           >
                                             <Button
                                               size="sm"
