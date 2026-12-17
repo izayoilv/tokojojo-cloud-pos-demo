@@ -235,14 +235,22 @@ export class PartialSaveError extends Error {
   readonly name = "PartialSaveError";
   readonly code = "PARTIAL_SAVE";
   readonly savedId: string;
+  readonly created: boolean;
   readonly cause: unknown;
   readonly unknownOutcome: boolean;
 
-  constructor(savedId: string, cause: unknown) {
+  constructor(savedId: string, cause: unknown, created = true) {
+    const reason =
+      cause instanceof Error && cause.message.trim()
+        ? cause.message.trim()
+        : null;
     super(
-      "Data tersimpan, tetapi status aktif gagal diubah. Muat ulang lalu coba simpan lagi.",
+      reason
+        ? `Data tersimpan, tetapi status aktif gagal diubah. ${reason}`
+        : "Data tersimpan, tetapi status aktif gagal diubah. Muat ulang lalu coba simpan lagi.",
     );
     this.savedId = savedId;
+    this.created = created;
     this.cause = cause;
     this.unknownOutcome = cause instanceof MutationOutcomeUnknown;
     Object.setPrototypeOf(this, PartialSaveError.prototype);
@@ -260,6 +268,10 @@ export function isUnknownOutcome(
 
 export function partialSaveId(error: unknown): string | null {
   return error instanceof PartialSaveError ? error.savedId : null;
+}
+
+export function partialSaveCreated(error: unknown): boolean {
+  return error instanceof PartialSaveError ? error.created : false;
 }
 
 export function mapMutationError(error: unknown): Error {

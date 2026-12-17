@@ -28,6 +28,7 @@ import { can } from "../../app/permissions";
 import {
   invalidateMutation,
   isUnknownOutcome,
+  partialSaveCreated,
   partialSaveId,
 } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
@@ -221,7 +222,9 @@ export function PurchasingPage() {
       toast.notify("Supplier tersimpan.");
     } catch (caught) {
       const savedId = partialSaveId(caught);
-      if (savedId) setCreatedSupplierId(savedId);
+      if (partialSaveCreated(caught) && savedId) {
+        setCreatedSupplierId(savedId);
+      }
       if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,

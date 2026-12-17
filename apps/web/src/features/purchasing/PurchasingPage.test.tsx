@@ -298,6 +298,10 @@ describe("supplier create retry", () => {
     expect(mocks.saveSupplier).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Edit Supplier");
+    expect(document.body.textContent).toContain(
+      "Data tersimpan, tetapi status aktif gagal diubah.",
+    );
+    expect(document.body.textContent).toContain("active failed");
     expect(saveButton!.isConnected).toBe(true);
 
     click(saveButton!);

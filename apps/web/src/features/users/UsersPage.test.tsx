@@ -4,9 +4,22 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppError } from "../../data/graphql/errors";
 import { PartialSaveError } from "../../data/mutations";
 
 const mocks = vi.hoisted(() => ({
+  listUsers: vi.fn(async () => [
+    {
+      id: "usr-owner",
+      name: "Owner",
+      username: "owner",
+      role: "OWNER",
+      email: "",
+      phone: "",
+      active: true,
+      lastLogin: "",
+    },
+  ]),
   resetUserPassword: vi.fn(async () => "tj-rahasia-sekali"),
   saveUser: vi.fn(async (...args: unknown[]): Promise<unknown> => {
     void args;
@@ -36,18 +49,7 @@ vi.mock("../../app/auth", () => ({
 
 vi.mock("../../data/repository", () => ({
   repository: {
-    listUsers: async () => [
-      {
-        id: "usr-owner",
-        name: "Owner",
-        username: "owner",
-        role: "OWNER",
-        email: "",
-        phone: "",
-        active: true,
-        lastLogin: "",
-      },
-    ],
+    listUsers: mocks.listUsers,
     listAuditEvents: async () => [],
     resetUserPassword: mocks.resetUserPassword,
     saveUser: mocks.saveUser,
@@ -219,5 +221,50 @@ describe("user create retry", () => {
     expect(mocks.saveUser.mock.calls[1]?.[0]).toMatchObject({
       id: "usr-new",
     });
+  });
+});
+
+describe("user update partial save", () => {
+  it("invalidates the list and shows the original error when set-active fails", async () => {
+    mocks.listUsers.mockResolvedValueOnce([
+      {
+        id: "usr-cashier",
+        name: "Kasir Lama",
+        username: "kasirlama",
+        role: "CASHIER",
+        email: "",
+        phone: "",
+        active: true,
+        lastLogin: "",
+      },
+    ]);
+    mocks.saveUser.mockRejectedValueOnce(
+      new PartialSaveError("usr-cashier", new AppError("FORBIDDEN"), false),
+    );
+    const { root } = mount();
+    await wait(80);
+    expect(mocks.listUsers).toHaveBeenCalledTimes(1);
+
+    const editButton = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    expect(editButton).toBeDefined();
+    click(editButton!);
+    await wait(40);
+
+    const saveButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan",
+    );
+    expect(saveButton).toBeDefined();
+    click(saveButton!);
+    await wait(80);
+
+    expect(mocks.saveUser).toHaveBeenCalledTimes(1);
+    expect(mocks.listUsers).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain(
+      "Data tersimpan, tetapi status aktif gagal diubah.",
+    );
+    expect(document.body.textContent).toContain("Anda tidak punya akses.");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 });

@@ -13,7 +13,11 @@ import { Plus, Trash2 } from "lucide-solid";
 import { createSignal, For, Show } from "solid-js";
 
 import { isMockDataSource } from "../../app/dataSource";
-import { isUnknownOutcome, partialSaveId } from "../../data/mutations";
+import {
+  isUnknownOutcome,
+  partialSaveCreated,
+  partialSaveId,
+} from "../../data/mutations";
 import { repository } from "../../data/repository";
 import type { Product, ProductUnit } from "../../data/types";
 import {
@@ -248,7 +252,7 @@ export function ProductFormModal(props: {
       props.onClose();
     } catch (caught) {
       const savedId = partialSaveId(caught);
-      if (savedId) {
+      if (partialSaveCreated(caught) && savedId) {
         setPersistedId(savedId);
         setRequiresUnitReload(true);
         const reloaded = await reloadPersistedProduct(savedId);

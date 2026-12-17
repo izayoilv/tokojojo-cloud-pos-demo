@@ -4,12 +4,15 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppError } from "../../data/graphql/errors";
+import { PartialSaveError } from "../../data/mutations";
 import type { Product } from "../../data/types";
 
 const mocks = vi.hoisted(() => ({
   listProducts: vi.fn(),
   listCategories: vi.fn(async () => ["Sembako"]),
   setProductActive: vi.fn(),
+  saveProduct: vi.fn(),
 }));
 
 vi.mock("@solidjs/router", () => ({
@@ -41,6 +44,7 @@ vi.mock("../../data/repository", () => ({
     listProducts: mocks.listProducts,
     listCategories: mocks.listCategories,
     setProductActive: mocks.setProductActive,
+    saveProduct: mocks.saveProduct,
   },
 }));
 
@@ -262,5 +266,38 @@ describe("product archive and restore failures", () => {
     expect(mocks.setProductActive).toHaveBeenCalledTimes(1);
     resolveRestore?.();
     await wait(60);
+  });
+});
+
+describe("product update partial save", () => {
+  it("invalidates products and shows the original error when set-active fails", async () => {
+    mocks.listProducts.mockResolvedValue([product("prd-edit", "Beras Lama")]);
+    mocks.saveProduct.mockRejectedValueOnce(
+      new PartialSaveError("prd-edit", new AppError("FORBIDDEN"), false),
+    );
+    const { root } = mount();
+    await wait(100);
+    expect(mocks.listProducts).toHaveBeenCalledTimes(1);
+
+    const editButton = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    expect(editButton).toBeDefined();
+    click(editButton!);
+    await wait(60);
+
+    const saveButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan perubahan",
+    );
+    expect(saveButton).toBeDefined();
+    click(saveButton!);
+    await wait(150);
+
+    expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
+    expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(document.body.textContent).toContain(
+      "Data tersimpan, tetapi status aktif gagal diubah.",
+    );
+    expect(document.body.textContent).toContain("Anda tidak punya akses.");
   });
 });

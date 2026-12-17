@@ -384,10 +384,7 @@ async function syncActiveStatus<T>(options: {
     return await runMutation(() => options.work(desiredActive));
   } catch (error) {
     await Promise.allSettled(options.refresh.map((load) => load()));
-    if (options.created) {
-      throw new PartialSaveError(options.savedId, error);
-    }
-    throw error;
+    throw new PartialSaveError(options.savedId, error, options.created);
   }
 }
 

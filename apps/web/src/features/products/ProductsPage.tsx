@@ -600,10 +600,11 @@ export function ProductsPage() {
             canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
             onSaved={() => {
+              const savedProduct = editing()?.product;
               void invalidateMutation(
                 queryClient,
                 auth.user()?.id,
-                "updateProduct",
+                savedProduct ? "updateProduct" : "createProduct",
               );
             }}
           />

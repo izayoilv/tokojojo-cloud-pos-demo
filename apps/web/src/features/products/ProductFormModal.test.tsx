@@ -3,6 +3,7 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AppError } from "../../data/graphql/errors";
 import { PartialSaveError } from "../../data/mutations";
 import type { Product } from "../../data/types";
 
@@ -269,5 +270,82 @@ describe("editing an existing product", () => {
     expect(saved.units?.[0]?.id).toBe("unit-existing");
     expect(saved.units?.[1]?.id).toMatch(/^PU-NEW-/);
     expect(saved.units?.[1]?.name).toBe("Dus");
+  });
+
+  it("keeps the unit editor unlocked and shows the original error on partial update", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existingProduct = {
+      id: "prd-edit",
+      sku: "SKU-LAMA",
+      barcode: "8999000001",
+      name: "Beras Lama",
+      category: "Sembako",
+      brand: "",
+      unit: "Pcs",
+      cost: null,
+      price: 15000,
+      warehouseStock: 0,
+      storeStock: 0,
+      minStock: 20,
+      minStoreStock: 8,
+      color: "#0F766E",
+      units: [
+        {
+          id: "unit-existing",
+          name: "Pcs",
+          conversionQty: 1,
+          sellingPrice: 15000,
+          barcode: "8999000001",
+          isBase: true,
+        },
+      ],
+      active: true,
+    } satisfies Product;
+    mocks.listProducts
+      .mockResolvedValueOnce([existingProduct])
+      .mockRejectedValueOnce(new Error("reload gagal"));
+    mocks.saveProduct.mockRejectedValueOnce(
+      new PartialSaveError("prd-edit", new AppError("FORBIDDEN"), false),
+    );
+
+    const root = document.createElement("div");
+    document.body.append(root);
+    const onSaved = vi.fn();
+    dispose = render(
+      () => (
+        <ToastProvider>
+          <ProductFormModal
+            product={existingProduct}
+            categories={["Sembako"]}
+            canEdit
+            canViewCost
+            onClose={() => undefined}
+            onSaved={onSaved}
+          />
+        </ToastProvider>
+      ),
+      root,
+    );
+    await wait(20);
+
+    const saveButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Simpan perubahan",
+    );
+    expect(saveButton).toBeDefined();
+    click(saveButton!);
+    await wait(80);
+
+    expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
+    expect(mocks.listProducts).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain(
+      "Data tersimpan, tetapi status aktif gagal diubah.",
+    );
+    expect(document.body.textContent).toContain("Anda tidak punya akses.");
+    expect(document.body.textContent).not.toContain("Editor satuan dikunci");
+    const unitName = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Nama satuan"]',
+    );
+    expect(unitName?.disabled).toBe(false);
   });
 });

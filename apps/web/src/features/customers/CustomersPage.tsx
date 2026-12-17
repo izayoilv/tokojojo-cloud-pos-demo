@@ -27,6 +27,7 @@ import { can } from "../../app/permissions";
 import {
   invalidateMutation,
   isUnknownOutcome,
+  partialSaveCreated,
   partialSaveId,
 } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
@@ -115,12 +116,12 @@ export function CustomersPage() {
       setEditing(undefined);
     } catch (caught) {
       const savedId = partialSaveId(caught);
-      if (savedId) setCreatedId(savedId);
+      if (partialSaveCreated(caught) && savedId) setCreatedId(savedId);
       if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
-          editing() || savedId ? "updateCustomer" : "createCustomer",
+          editing() ? "updateCustomer" : "createCustomer",
         );
       }
       toast.notify(

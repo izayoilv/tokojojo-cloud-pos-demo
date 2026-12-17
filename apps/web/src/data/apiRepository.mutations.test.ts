@@ -1327,6 +1327,9 @@ describe("customer and supplier active status", () => {
     expect(error).toMatchObject({
       name: "PartialSaveError",
       savedId: "sup-1",
+      created: true,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Status tidak diketahui. Muat ulang dan periksa data terbaru sebelum mencoba lagi.",
     });
     expect(isUnknownOutcome(error)).toBe(true);
     expect(stub.calls.map(operation)).toEqual([
@@ -1359,12 +1362,96 @@ describe("customer and supplier active status", () => {
     expect(error).toMatchObject({
       name: "PartialSaveError",
       savedId: "cus-1",
+      created: true,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Status tidak diketahui. Muat ulang dan periksa data terbaru sebelum mencoba lagi.",
     });
     expect(isUnknownOutcome(error)).toBe(true);
     expect(stub.calls.map(operation)).toEqual([
       "WebCreateCustomer",
       "WebSetCustomerActive",
       "WebCustomers",
+    ]);
+  });
+
+  it("throws a partial-save error with created false and the original error on customer update", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateCustomer":
+          return graphqlData({ updateCustomer: customerNode });
+        case "WebSetCustomerActive":
+          return graphqlFailure("FORBIDDEN", "Anda tidak punya akses.");
+        case "Me":
+          return graphqlData({ me: meNode });
+        case "WebCustomers":
+          return graphqlData({
+            customers: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveCustomer(customer({ id: "cus-1", active: false }))
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "cus-1",
+      created: false,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Anda tidak punya akses.",
+    });
+    expect((error as { cause?: unknown }).cause).toBeInstanceOf(AppError);
+    expect(((error as { cause?: unknown }).cause as AppError).code).toBe(
+      "FORBIDDEN",
+    );
+    expect(isUnknownOutcome(error)).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateCustomer",
+      "WebSetCustomerActive",
+      "Me",
+      "WebCustomers",
+    ]);
+  });
+
+  it("throws a partial-save error with created false and the original error on supplier update", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateSupplier":
+          return graphqlData({ updateSupplier: supplierNode });
+        case "WebSetSupplierActive":
+          return graphqlFailure("FORBIDDEN", "Anda tidak punya akses.");
+        case "Me":
+          return graphqlData({ me: meNode });
+        case "WebSuppliers":
+          return graphqlData({
+            suppliers: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveSupplier(supplier({ id: "sup-1", active: false }))
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "sup-1",
+      created: false,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Anda tidak punya akses.",
+    });
+    expect((error as { cause?: unknown }).cause).toBeInstanceOf(AppError);
+    expect(isUnknownOutcome(error)).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateSupplier",
+      "WebSetSupplierActive",
+      "Me",
+      "WebSuppliers",
     ]);
   });
 });
@@ -1399,12 +1486,62 @@ describe("partial product creation", () => {
     expect(error).toMatchObject({
       name: "PartialSaveError",
       savedId: "prd-1",
+      created: true,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Status tidak diketahui. Muat ulang dan periksa data terbaru sebelum mencoba lagi.",
     });
     expect(isUnknownOutcome(error)).toBe(true);
     expect(stub.calls.map(operation)).toEqual([
       "WebCategories",
       "WebCreateProduct",
       "WebSetProductActive",
+      "WebProducts",
+      "WebStockBalances",
+    ]);
+  });
+
+  it("throws a partial-save error with created false and the original error on product update", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCategories":
+          return graphqlData({
+            categories: [{ id: "cat-1", name: "Sembako" }],
+          });
+        case "WebUpdateProduct":
+          return graphqlData({ updateProduct: productNode });
+        case "WebSetProductActive":
+          return graphqlFailure("FORBIDDEN", "Anda tidak punya akses.");
+        case "Me":
+          return graphqlData({ me: meNode });
+        case "WebProducts":
+          return graphqlData({ products: { pageInfo: emptyPage, items: [] } });
+        case "WebStockBalances":
+          return graphqlData({
+            stockBalances: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveProduct({ ...product, id: "prd-1", active: false })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "prd-1",
+      created: false,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Anda tidak punya akses.",
+    });
+    expect((error as { cause?: unknown }).cause).toBeInstanceOf(AppError);
+    expect(isUnknownOutcome(error)).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCategories",
+      "WebUpdateProduct",
+      "WebSetProductActive",
+      "Me",
       "WebProducts",
       "WebStockBalances",
     ]);
@@ -1445,11 +1582,63 @@ describe("partial user creation", () => {
     expect(error).toMatchObject({
       name: "PartialSaveError",
       savedId: "usr-1",
+      created: true,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Status tidak diketahui. Muat ulang dan periksa data terbaru sebelum mencoba lagi.",
     });
     expect(isUnknownOutcome(error)).toBe(true);
     expect(stub.calls.map(operation)).toEqual([
       "WebCreateUser",
       "WebSetUserActive",
+      "WebUsers",
+    ]);
+  });
+
+  it("throws a partial-save error with created false and the original error on user update", async () => {
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateUser":
+          return graphqlData({ updateUser: userNode });
+        case "WebSetUserActive":
+          return graphqlFailure("FORBIDDEN", "Anda tidak punya akses.");
+        case "Me":
+          return graphqlData({ me: meNode });
+        case "WebUsers":
+          return graphqlData({ users: { pageInfo: emptyPage, items: [] } });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const error = await repository()
+      .saveUser(
+        {
+          id: "usr-1",
+          name: "Kasir",
+          username: "kasir",
+          role: "CASHIER",
+          email: "",
+          phone: "",
+          active: false,
+          lastLogin: "",
+        },
+        "rahasia",
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "PartialSaveError",
+      savedId: "usr-1",
+      created: false,
+      message:
+        "Data tersimpan, tetapi status aktif gagal diubah. Anda tidak punya akses.",
+    });
+    expect((error as { cause?: unknown }).cause).toBeInstanceOf(AppError);
+    expect(isUnknownOutcome(error)).toBe(false);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateUser",
+      "WebSetUserActive",
+      "Me",
       "WebUsers",
     ]);
   });

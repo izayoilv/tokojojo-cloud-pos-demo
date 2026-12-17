@@ -29,6 +29,7 @@ import { assignableRoles, canAssignRole, roleMeta } from "../../app/rbac";
 import {
   invalidateMutation,
   isUnknownOutcome,
+  partialSaveCreated,
   partialSaveId,
 } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
@@ -149,12 +150,12 @@ export function UsersPage() {
       );
     } catch (caught) {
       const savedId = partialSaveId(caught);
-      if (savedId) setCreatedUserId(savedId);
+      if (partialSaveCreated(caught) && savedId) setCreatedUserId(savedId);
       if (isUnknownOutcome(caught) || savedId) {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
-          editing() || savedId ? "updateUser" : "createUser",
+          editing() ? "updateUser" : "createUser",
         );
       }
       toast.notify(
