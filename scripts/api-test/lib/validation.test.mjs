@@ -23,14 +23,16 @@ test("unitCost zero check passes when API returns VALIDATION_FAILED", () => {
   assert.equal(outcome.detail, "unitCost 0 rejected");
 });
 
-test("unitCost zero check is NOT APPLICABLE when API accepts zero without error", () => {
+test("unitCost zero check fails when API accepts zero without error", () => {
   const outcome = classifyUnitCostZeroResult({
     status: 200,
     body: { data: { createPurchase: { id: "purchase-id" } } },
   });
 
-  assert.equal(outcome.outcome, "na");
-  assert.match(outcome.detail, /#78/);
+  assert.equal(outcome.outcome, "fail");
+  assert.match(outcome.detail, /non-positive/);
+  assert.match(outcome.detail, /#84/);
+  assert.match(outcome.detail, /service\.ts:392/);
 });
 
 test("unitCost zero check fails when the error has no code", () => {

@@ -1,7 +1,7 @@
 import { errorCode, errorMessage } from "./graphql.mjs";
 
 const ACCEPTED_DETAIL =
-  "API accepts unitCost 0 on this branch (purchasing/service.ts:384 rejects only <0); see #78 (owner decision: reject zero unitCost)";
+  "API accepted unitCost 0; apps/api/src/purchasing/service.ts:392 rejects non-positive unitCost since #84";
 const NOT_FOUND_GAP_DETAIL =
   "API returns null for a missing product (no NOT_FOUND code)";
 
@@ -47,7 +47,7 @@ export function classifyUnitCostZeroResult(result) {
   const errors = result?.body?.errors;
   const hasErrors = Array.isArray(errors) && errors.length > 0;
   if (!hasErrors && result?.body?.data?.createPurchase) {
-    return { outcome: "na", detail: ACCEPTED_DETAIL };
+    return { outcome: "fail", detail: ACCEPTED_DETAIL };
   }
 
   return {

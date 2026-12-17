@@ -69,7 +69,7 @@ Tambahkan test operation di `scripts/api-test/tests/` dan daftarkan lewat `ctx.c
 
 ## 8. Batasan yang diketahui
 
-UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak dicakup. Keputusan owner yang masih pending: cakupan piutang CASHIER (own-shift vs store-wide) dan kebijakan kunci perangkat (`KEYSTORE_SOFTWARE` vs `secure=true`/StrongBox). Untuk `validation.unitCost-zero`: PASS bila API menolak `unitCost: "0"` dengan error `VALIDATION_FAILED`; NOT APPLICABLE dengan catatan #78 bila API masih menerima `unitCost: "0"` tanpa error; FAIL bila error tidak memiliki code `VALIDATION_FAILED` atau respons tidak terduga. Metadata audit login gagal yang masih dapat memuat username mentah dilacak di #79.
+UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak dicakup. Keputusan owner untuk cakupan piutang CASHIER (own-shift) sudah diterapkan di #58, dan kebijakan kunci perangkat Android (StrongBox/TEE dengan fallback `KEYSTORE_SOFTWARE`) sudah diterapkan di #43. Untuk `validation.unitCost-zero`: PASS bila API menolak `unitCost: "0"` dengan error `VALIDATION_FAILED`; FAIL bila API menerima `unitCost: "0"` tanpa error atau error tidak memiliki code `VALIDATION_FAILED`/respons tidak terduga. Metadata audit login gagal yang masih dapat memuat username mentah dilacak di #79.
 
 ## Known API gaps
 

@@ -276,15 +276,7 @@ try {
     roleMatrix: ctx.roleMatrix,
     errorCodes: ctx.errorCodes,
     summary,
-    findings: [
-      {
-        id: "API-1",
-        severity: "tracked in #78 (owner decision)",
-        detail:
-          "createPurchase accepts unitCost 0; the service rejects only values < 0; tracked in #78",
-        file: "apps/api/src/purchasing/service.ts:384",
-      },
-    ],
+    findings: [],
     outDir,
   };
   writeReports(outDir, meta);
