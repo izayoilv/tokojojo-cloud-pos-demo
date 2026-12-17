@@ -345,6 +345,79 @@ async function nonceFor(
   return ((await response.json()) as { nonce: string }).nonce;
 }
 
+function randomLegacyDay(): string {
+  const offset = Number.parseInt(randomSuffix().slice(0, 8), 16) % 3650;
+  return new Date(Date.UTC(2000, 0, 1) + offset * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function randomFutureTimestamp(): string {
+  const offset = Number.parseInt(randomSuffix().slice(0, 8), 16) % 86_400;
+  return new Date(Date.UTC(2099, 0, 1) + offset * 1000).toISOString();
+}
+
+async function insertCompletedSale(
+  userId: string,
+  invoiceNo: string,
+  createdAt: string,
+): Promise<string> {
+  const [shift] = await testSql`
+    insert into cashier_shifts (
+      user_id, status, opened_at, closed_at, opening_cash, expected_cash,
+      actual_cash, created_at, updated_at
+    )
+    values (
+      ${userId}, 'CLOSED', ${createdAt}::timestamptz,
+      ${createdAt}::timestamptz, 0, 0, 0,
+      ${createdAt}::timestamptz, ${createdAt}::timestamptz
+    )
+    returning id`;
+  const [sale] = await testSql`
+    insert into sales (
+      invoice_no, shift_id, user_id, subtotal, discount, total_amount,
+      settlement_method, status, created_at, updated_at
+    )
+    values (
+      ${invoiceNo}, ${shift.id}, ${userId}, 1000, 0, 1000,
+      'CASH', 'COMPLETED', ${createdAt}::timestamptz,
+      ${createdAt}::timestamptz
+    )
+    returning id`;
+  return sale.id as string;
+}
+
+async function dashboardRecentSales(
+  server: TestServer,
+  headers: Record<string, string>,
+  range: { from: string; to: string } | null,
+): Promise<{
+  salesTotal: string;
+  recentSales: Array<{ id: string; createdAt: string; status: string }>;
+}> {
+  const result = await graphql(
+    server,
+    `
+      query ($range: DateRangeInput) {
+        dashboardSummary(range: $range) {
+          salesTotal
+          recentSales {
+            id
+            createdAt
+            status
+          }
+        }
+      }
+    `,
+    { variables: { range }, headers },
+  );
+  assert.equal(result.body.errors, undefined, JSON.stringify(result.body));
+  return result.body.data?.dashboardSummary as {
+    salesTotal: string;
+    recentSales: Array<{ id: string; createdAt: string; status: string }>;
+  };
+}
+
 test("reports aggregate sales, inventory, and finance from the views", async () => {
   const owner = await createUser("OWNER");
   const server = await startServer();
@@ -1680,6 +1753,173 @@ test("end-to-end smoke: web sale/report and Android receive stock", async () => 
         (row) => row.location === "WAREHOUSE" && Number(row.qty) === 5,
       ),
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("dashboard recent sales respect inclusive range boundaries", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const suffix = randomSuffix();
+    const day = randomLegacyDay();
+    const midnight = new Date(`${day}T00:00:00.000Z`).getTime();
+    const at = (offsetMs: number) =>
+      new Date(midnight + offsetMs).toISOString();
+
+    const beforeId = await insertCompletedSale(
+      owner.id,
+      `INV-RANGE-BEFORE-${suffix}`,
+      at(-1),
+    );
+    const fromId = await insertCompletedSale(
+      owner.id,
+      `INV-RANGE-FROM-${suffix}`,
+      at(0),
+    );
+    const insideId = await insertCompletedSale(
+      owner.id,
+      `INV-RANGE-INSIDE-${suffix}`,
+      at(12 * 60 * 60 * 1000),
+    );
+    const toId = await insertCompletedSale(
+      owner.id,
+      `INV-RANGE-TO-${suffix}`,
+      at(86_400_000 - 1),
+    );
+    const afterId = await insertCompletedSale(
+      owner.id,
+      `INV-RANGE-AFTER-${suffix}`,
+      at(86_400_000),
+    );
+
+    const result = await dashboardRecentSales(server, auth.headers, {
+      from: day,
+      to: day,
+    });
+
+    assert.deepEqual(
+      result.recentSales.map((sale) => sale.id),
+      [toId, insideId, fromId],
+    );
+    assert.ok(
+      !result.recentSales.some(
+        (sale) => sale.id === beforeId || sale.id === afterId,
+      ),
+    );
+    assert.equal(result.salesTotal, "3000");
+  } finally {
+    await server.close();
+  }
+});
+
+test("dashboard recent sales cap at five newest and stay global with null range", async () => {
+  const owner = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, owner);
+    const suffix = randomSuffix();
+    const day = randomLegacyDay();
+    const midnight = new Date(`${day}T00:00:00.000Z`).getTime();
+    const insideIds: string[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      insideIds.push(
+        await insertCompletedSale(
+          owner.id,
+          `INV-CAP-${index}-${suffix}`,
+          new Date(midnight + (10 + index) * 60 * 60 * 1000).toISOString(),
+        ),
+      );
+    }
+    const newerOutsideId = await insertCompletedSale(
+      owner.id,
+      `INV-CAP-OUTSIDE-${suffix}`,
+      new Date(midnight + 86_400_000).toISOString(),
+    );
+    const futureId = await insertCompletedSale(
+      owner.id,
+      `INV-CAP-FUTURE-${suffix}`,
+      randomFutureTimestamp(),
+    );
+
+    const ranged = await dashboardRecentSales(server, auth.headers, {
+      from: day,
+      to: day,
+    });
+    assert.deepEqual(
+      ranged.recentSales.map((sale) => sale.id),
+      [insideIds[5], insideIds[4], insideIds[3], insideIds[2], insideIds[1]],
+    );
+    assert.ok(
+      !ranged.recentSales.some(
+        (sale) =>
+          sale.id === insideIds[0] ||
+          sale.id === newerOutsideId ||
+          sale.id === futureId,
+      ),
+    );
+
+    const global = await dashboardRecentSales(server, auth.headers, null);
+    assert.equal(global.recentSales.length, 5);
+    assert.equal(global.recentSales[0]?.id, futureId);
+    const timestamps = global.recentSales.map((sale) =>
+      Date.parse(sale.createdAt),
+    );
+    assert.deepEqual(
+      timestamps,
+      [...timestamps].sort((left, right) => right - left),
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("dashboard recent sales keep cashier scope inside a range", async () => {
+  const owner = await createUser("OWNER");
+  const cashier = await createUser("CASHIER");
+  const otherCashier = await createUser("CASHIER");
+  const server = await startServer();
+
+  try {
+    const cashierAuth = await webLogin(server, cashier);
+    const suffix = randomSuffix();
+    const day = randomLegacyDay();
+    const midnight = new Date(`${day}T00:00:00.000Z`).getTime();
+    const ownInsideId = await insertCompletedSale(
+      cashier.id,
+      `INV-SCOPE-OWN-${suffix}`,
+      new Date(midnight + 10 * 60 * 60 * 1000).toISOString(),
+    );
+    const ownOutsideId = await insertCompletedSale(
+      cashier.id,
+      `INV-SCOPE-OUTSIDE-${suffix}`,
+      new Date(midnight + 86_400_000 + 60 * 60 * 1000).toISOString(),
+    );
+    await insertCompletedSale(
+      otherCashier.id,
+      `INV-SCOPE-OTHER-${suffix}`,
+      new Date(midnight + 11 * 60 * 60 * 1000).toISOString(),
+    );
+    await insertCompletedSale(
+      owner.id,
+      `INV-SCOPE-OWNER-${suffix}`,
+      new Date(midnight + 12 * 60 * 60 * 1000).toISOString(),
+    );
+
+    const result = await dashboardRecentSales(server, cashierAuth.headers, {
+      from: day,
+      to: day,
+    });
+
+    assert.deepEqual(
+      result.recentSales.map((sale) => sale.id),
+      [ownInsideId],
+    );
+    assert.ok(!result.recentSales.some((sale) => sale.id === ownOutsideId));
   } finally {
     await server.close();
   }

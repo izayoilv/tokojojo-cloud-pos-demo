@@ -362,6 +362,9 @@ export async function getDashboardSummary(input: {
         user: input.userId ? { id: input.userId } : null,
       },
       {
+        filter: {
+          range: { from: iso(bounds.from), to: iso(bounds.to) },
+        },
         page: { page: 1, pageSize: 10 },
         sort: { field: "createdAt", direction: "DESC" },
       },
