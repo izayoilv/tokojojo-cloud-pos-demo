@@ -245,6 +245,59 @@ describe("dashboard section isolation", () => {
     expect(mocks.opnames).not.toHaveBeenCalled();
   });
 
+  it("labels the stock balance KPI and shows low stock per product and location", async () => {
+    mocks.role = "WAREHOUSE";
+    mocks.summary.mockResolvedValue(
+      summary({
+        lowStock: [
+          {
+            productId: "prd-1",
+            productName: "Beras",
+            sku: "SKU-1",
+            location: "WH-BACK",
+            qty: 4,
+            minQty: 10,
+            status: "MENIPIS",
+          },
+          {
+            productId: "prd-1",
+            productName: "Beras",
+            sku: "SKU-1",
+            location: "STORE-FRONT",
+            qty: 0,
+            minQty: 2,
+            status: "HABIS",
+          },
+        ],
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Saldo stok");
+    expect(root.textContent).toContain("Per produk dan lokasi");
+    expect(root.textContent).not.toContain("Total SKU");
+    const rows = [...root.querySelectorAll("tbody tr")].filter((row) =>
+      row.textContent?.includes("Beras"),
+    );
+    expect(rows).toHaveLength(2);
+    const cells = rows.map((row) =>
+      [...row.querySelectorAll("td")].map((cell) => cell.textContent?.trim()),
+    );
+    expect(cells[0]?.[1]).toBe("Gudang belakang");
+    expect(cells[0]?.[2]).toBe("4");
+    expect(cells[0]?.[3]).toBe("10");
+    expect(cells[0]?.[4]).toContain("Menipis");
+    expect(cells[1]?.[1]).toBe("Area toko");
+    expect(cells[1]?.[2]).toBe("0");
+    expect(cells[1]?.[3]).toBe("2");
+    expect(cells[1]?.[4]).toContain("Habis");
+  });
+
   it("shows the server profit formula including returns", async () => {
     mocks.role = "OWNER";
     mocks.summary.mockResolvedValue(

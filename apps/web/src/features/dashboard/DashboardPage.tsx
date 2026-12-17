@@ -41,14 +41,13 @@ import { SalesChart } from "../../components/charts/SalesChart";
 import { StockDonut } from "../../components/charts/StockDonut";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import type { Sale } from "../../data/types";
+import type { LocationCode, Sale } from "../../data/types";
 import { type DateRange, saleTotals } from "../../lib/calc";
 import {
   moneyCompare,
   moneySubtract,
   moneySum,
   percentCompare,
-  quantityAdd,
 } from "../../lib/decimal";
 import {
   formatCompactRupiah,
@@ -74,6 +73,9 @@ const methodTone = (method: Sale["method"]) =>
       : method === "HUTANG"
         ? "warning"
         : "violet";
+
+const lowStockLocationLabel = (location: LocationCode) =>
+  location === "WH-BACK" ? "Gudang belakang" : "Area toko";
 
 function LinkButton(props: {
   href: string;
@@ -262,13 +264,13 @@ export function DashboardPage() {
               fallback={
                 <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <KpiCard
-                    label="Total SKU"
+                    label="Saldo stok"
                     value={String(
                       statusCounts().aman +
                         statusCounts().menipis +
                         statusCounts().habis,
                     )}
-                    foot="Produk di katalog"
+                    foot="Per produk dan lokasi"
                   />
                   <KpiCard
                     label="Stok menipis"
@@ -465,10 +467,11 @@ export function DashboardPage() {
                   }
                 >
                   <TableWrap>
-                    <Table class="min-w-[520px]">
+                    <Table class="min-w-[600px]">
                       <thead>
                         <tr>
                           <Th>Produk</Th>
+                          <Th>Lokasi</Th>
                           <Th align="right">Stok</Th>
                           <Th align="right">Min</Th>
                           <Th>Status</Th>
@@ -476,32 +479,32 @@ export function DashboardPage() {
                       </thead>
                       <tbody>
                         <For each={lowStock().slice(0, 5)}>
-                          {(product) => (
+                          {(balance) => (
                             <tr class="hover:bg-hover">
                               <Td>
-                                <b class="text-ink">{product.name}</b>
+                                <b class="text-ink">{balance.productName}</b>
                                 <div class="font-mono text-xs text-ink-muted">
-                                  {product.sku}
+                                  {balance.sku}
                                 </div>
                               </Td>
-                              <Td align="right">
-                                {quantityAdd(
-                                  product.storeStock,
-                                  product.warehouseStock,
-                                )}
+                              <Td>
+                                <Badge tone="neutral">
+                                  {lowStockLocationLabel(balance.location)}
+                                </Badge>
                               </Td>
+                              <Td align="right">{balance.qty}</Td>
                               <Td align="right">
-                                {formatOptionalText(product.minStock)}
+                                {formatOptionalText(balance.minQty)}
                               </Td>
                               <Td>
                                 <Badge
                                   tone={
-                                    product.status === "HABIS"
+                                    balance.status === "HABIS"
                                       ? "danger"
                                       : "warning"
                                   }
                                 >
-                                  {product.status === "HABIS"
+                                  {balance.status === "HABIS"
                                     ? "Habis"
                                     : "Menipis"}
                                 </Badge>

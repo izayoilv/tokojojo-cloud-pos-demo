@@ -314,6 +314,16 @@ export type Opname = {
   items: OpnameItem[];
 };
 
+export type DashboardLowStockItem = {
+  productId: string;
+  productName: string;
+  sku: string;
+  location: LocationCode;
+  qty: number;
+  minQty: number | null;
+  status: StockStatus;
+};
+
 export type DashboardData = {
   asOf: string;
   salesTotal: number;
@@ -322,7 +332,7 @@ export type DashboardData = {
   grossProfit: number | null;
   marginPercent: number | null;
   hppPercent: number | null;
-  lowStock: Product[];
+  lowStock: DashboardLowStockItem[];
   stockStatus: { aman: number; menipis: number; habis: number };
   recentSales: Sale[];
 };

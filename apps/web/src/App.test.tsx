@@ -691,7 +691,8 @@ describe("app smoke", () => {
     await login(root, "gudang");
     await wait(300);
 
-    expect(root.textContent).toContain("Total SKU");
+    expect(root.textContent).toContain("Saldo stok");
+    expect(root.textContent).not.toContain("Total SKU");
     expect(root.textContent).toContain("Hutang jatuh tempo");
     expect(root.textContent).not.toContain("Tren penjualan");
     expect(root.textContent).not.toContain("Penjualan terbaru");

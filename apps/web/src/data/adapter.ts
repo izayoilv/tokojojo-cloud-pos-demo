@@ -731,17 +731,15 @@ export function mapDashboardSummary(
     marginPercent:
       node.marginPercent === null ? null : percentToNumber(node.marginPercent),
     hppPercent: hppPercentFromMargin(node.marginPercent),
-    lowStock: node.lowStock.map((balance) =>
-      mapProduct(balance.product, [
-        {
-          location: locationFromApi[balance.location] ?? "WH-BACK",
-          qty: quantityToNumber(balance.qty),
-          minQty:
-            balance.minQty === null ? null : quantityToNumber(balance.minQty),
-          status: stockStatusFromApi[balance.status] ?? "AMAN",
-        },
-      ]),
-    ),
+    lowStock: node.lowStock.map((balance) => ({
+      productId: balance.productId,
+      productName: balance.product.name,
+      sku: balance.product.sku,
+      location: locationFromApi[balance.location] ?? "WH-BACK",
+      qty: quantityToNumber(balance.qty),
+      minQty: balance.minQty === null ? null : quantityToNumber(balance.minQty),
+      status: stockStatusFromApi[balance.status] ?? "AMAN",
+    })),
     stockStatus: {
       aman: node.stockStatus.ok,
       menipis: node.stockStatus.low,

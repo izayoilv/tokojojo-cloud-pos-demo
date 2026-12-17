@@ -718,10 +718,77 @@ describe("dashboard and report adapters", () => {
       stockStatus: { aman: 1, menipis: 2, habis: 3 },
     });
     expect(dashboard.lowStock[0]).toMatchObject({
+      productId: "prd-1",
+      productName: "Beras",
+      sku: "SKU-1",
+      location: "WH-BACK",
+      qty: 0,
+      minQty: 10,
       status: "HABIS",
-      cost: null,
     });
     expect(dashboard.recentSales[0]?.number).toBe("INV-1");
+  });
+
+  it("maps one low-stock row per product and location with its own qty and minQty", () => {
+    const dashboard = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "0.00",
+      cogsTotal: null,
+      grossProfit: null,
+      marginPercent: null,
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 1, out: 1 },
+      lowStock: [
+        {
+          productId: "prd-1",
+          location: "WAREHOUSE",
+          qty: "4.000",
+          minQty: "10.000",
+          status: "LOW",
+          product: productNode({
+            thresholds: [
+              { location: "WAREHOUSE", minQty: "10.000" },
+              { location: "STORE", minQty: "2.000" },
+            ],
+          }),
+        },
+        {
+          productId: "prd-1",
+          location: "STORE",
+          qty: "0.000",
+          minQty: "2.000",
+          status: "OUT",
+          product: productNode({
+            thresholds: [
+              { location: "WAREHOUSE", minQty: "10.000" },
+              { location: "STORE", minQty: "2.000" },
+            ],
+          }),
+        },
+      ],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+
+    expect(dashboard.lowStock).toEqual([
+      {
+        productId: "prd-1",
+        productName: "Beras",
+        sku: "SKU-1",
+        location: "WH-BACK",
+        qty: 4,
+        minQty: 10,
+        status: "MENIPIS",
+      },
+      {
+        productId: "prd-1",
+        productName: "Beras",
+        sku: "SKU-1",
+        location: "STORE-FRONT",
+        qty: 0,
+        minQty: 2,
+        status: "HABIS",
+      },
+    ]);
   });
 
   it("maps recent sale returns and payments instead of empty arrays", () => {

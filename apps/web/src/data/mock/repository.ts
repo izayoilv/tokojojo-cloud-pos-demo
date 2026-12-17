@@ -17,6 +17,7 @@ import {
 import {
   decimalToScaled,
   moneyToScaled,
+  quantityCompare,
   quantityToNumber,
   quantityToScaled,
   scaledMultiply,
@@ -1438,7 +1439,42 @@ const mockRepository = {
     );
     const kpis = salesKpis(rangeSales);
     const active = localProducts.filter((product) => product.active);
-    const lowStock = lowStockProducts(active);
+    const lowStock: DashboardData["lowStock"] = lowStockProducts(
+      active,
+    ).flatMap((product) => {
+      const balances: Array<{
+        location: LocationCode;
+        qty: number;
+        minQty: number | null;
+      }> = [
+        {
+          location: "WH-BACK",
+          qty: product.warehouseStock,
+          minQty: product.minStock,
+        },
+        {
+          location: "STORE-FRONT",
+          qty: product.storeStock,
+          minQty: product.minStoreStock,
+        },
+      ];
+      return balances
+        .filter(
+          (balance) =>
+            quantityCompare(balance.qty, 0) <= 0 ||
+            (balance.minQty !== null &&
+              quantityCompare(balance.qty, balance.minQty) <= 0),
+        )
+        .map((balance) => ({
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          location: balance.location,
+          qty: balance.qty,
+          minQty: balance.minQty,
+          status: quantityCompare(balance.qty, 0) <= 0 ? "HABIS" : "MENIPIS",
+        }));
+    });
     const series = dailySalesSeries(localSales, range);
     const countByDate = new Map<string, number>();
 
