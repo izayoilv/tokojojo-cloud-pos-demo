@@ -78,6 +78,15 @@ Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
 development/test, and GraphiQL is at `/graphql`. See
 [`apps/api/README.md`](apps/api/README.md#manual-graphql-testing).
 
+## Deployment
+
+The public demo deployment runs on one AWS EC2 instance (Debian 13, Podman
+Compose, external Podman secrets) behind a Cloudflare Tunnel at
+`https://tokojojo-demo.hasino.dev`. GitHub Actions publishes the API and web
+images to public GHCR and builds Android APK / POS Linux artifacts. See
+[`infra/README.md`](infra/README.md) for the provisioning runbook, GHCR image
+details, signing secrets, backups, and rollback.
+
 ## Structure
 
 | Path                | Description                                          |

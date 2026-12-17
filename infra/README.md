@@ -1,377 +1,302 @@
-# Production edge and same-origin topology
+# Production deployment (AWS EC2 + Podman Compose + GHCR)
 
-This directory contains the production-shaped edge for the web dashboard. It is
-an example to review and adapt, not a finished deployment. No real secrets,
-tokens, private hostnames, or keys belong in this repository.
-
-The actual public hostnames are not named in the repository docs. The names
-below are placeholders:
-
-- `dashboard.example.com` — the browser-facing dashboard origin.
-- `api.example.com` — the separate API origin for native clients, if the
-  deployment uses one.
-
-Replace every `example.com` placeholder and every `<...>` value before
-deploying.
-
-## Topology
+This directory contains the public demo deployment path:
 
 ```text
-Android / POS (native)                    Browser (web dashboard)
-bearer PASETO, device signature           HTTPS + __Host- cookies
-        |                                         |
-        v                                         v
-  api.example.com                        dashboard.example.com
-        |                                         |
-        |                              Cloudflare Access (dashboard host)
-        |                                         |
-        |                              Cloudflare Tunnel (outbound)
-        |                                         |
-        |                                         v
-        |                                  Caddy :80 (private)
-        |                                   |            |
-        |                         /graphql  |            |  everything else
-        |                                   v            v
-        |                              API :3000      /srv/web (SPA)
-        |                                   |
-        |                                   v
-        |                             PostgreSQL :5432
-        |                          (private data network)
+browser / Android / POS
         |
-        +-------------------------------> API :3000 (same process, separate
-                                          ingress for native clients)
+        v
+https://tokojojo-demo.hasino.dev
+        |
+        v
+Cloudflare Tunnel (outbound-only cloudflared container)
+        |
+        v
+caddy (web image: SPA + /graphql proxy)
+        |
+        v
+api (API image) ---> postgres (private data network)
 ```
 
-Only Caddy publishes host ports in `compose.prod.example.yaml`, and the default
-bind is `127.0.0.1` so a host-run tunnel connector can reach it without exposing
-an origin that bypasses Cloudflare Access. The API and PostgreSQL have no host
-ports. For direct public TLS, change the bind and ports as described in the
-compose file.
+The demo is public (no Cloudflare Access gate). The web dashboard, Android
+app, and Tauri POS all use the same hostname and `/graphql` endpoint. The
+current `compose.prod.example.yaml` is the deployment template; Caddyfile and
+SPA assets are baked into the web image. Caddy and the API publish no host
+ports. Secret values live only in external Podman secrets.
 
-## Why the web client needs one origin
+## Versions and constraints
 
-The API sets two cookies (`apps/api/src/auth/tokens.ts`):
+- Images: `docker.io/library/node:26.13.1-trixie-slim`,
+  `docker.io/library/caddy:2.11.9-alpine`, `docker.io/library/postgres:19`,
+  `docker.io/cloudflare/cloudflared:2026.12.1`. Pin immutable tags/digests in
+  production deployments.
+- API/web images are built and pushed by `.github/workflows/ci.yml` to public
+  GHCR packages:
+  - `ghcr.io/izayoilv/tokojojo-pos-demo-api`
+  - `ghcr.io/izayoilv/tokojojo-pos-demo-web`
+    Tags are `latest` and `sha-<7-char-commit>`; use the immutable tag/digest for
+    rollback.
+- Podman Compose **1.6.0** does not implement Compose `configs:`. The Caddyfile
+  is therefore versioned in `infra/Caddyfile` and baked into the web image;
+  non-secret runtime settings are Compose environment values from `.env`.
+- Four external Podman secrets are required:
+  `postgres_password`, `password_pepper`, `paseto_active_private_key`,
+  `cloudflare_tunnel_token`. Never put them in `.env`, the repository, or image
+  layers.
+- Default private subnets (`10.200.10.0/24` edge, `10.200.11.0/24` app,
+  `10.200.12.0/24` data) deliberately avoid the AWS default VPC `172.31.0.0/16`.
+- `SITE_ADDRESS` is `http://tokojojo-demo.hasino.dev` because Cloudflare
+  terminates TLS; `TRUSTED_PROXY_CIDRS` defaults to the edge subnet and
+  `TRUSTED_PROXIES` defaults to the app subnet.
 
-| Cookie                    | Flags                                                                |
-| ------------------------- | -------------------------------------------------------------------- |
-| `__Host-tokojojo_session` | `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`          |
-| `__Host-tokojojo_csrf`    | JavaScript-readable, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain` |
+## 1. EC2 sizing and cost assumptions
 
-The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute. That
-makes both cookies host-only: the browser sends them only to the host that set
-them. JavaScript on `dashboard.example.com` cannot read a CSRF cookie set by
-`api.example.com`, and a cross-site request will not carry the session cookie.
+- Instance: **`t3.small`** (2 burstable vCPU, 2 GiB RAM, x86_64).
+  `t3.micro` (1 GiB) is tight for PostgreSQL 19 + Node API + Caddy + cloudflared
+  - Podman overhead; use it only with swap and expect OOM risk.
+- Root disk: **20 GB gp3** EBS (image layers, logs, Postgres data, and backup
+  dumps). Do not use instance-store disks.
+- OS: **Debian 13 (trixie) amd64** official Debian cloud AMI (choose the current
+  official image in the AWS console/Marketplace; verify publisher/owner is
+  Debian, not a third-party remix).
+- Network: public IPv4 for simple outbound access to GHCR and Cloudflare (an
+  Elastic IP is optional). Security group inbound: **SSH (22) from your admin IP
+  only**; no 80/443 inbound. Outbound: HTTPS (443), cloudflared (7844 TCP/UDP),
+  and DNS.
+- Region: `ap-southeast-1` (Singapore) is a sensible default for Batam latency.
+- Rough cost assumptions: check current AWS pricing for your region. The
+  instance is normally billed hourly plus 20 GB gp3 plus public IPv4; the four
+  containers are small enough for `t3.small`. GHCR public packages are free
+  under GitHub Packages billing (public packages free; container storage and
+  bandwidth currently free), and Cloudflare Tunnel is free.
 
-The web app therefore calls `/graphql` on its own origin. Caddy proxies that path
-to the API on the private network. The API's same-origin check compares the
-browser `Origin` host with the request `Host` header, so Caddy must preserve the
-browser-facing `Host` (the default `reverse_proxy` behavior; do not rewrite it).
-Rewriting `Host` to `api:3000` makes the API reject browser mutations as
-cross-origin with HTTP 403.
+Provision from the AWS console or CLI using the current official Debian 13
+amd64 cloud AMI; do not hardcode a stale AMI ID. Attach a key pair or cloud-init
+SSH key and assign a public IPv4.
 
-`CORS_ORIGINS` stays empty in the same-origin production topology. The API
-always accepts a same-origin request by comparing `Origin` and `Host`; CORS is
-only needed for an explicitly configured cross-origin browser client, which this
-cookie design does not support.
-
-## Native clients use a separate API host
-
-Android and the Tauri POS authenticate with PASETO bearer tokens, refresh tokens,
-and device signatures. They do not use the browser session or CSRF cookies, so
-they are not affected by the host-only cookie rule. They can use a separate
-`api.example.com` ingress that reaches the same API process.
-
-If Cloudflare Access protects the native API hostname, native clients need an
-Access service token or another machine-to-machine policy; the app's own PASETO
-and device checks are separate from Access. Do not route native clients through
-the dashboard host just to reuse its Access session.
-
-## Cloudflare Tunnel and Access
-
-- Apply the Access application to the whole dashboard hostname, including
-  `/graphql`. If Access protects only the static page, the API endpoint on the
-  same host is still reachable unless another rule blocks it.
-- The tunnel preserves the public `Host` and supplies the real client address in
-  `CF-Connecting-IP` (and `X-Forwarded-For`). Caddy trusts only the connector
-  CIDR, then overwrites both headers before forwarding to the API. The API sees
-  the real browser IP for rate limits, not the connector IP.
-- Do not publish Caddy directly when the tunnel is the intended ingress. A
-  directly reachable origin bypasses Access and can receive spoofed forwarding
-  headers from clients.
-- TLS terminates at Cloudflare for tunneled traffic. The browser still sees
-  HTTPS, so the API's `Secure` cookies are stored and sent. Caddy-to-API traffic
-  can stay HTTP inside the private compose network.
-- Bypass Cloudflare caching for `/graphql`, and do not transform or strip the
-  `Host`, `Origin`, `Cookie`, `Set-Cookie`, or `X-CSRF-Token` headers.
-- Access adds its own host-only cookie. It does not replace the API session
-  cookie; both are needed for the dashboard and the API respectively.
-- Because Access covers the whole dashboard hostname, an external `/healthz`
-  request needs an Access bypass policy or a service token. For an internal
-  check, hit Caddy on the host loopback port or via `podman exec`, as shown in
-  the verification checklist.
-
-## Files
-
-| File                        | Purpose                                                     |
-| --------------------------- | ----------------------------------------------------------- |
-| `Caddyfile`                 | Static SPA, `/graphql` proxy, security headers, body limit  |
-| `check-csp-hash.mjs`        | Verifies the Caddy CSP hash matches `apps/web/index.html`   |
-| `compose.prod.example.yaml` | Caddy + API + PostgreSQL example with a private API network |
-| `README.md`                 | Topology, cookie rationale, environment table, verification |
-
-The Caddyfile expects the built web bundle at `/srv/web` and the API at
-`api:3000` by default. The compose example bind-mounts
-`${WEB_DIST_PATH:-../apps/web/dist}` into `/srv/web`. The `:Z` mount labels are
-for SELinux hosts; adjust them only if your runtime does not support
-relabeling.
-
-`node infra/check-csp-hash.mjs` recomputes the SHA-256 hash of every inline
-script in `apps/web/index.html` and compares it with the CSP in `Caddyfile`.
-Run it after changing the theme bootstrap; otherwise that script is blocked in
-production without an obvious application error. The checker does not run in CI
-yet: `.github/workflows/ci.yml` has no `infra` path filter and none of its
-existing jobs watch `infra/**` or `apps/web/index.html`, so an infra-only pull
-request skips every job. Wiring it needs a dedicated filter and job as a
-follow-up.
-
-Apply database migrations as a one-off task before the first API start; this
-example does not run them automatically. Seeding is refused by default in
-production. If you deliberately use the development seed as a one-off, set
-`SEED_ALLOW=1` only for that task and replace every seeded credential before the
-deployment is reachable.
-
-## Environment
-
-| Variable                     | Used by | Required | Notes                                                                                                                                                                                                                                                              |
-| ---------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SITE_ADDRESS`               | Caddy   | yes      | `http://dashboard.example.com` for the Cloudflare Tunnel topology (TLS terminates at Cloudflare), or `https://dashboard.example.com` for direct TLS. `https://` behind a tunnel causes redirect/certificate failures. Never leave the local default in production. |
-| `API_UPSTREAM`               | Caddy   | yes      | Private API address, for example `api:3000`. Never the public API host.                                                                                                                                                                                            |
-| `WEB_ROOT`                   | Caddy   | no       | Built web bundle path; default `/srv/web`.                                                                                                                                                                                                                         |
-| `TRUSTED_PROXY_CIDRS`        | Caddy   | tunnel   | Space-separated IP/CIDR list (commas are rejected by Caddy's static module; the API's `TRUSTED_PROXIES` is comma-separated). The default trusts nobody; with the tunnel profile, cover `EDGE_SUBNET`.                                                              |
-| `CADDY_IMAGE`                | Compose | no       | Caddy image; default `caddy:2.11.9-alpine`. Operators may pin the index digest `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0`.                                                                                                          |
-| `CADDY_BIND_ADDRESS`         | Compose | no       | Host bind for Caddy; default `127.0.0.1`. Use `0.0.0.0` only for direct public TLS.                                                                                                                                                                                |
-| `CADDY_HTTP_PORT`            | Compose | no       | Host HTTP port; default `8080`.                                                                                                                                                                                                                                    |
-| `CADDY_HTTPS_PORT`           | Compose | no       | Host HTTPS port; default `8443`.                                                                                                                                                                                                                                   |
-| `WEB_DIST_PATH`              | Compose | no       | Built web asset directory; default `../apps/web/dist`.                                                                                                                                                                                                             |
-| `API_IMAGE`                  | Compose | yes      | Built API image.                                                                                                                                                                                                                                                   |
-| `POSTGRES_IMAGE`             | Compose | no       | PostgreSQL image; default `postgres:19`.                                                                                                                                                                                                                           |
-| `POSTGRES_DB`                | Compose | no       | Database name; default `tokojojo`.                                                                                                                                                                                                                                 |
-| `POSTGRES_USER`              | Compose | no       | Database user; default `tokojojo`.                                                                                                                                                                                                                                 |
-| `POSTGRES_PASSWORD`          | Compose | yes      | Database password placeholder; generate a new secret.                                                                                                                                                                                                              |
-| `DATABASE_URL`               | API     | yes      | Full PostgreSQL URL using the private `postgres` hostname.                                                                                                                                                                                                         |
-| `PASSWORD_PEPPER`            | API     | yes      | 32-byte random secret placeholder; never reuse the development value.                                                                                                                                                                                              |
-| `PASSWORD_PEPPER_VERSION`    | API     | no       | Positive integer; default `1`.                                                                                                                                                                                                                                     |
-| `PASETO_ACTIVE_KID`          | API     | yes      | Active signing-key id.                                                                                                                                                                                                                                             |
-| `PASETO_ACTIVE_PRIVATE_KEY`  | API     | yes      | Base64url raw 32-byte Ed25519 seed, injected as a deployment secret.                                                                                                                                                                                               |
-| `PASETO_ACTIVE_PUBLIC_KEY`   | API     | yes      | Matching base64url raw 32-byte public key.                                                                                                                                                                                                                         |
-| `PASETO_PREVIOUS_KID`        | API     | rotation | Previous key id while old tokens are still valid.                                                                                                                                                                                                                  |
-| `PASETO_PREVIOUS_PUBLIC_KEY` | API     | rotation | Previous public key only; never keep an old private key here.                                                                                                                                                                                                      |
-| `TRUSTED_PROXIES`            | API     | yes      | Caddy's app-network CIDR; defaults to `APP_SUBNET`. An explicit value must still include the app subnet.                                                                                                                                                           |
-| `CORS_ORIGINS`               | API     | no       | Leave empty for same-origin web.                                                                                                                                                                                                                                   |
-| `JSON_BODY_LIMIT`            | API     | no       | Express JSON limit; default `1mb`. Keep Caddy's 1,048,576-byte limit in sync.                                                                                                                                                                                      |
-| `EDGE_SUBNET`                | Compose | no       | Tunnel connector network; default `172.31.0.0/24`.                                                                                                                                                                                                                 |
-| `APP_SUBNET`                 | Compose | no       | Caddy-to-API network; default `172.30.0.0/24`. Also the default source for `TRUSTED_PROXIES`.                                                                                                                                                                      |
-| `CLOUDFLARE_TUNNEL_TOKEN`    | Compose | yes      | Tunnel token secret; required even when the tunnel profile is off, passed as the connector's `TUNNEL_TOKEN` environment, not argv.                                                                                                                                 |
-| `CLOUDFLARED_IMAGE`          | Compose | no       | Cloudflare connector image; default `cloudflare/cloudflared:2026.12.0`. May pin index digest `sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254`.                                                                                            |
-
-The connector receives `CLOUDFLARE_TUNNEL_TOKEN` as `TUNNEL_TOKEN`, so the
-secret is absent from its argv/process list. `podman inspect` and
-`podman-compose --env-file /dev/null config` still print environment values; for
-stronger isolation,
-mount a secret and set cloudflared's `TUNNEL_TOKEN_FILE` (or `--token-file`) in
-a future change. That secret-file path is not implemented in this example.
-
-The API refuses to start in production without the pepper and PASETO keys. Do not
-copy values from a developer `.env`; generate production secrets separately.
-
-## Production environment example
-
-Do not commit a filled copy. The compose file never reads `.env.example`; export
-these values in the deployment environment or a secret manager.
-
-```dotenv
-# Non-secret deployment values (Cloudflare Tunnel topology: TLS terminates at
-# Cloudflare, so Caddy receives HTTP from the connector).
-API_IMAGE=CHANGE_ME_BEFORE_DEPLOY
-SITE_ADDRESS=http://dashboard.example.com
-
-# Secrets: replace every CHANGE_ME_BEFORE_DEPLOY value.
-POSTGRES_PASSWORD=CHANGE_ME_BEFORE_DEPLOY
-DATABASE_URL=postgresql://tokojojo:CHANGE_ME_BEFORE_DEPLOY@postgres:5432/tokojojo
-PASSWORD_PEPPER=CHANGE_ME_BEFORE_DEPLOY
-PASETO_ACTIVE_KID=CHANGE_ME_BEFORE_DEPLOY
-PASETO_ACTIVE_PRIVATE_KEY=CHANGE_ME_BEFORE_DEPLOY
-PASETO_ACTIVE_PUBLIC_KEY=CHANGE_ME_BEFORE_DEPLOY
-# Passed to the connector as TUNNEL_TOKEN, not on its argv.
-CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_BEFORE_DEPLOY
-```
-
-`podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config`
-fails while any required secret is unset. With podman-compose 1.6.0 this
-surfaces as a Python traceback whose final line is
-`ValueError: required variable <NAME> is missing a value: <message>`; the
-`set ... before starting` text is at the end of that line, not a clean
-standalone error. Setting every value to a placeholder only proves
-interpolation; replace the placeholders before starting the stack.
-
-Podman-compose 1.6.0 loads a `.env` file from both the compose-file directory
-and the current working directory, and shell environment values override
-`.env`. A stray `.env` can therefore satisfy the `${NAME:?}` required-secret
-checks and silently supply values to `config` or `up`. Verified with a
-temporary working directory containing dummy `DATABASE_URL`, `PASSWORD_PEPPER`,
-and `POSTGRES_PASSWORD`: plain `config` succeeded from that directory,
-`--env-file /dev/null` failed at `required variable DATABASE_URL is missing a
-value`, and a shell `DATABASE_URL` overrode the `.env` value. Production
-commands must pass `--env-file /dev/null` and supply intended values through
-the shell environment or a secret manager (or run from a clean directory with
-no `.env`; the explicit flag is the safer guard). The example does not read the
-development values in the repository-root `.env.example`.
-
-## Direct TLS (tanpa tunnel)
-
-Use direct TLS when browsers reach Caddy without a Cloudflare Tunnel or another
-upstream TLS terminator. Caddy then owns the certificate and listens on the
-public HTTP/HTTPS ports:
-
-```dotenv
-SITE_ADDRESS=https://<host>
-CADDY_BIND_ADDRESS=0.0.0.0
-CADDY_HTTP_PORT=80
-CADDY_HTTPS_PORT=443
-# Placeholder no-trust sentinel (same as compose/Caddyfile default); replace
-# with a real proxy CIDR or remove this line when Caddy is directly exposed.
-TRUSTED_PROXY_CIDRS=192.0.2.1/32
-```
-
-`TRUSTED_PROXY_CIDRS` stays at the default sentinel (`192.0.2.1/32`), so
-forwarded headers from direct clients are ignored; add a proxy CIDR only if a
-separate load balancer sits in front of Caddy. Direct exposure also requires
-DNS for `<host>` to point at this host and firewall rules that allow ports 80
-and 443.
-
-Do not use `SITE_ADDRESS=https://...` in the Cloudflare Tunnel topology. There
-TLS terminates at Cloudflare, the browser still sees HTTPS, and the outbound
-connector reaches Caddy over HTTP on port 80. A `https://` site address makes
-Caddy try to obtain/verify a certificate for a host it does not terminate, or
-redirect the connector's HTTP traffic to an HTTPS listener that the tunnel does
-not publish; that produces redirect loops or certificate verification failures.
-The Production environment example above is for the tunnel topology; replace it
-with this direct-TLS block only when Caddy is the TLS endpoint.
-
-## TRUSTED_PROXIES limits
-
-`parseTrustedProxies` accepts a comma-separated list of:
-
-- an exact IP address;
-- an IPv4 CIDR such as `172.30.0.0/24`;
-- the literal `loopback` for `127.0.0.0/8` and `::1`.
-
-IPv6 CIDRs are not implemented and never match. The API only reads
-`CF-Connecting-IP` and `X-Forwarded-For` when the direct peer is in the trusted
-list. It prefers `CF-Connecting-IP`, then the first valid `X-Forwarded-For`
-entry, otherwise the socket address. Caddy must overwrite both headers, never
-append a client-supplied value. The Caddyfile does this with `{client_ip}` and
-`header_up`; the API's own trusted list contains only Caddy's app-network CIDR.
-
-Caddy's `TRUSTED_PROXY_CIDRS` uses a different delimiter: `trusted_proxies
-static` expects a space-separated list, for example
-`TRUSTED_PROXY_CIDRS="172.31.0.0/24 10.0.0.0/8"`. A comma-separated value is
-rejected by Caddy 2.11.9 validation (`parsing CIDR expression: ... unexpected
-character`), so quote the space-separated list in the environment. The API's
-`TRUSTED_PROXIES` remains comma-separated as described above.
-
-The compose example defaults `TRUSTED_PROXIES` to `${APP_SUBNET}`. Keep the
-API's list equal to, or a superset of, the app subnet that contains Caddy. A
-mismatch fails closed for header trust: forwarded headers are ignored and every
-client shares Caddy's socket address in the rate limiters. An explicit
-`TRUSTED_PROXIES` override is the operator's responsibility.
-
-If Caddy is directly exposed to the internet, leave `TRUSTED_PROXY_CIDRS` at the
-no-trust sentinel. Only trust the connector/load-balancer CIDR when Caddy is not
-reachable around it. When the tunnel profile is enabled, `TRUSTED_PROXY_CIDRS`
-must cover `EDGE_SUBNET`; that second coupling stays manual because the default
-sentinel intentionally trusts nobody for direct exposure.
-
-## Verification checklist
+## 2. Host setup (as root)
 
 ```bash
-# 1. Build the SPA, check the pinned CSP hash, and validate the edge config.
-pnpm --filter @tokojojo/web build
-node infra/check-csp-hash.mjs
-caddy validate --config infra/Caddyfile --adapter caddyfile
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  podman passt uidmap python3 python3-venv python3-pip openssl ca-certificates
 
-# 2. Check the compose model with placeholders in the shell environment, not a
-#    stray working-directory or compose-directory .env.
-podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config
+sudo useradd --create-home --shell /bin/bash deploy
+sudo loginctl enable-linger deploy
 
-# 3. Health check. The public dashboard hostname is behind Cloudflare Access, so
-#    https://dashboard.example.com/healthz needs an Access bypass policy or a
-#    service token. Internal alternatives (default tunnel port mapping 8080->80):
-curl -fsS -H 'Host: dashboard.example.com' http://127.0.0.1:8080/healthz | jq .
-podman exec <caddy-container> wget -qO- --header='Host: dashboard.example.com' http://127.0.0.1/healthz | jq .
-# If /healthz is intentionally bypassed from Access, the public check is:
-# curl -fsS https://dashboard.example.com/healthz | jq .
+sudo python3 -m venv /opt/podman-compose-venv
+sudo /opt/podman-compose-venv/bin/pip install --disable-pip-version-check \
+  podman-compose==1.6.0
+sudo ln -sf /opt/podman-compose-venv/bin/podman-compose /usr/local/bin/podman-compose
 
-# 4. Login through the proxy. Inspect the two Set-Cookie headers.
+podman --version
+podman-compose --version   # must report 1.6.0
+```
+
+Debian trixie's apt `podman-compose` is 1.3.0; the venv keeps the deployment on
+1.6.0 to match CI. All container commands below run as the `deploy` user
+(rootless Podman store and secrets).
+
+```bash
+sudo -iu deploy
+mkdir -p /opt/tokojojo /var/backups/tokojojo
+```
+
+## 3. Deploy files and Podman secrets
+
+Copy `infra/compose.prod.example.yaml` from the repository to
+`/opt/tokojojo/compose.yaml`, and create the non-secret `/opt/tokojojo/.env`
+(mode `600`; see `infra/ec2/env.production.example`). Set `PASETO_ACTIVE_KID`,
+`PASETO_ACTIVE_PUBLIC_KEY`, and image tags there; leave all secrets out of it.
+
+Create the Podman secrets as the `deploy` user:
+
+```bash
+umask 077
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+openssl rand -hex 32 > "$tmp/postgres_password"
+openssl rand -hex 32 > "$tmp/password_pepper"
+
+openssl genpkey -algorithm ED25519 -out "$tmp/paseto.pem"
+openssl pkey -in "$tmp/paseto.pem" -outform DER \
+  | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=' \
+  > "$tmp/paseto_active_private_key"
+openssl pkey -in "$tmp/paseto.pem" -pubout -outform DER \
+  | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=' \
+  > "$tmp/paseto_public"
+printf 'PASETO_ACTIVE_PUBLIC_KEY=%s\n' "$(cat "$tmp/paseto_public")" >> /opt/tokojojo/.env
+
+# Read the tunnel token from the Cloudflare dashboard (remotely managed tunnel)
+vi "$tmp/cloudflare_tunnel_token"
+
+podman secret create --replace postgres_password "$tmp/postgres_password"
+podman secret create --replace password_pepper "$tmp/password_pepper"
+podman secret create --replace paseto_active_private_key "$tmp/paseto_active_private_key"
+podman secret create --replace cloudflare_tunnel_token "$tmp/cloudflare_tunnel_token"
+```
+
+Secrets are mounted at `/run/secrets/<name>` and read by the containers; the API
+entrypoint derives `DATABASE_URL` from `postgres_password`, `POSTGRES_USER`, and
+`POSTGRES_DB`. Generate hex secrets so the URL needs no extra escaping.
+
+## 4. Cloudflare Tunnel (demo hostname)
+
+In the Cloudflare dashboard for `hasino.dev`:
+
+1. Create a remotely managed tunnel and copy its token to the Podman secret
+   above (never into `.env` or a command argument).
+2. Add a public hostname `tokojojo-demo.hasino.dev` routed to
+   `http://caddy:80`.
+3. Leave Cloudflare Access disabled for this public demo. Do not enable caching
+   or header transforms on `/graphql`; preserve `Host`, `Origin`, `Cookie`,
+   `Set-Cookie`, and `X-CSRF-Token`.
+4. Do not publish Caddy ports on the host; Cloudflare Tunnel is the only ingress.
+
+`cloudflared` reads `TUNNEL_TOKEN_FILE=/run/secrets/cloudflare_tunnel_token` and
+connects outbound to Cloudflare.
+
+## 5. First start, migrations, and seed
+
+```bash
+cd /opt/tokojojo
+podman-compose --env-file .env -f compose.yaml pull
+podman-compose --env-file .env -f compose.yaml up -d postgres
+# wait for postgres healthy, then run the one-off migration through the API image
+podman-compose --env-file .env -f compose.yaml run --rm api \
+  pnpm --filter @tokojojo/api db:migrate
+# Demo seed only; production seed refuses without SEED_ALLOW=1
+podman-compose --env-file .env -f compose.yaml run --rm -e SEED_ALLOW=1 api \
+  pnpm --filter @tokojojo/api db:seed
+podman-compose --env-file .env -f compose.yaml up -d
+```
+
+Rotate the seeded OWNER/demo credentials immediately after seeding and before
+sharing the public URL. Never reuse `.env.example` development passwords or
+pepper in this deployment.
+
+Install the example systemd user unit so the stack starts on boot after the
+`deploy` user's linger session is active:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp /opt/tokojojo/tokojojo-compose.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now tokojojo-compose.service
+```
+
+Check status:
+
+```bash
+systemctl --user status tokojojo-compose.service --no-pager
+podman-compose --env-file /opt/tokojojo/.env -f /opt/tokojojo/compose.yaml ps
+```
+
+## 6. Verification
+
+```bash
+# Internal health through Caddy without exposing host ports
+container="$(podman ps --filter label=com.docker.compose.service=caddy --format '{{.Names}}' | head -1)"
+podman exec "$container" wget -qO- --header='Host: tokojojo-demo.hasino.dev' \
+  http://127.0.0.1/healthz
+
+# Public checks once the tunnel route is active
+curl -fsS https://tokojojo-demo.hasino.dev/ | grep -q '<div id="root">'
+curl -sS -o /dev/null -w '%{http_code}\n' https://tokojojo-demo.hasino.dev/assets/missing.js  # expect 404
+
+# Web login + CSRF mutation
 curl -i -c /tmp/tokojojo.cookies \
   -H 'Content-Type: application/json' \
   -H 'X-Client-Platform: WEB' \
-  --data '{"query":"mutation { login(input: { username: \"owner\", password: \"<dev-only-password>\" }) { user { id username } } }"}' \
-  https://dashboard.example.com/graphql
-
-# 5. A mutation with the CSRF cookie value succeeds.
+  --data '{"query":"mutation { login(input: { username: \"owner\", password: \"<rotated-password>\" }) { user { id username } } }"}' \
+  https://tokojojo-demo.hasino.dev/graphql
 CSRF=$(awk '$6 == "__Host-tokojojo_csrf" { print $7 }' /tmp/tokojojo.cookies)
 curl -i -b /tmp/tokojojo.cookies \
   -H 'Content-Type: application/json' \
   -H "X-CSRF-Token: $CSRF" \
   --data '{"query":"mutation { logout }"}' \
-  https://dashboard.example.com/graphql
-
-# 6. The same mutation without X-CSRF-Token returns FORBIDDEN.
-curl -i -b /tmp/tokojojo.cookies \
-  -H 'Content-Type: application/json' \
-  --data '{"query":"mutation { logout }"}' \
-  https://dashboard.example.com/graphql
-
-# 7. A different Origin is rejected with HTTP 403 and the JSON error shape.
-curl -i -b /tmp/tokojojo.cookies \
-  -H 'Origin: https://attacker.example' \
-  -H 'Content-Type: application/json' \
-  --data '{"query":"mutation { logout }"}' \
-  https://dashboard.example.com/graphql
-
-# 8. Spoofed forwarding headers do not change the IP the API uses.
-curl -i -H 'CF-Connecting-IP: 203.0.113.10' \
-  -H 'X-Forwarded-For: 203.0.113.10' \
-  https://dashboard.example.com/healthz
-
-# 9. SPA fallback and static assets.
-curl -fsS https://dashboard.example.com/some/client/route | grep -q '<div id="root">'
-ASSET=$(curl -fsS https://dashboard.example.com/ | grep -oE '/assets/[^" ]+\.js' | head -1)
-curl -fsSI "https://dashboard.example.com${ASSET}" | grep -i cache-control
-curl -sS -o /dev/null -w '%{http_code}\n' https://dashboard.example.com/assets/missing.js
+  https://tokojojo-demo.hasino.dev/graphql
 ```
 
-For step 8, confirm the API log/rate-limit key shows the real connector-observed
-client address, not `203.0.113.10`. Locally, the equivalent check is the `ip`
-column of the newest `sessions` row after logging in with spoofed headers. If
-Caddy is reached directly without a trusted proxy, the socket address wins. If it
-is behind the tunnel, `TRUSTED_PROXY_CIDRS` must match the connector and the
-connector must be the only path to Caddy.
+Verify native clients against the same host:
 
-Over plain HTTP, the API still emits `Secure` cookies. Browsers will not store
-them for an `http://` origin; curl may store a `Secure` cookie but will not send
-it over plain HTTP. Use HTTPS (or a local TLS test) when verifying the cookie
-flow.
+- **Android**: download the latest signed `tokojojo-android-*.apk` workflow
+  artifact (or `v*` Release asset); the APK is built with
+  `https://tokojojo-demo.hasino.dev`. Enroll the device in the app, then
+  approve it as OWNER/ADMIN in the web dashboard. If signing secrets are not
+  configured, the `android-artifact` job skips the APK with a warning; see
+  `apps/android/README.md`.
+- **POS**: download a `v*` Release bundle or build/install the `.deb`/AppImage.
+  Create a `CREDENTIALS_DIRECTORY` with `tokojojo-device-pepper` (32 random
+  bytes) and `tokojojo-config`:
 
-## Open deployment questions
+  ```json
+  { "api_base_url": "https://tokojojo-demo.hasino.dev/graphql" }
+  ```
 
-- Fill in the real dashboard and native API hostnames and DNS records; the repo
-  docs do not name them.
-- Decide whether `/healthz` should be public, Access-protected, or reachable only
-  from the private network.
-- Choose the API image build/publish process; this example only references an
-  `API_IMAGE`.
-- Decide how the PostgreSQL backup job runs and where its credentials live.
-- Confirm whether the native API host is outside Cloudflare Access or uses Access
-  service tokens.
+  Run the POS with `CREDENTIALS_DIRECTORY` pointing at that directory (or pass
+  the files as systemd credentials for the kiosk). The POS release build does
+  not bake an API URL into the binary.
+
+Also confirm the API proxy keeps the real client IP by checking the sessions
+rate-limit/audit behavior; `TRUSTED_PROXY_CIDRS` must match the edge subnet and
+`TRUSTED_PROXIES` must include the app subnet. For a production edge hardening,
+remove the optional public `/healthz` Caddy route if you do not want it public.
+
+## 7. Daily backup and restore
+
+Copy `infra/scripts/backup-postgres.sh` to `/opt/tokojojo/backup-postgres.sh`
+(mode `755`) and run it daily as `deploy`, for example with a systemd timer or
+cron at `02:30` UTC (`30 2 * * *`). The script writes compressed `pg_dump` files
+to `/var/backups/tokojojo`, keeps 7 days by default, and never prints secrets.
+
+Restore procedure (stop API first so no writes occur during restore):
+
+```bash
+cd /opt/tokojojo
+podman-compose --env-file .env -f compose.yaml stop api
+podman-compose --env-file .env -f compose.yaml exec -T postgres \
+  pg_restore -U tokojojo -d tokojojo --clean --if-exists --no-owner \
+  < /var/backups/tokojojo/tokojojo-<timestamp>.dump
+podman-compose --env-file .env -f compose.yaml up -d api
+```
+
+For stronger durability, snapshot the EBS volume and copy dumps off-host (S3
+or another server) — off-host backup is a follow-up production need, not built
+in here.
+
+## 8. Updates and rollback
+
+1. Set `API_IMAGE` and `WEB_IMAGE` in `/opt/tokojojo/.env` to the desired
+   immutable `sha-<short>` tags (or a GHCR digest).
+2. `podman-compose --env-file .env -f compose.yaml pull`
+3. Run the one-off migration command from section 5 if the release includes a
+   migration.
+4. `podman-compose --env-file .env -f compose.yaml up -d`
+
+Rollback: set `API_IMAGE`/`WEB_IMAGE` back to the previous immutable tags,
+`podman-compose pull && up -d`. Database migrations are forward-only; there is
+no downgrade guarantee. Restore the pre-update dump if a migration must be
+reverted.
+
+## 9. Security checklist and demo vs production
+
+- [ ] EC2 security group allows SSH only from the admin IP; no 80/443 inbound.
+- [ ] No host ports published for Caddy/API/Postgres/cloudflared.
+- [ ] Four Podman secrets created for the `deploy` user; `.env` has no secrets.
+- [ ] Seeded OWNER/demo credentials rotated before sharing the URL.
+- [ ] Android keystore/passwords stored only as GitHub Actions secrets; never
+      committed. POS pepper/config never committed.
+- [ ] `Caddyfile` CSP hash and Caddy validation pass in CI; `infra` compose
+      validation passes.
+- [ ] Daily backup runs and a restore has been tested; EBS volume snapshot
+      policy decided.
+- [ ] GHCR packages are public and EC2 can pull without registry credentials.
+- [ ] `/healthz` exposure accepted for the public demo (or removed from Caddy).
+
+Demo-only differences from a production service: public/no Cloudflare Access,
+single instance/no HA, local-only backup retention, public GHCR packages,
+manual pull-and-up deployment (no CD/auto-deploy), seeded demo data, and no
+app-store publishing. The production deployment direction remains one instance
+behind Cloudflare Tunnel with Podman secrets and forward-only migrations.
