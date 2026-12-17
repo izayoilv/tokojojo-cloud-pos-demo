@@ -72,6 +72,24 @@ test("NOT_FOUND check passes when the API returns the NOT_FOUND code", () => {
   assert.equal(outcome.outcome, "pass");
 });
 
+test("NOT_FOUND check requires HTTP 200", () => {
+  for (const status of [201, 400, 500]) {
+    const outcome = classifyNotFoundProductResult({
+      status,
+      body: {
+        data: null,
+        errors: [
+          {
+            message: "Produk tidak ditemukan.",
+            extensions: { code: "NOT_FOUND" },
+          },
+        ],
+      },
+    });
+    assert.equal(outcome.outcome, "fail", `status ${status}`);
+  }
+});
+
 test("NOT_FOUND check fails on HTTP 500, HTML, or empty errors without data", () => {
   for (const result of [
     { status: 500, body: { data: { product: null } } },

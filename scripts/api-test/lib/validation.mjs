@@ -13,7 +13,7 @@ export function classifyNotFoundProductResult(result) {
     data !== null && typeof data === "object" && !Array.isArray(data);
   const product = hasDataObject ? data.product : undefined;
 
-  if (code === "NOT_FOUND" && product == null) {
+  if (result?.status === 200 && code === "NOT_FOUND" && product == null) {
     return { outcome: "pass", detail: "unknown product id" };
   }
 
