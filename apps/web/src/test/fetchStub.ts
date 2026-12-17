@@ -2,6 +2,7 @@ export type StubRequest = {
   url: string;
   method: string;
   headers: Headers;
+  signal: AbortSignal;
   body: {
     operationName?: string;
     query?: string;
@@ -70,6 +71,7 @@ export function stubFetch(handler: FetchHandler) {
       url: request.url,
       method: request.method,
       headers: request.headers,
+      signal: request.signal,
       body,
     };
     calls.push(call);

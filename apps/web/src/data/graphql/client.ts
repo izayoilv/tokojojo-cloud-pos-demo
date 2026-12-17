@@ -102,6 +102,7 @@ function mapErrorCode(code: unknown): AppError {
 type SendOptions = {
   csrf?: "required" | "skip";
   checkForbiddenSession?: boolean;
+  signal?: AbortSignal;
 };
 
 async function recheckSession(): Promise<void> {
@@ -170,6 +171,7 @@ async function send<T>(
       document,
       variables,
       requestHeaders,
+      signal: options.signal,
     });
   } catch (error) {
     throw await mapRequestError(error, kind, options);
@@ -193,8 +195,10 @@ export async function requestMe(): Promise<MeQuery["me"]> {
   return result.me;
 }
 
-export async function requestLogout(): Promise<boolean> {
-  const result = await send<LogoutMutation>(LogoutDocument);
+export async function requestLogout(signal?: AbortSignal): Promise<boolean> {
+  const result = await send<LogoutMutation>(LogoutDocument, undefined, {
+    signal,
+  });
   return result.logout;
 }
 

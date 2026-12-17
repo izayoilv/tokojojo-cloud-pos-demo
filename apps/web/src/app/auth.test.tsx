@@ -14,7 +14,12 @@ import {
   stubFetch,
   type StubRequest,
 } from "../test/fetchStub";
-import { AuthProvider, resetAuthSession, useAuth } from "./auth";
+import {
+  AuthProvider,
+  expireAuthSession,
+  resetAuthSession,
+  useAuth,
+} from "./auth";
 import { createAppQueryClient } from "./queryClient";
 
 const apiUser = {
@@ -226,7 +231,8 @@ describe("API login", () => {
 });
 
 describe("logout", () => {
-  it("calls Logout, then clears the session user and query cache", async () => {
+  it("keeps the session until Logout settles, then clears it", async () => {
+    let releaseLogout: (() => void) | undefined;
     stub = stubFetch((request) => {
       if (operation(request) === "Me") {
         return graphqlData({ me: apiUser });
@@ -235,7 +241,9 @@ describe("logout", () => {
         return graphqlData({ login: { user: apiUser } });
       }
       if (operation(request) === "Logout") {
-        return graphqlData({ logout: true });
+        return new Promise<Response>((resolve) => {
+          releaseLogout = () => resolve(graphqlData({ logout: true }));
+        });
       }
       throw new Error("unexpected operation");
     });
@@ -245,14 +253,102 @@ describe("logout", () => {
     await auth!.login("owner", fixtureInput);
 
     queryClient.setQueryData(["stale"], { value: 1 });
-    const result = await auth!.logout();
-
-    expect(auth!.user()).toBeNull();
-    expect(result).toEqual({ serverRevoked: true });
-    expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+    const pending = auth!.logout();
+    await wait();
     expect(stub.calls.some((request) => operation(request) === "Logout")).toBe(
       true,
     );
+    expect(auth!.user()?.id).toBe("USR-01");
+    expect(queryClient.getQueryData(["stale"])).toEqual({ value: 1 });
+
+    releaseLogout?.();
+    const result = await pending;
+
+    expect(auth!.user()).toBeNull();
+    expect(result).toEqual({ serverRevoked: true, superseded: false });
+    expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+  });
+
+  it("serializes a new login behind an in-flight logout", async () => {
+    let releaseLogout: (() => void) | undefined;
+    let logins = 0;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        logins += 1;
+        return graphqlData({
+          login: { user: logins === 1 ? apiUser : secondUser },
+        });
+      }
+      if (operation(request) === "Logout") {
+        return new Promise<Response>((resolve) => {
+          releaseLogout = () => resolve(graphqlData({ logout: true }));
+        });
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    const logoutPromise = auth!.logout();
+    const loginPromise = auth!.login("kasir2", fixtureInput);
+    await wait();
+
+    expect(
+      stub.calls.filter((request) => operation(request) === "Login"),
+    ).toHaveLength(1);
+
+    releaseLogout?.();
+    const [result] = await Promise.all([logoutPromise, loginPromise]);
+
+    expect(result).toEqual({ serverRevoked: true, superseded: false });
+    expect(auth!.user()?.id).toBe("USR-02");
+    expect(stub.calls.map(operation)).toEqual([
+      "Me",
+      "Login",
+      "Logout",
+      "Login",
+    ]);
+  });
+
+  it("shares one Logout request between concurrent logout calls", async () => {
+    let releaseLogout: (() => void) | undefined;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        return graphqlData({ login: { user: apiUser } });
+      }
+      if (operation(request) === "Logout") {
+        return new Promise<Response>((resolve) => {
+          releaseLogout = () => resolve(graphqlData({ logout: true }));
+        });
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    const first = auth!.logout();
+    const second = auth!.logout();
+    await wait();
+    expect(
+      stub.calls.filter((request) => operation(request) === "Logout"),
+    ).toHaveLength(1);
+
+    releaseLogout?.();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    expect(firstResult).toEqual({ serverRevoked: true, superseded: false });
+    expect(secondResult).toEqual(firstResult);
+    expect(auth!.user()).toBeNull();
   });
 
   it("still clears local state when Logout fails", async () => {
@@ -274,7 +370,7 @@ describe("logout", () => {
     const result = await auth!.logout();
 
     expect(auth!.user()).toBeNull();
-    expect(result).toEqual({ serverRevoked: false });
+    expect(result).toEqual({ serverRevoked: false, superseded: false });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
   });
 
@@ -298,7 +394,7 @@ describe("logout", () => {
     const result = await auth!.logout();
 
     expect(auth!.user()).toBeNull();
-    expect(result).toEqual({ serverRevoked: false });
+    expect(result).toEqual({ serverRevoked: false, superseded: false });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
     expect(stub.calls.some((request) => operation(request) === "Logout")).toBe(
       false,
@@ -316,5 +412,132 @@ describe("logout", () => {
     const after = keyedClientRequestId("createTransfer", payload);
 
     expect(after).not.toBe(before);
+  });
+
+  it("aborts Logout after the timeout, surfaces failure, and allows login", async () => {
+    let logoutAborted = false;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        return graphqlData({ login: { user: apiUser } });
+      }
+      if (operation(request) === "Logout") {
+        return new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            logoutAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          };
+          if (request.signal.aborted) abort();
+          else request.signal.addEventListener("abort", abort, { once: true });
+        });
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const logoutPromise = auth!.logout().then((result) => {
+        settled = true;
+        return result;
+      });
+      const loginPromise = auth!.login("owner", fixtureInput);
+
+      await vi.advanceTimersByTimeAsync(10_000 - 1);
+      expect(settled).toBe(false);
+      expect(logoutAborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(2);
+      expect(settled).toBe(true);
+      expect(logoutAborted).toBe(true);
+
+      const result = await logoutPromise;
+      expect(result).toEqual({ serverRevoked: false, superseded: false });
+      await loginPromise;
+      expect(auth!.user()?.id).toBe("USR-01");
+      expect(stub.calls.map(operation)).toEqual([
+        "Me",
+        "Login",
+        "Logout",
+        "Login",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks logout superseded and keeps the expiry notice when the session expires", async () => {
+    let releaseLogout: (() => void) | undefined;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        return graphqlData({ login: { user: apiUser } });
+      }
+      if (operation(request) === "Logout") {
+        return new Promise<Response>((resolve) => {
+          releaseLogout = () => resolve(graphqlData({ logout: true }));
+        });
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    const pending = auth!.logout();
+    await wait();
+    expireAuthSession("UNAUTHENTICATED");
+    releaseLogout?.();
+    const result = await pending;
+
+    expect(result).toEqual({ serverRevoked: true, superseded: true });
+    expect(auth!.user()).toBeNull();
+    expect(auth!.notice()).toBe("Sesi berakhir. Silakan masuk kembali.");
+    expect(window.location.pathname).toBe("/login");
+  });
+
+  it("does not let a stale logout clear a newer session after expiry", async () => {
+    let releaseLogout: (() => void) | undefined;
+    let logins = 0;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        logins += 1;
+        return graphqlData({
+          login: { user: logins === 1 ? apiUser : secondUser },
+        });
+      }
+      if (operation(request) === "Logout") {
+        return new Promise<Response>((resolve) => {
+          releaseLogout = () => resolve(graphqlData({ logout: true }));
+        });
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    const pendingLogout = auth!.logout();
+    await wait();
+    expireAuthSession("UNAUTHENTICATED");
+    const pendingLogin = auth!.login("kasir2", fixtureInput);
+    releaseLogout?.();
+    const [logoutResult] = await Promise.all([pendingLogout, pendingLogin]);
+
+    expect(logoutResult.superseded).toBe(true);
+    expect(auth!.user()?.id).toBe("USR-02");
   });
 });

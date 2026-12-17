@@ -29,6 +29,7 @@ import {
 import { queryKeys } from "../data/queryKeys";
 import { repository } from "../data/repository";
 import { useAuth } from "./auth";
+import { finishLogout } from "./logout";
 import { buildNotifications, type NotificationTone } from "./notifications";
 import { initials, moduleByPath, roleMeta, visibleSections } from "./rbac";
 import { appLayoutQueryPermissions } from "./screenQueries";
@@ -115,13 +116,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
 
   const logout = async () => {
     const result = await auth.logout();
-    navigate("/login", { replace: true });
-    toast.notify(
-      result.serverRevoked
-        ? "Sesi berakhir. Sampai jumpa."
-        : "Sesi di server mungkin belum dicabut; masuk lalu keluar lagi bila perangkat bersama.",
-      result.serverRevoked ? "warning" : "danger",
-    );
+    finishLogout(result, auth.user(), navigate, toast.notify);
   };
 
   return (

@@ -27,18 +27,26 @@ import { isMockDataSource } from "./dataSource";
 
 type SessionNoticeCode = "UNAUTHENTICATED" | "USER_DISABLED";
 
+export type LogoutResult = {
+  serverRevoked: boolean;
+  superseded: boolean;
+};
+
 type AuthContextValue = {
   user: () => User | null;
   ready: () => boolean;
   notice: () => string | null;
   clearNotice: () => void;
   login: (username: string, password: string) => Promise<void>;
-  logout: () => Promise<{ serverRevoked: boolean }>;
+  logout: () => Promise<LogoutResult>;
 };
+
+const LOGOUT_TIMEOUT_MS = 10_000;
 
 const [user, setUser] = createSignal<User | null>(null);
 const [ready, setReady] = createSignal(false);
 const [notice, setNotice] = createSignal<string | null>(null);
+let sessionVersion = 0;
 
 const AuthContext = createContext<AuthContextValue>();
 
@@ -64,6 +72,7 @@ export function redirectToLogin(): void {
 }
 
 export function expireAuthSession(code: SessionNoticeCode): void {
+  sessionVersion += 1;
   setUser(null);
   setReady(true);
   setNotice(APP_ERROR_MESSAGES[code]);
@@ -72,6 +81,7 @@ export function expireAuthSession(code: SessionNoticeCode): void {
 }
 
 export function resetAuthSession(): void {
+  sessionVersion += 1;
   setUser(null);
   setNotice(null);
   setReady(false);
@@ -80,6 +90,7 @@ export function resetAuthSession(): void {
 export function AuthProvider(props: { children: JSX.Element }) {
   const queryClient = useQueryClient();
   let active = true;
+  let logoutInFlight: Promise<LogoutResult> | null = null;
 
   resetAuthSession();
   onCleanup(() => {
@@ -112,8 +123,12 @@ export function AuthProvider(props: { children: JSX.Element }) {
     notice,
     clearNotice: () => setNotice(null),
     async login(username, password) {
+      const pendingLogout = logoutInFlight;
+      if (pendingLogout) await pendingLogout;
+
       if (isMockDataSource()) {
         const nextUser = await repository.login(username, password);
+        sessionVersion += 1;
         setUser(nextUser);
         setNotice(null);
         queryClient.clear();
@@ -122,6 +137,7 @@ export function AuthProvider(props: { children: JSX.Element }) {
 
       try {
         const apiUser = await requestLogin({ username, password });
+        sessionVersion += 1;
         setUser(toUser(apiUser));
         setNotice(null);
         queryClient.clear();
@@ -132,25 +148,45 @@ export function AuthProvider(props: { children: JSX.Element }) {
         throw error;
       }
     },
-    async logout() {
-      setUser(null);
-      setNotice(null);
-      queryClient.clear();
-      resetKeyedIntents();
+    logout() {
+      if (logoutInFlight) return logoutInFlight;
 
-      if (isMockDataSource()) {
-        return { serverRevoked: true };
-      }
-      if (!readCsrfToken()) {
-        return { serverRevoked: false };
-      }
+      const startVersion = sessionVersion;
+      const run = async (): Promise<LogoutResult> => {
+        let serverRevoked = false;
+        if (isMockDataSource()) {
+          serverRevoked = true;
+        } else if (readCsrfToken()) {
+          const controller = new AbortController();
+          const timeout = setTimeout(
+            () => controller.abort(),
+            LOGOUT_TIMEOUT_MS,
+          );
+          try {
+            await requestLogout(controller.signal);
+            serverRevoked = true;
+          } catch {
+            serverRevoked = false;
+          } finally {
+            clearTimeout(timeout);
+          }
+        }
 
-      try {
-        await requestLogout();
-        return { serverRevoked: true };
-      } catch {
-        return { serverRevoked: false };
-      }
+        const superseded = sessionVersion !== startVersion;
+        if (!superseded) {
+          sessionVersion += 1;
+          setUser(null);
+          setNotice(null);
+          queryClient.clear();
+          resetKeyedIntents();
+        }
+        return { serverRevoked, superseded };
+      };
+
+      logoutInFlight = run().finally(() => {
+        logoutInFlight = null;
+      });
+      return logoutInFlight;
     },
   };
 
