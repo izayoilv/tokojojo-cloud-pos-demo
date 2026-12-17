@@ -173,6 +173,9 @@ private fun OpnameCreateDialog(
     var physicalTouched by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf(emptyList<OpnameItem>()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    val operationSubmitting = StockDraftOperation.OPNAME_CREATE in state.submittingOperations
+    val isSubmitting = submitting || operationSubmitting
     val product = state.products.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
 
@@ -354,14 +357,21 @@ private fun OpnameCreateDialog(
                     PrimaryButton(
                         text = "Kirim",
                         onClick = {
-                            if (items.isEmpty()) {
-                                error = "Tambahkan minimal satu produk."
-                            } else if (!onCreate(location, items)) {
-                                error = "Opname belum dapat dikirim. Periksa data lalu coba lagi."
+                            if (!submitting && !operationSubmitting) {
+                                if (items.isEmpty()) {
+                                    error = "Tambahkan minimal satu produk."
+                                } else {
+                                    submitting = true
+                                    if (!onCreate(location, items)) {
+                                        submitting = false
+                                        error = "Opname belum dapat dikirim. Periksa data lalu coba lagi."
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),
                         enabled = state.canWriteStock,
+                        loading = isSubmitting,
                     )
                 }
             }

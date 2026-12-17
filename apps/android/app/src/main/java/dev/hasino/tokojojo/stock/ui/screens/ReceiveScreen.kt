@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -106,6 +107,7 @@ fun ReceiveScreen(
     var baselineReceipts by remember { mutableStateOf(state.receipts.size) }
 
     val quantityError = rowsState.quantityError()
+    val submitting = StockDraftOperation.RECEIVE in state.submittingOperations
 
     LaunchedEffect(state.receipts.size) {
         if (state.receipts.size > baselineReceipts) {
@@ -319,32 +321,34 @@ fun ReceiveScreen(
                 modifier = Modifier.weight(1f),
             )
             Button(
-                enabled = state.canWriteStock,
+                enabled = state.canWriteStock && !submitting,
                 onClick = {
-                    when {
-                        supplierId.isBlank() -> {
-                            validation = "Supplier wajib dipilih."
-                        }
+                    if (!submitting) {
+                        when {
+                            supplierId.isBlank() -> {
+                                validation = "Supplier wajib dipilih."
+                            }
 
-                        rowsState.lines.isEmpty() -> {
-                            validation = "Tambahkan minimal satu baris barang."
-                        }
+                            rowsState.lines.isEmpty() -> {
+                                validation = "Tambahkan minimal satu baris barang."
+                            }
 
-                        quantityError != null -> {
-                            validation = quantityError
-                        }
+                            quantityError != null -> {
+                                validation = quantityError
+                            }
 
-                        rowsState.lines.any { it.quantity <= BigDecimal.ZERO } -> {
-                            validation = "Jumlah harus lebih dari nol."
-                        }
+                            rowsState.lines.any { it.quantity <= BigDecimal.ZERO } -> {
+                                validation = "Jumlah harus lebih dari nol."
+                            }
 
-                        rowsState.lines.any { it.unitCost <= 0 } -> {
-                            validation = "Harga satuan wajib diisi."
-                        }
+                            rowsState.lines.any { it.unitCost <= 0 } -> {
+                                validation = "Harga satuan wajib diisi."
+                            }
 
-                        else -> {
-                            validation = null
-                            onSubmit(supplierId, reference, notes, rowsState.lines)
+                            else -> {
+                                validation = null
+                                onSubmit(supplierId, reference, notes, rowsState.lines)
+                            }
                         }
                     }
                 },
@@ -352,8 +356,12 @@ fun ReceiveScreen(
                 shape = RoundedCornerShape(Dimens.radiusSm),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
             ) {
-                Icon(TokoIcons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(" Simpan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                if (submitting) {
+                    CircularProgressIndicator(color = colors.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                } else {
+                    Icon(TokoIcons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(" Simpan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

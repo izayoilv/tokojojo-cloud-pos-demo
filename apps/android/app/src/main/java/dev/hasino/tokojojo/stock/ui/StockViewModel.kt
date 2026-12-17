@@ -92,6 +92,8 @@ data class StockUiState(
     val transfers: List<Transfer> = emptyList(),
     val opnames: List<Opname> = emptyList(),
     val drafts: List<StockDraft> = emptyList(),
+    val submittingOperations: Set<StockDraftOperation> = emptySet(),
+    val submittingTransferIds: Set<String> = emptySet(),
     val canWriteStock: Boolean = false,
     val logoutPrompt: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -114,6 +116,25 @@ data class StockUiState(
 
 private val STOCK_WRITE_ROLES = setOf("OWNER", "ADMIN", "WAREHOUSE")
 
+private sealed interface MutationGuardKey {
+    data class DraftOperation(
+        val operation: StockDraftOperation,
+    ) : MutationGuardKey
+
+    data class TransferAction(
+        val id: String,
+    ) : MutationGuardKey
+
+    data class OpnameAction(
+        val id: String,
+    ) : MutationGuardKey
+}
+
+private data class MutationGuard(
+    val key: MutationGuardKey,
+    val token: Any,
+)
+
 class StockViewModel(
     private val preferences: StockPreferences = NoOpStockPreferences,
     private val repository: StockRepository,
@@ -129,6 +150,9 @@ class StockViewModel(
     private var authSession: AuthSession? = null
 
     private val sendJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private val mutationGuardLock = Any()
+    private val activeMutationGuards = mutableMapOf<MutationGuardKey, Any>()
 
     private var consecutiveSigningFailures: Int = 0
 
@@ -300,6 +324,7 @@ class StockViewModel(
     }
 
     private fun applyPendingApproval(result: AuthResult.PendingApproval) {
+        clearMutationGuards()
         _uiState.update {
             it.copy(
                 session =
@@ -321,6 +346,8 @@ class StockViewModel(
                 transfers = emptyList(),
                 opnames = emptyList(),
                 drafts = emptyList(),
+                submittingOperations = emptySet(),
+                submittingTransferIds = emptySet(),
                 canWriteStock = false,
                 logoutPrompt = false,
                 receiveDraft = null,
@@ -339,6 +366,7 @@ class StockViewModel(
         user: UserSession,
         device: DeviceInfo? = null,
     ) {
+        clearMutationGuards()
         _uiState.update {
             it.copy(
                 session = user,
@@ -353,6 +381,8 @@ class StockViewModel(
                 transfers = repository.transfers,
                 opnames = repository.opnames,
                 drafts = emptyList(),
+                submittingOperations = emptySet(),
+                submittingTransferIds = emptySet(),
                 canWriteStock = user.role in STOCK_WRITE_ROLES && (device ?: it.device).status == DeviceStatus.APPROVED,
                 logoutPrompt = false,
                 receiveDraft = null,
@@ -374,6 +404,7 @@ class StockViewModel(
     }
 
     private fun clearLocalSession() {
+        clearMutationGuards()
         _uiState.update {
             it.copy(
                 session = null,
@@ -385,6 +416,8 @@ class StockViewModel(
                 transfers = emptyList(),
                 opnames = emptyList(),
                 drafts = emptyList(),
+                submittingOperations = emptySet(),
+                submittingTransferIds = emptySet(),
                 canWriteStock = false,
                 logoutPrompt = false,
                 receiveDraft = null,
@@ -415,6 +448,7 @@ class StockViewModel(
     }
 
     private fun performLogout(discardDrafts: Boolean) {
+        val jobsToCancel = sendJobs.values.toList()
         authSession = null
         clearLocalSession()
         clearStockCache()
@@ -426,7 +460,7 @@ class StockViewModel(
             )
         }
         workScope.launch {
-            sendJobs.values.toList().forEach { it.cancelAndJoin() }
+            jobsToCancel.forEach { it.cancelAndJoin() }
             if (discardDrafts) draftStore.wipe()
             authRepository?.logout()
         }
@@ -1016,6 +1050,9 @@ class StockViewModel(
             return
         }
 
+        val operation = StockDraftOperation.RECEIVE
+        val guardKey = MutationGuardKey.DraftOperation(operation)
+        if (isMutationGuardActive(guardKey)) return
         val clientRequestId = UUID.randomUUID().toString()
         val request =
             ReceiveStockRequest(
@@ -1034,18 +1071,24 @@ class StockViewModel(
                         )
                     },
             )
-        if (guardUnknownDraft(StockDraftOperation.RECEIVE) { sameReceivePayload(it, request) }) return
-        val draft =
-            newDraft(
-                session = session,
-                operation = StockDraftOperation.RECEIVE,
-                clientRequestId = clientRequestId,
-                payloadJson = StockDraftPayloadCodec.encode(request),
-                notes = request.notes,
-                reason = null,
-                step = StockDraftStep.CREATE,
-            )
-        persistAndDispatch(draft)
+        if (guardUnknownDraft(operation) { sameReceivePayload(it, request) }) return
+        val guard = acquireMutationGuard(guardKey) ?: return
+        try {
+            val draft =
+                newDraft(
+                    session = session,
+                    operation = operation,
+                    clientRequestId = clientRequestId,
+                    payloadJson = StockDraftPayloadCodec.encode(request),
+                    notes = request.notes,
+                    reason = null,
+                    step = StockDraftStep.CREATE,
+                )
+            persistAndDispatch(draft, guard)
+        } catch (error: Throwable) {
+            releaseMutationGuard(guard)
+            throw error
+        }
     }
 
     fun submitAdjustment(
@@ -1069,6 +1112,9 @@ class StockViewModel(
             return
         }
 
+        val operation = StockDraftOperation.ADJUST
+        val guardKey = MutationGuardKey.DraftOperation(operation)
+        if (isMutationGuardActive(guardKey)) return
         val systemQty =
             if (location == Location.WAREHOUSE) product.warehouseStock else product.storeStock
         val clientRequestId = UUID.randomUUID().toString()
@@ -1081,18 +1127,24 @@ class StockViewModel(
                 systemQty = StockWire.quantity(systemQty),
                 reason = reason.trim(),
             )
-        if (guardUnknownDraft(StockDraftOperation.ADJUST) { sameAdjustPayload(it, request) }) return
-        val draft =
-            newDraft(
-                session = session,
-                operation = StockDraftOperation.ADJUST,
-                clientRequestId = clientRequestId,
-                payloadJson = StockDraftPayloadCodec.encode(request),
-                notes = null,
-                reason = request.reason,
-                step = StockDraftStep.CREATE,
-            )
-        persistAndDispatch(draft)
+        if (guardUnknownDraft(operation) { sameAdjustPayload(it, request) }) return
+        val guard = acquireMutationGuard(guardKey) ?: return
+        try {
+            val draft =
+                newDraft(
+                    session = session,
+                    operation = operation,
+                    clientRequestId = clientRequestId,
+                    payloadJson = StockDraftPayloadCodec.encode(request),
+                    notes = null,
+                    reason = request.reason,
+                    step = StockDraftStep.CREATE,
+                )
+            persistAndDispatch(draft, guard)
+        } catch (error: Throwable) {
+            releaseMutationGuard(guard)
+            throw error
+        }
     }
 
     fun createTransfer(
@@ -1122,6 +1174,9 @@ class StockViewModel(
             return false
         }
 
+        val operation = StockDraftOperation.TRANSFER_CREATE
+        val guardKey = MutationGuardKey.DraftOperation(operation)
+        if (isMutationGuardActive(guardKey)) return false
         val clientRequestId = UUID.randomUUID().toString()
         val request =
             CreateTransferRequest(
@@ -1137,19 +1192,25 @@ class StockViewModel(
                         )
                     },
             )
-        if (guardUnknownDraft(StockDraftOperation.TRANSFER_CREATE) { sameTransferPayload(it, request) }) return false
-        val draft =
-            newDraft(
-                session = session,
-                operation = StockDraftOperation.TRANSFER_CREATE,
-                clientRequestId = clientRequestId,
-                payloadJson = StockDraftPayloadCodec.encode(request),
-                notes = null,
-                reason = null,
-                step = StockDraftStep.CREATE,
-            )
-        persistAndDispatch(draft)
-        return true
+        if (guardUnknownDraft(operation) { sameTransferPayload(it, request) }) return false
+        val guard = acquireMutationGuard(guardKey) ?: return false
+        try {
+            val draft =
+                newDraft(
+                    session = session,
+                    operation = operation,
+                    clientRequestId = clientRequestId,
+                    payloadJson = StockDraftPayloadCodec.encode(request),
+                    notes = null,
+                    reason = null,
+                    step = StockDraftStep.CREATE,
+                )
+            persistAndDispatch(draft, guard)
+            return true
+        } catch (error: Throwable) {
+            releaseMutationGuard(guard)
+            throw error
+        }
     }
 
     fun completeTransfer(id: String) {
@@ -1159,21 +1220,30 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Selesaikan mutasi saat online.") }
             return
         }
-        workScope.launch {
-            when (val result = repository.completeTransfer(stockSession(session), id)) {
-                is StockResult.Success -> {
-                    applyTransferResult(result.data)
-                    _uiState.update { it.copy(message = "Mutasi selesai. Stok dan pergerakan tercatat.") }
-                    refreshStockData(session)
-                }
+        val guard = acquireMutationGuard(MutationGuardKey.TransferAction(id)) ?: return
+        launchGuardedMutation(guard) {
+            try {
+                when (val result = repository.completeTransfer(stockSession(session), id)) {
+                    is StockResult.Success -> {
+                        applyTransferResult(result.data)
+                        _uiState.update { it.copy(message = "Mutasi selesai. Stok dan pergerakan tercatat.") }
+                        refreshStockData(session)
+                    }
 
-                is StockResult.Failure -> {
-                    handleMutationFailure(result.error)
-                }
+                    is StockResult.Failure -> {
+                        handleMutationFailure(result.error)
+                    }
 
-                is StockResult.Stale -> {
-                    handleMutationFailure(AppError.Unknown())
+                    is StockResult.Stale -> {
+                        handleMutationFailure(AppError.Unknown())
+                    }
                 }
+            } catch (error: AppError) {
+                handleMutationFailure(error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                handleMutationFailure(AppError.Unknown(cause = error))
             }
         }
     }
@@ -1185,21 +1255,30 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Batalkan mutasi saat online.") }
             return
         }
-        workScope.launch {
-            when (val result = repository.cancelTransfer(stockSession(session), id)) {
-                is StockResult.Success -> {
-                    applyTransferResult(result.data)
-                    _uiState.update { it.copy(message = "Mutasi dibatalkan.") }
-                    refreshStockData(session)
-                }
+        val guard = acquireMutationGuard(MutationGuardKey.TransferAction(id)) ?: return
+        launchGuardedMutation(guard) {
+            try {
+                when (val result = repository.cancelTransfer(stockSession(session), id)) {
+                    is StockResult.Success -> {
+                        applyTransferResult(result.data)
+                        _uiState.update { it.copy(message = "Mutasi dibatalkan.") }
+                        refreshStockData(session)
+                    }
 
-                is StockResult.Failure -> {
-                    handleMutationFailure(result.error)
-                }
+                    is StockResult.Failure -> {
+                        handleMutationFailure(result.error)
+                    }
 
-                is StockResult.Stale -> {
-                    handleMutationFailure(AppError.Unknown())
+                    is StockResult.Stale -> {
+                        handleMutationFailure(AppError.Unknown())
+                    }
                 }
+            } catch (error: AppError) {
+                handleMutationFailure(error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                handleMutationFailure(AppError.Unknown(cause = error))
             }
         }
     }
@@ -1226,6 +1305,9 @@ class StockViewModel(
             return false
         }
 
+        val operation = StockDraftOperation.OPNAME_CREATE
+        val guardKey = MutationGuardKey.DraftOperation(operation)
+        if (isMutationGuardActive(guardKey)) return false
         val clientRequestId = UUID.randomUUID().toString()
         val request =
             CreateOpnameRequest(
@@ -1239,19 +1321,25 @@ class StockViewModel(
                         )
                     },
             )
-        if (guardUnknownDraft(StockDraftOperation.OPNAME_CREATE) { sameOpnamePayload(it, request) }) return false
-        val draft =
-            newDraft(
-                session = session,
-                operation = StockDraftOperation.OPNAME_CREATE,
-                clientRequestId = clientRequestId,
-                payloadJson = StockDraftPayloadCodec.encode(request),
-                notes = null,
-                reason = null,
-                step = StockDraftStep.CREATE,
-            )
-        persistAndDispatch(draft)
-        return true
+        if (guardUnknownDraft(operation) { sameOpnamePayload(it, request) }) return false
+        val guard = acquireMutationGuard(guardKey) ?: return false
+        try {
+            val draft =
+                newDraft(
+                    session = session,
+                    operation = operation,
+                    clientRequestId = clientRequestId,
+                    payloadJson = StockDraftPayloadCodec.encode(request),
+                    notes = null,
+                    reason = null,
+                    step = StockDraftStep.CREATE,
+                )
+            persistAndDispatch(draft, guard)
+            return true
+        } catch (error: Throwable) {
+            releaseMutationGuard(guard)
+            throw error
+        }
     }
 
     fun submitOpname(id: String) {
@@ -1261,7 +1349,8 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Kirim opname saat online.") }
             return
         }
-        workScope.launch {
+        val guard = acquireMutationGuard(MutationGuardKey.OpnameAction(id)) ?: return
+        launchGuardedMutation(guard) {
             try {
                 when (val result = repository.submitOpname(stockSession(session), id)) {
                     is StockResult.Success -> {
@@ -1280,6 +1369,8 @@ class StockViewModel(
                 }
             } catch (error: AppError) {
                 handleSubmitOpnameFailure(session, id, error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Throwable) {
                 handleMutationFailure(AppError.Unknown(cause = error))
             }
@@ -1303,6 +1394,80 @@ class StockViewModel(
         } else {
             handleMutationFailure(error)
         }
+    }
+
+    private fun isMutationGuardActive(key: MutationGuardKey): Boolean =
+        synchronized(mutationGuardLock) {
+            activeMutationGuards.containsKey(key)
+        }
+
+    private fun acquireMutationGuard(key: MutationGuardKey): MutationGuard? =
+        synchronized(mutationGuardLock) {
+            if (activeMutationGuards.containsKey(key)) {
+                null
+            } else {
+                val token = Any()
+                activeMutationGuards[key] = token
+                publishMutationGuardsLocked()
+                MutationGuard(key, token)
+            }
+        }
+
+    private fun releaseMutationGuard(guard: MutationGuard) {
+        synchronized(mutationGuardLock) {
+            if (activeMutationGuards[guard.key] === guard.token) {
+                activeMutationGuards.remove(guard.key)
+                publishMutationGuardsLocked()
+            }
+        }
+    }
+
+    private fun clearMutationGuards() {
+        synchronized(mutationGuardLock) {
+            if (activeMutationGuards.isNotEmpty()) {
+                activeMutationGuards.clear()
+                publishMutationGuardsLocked()
+            }
+        }
+    }
+
+    private fun publishMutationGuardsLocked() {
+        val operations =
+            activeMutationGuards.keys
+                .filterIsInstance<MutationGuardKey.DraftOperation>()
+                .map { it.operation }
+                .toSet()
+        val transferIds =
+            activeMutationGuards.keys
+                .filterIsInstance<MutationGuardKey.TransferAction>()
+                .map { it.id }
+                .toSet()
+        _uiState.update {
+            it.copy(
+                submittingOperations = operations,
+                submittingTransferIds = transferIds,
+            )
+        }
+    }
+
+    private fun launchGuardedMutation(
+        guard: MutationGuard,
+        block: suspend () -> Unit,
+    ) {
+        val job =
+            try {
+                workScope.launch {
+                    try {
+                        block()
+                    } finally {
+                        releaseMutationGuard(guard)
+                    }
+                }
+            } catch (error: Throwable) {
+                releaseMutationGuard(guard)
+                throw error
+            }
+        job.invokeOnCompletion { releaseMutationGuard(guard) }
     }
 
     private fun guardUnknownDraft(
@@ -1360,6 +1525,8 @@ class StockViewModel(
 
     fun resendDraft(localDraftId: String) {
         val draft = _uiState.value.drafts.firstOrNull { it.localDraftId == localDraftId } ?: return
+        val guardKey = MutationGuardKey.DraftOperation(draft.operation)
+        if (isMutationGuardActive(guardKey)) return
         if (draft.state != StockDraftState.DRAFT && draft.state != StockDraftState.UNKNOWN_OUTCOME) {
             _uiState.update { it.copy(message = "Draft ini tidak dapat dikirim ulang.") }
             return
@@ -1368,17 +1535,34 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Draft akan dikirim saat online.") }
             return
         }
-        launchSend(localDraftId)
+        val guard = acquireMutationGuard(guardKey) ?: return
+        launchDraftWork(localDraftId, guard) {
+            sendDraft(localDraftId)
+        }
     }
 
-    private fun launchSend(localDraftId: String) {
+    private fun launchDraftWork(
+        localDraftId: String,
+        guard: MutationGuard,
+        block: suspend () -> Unit,
+    ) {
         val job =
-            workScope.launch {
-                sendDraft(localDraftId)
+            try {
+                workScope.launch {
+                    try {
+                        block()
+                    } finally {
+                        releaseMutationGuard(guard)
+                    }
+                }
+            } catch (error: Throwable) {
+                releaseMutationGuard(guard)
+                throw error
             }
         sendJobs[localDraftId] = job
         job.invokeOnCompletion {
             sendJobs.remove(localDraftId, job)
+            releaseMutationGuard(guard)
         }
     }
 
@@ -1452,15 +1636,18 @@ class StockViewModel(
         )
     }
 
-    private fun persistAndDispatch(draft: StockDraft) {
-        workScope.launch {
+    private fun persistAndDispatch(
+        draft: StockDraft,
+        guard: MutationGuard,
+    ) {
+        launchDraftWork(draft.localDraftId, guard) {
             draftStore.save(draft)
             loadDrafts()
-            if (_uiState.value.connection != ConnectionState.ONLINE) {
+            if (_uiState.value.connection == ConnectionState.ONLINE) {
+                sendDraft(draft.localDraftId)
+            } else {
                 _uiState.update { it.copy(message = "Draft tersimpan. Kirim ulang saat online.") }
-                return@launch
             }
-            launchSend(draft.localDraftId)
         }
     }
 

@@ -86,6 +86,7 @@ fun AdjustScreen(
     var scannerOpen by remember { mutableStateOf(false) }
     var productMenu by remember { mutableStateOf(false) }
 
+    val submitting = StockDraftOperation.ADJUST in state.submittingOperations
     val product = state.products.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
     val physicalQty = parseQuantity(physicalText, allowZero = true)
@@ -328,8 +329,13 @@ fun AdjustScreen(
 
         PrimaryButton(
             text = "Kirim untuk persetujuan",
-            onClick = { product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) } },
+            onClick = {
+                if (!submitting) {
+                    product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) }
+                }
+            },
             enabled = state.canWriteStock && product != null && physicalQty != null && reason.isNotBlank(),
+            loading = submitting,
         )
 
         if (state.adjustments.isNotEmpty()) {

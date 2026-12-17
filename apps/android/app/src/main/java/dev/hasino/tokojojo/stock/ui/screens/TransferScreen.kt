@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -106,6 +107,7 @@ fun TransferScreen(
                 TransferRow(
                     transfer = transfer,
                     canWrite = state.canWriteStock,
+                    submitting = transfer.id in state.submittingTransferIds,
                     onComplete = { onComplete(transfer.id) },
                     onCancel = { onCancel(transfer.id) },
                 )
@@ -118,6 +120,7 @@ fun TransferScreen(
 private fun TransferRow(
     transfer: Transfer,
     canWrite: Boolean,
+    submitting: Boolean,
     onComplete: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -173,18 +176,26 @@ private fun TransferRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = onComplete,
-                        enabled = canWrite,
+                        onClick = { if (!submitting) onComplete() },
+                        enabled = canWrite && !submitting,
                         modifier = Modifier.weight(1f).height(Dimens.controlHeight),
                         shape = RoundedCornerShape(Dimens.radiusSm),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
                     ) {
-                        Text("Selesaikan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        if (submitting) {
+                            CircularProgressIndicator(
+                                color = colors.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Text("Selesaikan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     SecondaryButton(
                         text = "Batalkan",
-                        onClick = onCancel,
-                        enabled = canWrite,
+                        onClick = { if (!submitting) onCancel() },
+                        enabled = canWrite && !submitting,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -225,6 +236,9 @@ private fun TransferCreateDialog(
     var unitMenu by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf(emptyList<TransferLine>()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    val operationSubmitting = StockDraftOperation.TRANSFER_CREATE in state.submittingOperations
+    val isSubmitting = submitting || operationSubmitting
     val product = state.products.firstOrNull { it.id == productId }
     val unit = product?.units?.firstOrNull { it.id == unitId } ?: product?.baseUnit
     val available =
@@ -406,16 +420,23 @@ private fun TransferCreateDialog(
                     PrimaryButton(
                         text = "Buat",
                         onClick = {
-                            if (from == to) {
-                                error = "Lokasi asal dan tujuan harus berbeda."
-                            } else if (lines.isEmpty()) {
-                                error = "Tambahkan minimal satu barang."
-                            } else if (!onCreate(from, to, lines)) {
-                                error = "Mutasi belum dapat dibuat. Periksa stok lalu coba lagi."
+                            if (!submitting && !operationSubmitting) {
+                                if (from == to) {
+                                    error = "Lokasi asal dan tujuan harus berbeda."
+                                } else if (lines.isEmpty()) {
+                                    error = "Tambahkan minimal satu barang."
+                                } else {
+                                    submitting = true
+                                    if (!onCreate(from, to, lines)) {
+                                        submitting = false
+                                        error = "Mutasi belum dapat dibuat. Periksa stok lalu coba lagi."
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f),
                         enabled = state.canWriteStock,
+                        loading = isSubmitting,
                     )
                 }
             }

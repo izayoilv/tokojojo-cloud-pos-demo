@@ -5,6 +5,7 @@ import dev.hasino.tokojojo.stock.auth.AuthDevice
 import dev.hasino.tokojojo.stock.auth.AuthResult
 import dev.hasino.tokojojo.stock.auth.AuthUser
 import dev.hasino.tokojojo.stock.data.AdjustStockRequest
+import dev.hasino.tokojojo.stock.data.Adjustment
 import dev.hasino.tokojojo.stock.data.ConnectionState
 import dev.hasino.tokojojo.stock.data.CreateOpnameItemRequest
 import dev.hasino.tokojojo.stock.data.CreateOpnameRequest
@@ -20,6 +21,7 @@ import dev.hasino.tokojojo.stock.data.StockDraftInFlightRegistry
 import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.StockDraftState
 import dev.hasino.tokojojo.stock.data.StockDraftStep
+import dev.hasino.tokojojo.stock.data.StockRepository
 import dev.hasino.tokojojo.stock.data.StockResult
 import dev.hasino.tokojojo.stock.data.StockSession
 import dev.hasino.tokojojo.stock.data.StockWire
@@ -27,12 +29,14 @@ import dev.hasino.tokojojo.stock.data.TransferLine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -869,6 +873,10 @@ class StockMutationDraftTest {
             assertEquals(StockDraftState.UNKNOWN_OUTCOME, recovered.state)
             assertEquals(sending.clientRequestId, recovered.clientRequestId)
             assertEquals(sending.payloadJson, recovered.payloadJson)
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
         }
 
     @Test
@@ -1045,6 +1053,382 @@ class StockMutationDraftTest {
             )
         }
 
+    @Test
+    fun `rapid double submit receipt creates one draft and one request`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            val receiptsBefore = repository.receipts.size
+
+            repeat(2) {
+                vm.submitReceipt(
+                    supplierId = "SUP-01",
+                    reference = "INV-DOUBLE",
+                    notes = "catatan",
+                    lines = listOf(ReceiveLine("PRD-001", "U-001", BigDecimal.ONE, 64_200)),
+                )
+            }
+            assertTrue(vm.uiState.value.message == null)
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertEquals(1, repository.receiveCalls)
+            assertEquals(receiptsBefore + 1, repository.receipts.size)
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `rapid double submit adjustment creates one adjustment and one submit`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            repeat(2) {
+                vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            }
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertEquals(1, repository.sentOperations.count { it == "adjustStock" })
+            assertEquals(1, repository.sentOperations.count { it == "submitOpname" })
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `rapid double create transfer creates one draft and one request`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            repeat(2) {
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                )
+            }
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertEquals(1, repository.sentOperations.count { it == "createTransfer" })
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `rapid double create opname creates one draft and one submit`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            repeat(2) {
+                vm.createOpname(
+                    Location.WAREHOUSE,
+                    listOf(OpnameItem("PRD-001", BigDecimal("45"), BigDecimal("44"))),
+                )
+            }
+            advanceUntilIdle()
+
+            assertEquals(1, drafts.drafts.size)
+            assertEquals(1, repository.sentOperations.count { it == "createOpname" })
+            assertEquals(1, repository.sentOperations.count { it == "submitOpname" })
+            assertEquals(
+                StockDraftState.SENT,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `rapid double complete and cancel transfer only send one request`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-002", "U-002", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val first =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-001" }
+            val second =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-002" }
+
+            repeat(2) { vm.completeTransfer(first.id) }
+            advanceUntilIdle()
+            assertEquals(1, repository.sentOperations.count { it == "completeTransfer" })
+            assertEquals(
+                "COMPLETED",
+                vm.uiState.value.transfers
+                    .first { it.id == first.id }
+                    .status,
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+
+            repeat(2) { vm.cancelTransfer(second.id) }
+            advanceUntilIdle()
+            assertEquals(1, repository.sentOperations.count { it == "cancelTransfer" })
+            assertEquals(
+                "CANCELLED",
+                vm.uiState.value.transfers
+                    .first { it.id == second.id }
+                    .status,
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `rapid double submit opname only sends one request`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            repeat(2) { vm.submitOpname("OPN-001") }
+            advanceUntilIdle()
+
+            assertEquals(1, repository.sentOperations.count { it == "submitOpname" })
+        }
+
+    @Test
+    fun `submit can start again after a rejected create`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { transferError = AppError.ValidationFailed }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(
+                StockDraftState.REJECTED,
+                drafts.drafts.values
+                    .single()
+                    .state,
+            )
+
+            repository.transferError = null
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(2, drafts.drafts.size)
+            assertEquals(2, repository.sentOperations.count { it == "createTransfer" })
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `complete transfer guard releases after error so retry works`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" }
+
+            repository.completeError = AppError.ValidationFailed
+            vm.completeTransfer(transfer.id)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+
+            repository.completeError = null
+            vm.completeTransfer(transfer.id)
+            advanceUntilIdle()
+            assertEquals(
+                "COMPLETED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+            assertEquals(2, repository.sentOperations.count { it == "completeTransfer" })
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `logout clears active guards and next session can submit`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { blockAdjust = CompletableDeferred() }
+            val drafts = FakeStockDraftStore()
+            val vm = viewModel(this, repository, drafts)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            runCurrent()
+            assertTrue(StockDraftOperation.ADJUST in vm.uiState.value.submittingOperations)
+
+            vm.logout()
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+
+            repository.blockAdjust = null
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            advanceUntilIdle()
+
+            assertTrue(drafts.drafts.values.any { it.state == StockDraftState.SENT })
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `old session completion does not release new session guard`() =
+        runTest {
+            val repository = GatedAdjustRepository()
+            val oldGate = CompletableDeferred<Unit>()
+            val newGate = CompletableDeferred<Unit>()
+            repository.gates.addLast(oldGate)
+            repository.gates.addLast(newGate)
+            val drafts = FakeStockDraftStore()
+            val vm =
+                StockViewModel(
+                    scope = this,
+                    repository = repository,
+                    draftStore = drafts,
+                    authRepository = FakeAuthRepository(),
+                    delayMillis = 0,
+                )
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            runCurrent()
+            assertTrue(StockDraftOperation.ADJUST in vm.uiState.value.submittingOperations)
+
+            vm.confirmLogout(keepDrafts = true)
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+            vm.submitAdjustment("PRD-003", Location.STORE, BigDecimal("83"), "Kemasan sobek")
+            runCurrent()
+            assertTrue(StockDraftOperation.ADJUST in vm.uiState.value.submittingOperations)
+
+            oldGate.complete(Unit)
+            runCurrent()
+            assertTrue(StockDraftOperation.ADJUST in vm.uiState.value.submittingOperations)
+
+            newGate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingOperations
+                    .isEmpty(),
+            )
+            assertTrue(
+                drafts.drafts.values.any {
+                    it.operation == StockDraftOperation.ADJUST && it.state == StockDraftState.SENT
+                },
+            )
+        }
+
     private fun draft(
         localDraftId: String,
         clientRequestId: String,
@@ -1068,4 +1452,20 @@ class StockMutationDraftTest {
         updatedAt = 1L,
         resultId = resultId,
     )
+}
+
+private class GatedAdjustRepository(
+    private val delegate: FakeStockServerRepository = FakeStockServerRepository(),
+) : StockRepository by delegate {
+    val gates = ArrayDeque<CompletableDeferred<Unit>>()
+    private var calls = 0
+
+    override suspend fun adjustStock(
+        session: StockSession,
+        request: AdjustStockRequest,
+    ): StockResult<Adjustment> {
+        val gate = gates.getOrNull(calls++)
+        if (gate != null) withContext(NonCancellable) { gate.await() }
+        return delegate.adjustStock(session, request)
+    }
 }
