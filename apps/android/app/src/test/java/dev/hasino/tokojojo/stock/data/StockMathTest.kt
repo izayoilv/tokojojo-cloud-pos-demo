@@ -223,6 +223,8 @@ class StockMathTest {
         assertNull(parseQuantity(""))
         assertNull(parseQuantity("abc"))
         assertNull(parseQuantity("1,2,3"))
+        assertNull(parseQuantity("1,", allowZero = true))
+        assertNull(parseQuantity("1.", allowZero = true))
     }
 
     @Test

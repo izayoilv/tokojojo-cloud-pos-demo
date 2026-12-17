@@ -5,6 +5,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 private val quantityInputPattern = Regex("^\\d+([.,]\\d+)?$")
+private val pendingQuantityPattern = Regex("^\\d+[.,]$")
 
 fun formatQuantityDisplay(value: BigDecimal): String =
     value
@@ -32,6 +33,27 @@ fun quantityInputError(
     }
 
     return null
+}
+
+fun quantityFieldError(
+    raw: String,
+    allowZero: Boolean,
+    touched: Boolean,
+    focused: Boolean,
+    imeVisible: Boolean = true,
+): String? {
+    if (!touched) return null
+    val error = quantityInputError(raw, allowZero) ?: return null
+    if (focused && imeVisible && pendingQuantityPattern.matches(raw.trim())) return null
+    return error
+}
+
+fun quantityActionError(
+    raw: String,
+    allowZero: Boolean,
+): String? {
+    if (parseQuantity(raw, allowZero) != null) return null
+    return quantityInputError(raw, allowZero) ?: "Jumlah fisik tidak valid."
 }
 
 fun stepQuantity(

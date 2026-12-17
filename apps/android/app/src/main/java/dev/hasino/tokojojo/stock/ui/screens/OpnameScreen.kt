@@ -4,12 +4,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -29,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +57,8 @@ import dev.hasino.tokojojo.stock.ui.components.SegmentedControl
 import dev.hasino.tokojojo.stock.ui.components.TextBadge
 import dev.hasino.tokojojo.stock.ui.components.TokoCard
 import dev.hasino.tokojojo.stock.ui.components.formatQuantityDisplay
-import dev.hasino.tokojojo.stock.ui.components.quantityInputError
+import dev.hasino.tokojojo.stock.ui.components.quantityActionError
+import dev.hasino.tokojojo.stock.ui.components.quantityFieldError
 import dev.hasino.tokojojo.stock.ui.components.tokoFieldColors
 import dev.hasino.tokojojo.stock.ui.icons.TokoIcons
 import dev.hasino.tokojojo.stock.ui.theme.Dimens
@@ -158,6 +165,9 @@ private fun OpnameCreateDialog(
     onCreate: (Location, List<OpnameItem>) -> Boolean,
 ) {
     val colors = LocalTokoColors.current
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     var location by remember { mutableStateOf(state.defaultLocation) }
     var productId by remember {
         mutableStateOf(
@@ -185,8 +195,7 @@ private fun OpnameCreateDialog(
         val physical = parseQuantity(physicalText, allowZero = true)
         if (physical == null) {
             physicalTouched = true
-            error = quantityInputError(physicalText, allowZero = true)
-                ?: "Jumlah fisik tidak valid."
+            error = quantityActionError(physicalText, allowZero = true)
             return
         }
         items =
@@ -297,13 +306,25 @@ private fun OpnameCreateDialog(
                             },
                     singleLine = true,
                     placeholder = { Text("0", fontSize = 14.sp) },
-                    isError = physicalTouched && quantityInputError(physicalText, allowZero = true) != null,
+                    isError =
+                        quantityFieldError(
+                            physicalText,
+                            allowZero = true,
+                            touched = physicalTouched,
+                            focused = physicalFocused,
+                            imeVisible = imeVisible,
+                        ) != null,
                     supportingText =
-                        quantityInputError(physicalText, allowZero = true)
-                            ?.takeIf { physicalTouched }
-                            ?.let { message -> { Text(message, color = colors.danger, fontSize = 14.sp) } },
+                        quantityFieldError(
+                            physicalText,
+                            allowZero = true,
+                            touched = physicalTouched,
+                            focused = physicalFocused,
+                            imeVisible = imeVisible,
+                        )?.let { message -> { Text(message, color = colors.danger, fontSize = 14.sp) } },
                     shape = RoundedCornerShape(Dimens.radiusSm),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     colors = tokoFieldColors(),
                 )
                 SecondaryButton(
