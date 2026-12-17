@@ -312,7 +312,14 @@ export function ReportsPage() {
       return {
         header: ["Komponen", "Nilai"],
         rows: [
-          ["Penjualan Bersih", formatRupiah(reportData.salesTotal)],
+          ["Penjualan Bruto", formatRupiah(reportData.salesTotal)],
+          ["Retur Penjualan", formatRupiah(reportData.returnsTotal)],
+          [
+            "Penjualan Bersih",
+            formatRupiah(
+              moneySubtract(reportData.salesTotal, reportData.returnsTotal),
+            ),
+          ],
           ["HPP", formatRupiah(reportData.cogsTotal)],
           ["Laba Kotor", formatRupiah(reportData.grossProfitTotal)],
           [

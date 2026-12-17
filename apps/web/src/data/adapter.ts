@@ -776,7 +776,10 @@ export function mapSalesReport(
     saleCount: node.saleCount,
     marginPercent: scaledPercentage(
       moneyToScaled(node.grossProfitTotal),
-      moneyToScaled(node.salesTotal),
+      scaledSubtract(
+        moneyToScaled(node.salesTotal),
+        moneyToScaled(node.returnsTotal),
+      ),
     ),
     rows,
   };

@@ -760,6 +760,21 @@ describe("dashboard and report adapters", () => {
     expect(dashboard.marginPercent! + dashboard.hppPercent!).toBe(100);
   });
 
+  it("computes report margin from net sales after returns", () => {
+    const report = mapSalesReport({
+      generatedAt: "2026-12-08T01:00:00Z",
+      salesTotal: "22500.00",
+      cogsTotal: "12000.00",
+      grossProfitTotal: "8000.00",
+      discountTotal: "0.00",
+      returnsTotal: "2500.00",
+      saleCount: 1,
+      rows: [],
+    } as unknown as WebSalesReportQuery["salesReport"]);
+
+    expect(report.marginPercent).toBe(40);
+  });
+
   it("maps sales/inventory/finance report DTOs", () => {
     const sales = mapSalesReport({
       generatedAt: "2026-12-08T01:00:00Z",

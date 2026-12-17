@@ -42,7 +42,7 @@ export const reportDefinitions: ReportDefinition[] = [
   },
   {
     title: "Laba Rugi (P&L)",
-    description: "Penjualan, HPP, dan laba kotor.",
+    description: "Penjualan bruto, retur, HPP, dan laba kotor.",
     category: "PENJUALAN",
     kind: "PROFIT",
     usesRange: true,
