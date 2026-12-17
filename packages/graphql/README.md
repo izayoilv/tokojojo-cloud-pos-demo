@@ -120,6 +120,7 @@ The SDL covers these operation groups:
 - Administration: `users`, `user`, `createUser`, `updateUser`,
   `setUserActive`, `resetUserPassword`, `auditEvents`, `storeSettings`,
   `updateStoreSettings`, `receiptSettings`, `updateReceiptSettings`
+- POS: `posUsers`
 - Sync: `syncOfflineBatch`
 
 ### Contract notes and additions

@@ -22,7 +22,10 @@ The demo is public (no Cloudflare Access gate). The web dashboard, Android
 app, and Tauri POS all use the same hostname and `/graphql` endpoint. The
 current `compose.prod.example.yaml` is the deployment template; Caddyfile and
 SPA assets are baked into the web image. Caddy and the API publish no host
-ports. Secret values live only in external Podman secrets.
+ports. Secret values live only in external Podman secrets. This repository
+provides the images, CI publishing, and runbook; provisioning EC2, Cloudflare
+Tunnel/zone settings, Podman secrets, seeded-credential rotation, and Android
+signing secrets remains manual operator work.
 
 ## Versions and constraints
 

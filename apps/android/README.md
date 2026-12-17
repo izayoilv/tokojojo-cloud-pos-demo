@@ -287,8 +287,9 @@ combination. SDK versions live in `gradle/libs.versions.toml`;
 ## Security
 
 - Refresh token belongs in Android Keystore/StrongBox.
-- Before pinning a PASETO library, verify v4.public test vectors on the target
-  Android runtime; see #13.
+- PASETO v4.public uses `net.aholbrook.paseto:paseto:0.9.0` (atholbro) with
+  BouncyCastle 1.87; v4.public test vectors were verified on the target Android
+  runtime in #25 and integrated in #43/#60.
 - Biometric unlock is optional via `BiometricPrompt`; PIN/password is the fallback.
 - Never store tokens in plain SharedPreferences or logs.
 - Server enforces roles; UI hiding is not authorization.

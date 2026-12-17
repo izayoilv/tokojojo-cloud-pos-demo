@@ -16,9 +16,9 @@ Cloud POS demo for TokoJojo: a SolidJS admin dashboard, a Kotlin Android stock a
 Tauri + Rust POS, and an Express GraphQL API.
 
 **Status:** the API, shared GraphQL contract, production POS (online/offline,
-sync, receipts, returns/voids, Nix package), and web/Android clients with
-GraphQL integration are implemented. Remaining work is manual kiosk hardware
-acceptance.
+sync, receipts, returns/voids, Nix package), web/Android clients with GraphQL
+integration, and the public demo deployment images/runbook are implemented.
+Remaining work is manual kiosk hardware acceptance and a tested demo flow.
 
 ## Stack
 
@@ -76,14 +76,19 @@ development and production; the mock repository is dev-only behind
 
 Manual GraphQL testing: Altair is served at `http://localhost:3000/altair/` in
 development/test, and GraphiQL is at `/graphql`. See
-[`apps/api/README.md`](apps/api/README.md#manual-graphql-testing).
+[`apps/api/README.md`](apps/api/README.md#manual-graphql-testing). The API
+showcase suite is documented in [`docs/api-test-guide.md`](docs/api-test-guide.md)
+and [`scripts/api-test/README.md`](scripts/api-test/README.md).
 
 ## Deployment
 
-The public demo deployment runs on one AWS EC2 instance (Debian 13, Podman
+The public demo deployment path targets one AWS EC2 instance (Debian 13, Podman
 Compose, external Podman secrets) behind a Cloudflare Tunnel at
 `https://tokojojo-demo.hasino.dev`. GitHub Actions publishes the API and web
-images to public GHCR and builds Android APK / POS Linux artifacts. See
+images to public GHCR and builds Android APK / POS Linux artifacts. The
+repository provides the images, CI jobs, and runbook; provisioning EC2, the
+Cloudflare Tunnel/zone settings, Podman secrets, seeded-credential rotation, and
+Android signing secrets are manual operator steps. See
 [`infra/README.md`](infra/README.md) for the provisioning runbook, GHCR image
 details, signing secrets, backups, and rollback.
 

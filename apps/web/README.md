@@ -73,7 +73,7 @@ obvious application error.
 2. Start the API on `http://localhost:3000` with development behavior enabled:
 
    ```bash
-   APP_ENV=development pnpm --filter @tokojojo/api exec tsx src/server.ts
+   pnpm dev:api
    ```
 
 3. Start the web app:

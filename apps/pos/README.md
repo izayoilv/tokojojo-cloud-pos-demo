@@ -250,6 +250,19 @@ controls survive in `dist/assets`.
 PIN/password unlocks the local session only. It is not a server credential.
 Biometrics are optional; the current target laptop has no biometric sensor.
 
+## Online returns and voids
+
+Returns and voids are online-only and start from a synced sale in History. They
+require an active local OWNER/ADMIN and an open shift. Return items map to
+server `SaleItem.id`; cash refunds use the acting admin's open shift and are
+idempotent via `clientReturnId` (unique per sale), while `voidSale` takes a
+reason. Before submitting, Rust persists the pending return payload in
+`pending_returns` with a payload fingerprint so retries and restarts reuse the
+same key; editing the payload returns `PENDING_RETURN_CONFLICT`. Ambiguous
+post-send errors keep the key, and History exposes retry, refresh, and a
+confirmed abandon action. Voided or already-mirrored returns refresh the mirror
+without reusing a completed key.
+
 ## Feature flow
 
 1. Add or change the SQLite table and migration.
@@ -309,8 +322,8 @@ Manual on the target laptop; CI and `nix build` do not run this. Status: pending
 Tables: `meta`, `local_users`, `device_keys`, `auth_state`,
 `catalog_categories`, `catalog_products`, `catalog_product_units`,
 `stock_balances`, `customers`, `settings`, `shifts`, `sales`, `sale_items`,
-`sale_payments`, `stock_movements`, `sync_batches`, `sync_queue`,
-`sync_batch_items`, and `audit_log`.
+`sale_payments`, `stock_movements`, `pending_returns`, `sync_batches`,
+`sync_queue`, `sync_batch_items`, and `audit_log`.
 
 Use WAL, `busy_timeout`, migrations, and `synchronous=FULL` for sale commits. The
 SQLCipher key is derived from the local PIN and the 32-byte device pepper, not a
