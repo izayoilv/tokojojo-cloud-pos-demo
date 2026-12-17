@@ -638,6 +638,25 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_second_instance_without_touching_in_progress_staging() {
+        let directory = tempfile::tempdir().expect("temp data dir");
+        let staging = directory
+            .path()
+            .join(crate::auth::enroll::ENROLLMENT_STAGING_DIR_NAME);
+        fs::create_dir_all(&staging).expect("create staging dir");
+        fs::write(staging.join("pos.sqlite3"), b"staged").expect("write staged file");
+        let _guard = KioskGuard::acquire(directory.path()).expect("first lock");
+
+        let error = KioskGuard::acquire(directory.path()).expect_err("second lock must fail");
+
+        assert_eq!(error.code, SINGLE_INSTANCE_LOCKED);
+        assert!(
+            staging.join("pos.sqlite3").is_file(),
+            "a rejected second instance must not run startup recovery over active staging"
+        );
+    }
+
+    #[test]
     fn rejects_a_second_process_in_the_same_data_dir() {
         let directory = data_dir();
         let guard = KioskGuard::acquire(directory.path()).expect("first lock");

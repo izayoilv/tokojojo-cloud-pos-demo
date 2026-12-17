@@ -71,6 +71,7 @@ export function EnrollmentScreen() {
   const meta = () =>
     effectiveStatus() ? statusMeta[effectiveStatus()!] : null;
   const notEnrolled = () => status() === null && !pendingWithoutStatus();
+  const reconcileRequired = () => pos.state.enrollmentReconcileRequired();
   const displayDeviceName = () =>
     pos.state.device().name ?? (deviceName().trim() || "Belum terdaftar");
   const canProceedToPin = () =>
@@ -205,6 +206,21 @@ export function EnrollmentScreen() {
           </Show>
 
           <Show when={notEnrolled()}>
+            <Show when={reconcileRequired()}>
+              <div
+                role="alert"
+                class="mt-4 rounded-[8px] border border-warning/20 bg-warning-soft px-3 py-3"
+              >
+                <p class="text-sm font-bold text-ink">
+                  Hasil enrollment sebelumnya belum pasti.
+                </p>
+                <p class="mt-1 text-sm leading-relaxed text-ink-secondary">
+                  Perangkat PENDING mungkin sudah dibuat di server. Minta admin
+                  memeriksa dan revoke perangkat tersebut sebelum mendaftar
+                  ulang dengan PIN baru.
+                </p>
+              </div>
+            </Show>
             <form class="mt-4 space-y-2.5" onSubmit={submit}>
               <div>
                 <label
@@ -337,12 +353,12 @@ export function EnrollmentScreen() {
             <Show when={pos.state.enrollmentResetAvailable()}>
               <div class="mt-4 rounded-[8px] border border-line bg-subtle px-3 py-3">
                 <p class="text-sm font-bold text-ink">
-                  Percobaan enrollment lokal sebelumnya terdeteksi.
+                  Data enrollment lama yang belum lengkap terdeteksi.
                 </p>
                 <p class="mt-1 text-sm leading-relaxed text-ink-secondary">
                   Gunakan PIN yang sama dengan percobaan sebelumnya untuk
                   melanjutkan. Jika PIN sudah tidak tersedia, reset local
-                  enrollment akan memindahkan database lokal ke karantina tanpa
+                  enrollment akan memindahkan data lokal ke karantina tanpa
                   menghapusnya.
                 </p>
                 <Button

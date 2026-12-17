@@ -94,6 +94,7 @@ export function testBootstrap(
     deviceName: "POS-01",
     deviceStatus: "ACTIVE",
     enrollmentResetAvailable: false,
+    enrollmentReconcileRequired: false,
     session: null,
     auth: testAuth(),
     users: [],

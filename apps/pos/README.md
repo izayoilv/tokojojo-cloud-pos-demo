@@ -130,16 +130,44 @@ home, `XDG_RUNTIME_DIR`, or the system temp directory.
 
 Native Windows remains untested for the POS build.
 
-## Incomplete enrollment and quarantine
+## Enrollment staging, recovery, and quarantine
 
-If enrollment fails after the local database is created, the data directory
-keeps `enrollment.started`, `pos.sqlite3`, and `db-meta.json` so a retry with
-the same PIN can continue. The enrollment screen shows **Reset local
-enrollment** after that failed attempt and on restart when
-`enrollment.started` exists without `enrollment.json`.
+Fresh enrollment stages its encrypted database, `db-meta.json`, and device key
+in `$POS_DATA_DIR/.enrollment-staging/` (mode `0700` on POSIX). The final
+directory does not receive `pos.sqlite3`, `db-meta.json`, `enrollment.started`,
+or `enrollment.json` until the server accepts `enrollDevice`.
 
-Confirming reset moves the database, WAL/SHM/journal, `db-meta.json`,
-`db-meta.next.json`, `lock-state.json`, and `enrollment.started` into
+- Definite enrollment failures (for example validation or authentication
+  rejection) discard staging without leaving a keyed database, so a fresh PIN
+  and key can be used immediately without reset or quarantine.
+- Ambiguous failures (timeout, lost response, server/network failure, or a
+  conflicting enrollment) also discard staging and leave no keyed database.
+  They persist `enrollment.reconcile` and show guidance to have an
+  administrator check/revoke any PENDING device before enrolling again. The
+  guidance survives an app restart and is cleared by a successful enrollment.
+- On success the staged database is checkpointed, flushed, fsynced, and closed
+  before the success marker is written in staging. If a `pos.sqlite3-wal` or
+  `pos.sqlite3-shm` sidecar remains after close, it is a non-authoritative
+  SQLite sidecar (the main database was already fsynced after the WAL
+  checkpoint); the finalize step moves any remaining sidecars with the main
+  database. `enrollment.json` is moved last.
+- Finalizing moves files into the data directory in an ordered, idempotent
+  roll-forward sequence. Startup runs staging recovery before boot state
+  detection and after acquiring the single-instance `pos.lock` guard, so a
+  second POS process is rejected with `SINGLE_INSTANCE_LOCKED` and cannot
+  delete staging owned by an in-progress enrollment. If the app crashes after
+  the server succeeds and after the staged success marker is durable, startup
+  completes the roll-forward even if it crashes again at any rename step.
+- The remaining crash window is after the server succeeds but before the
+  success marker is durable. That state is indistinguishable from an
+  ambiguous timeout: startup discards staging (no keyed database remains) and
+  keeps the persisted reconcile/revoke guidance for the next attempt.
+
+The **Reset local enrollment** action remains only for legacy incomplete data
+from older releases (`enrollment.started` without `enrollment.json`) and for
+filesystem errors during finalization. Confirming reset moves the database,
+WAL/SHM/journal, `db-meta.json`, `db-meta.next.json`, `lock-state.json`,
+`enrollment.started`, and any leftover staging directory into
 `$POS_DATA_DIR/quarantine/enrollment-reset-<timestamp>/` (mode `0700` on
 POSIX). No file is deleted, and the quarantined files remain reopenable with
 the old PIN and device pepper. If the server may have created a PENDING device,

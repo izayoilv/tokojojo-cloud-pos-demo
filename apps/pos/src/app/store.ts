@@ -285,6 +285,8 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
   const [posState, setPosState] = createSignal<PosStateView>("BOOT");
   const [enrollmentResetAvailable, setEnrollmentResetAvailable] =
     createSignal(false);
+  const [enrollmentReconcileRequired, setEnrollmentReconcileRequired] =
+    createSignal(false);
   const [stateReason, setStateReason] = createSignal<string | null>(null);
   const [authUnlocked, setAuthUnlocked] = createSignal(false);
   const [session, setSession] = createSignal<UserSession | null>(null);
@@ -437,6 +439,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       setShift(mappedShift);
       setPosState(bootstrap.state.posState);
       setEnrollmentResetAvailable(bootstrap.enrollmentResetAvailable);
+      setEnrollmentReconcileRequired(bootstrap.enrollmentReconcileRequired);
       setStateReason(bootstrap.state.reason);
       setSupportPhone(bootstrap.supportPhone);
       setSupportQr(bootstrap.supportQr);
@@ -1818,6 +1821,7 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       connection,
       posState,
       enrollmentResetAvailable,
+      enrollmentReconcileRequired,
       stateReason,
       authUnlocked,
       session,

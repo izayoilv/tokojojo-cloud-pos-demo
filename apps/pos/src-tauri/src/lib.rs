@@ -68,6 +68,18 @@ pub fn run() -> Result<(), PosError> {
     let guard = kiosk::KioskGuard::acquire(&data_dir)?;
     tracing::info!(data_dir = %data_dir.display(), "single-instance lock acquired");
 
+    // Recover staged enrollment before AppState::new computes boot state. The
+    // single-instance lock above is held, so recovery cannot delete staging
+    // owned by another running POS process.
+    match auth::enroll::recover_enrollment_staging(&data_dir) {
+        Ok(outcome) => tracing::debug!(?outcome, "enrollment staging recovery completed"),
+        Err(error) => tracing::warn!(
+            code = error.code,
+            "enrollment staging recovery failed: {}",
+            error.message
+        ),
+    }
+
     let runtime_config = credentials.config.clone();
     let enrollment_pepper = credentials.pepper.clone();
     let client = api::ApiClient::new(runtime_config.clone())?;

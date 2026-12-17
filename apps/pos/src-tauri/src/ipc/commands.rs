@@ -13,7 +13,7 @@ use crate::api::HealthStatus;
 use crate::api::error::{DEVICE_REVOKED, USER_DISABLED};
 use crate::auth::enroll::{
     EnrollmentMarker, enroll_device, enrollment_complete, enrollment_incomplete,
-    reset_incomplete_enrollment, write_enrollment_marker,
+    enrollment_reconcile_required, reset_incomplete_enrollment, write_enrollment_marker,
 };
 use crate::auth::local_users::{
     LAST_LOCAL_USER_KEY, refresh_local_users, verify_device_account_active, view_from_local,
@@ -88,6 +88,7 @@ pub async fn bootstrap_impl(state: &AppState) -> Result<AppBootstrap, PosError> 
         device_name,
         device_status: sync.device_status,
         enrollment_reset_available: enrollment_incomplete(state.data_dir()),
+        enrollment_reconcile_required: enrollment_reconcile_required(state.data_dir()),
         session,
         auth,
         users,
@@ -2631,6 +2632,8 @@ mod tests {
         assert!(!bootstrap.auth.unlocked);
         assert!(bootstrap.users.is_empty());
         assert!(bootstrap.device_name.is_none());
+        assert!(!bootstrap.enrollment_reset_available);
+        assert!(!bootstrap.enrollment_reconcile_required);
         assert_eq!(bootstrap.sync.pending, 0);
         assert_eq!(
             bootstrap.support_phone.as_deref(),
@@ -3979,6 +3982,10 @@ mod tests {
         let data_dir = fixture.state.data_dir().to_path_buf();
         let started_path = crate::auth::enroll::enrollment_started_marker_path(&data_dir);
         let db_path = data_dir.join(DATABASE_FILE_NAME);
+        // Seed a legacy incomplete enrollment so reset is allowed and the
+        // enrollment takes the legacy path while reset waits on the guard.
+        crate::auth::enroll::write_enrollment_started_marker(&data_dir)
+            .expect("legacy started marker");
 
         let enroll = enroll_impl(
             &fixture.state,
@@ -3988,13 +3995,13 @@ mod tests {
             PIN,
         );
         let reset = async {
-            while !started_path.is_file() {
+            while !db_path.is_file() {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
             reset_local_enrollment_impl(&fixture.state).await
         };
         let observe = async {
-            while !started_path.is_file() {
+            while !db_path.is_file() {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -4018,6 +4025,25 @@ mod tests {
                 .join(DATABASE_FILE_NAME)
                 .is_file()
         );
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bootstrap_reports_persisted_reconcile_guidance() {
+        let server = MockServer::start().await;
+        let fixture = empty_fixture(&server).await;
+        let data_dir = fixture.state.data_dir().to_path_buf();
+        crate::auth::enroll::write_enrollment_reconcile_marker(&data_dir)
+            .expect("reconcile marker");
+
+        let bootstrap = bootstrap_impl(&fixture.state)
+            .await
+            .expect("bootstrap after reconcile marker");
+
+        assert!(bootstrap.enrollment_reconcile_required);
+        assert!(!bootstrap.enrollment_reset_available);
+        assert_eq!(bootstrap.state.pos_state, events::PosStateView::Enrollment);
 
         fixture.shutdown().await;
     }

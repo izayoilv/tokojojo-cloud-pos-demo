@@ -479,7 +479,7 @@ fn write_atomic_inner(
     sync_dir(parent)
 }
 
-fn sync_dir(dir: &Path) -> Result<(), PosError> {
+pub(crate) fn sync_dir(dir: &Path) -> Result<(), PosError> {
     File::open(dir)
         .and_then(|file| file.sync_all())
         .map_err(|error| storage_error("cannot fsync directory", dir, error))

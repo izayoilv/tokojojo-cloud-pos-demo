@@ -302,11 +302,15 @@ describe("enrollment", () => {
   });
 });
 
-const enrollmentBootstrap = (resetAvailable: boolean) =>
+const enrollmentBootstrap = (
+  resetAvailable: boolean,
+  reconcileRequired = false,
+) =>
   testBootstrap({
     deviceName: null,
     deviceStatus: null,
     enrollmentResetAvailable: resetAvailable,
+    enrollmentReconcileRequired: reconcileRequired,
     auth: testAuth(),
     state: {
       connection: "LOCKED",
@@ -320,42 +324,71 @@ describe.each([
   [
     "API_UNAVAILABLE",
     "Server 503 atau tidak dapat dihubungi.",
+    false,
     "server 503/unreachable",
   ],
   [
     "ENROLLMENT_RECONCILE",
     "Perangkat pending mungkin sudah dibuat server.",
+    true,
     "lost response",
   ],
-  [
-    "ENROLLMENT_PIN_MISMATCH",
-    "PIN tidak cocok; reset local enrollment.",
-    "wrong PIN",
-  ],
-])("failed enrollment recovery (%s)", (code, message, label) => {
-  it(`shows the reset action right after a failed enroll (${label})`, async () => {
-    const ipc = createFakeIpc();
-    let failed = false;
-    ipc.setHandler("bootstrap", () => enrollmentBootstrap(failed));
-    ipc.setHandler("enroll", () => {
-      failed = true;
-      throw new IpcError(code, message, false);
+])(
+  "failed enrollment recovery (%s)",
+  (code, message, reconcileRequired, label) => {
+    it(`does not require reset after a fresh failed enroll (${label})`, async () => {
+      const ipc = createFakeIpc();
+      let failed = false;
+      ipc.setHandler("bootstrap", () =>
+        enrollmentBootstrap(false, failed && reconcileRequired),
+      );
+      ipc.setHandler("enroll", () => {
+        failed = true;
+        throw new IpcError(code, message, false);
+      });
+
+      const { root, store } = mount(ipc);
+      await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+      expect(store.state.enrollmentResetAvailable()).toBe(false);
+      expect(findButton(root, "Reset local enrollment")).toBeUndefined();
+
+      fillEnrollment(root, "1234");
+      click(findButton(root, "Daftarkan perangkat")!);
+
+      await vi.waitFor(() => expect(store.state.error()).toContain(message));
+      expect(store.state.enrollmentResetAvailable()).toBe(false);
+      expect(findButton(root, "Reset local enrollment")).toBeUndefined();
+      expect(root.textContent).toContain(message);
+      expect(store.state.enrollmentReconcileRequired()).toBe(reconcileRequired);
+      if (reconcileRequired) {
+        expect(root.textContent).toContain(
+          "Hasil enrollment sebelumnya belum pasti.",
+        );
+        expect(root.textContent).toContain("revoke");
+      } else {
+        expect(root.textContent).not.toContain(
+          "Hasil enrollment sebelumnya belum pasti.",
+        );
+      }
     });
+  },
+);
+
+describe("persisted reconcile guidance", () => {
+  it("shows the guidance from bootstrap after restart without enabling reset", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => enrollmentBootstrap(false, true));
 
     const { root, store } = mount(ipc);
     await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+
+    expect(store.state.enrollmentReconcileRequired()).toBe(true);
+    expect(root.textContent).toContain(
+      "Hasil enrollment sebelumnya belum pasti.",
+    );
+    expect(root.textContent).toContain("revoke");
     expect(store.state.enrollmentResetAvailable()).toBe(false);
     expect(findButton(root, "Reset local enrollment")).toBeUndefined();
-
-    fillEnrollment(root, "1234");
-    click(findButton(root, "Daftarkan perangkat")!);
-
-    await vi.waitFor(() => expect(store.state.error()).toContain(message));
-    await vi.waitFor(() =>
-      expect(store.state.enrollmentResetAvailable()).toBe(true),
-    );
-    expect(findButton(root, "Reset local enrollment")).toBeDefined();
-    expect(root.textContent).toContain(message);
   });
 });
 
