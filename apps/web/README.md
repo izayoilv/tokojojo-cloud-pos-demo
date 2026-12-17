@@ -173,9 +173,9 @@ GraphQL.js, so an unknown field fails the test.
   session cookie and the readable CSRF cookie; no auth/access token is stored in
   JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs. Only
   non-secret replay-intent state is kept in `sessionStorage`: replay UUIDs plus
-  the canonical payload keys/fingerprints used to match retries and return
-  intents. That includes submitted business payload data, not just UUIDs; never
-  tokens, passwords, CSRF values, or session secrets.
+  the canonical payload keys/fingerprints used to match retries, return intents,
+  and the intent owner user ID. That includes submitted business payload data,
+  not just UUIDs; never tokens, passwords, CSRF values, or session secrets.
 - `readCsrfToken()` reads `__Host-tokojojo_csrf` fresh for every mutation. No
   other code path reads `document.cookie`. A mutation with no CSRF cookie is not
   sent and follows the lost-session path. Logout with no cookie clears local

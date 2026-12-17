@@ -159,6 +159,86 @@ describe("persisted intent lifecycle", () => {
     expect(loadReturnIntents("USR-01").get("sale-1")).toBeUndefined();
     expect(keyedClientRequestId("createTransfer", payload)).not.toBe(key);
   });
+
+  for (const meFailure of ["503", "network"] as const) {
+    it(`clears intents for a different login after /me fails with ${meFailure}`, async () => {
+      const { key } = seedIntents();
+      stub = stubFetch((request) => {
+        if (operation(request) === "Me") {
+          return graphqlData({ me: apiUser });
+        }
+        throw new Error(`unexpected ${operation(request)}`);
+      });
+      mount();
+      await waitUntilReady();
+      expect(sessionStorage.getItem("tokojojo:intent-owner")).toBe("USR-01");
+
+      dispose?.();
+      dispose = undefined;
+      auth = undefined;
+      document.body.innerHTML = "";
+      stub.restore();
+      resetAuthSession();
+      stub = stubFetch((request) => {
+        if (operation(request) === "Me") {
+          if (meFailure === "503") {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          return Promise.reject(new TypeError("network"));
+        }
+        if (operation(request) === "Login") {
+          return graphqlData({ login: { user: secondUser } });
+        }
+        throw new Error(`unexpected ${operation(request)}`);
+      });
+      mount();
+      await waitUntilReady();
+
+      expect(keyedClientRequestId("createTransfer", payload)).toBe(key);
+      expect(loadReturnIntents("USR-01").get("sale-1")).toBeDefined();
+
+      await auth!.login("kasir2", fixtureInput);
+      expect(loadReturnIntents("USR-01").get("sale-1")).toBeUndefined();
+      expect(keyedClientRequestId("createTransfer", payload)).not.toBe(key);
+    });
+
+    it(`keeps intents for the same login after /me fails with ${meFailure}`, async () => {
+      const { key, returnIntent } = seedIntents();
+      stub = stubFetch((request) => {
+        if (operation(request) === "Me") {
+          return graphqlData({ me: apiUser });
+        }
+        throw new Error(`unexpected ${operation(request)}`);
+      });
+      mount();
+      await waitUntilReady();
+
+      dispose?.();
+      dispose = undefined;
+      auth = undefined;
+      document.body.innerHTML = "";
+      stub.restore();
+      resetAuthSession();
+      stub = stubFetch((request) => {
+        if (operation(request) === "Me") {
+          if (meFailure === "503") {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          return Promise.reject(new TypeError("network"));
+        }
+        if (operation(request) === "Login") {
+          return graphqlData({ login: { user: apiUser } });
+        }
+        throw new Error(`unexpected ${operation(request)}`);
+      });
+      mount();
+      await waitUntilReady();
+
+      await auth!.login("owner", fixtureInput);
+      expect(keyedClientRequestId("createTransfer", payload)).toBe(key);
+      expect(loadReturnIntents("USR-01").get("sale-1")).toEqual(returnIntent);
+    });
+  }
 });
 
 describe("API login", () => {
@@ -214,7 +294,7 @@ describe("API login", () => {
     );
   });
 
-  it("stores only the session user and clears cached data", async () => {
+  it("stores the intent owner and clears cached data", async () => {
     stub = stubFetch((request) => {
       if (operation(request) === "Me") {
         return graphqlFailure("UNAUTHENTICATED");
@@ -237,7 +317,8 @@ describe("API login", () => {
     });
     expect(queryClient.getQueryData(["stale"])).toBeUndefined();
     expect(localStorage.length).toBe(0);
-    expect(sessionStorage.length).toBe(0);
+    expect(sessionStorage.getItem("tokojojo:intent-owner")).toBe("USR-01");
+    expect(sessionStorage.length).toBe(1);
 
     const login = stub.calls.find((request) => operation(request) === "Login");
     expect(login?.headers.get("x-client-platform")).toBe("WEB");

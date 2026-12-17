@@ -63,6 +63,7 @@ export function ProductFormModal(props: {
   const [saving, setSaving] = createSignal(false);
   const [persistedId, setPersistedId] = createSignal(props.product?.id ?? "");
   const [requiresUnitReload, setRequiresUnitReload] = createSignal(false);
+  const [reloadingUnits, setReloadingUnits] = createSignal(false);
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const isEditMode = () => Boolean(props.product || persistedId());
   const [form, setForm] = createSignal<FormState>({
@@ -102,17 +103,39 @@ export function ProductFormModal(props: {
 
   const hasTemporaryUnitIds = () =>
     productUnits().some((unit) => unit.id.startsWith("PU-NEW-"));
+  const unitEditorLocked = () => saving() || requiresUnitReload();
 
   const reloadPersistedProduct = async (id: string): Promise<boolean> => {
     try {
       const products = await repository.listProducts();
       const persisted = products.find((product) => product.id === id);
       if (!persisted?.units?.length) return false;
-      setProductUnits(persisted.units.map((unit) => ({ ...unit })));
+      const units = persisted.units.map((unit) => ({ ...unit }));
+      if (units.some((unit) => unit.id.startsWith("PU-NEW-"))) return false;
+      setProductUnits(units);
       return true;
     } catch {
       // Keep the current form state; the caller decides whether to show it.
       return false;
+    }
+  };
+
+  const retryUnitReload = async () => {
+    if (!persistedId() || reloadingUnits() || saving()) return;
+    setReloadingUnits(true);
+    try {
+      const reloaded = await reloadPersistedProduct(persistedId());
+      if (!reloaded || hasTemporaryUnitIds()) {
+        toast.notify(
+          "Gagal memuat ulang satuan produk. Data terbaru belum dapat diambil; coba lagi.",
+          "danger",
+        );
+        return;
+      }
+      setRequiresUnitReload(false);
+      setErrors((current) => ({ ...current, units: "" }));
+    } finally {
+      setReloadingUnits(false);
     }
   };
 
@@ -195,9 +218,16 @@ export function ProductFormModal(props: {
       };
     };
     if (saving()) return;
+    if (persistedId() && requiresUnitReload()) {
+      toast.notify(
+        "Satuan produk belum berhasil dimuat ulang. Klik Muat ulang sebelum menyimpan.",
+        "danger",
+      );
+      return;
+    }
     setSaving(true);
     try {
-      let built = buildInput();
+      const built = buildInput();
       const existing = await repository.listProducts();
       const validate = () => {
         const next = validateProductInput(built.input, existing, persistedId());
@@ -211,20 +241,6 @@ export function ProductFormModal(props: {
         return Object.keys(next).length === 0;
       };
       if (!validate()) return;
-
-      if (persistedId() && requiresUnitReload()) {
-        const reloaded = await reloadPersistedProduct(persistedId());
-        if (!reloaded || hasTemporaryUnitIds()) {
-          toast.notify(
-            "Gagal memuat ulang produk yang sudah dibuat. Data terbaru belum dapat diambil; tidak ada perubahan yang dikirim. Coba lagi.",
-            "danger",
-          );
-          return;
-        }
-        setRequiresUnitReload(false);
-        built = buildInput();
-        if (!validate()) return;
-      }
 
       const saved = await repository.saveProduct(built.input);
       toast.notify(`Produk ${saved.name} tersimpan.`);
@@ -393,6 +409,7 @@ export function ProductFormModal(props: {
             <Show when={!readOnly}>
               <Button
                 size="sm"
+                disabled={unitEditorLocked()}
                 onClick={() =>
                   setProductUnits((current) => [
                     ...current,
@@ -411,6 +428,23 @@ export function ProductFormModal(props: {
               </Button>
             </Show>
           </div>
+          <Show when={requiresUnitReload()}>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-warning/20 bg-warning-soft px-3 py-2">
+              <p class="text-xs font-medium text-ink">
+                Satuan produk belum berhasil dimuat ulang. Editor satuan dikunci
+                agar perubahan tidak hilang; muat ulang untuk melanjutkan.
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={reloadingUnits()}
+                disabled={reloadingUnits() || saving()}
+                onClick={() => void retryUnitReload()}
+              >
+                Muat ulang
+              </Button>
+            </div>
+          </Show>
           <div class="space-y-2 p-3">
             <For each={productUnits()}>
               {(unit, index) => (
@@ -418,7 +452,7 @@ export function ProductFormModal(props: {
                   <Input
                     aria-label="Nama satuan"
                     value={unit.name}
-                    disabled={readOnly}
+                    disabled={readOnly || unitEditorLocked()}
                     onInput={(event) =>
                       updateUnit(index(), "name", event.currentTarget.value)
                     }
@@ -427,7 +461,7 @@ export function ProductFormModal(props: {
                     aria-label="Konversi"
                     type="number"
                     value={unit.conversionQty}
-                    disabled={readOnly}
+                    disabled={readOnly || unitEditorLocked()}
                     onInput={(event) =>
                       updateUnit(
                         index(),
@@ -444,7 +478,9 @@ export function ProductFormModal(props: {
                         ? decimalToNumber(form().price, 2)
                         : unit.sellingPrice
                     }
-                    disabled={readOnly || isBaseUnit(unit)}
+                    disabled={
+                      readOnly || unitEditorLocked() || isBaseUnit(unit)
+                    }
                     onInput={(event) =>
                       updateUnit(
                         index(),
@@ -457,7 +493,9 @@ export function ProductFormModal(props: {
                     aria-label="Barcode satuan"
                     class="font-mono"
                     value={isBaseUnit(unit) ? form().barcode : unit.barcode}
-                    disabled={readOnly || isBaseUnit(unit)}
+                    disabled={
+                      readOnly || unitEditorLocked() || isBaseUnit(unit)
+                    }
                     onInput={(event) =>
                       updateUnit(index(), "barcode", event.currentTarget.value)
                     }
@@ -467,6 +505,7 @@ export function ProductFormModal(props: {
                       size="sm"
                       variant="ghost"
                       aria-label="Hapus satuan"
+                      disabled={unitEditorLocked()}
                       onClick={() =>
                         setProductUnits((current) =>
                           current.filter((_, i) => i !== index()),

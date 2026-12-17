@@ -21,7 +21,7 @@ import {
   AppError,
   isSessionError,
 } from "../data/graphql/errors";
-import { resetKeyedIntents } from "../data/mutations";
+import { adoptIntentOwner, resetKeyedIntents } from "../data/mutations";
 import { repository } from "../data/repository";
 import type { User } from "../data/types";
 import { isMockDataSource } from "./dataSource";
@@ -69,6 +69,7 @@ function adoptLoginUser(nextUser: User): void {
   if (previous && previous.id !== nextUser.id) {
     resetKeyedIntents();
   }
+  adoptIntentOwner(nextUser.id);
   setUser(nextUser);
 }
 
@@ -120,7 +121,10 @@ export function AuthProvider(props: { children: JSX.Element }) {
     void (async () => {
       try {
         const current = await requestMe();
-        if (active) setUser(toUser(current));
+        if (active) {
+          adoptIntentOwner(current.id);
+          setUser(toUser(current));
+        }
       } catch (error) {
         if (active && isSessionError(error)) {
           resetKeyedIntents();

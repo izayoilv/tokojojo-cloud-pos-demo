@@ -522,6 +522,35 @@ export function clearReturnIntents(userId: string | null | undefined): void {
 const keyedIntents = new Map<string, string>();
 const keyedIntentResetters = new Set<() => void>();
 const KEYED_INTENTS_STORAGE_KEY = "tokojojo:keyed-intents";
+const INTENT_OWNER_STORAGE_KEY = "tokojojo:intent-owner";
+
+export function loadIntentOwner(): string | null {
+  if (!storageAvailable()) return null;
+  try {
+    const owner = sessionStorage.getItem(INTENT_OWNER_STORAGE_KEY);
+    return owner?.trim() ? owner : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Binds persisted intents to the authenticated user. Intents from a different
+ * owner are cleared before recording the new owner so a failed /me check on a
+ * reload cannot let another user inherit them.
+ */
+export function adoptIntentOwner(userId: string): void {
+  const owner = loadIntentOwner();
+  if (owner && owner !== userId) {
+    resetKeyedIntents();
+  }
+  if (!storageAvailable()) return;
+  try {
+    sessionStorage.setItem(INTENT_OWNER_STORAGE_KEY, userId);
+  } catch {
+    // Storage can be unavailable (quota/privacy mode); active-session checks still apply.
+  }
+}
 
 function readStoredKeyedIntents(): Map<string, string> {
   const result = new Map<string, string>();
@@ -604,6 +633,7 @@ export function resetKeyedIntents(): void {
   if (storageAvailable()) {
     try {
       sessionStorage.removeItem(KEYED_INTENTS_STORAGE_KEY);
+      sessionStorage.removeItem(INTENT_OWNER_STORAGE_KEY);
       const keys: string[] = [];
       for (let index = 0; index < sessionStorage.length; index += 1) {
         const key = sessionStorage.key(index);

@@ -190,7 +190,7 @@ describe("product partial save retry through the real adapter", () => {
     expect(document.body.textContent).not.toContain("tepat satu unit dasar");
   });
 
-  it("reloads units again on retry after the post-partial reload failed", async () => {
+  it("locks the unit editor after reload failure and reloads via button without losing edits", async () => {
     let created = false;
     let productListCalls = 0;
     let setActiveAttempts = 0;
@@ -229,6 +229,7 @@ describe("product partial save retry through the real adapter", () => {
           });
         case "WebUpdateProduct": {
           const input = request.body?.variables?.input as {
+            name?: string;
             units?: Array<{ productUnitId?: string }>;
           };
           if (input.units?.[0]?.productUnitId !== unitId) {
@@ -277,9 +278,43 @@ describe("product partial save retry through the real adapter", () => {
         ).toBe(true),
       { timeout: 2000 },
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Satuan produk belum berhasil dimuat ulang",
+      ),
+    );
     expect(onClose).not.toHaveBeenCalled();
+    expect(
+      (
+        document.querySelector(
+          'input[aria-label="Nama satuan"]',
+        ) as HTMLInputElement
+      ).disabled,
+    ).toBe(true);
+    const reloadButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Muat ulang",
+    );
+    expect(reloadButton).toBeDefined();
 
+    setField("Nama produk", "Beras Baru Revisi");
+    click(saveButton!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Klik Muat ulang"),
+    );
+    expect(
+      stub.calls.some((call) => operation(call) === "WebUpdateProduct"),
+    ).toBe(false);
+
+    click(reloadButton!);
+    await vi.waitFor(() =>
+      expect(
+        (
+          document.querySelector(
+            'input[aria-label="Nama satuan"]',
+          ) as HTMLInputElement
+        ).disabled,
+      ).toBe(false),
+    );
     click(saveButton!);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), {
       timeout: 2000,
@@ -287,16 +322,15 @@ describe("product partial save retry through the real adapter", () => {
     const updateCall = stub.calls.find(
       (call) => operation(call) === "WebUpdateProduct",
     );
-    expect(
-      (
-        updateCall!.body?.variables?.input as {
-          units: Array<{ productUnitId?: string }>;
-        }
-      ).units[0]?.productUnitId,
-    ).toBe(unitId);
+    const updateInput = updateCall!.body?.variables?.input as {
+      name?: string;
+      units: Array<{ productUnitId?: string }>;
+    };
+    expect(updateInput.name).toBe("Beras Baru Revisi");
+    expect(updateInput.units[0]?.productUnitId).toBe(unitId);
   });
 
-  it("blocks a retry with a clear message when reloading units fails again", async () => {
+  it("keeps the unit editor locked when explicit reload fails again", async () => {
     let created = false;
     let productListCalls = 0;
     const { ProductFormModal } = await import("./ProductFormModal");
@@ -316,7 +350,7 @@ describe("product partial save retry through the real adapter", () => {
               products: { pageInfo: emptyPage, items: [] },
             });
           }
-          if (productListCalls === 3 || productListCalls >= 5) {
+          if (productListCalls === 3 || productListCalls >= 4) {
             throw new TypeError("reload gagal");
           }
           return graphqlData({
@@ -368,14 +402,36 @@ describe("product partial save retry through the real adapter", () => {
         ).toBe(true),
       { timeout: 2000 },
     );
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Satuan produk belum berhasil dimuat ulang",
+      ),
+    );
 
     click(saveButton!);
     await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Klik Muat ulang"),
+    );
+    expect(
+      stub.calls.some((call) => operation(call) === "WebUpdateProduct"),
+    ).toBe(false);
+
+    const reloadButton = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Muat ulang",
+    );
+    click(reloadButton!);
+    await vi.waitFor(() =>
       expect(document.body.textContent).toContain(
-        "Gagal memuat ulang produk yang sudah dibuat",
+        "Gagal memuat ulang satuan produk",
       ),
     );
+    expect(
+      (
+        document.querySelector(
+          'input[aria-label="Nama satuan"]',
+        ) as HTMLInputElement
+      ).disabled,
+    ).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
     expect(
       stub.calls.some((call) => operation(call) === "WebUpdateProduct"),
