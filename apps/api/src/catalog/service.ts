@@ -10,7 +10,12 @@ import {
   pageInfo,
   resolveSort,
 } from "../db/query.ts";
+import type { RequestContext } from "../graphql/context.ts";
 import { conflict, notFound, validationFailed } from "../graphql/errors.ts";
+import {
+  runWriteRequest,
+  writeRequestFingerprint,
+} from "../idempotency/write-requests.ts";
 
 export interface CategoryView {
   id: string;
@@ -392,37 +397,54 @@ function assertUnitInputs(
   }
 }
 
-export async function createProduct(input: {
-  sku: string;
-  name: string;
-  categoryId: string;
-  baseUnit: string;
-  units: Array<{
-    productUnitId?: string | null;
-    unitName: string;
-    conversionQty: string;
-    sellingPrice: string;
-    barcode?: string | null;
-  }>;
-  thresholds?: Array<{ location: string; minQty: string }> | null;
-}): Promise<ProductView> {
+export async function createProduct(
+  context: RequestContext,
+  input: {
+    clientRequestId?: string | null;
+    sku: string;
+    name: string;
+    categoryId: string;
+    baseUnit: string;
+    units: Array<{
+      productUnitId?: string | null;
+      unitName: string;
+      conversionQty: string;
+      sellingPrice: string;
+      barcode?: string | null;
+    }>;
+    thresholds?: Array<{ location: string; minQty: string }> | null;
+  },
+): Promise<ProductView> {
   if (input.units.length === 0) throw validationFailed("Unit wajib diisi.");
   assertUnitInputs(input.units);
   assertBaseUnitCount(input.units);
   assertThresholds(input.thresholds);
 
+  const sku = assertNonBlank(input.sku, "SKU");
+  const name = assertNonBlank(input.name, "Nama produk");
+  const baseUnit = assertNonBlank(input.baseUnit, "Base unit");
+  const fingerprint = writeRequestFingerprint({
+    sku,
+    name,
+    categoryId: input.categoryId,
+    baseUnit,
+    units: input.units.map((unit) => ({
+      productUnitId: unit.productUnitId ?? null,
+      unitName: unit.unitName.trim(),
+      conversionQty: unit.conversionQty,
+      sellingPrice: unit.sellingPrice,
+      barcode: unit.barcode ?? null,
+    })),
+    thresholds: input.thresholds ?? [],
+  });
+
   const client = await getSqlClient();
   let productId: string;
   try {
-    productId = await client.begin(async (transaction) => {
+    const write = async (transaction: DbClient) => {
       const [product] = await transaction`
         insert into products (sku, name, category_id, base_unit)
-        values (
-          ${assertNonBlank(input.sku, "SKU")},
-          ${assertNonBlank(input.name, "Nama produk")},
-          ${input.categoryId},
-          ${assertNonBlank(input.baseUnit, "Base unit")}
-        )
+        values (${sku}, ${name}, ${input.categoryId}, ${baseUnit})
         returning id`;
 
       for (const unit of input.units) {
@@ -444,8 +466,21 @@ export async function createProduct(input: {
           set min_qty = excluded.min_qty, updated_at = now()`;
       }
 
-      return product.id as string;
-    });
+      return { resultType: "PRODUCT" as const, resultId: product.id as string };
+    };
+    if (input.clientRequestId != null) {
+      const outcome = await runWriteRequest(
+        context,
+        "createProduct",
+        input.clientRequestId,
+        fingerprint,
+        write,
+      );
+      productId = outcome.resultId;
+    } else {
+      const outcome = await client.begin(write);
+      productId = outcome.resultId;
+    }
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflict("SKU, nama unit, atau barcode sudah dipakai.");
@@ -619,15 +654,36 @@ function mapCategory(row: Record<string, unknown>): CategoryView {
   };
 }
 
-export async function createCategory(input: {
-  name: string;
-}): Promise<CategoryView> {
+export async function createCategory(
+  context: RequestContext,
+  input: { clientRequestId?: string | null; name: string },
+): Promise<CategoryView> {
+  const name = assertNonBlank(input.name, "Nama kategori");
+  const fingerprint = writeRequestFingerprint({ name });
   const client = await getSqlClient();
   try {
+    const write = async (transaction: DbClient) => {
+      const [row] = await transaction`
+        insert into categories (name)
+        values (${name})
+        returning id`;
+      return { resultType: "CATEGORY" as const, resultId: row.id as string };
+    };
+    const outcome =
+      input.clientRequestId != null
+        ? await runWriteRequest(
+            context,
+            "createCategory",
+            input.clientRequestId,
+            fingerprint,
+            write,
+          )
+        : await client.begin(write);
     const [row] = await client`
-      insert into categories (name)
-      values (${assertNonBlank(input.name, "Nama kategori")})
-      returning id, name, created_at, updated_at`;
+      select id, name, created_at, updated_at
+      from categories
+      where id = ${outcome.resultId}`;
+    if (!row) throw notFound("Kategori tidak ditemukan.");
     return mapCategory(row);
   } catch (error) {
     if (isUniqueViolation(error))
@@ -717,20 +773,49 @@ export async function getSupplier(id: string): Promise<SupplierView | null> {
   return row ? mapSupplier(row) : null;
 }
 
-export async function createSupplier(input: {
-  name: string;
-  phone?: string | null;
-  address?: string | null;
-  notes?: string | null;
-}): Promise<SupplierView> {
+export async function createSupplier(
+  context: RequestContext,
+  input: {
+    clientRequestId?: string | null;
+    name: string;
+    phone?: string | null;
+    address?: string | null;
+    notes?: string | null;
+  },
+): Promise<SupplierView> {
+  const name = assertNonBlank(input.name, "Nama supplier");
+  const fingerprint = writeRequestFingerprint({
+    name,
+    phone: input.phone ?? null,
+    address: input.address ?? null,
+    notes: input.notes ?? null,
+  });
   const client = await getSqlClient();
+  const write = async (transaction: DbClient) => {
+    const [row] = await transaction`
+      insert into suppliers (name, phone, address, notes)
+      values (
+        ${name}, ${input.phone ?? null}, ${input.address ?? null},
+        ${input.notes ?? null}
+      )
+      returning id`;
+    return { resultType: "SUPPLIER" as const, resultId: row.id as string };
+  };
+  const outcome =
+    input.clientRequestId != null
+      ? await runWriteRequest(
+          context,
+          "createSupplier",
+          input.clientRequestId,
+          fingerprint,
+          write,
+        )
+      : await client.begin(write);
   const [row] = await client`
-    insert into suppliers (name, phone, address, notes)
-    values (
-      ${assertNonBlank(input.name, "Nama supplier")},
-      ${input.phone ?? null}, ${input.address ?? null}, ${input.notes ?? null}
-    )
-    returning id, name, phone, address, notes, is_active, created_at, updated_at`;
+    select id, name, phone, address, notes, is_active, created_at, updated_at
+    from suppliers
+    where id = ${outcome.resultId}`;
+  if (!row) throw notFound("Supplier tidak ditemukan.");
   return mapSupplier(row);
 }
 
@@ -847,21 +932,45 @@ export async function getCustomer(id: string): Promise<CustomerView | null> {
   return row ? mapCustomer(row) : null;
 }
 
-export async function createCustomer(input: {
-  name: string;
-  phone?: string | null;
-  address?: string | null;
-  notes?: string | null;
-}): Promise<CustomerView> {
+export async function createCustomer(
+  context: RequestContext,
+  input: {
+    clientRequestId?: string | null;
+    name: string;
+    phone?: string | null;
+    address?: string | null;
+    notes?: string | null;
+  },
+): Promise<CustomerView> {
+  const name = assertNonBlank(input.name, "Nama customer");
+  const fingerprint = writeRequestFingerprint({
+    name,
+    phone: input.phone ?? null,
+    address: input.address ?? null,
+    notes: input.notes ?? null,
+  });
   const client = await getSqlClient();
-  const [row] = await client`
-    insert into customers (name, phone, address, notes)
-    values (
-      ${assertNonBlank(input.name, "Nama customer")},
-      ${input.phone ?? null}, ${input.address ?? null}, ${input.notes ?? null}
-    )
-    returning id`;
-  const customer = await getCustomer(row.id);
+  const write = async (transaction: DbClient) => {
+    const [row] = await transaction`
+      insert into customers (name, phone, address, notes)
+      values (
+        ${name}, ${input.phone ?? null}, ${input.address ?? null},
+        ${input.notes ?? null}
+      )
+      returning id`;
+    return { resultType: "CUSTOMER" as const, resultId: row.id as string };
+  };
+  const outcome =
+    input.clientRequestId != null
+      ? await runWriteRequest(
+          context,
+          "createCustomer",
+          input.clientRequestId,
+          fingerprint,
+          write,
+        )
+      : await client.begin(write);
+  const customer = await getCustomer(outcome.resultId);
   if (!customer) throw notFound("Customer tidak ditemukan.");
   return customer;
 }

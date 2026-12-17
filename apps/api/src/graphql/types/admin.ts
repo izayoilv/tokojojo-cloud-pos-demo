@@ -44,6 +44,7 @@ const UserFilterRef = builder.inputType("UserFilter", {
 
 const CreateUserInputRef = builder.inputType("CreateUserInput", {
   fields: (t) => ({
+    clientRequestId: t.id(),
     name: t.string({ required: true }),
     username: t.string({ required: true }),
     password: t.string({ required: true }),

@@ -43,7 +43,7 @@ export const writeRequestLedger = pgTable(
     index("write_request_ledger_created_at_idx").on(table.createdAt),
     check(
       "write_request_ledger_operation_valid",
-      sql`${table.operation} in ('createPurchase', 'addPurchasePayment', 'createCashFlow')`,
+      sql`${table.operation} in ('createPurchase', 'addPurchasePayment', 'createCashFlow', 'createCategory', 'createCustomer', 'createProduct', 'createSupplier', 'createUser')`,
     ),
     check(
       "write_request_ledger_fingerprint_valid",
@@ -57,7 +57,7 @@ export const writeRequestLedger = pgTable(
     check(
       "write_request_ledger_result_type_valid",
       sql`${table.resultType} IS NULL
-        OR ${table.resultType} IN ('PURCHASE', 'CASH_FLOW')`,
+        OR ${table.resultType} IN ('PURCHASE', 'CASH_FLOW', 'CATEGORY', 'CUSTOMER', 'PRODUCT', 'SUPPLIER', 'USER')`,
     ),
   ],
 );

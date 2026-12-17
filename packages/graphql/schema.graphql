@@ -166,6 +166,7 @@ type Category {
 }
 
 input CategoryInput {
+  clientRequestId: ID
   name: String!
 }
 
@@ -193,6 +194,7 @@ input CreateOpnameInput {
 input CreateProductInput {
   baseUnit: String!
   categoryId: ID!
+  clientRequestId: ID
   name: String!
   sku: String!
   thresholds: [StockThresholdInput!]
@@ -247,6 +249,7 @@ input CreateTransferInput {
 }
 
 input CreateUserInput {
+  clientRequestId: ID
   name: String!
   password: String!
   role: UserRole!
@@ -272,6 +275,7 @@ input CustomerFilter {
 
 input CustomerInput {
   address: String
+  clientRequestId: ID
   name: String!
   notes: String
   phone: String
@@ -1202,6 +1206,7 @@ input SupplierFilter {
 
 input SupplierInput {
   address: String
+  clientRequestId: ID
   name: String!
   notes: String
   phone: String

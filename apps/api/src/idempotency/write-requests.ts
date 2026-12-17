@@ -18,9 +18,23 @@ export {
 };
 
 export type WriteRequestOperation =
-  "createPurchase" | "addPurchasePayment" | "createCashFlow";
+  | "createPurchase"
+  | "addPurchasePayment"
+  | "createCashFlow"
+  | "createCategory"
+  | "createCustomer"
+  | "createProduct"
+  | "createSupplier"
+  | "createUser";
 
-export type WriteResultType = "PURCHASE" | "CASH_FLOW";
+export type WriteResultType =
+  | "PURCHASE"
+  | "CASH_FLOW"
+  | "CATEGORY"
+  | "CUSTOMER"
+  | "PRODUCT"
+  | "SUPPLIER"
+  | "USER";
 
 export interface WriteRequestOutcome {
   replay: boolean;
@@ -28,7 +42,15 @@ export interface WriteRequestOutcome {
   resultId: string;
 }
 
-const RESULT_TYPES = new Set<WriteResultType>(["PURCHASE", "CASH_FLOW"]);
+const RESULT_TYPES = new Set<WriteResultType>([
+  "PURCHASE",
+  "CASH_FLOW",
+  "CATEGORY",
+  "CUSTOMER",
+  "PRODUCT",
+  "SUPPLIER",
+  "USER",
+]);
 
 export function writeRequestFingerprint(payload: unknown): string {
   return stockRequestFingerprint(payload);

@@ -93,6 +93,7 @@ const StockThresholdInputRef = builder.inputType("StockThresholdInput", {
 
 const CreateProductInputRef = builder.inputType("CreateProductInput", {
   fields: (t) => ({
+    clientRequestId: t.id(),
     sku: t.string({ required: true }),
     name: t.string({ required: true }),
     categoryId: t.id({ required: true }),
@@ -114,12 +115,14 @@ const UpdateProductInputRef = builder.inputType("UpdateProductInput", {
 
 const CategoryInputRef = builder.inputType("CategoryInput", {
   fields: (t) => ({
+    clientRequestId: t.id(),
     name: t.string({ required: true }),
   }),
 });
 
 const SupplierInputRef = builder.inputType("SupplierInput", {
   fields: (t) => ({
+    clientRequestId: t.id(),
     name: t.string({ required: true }),
     phone: t.string(),
     address: t.string(),
@@ -129,6 +132,7 @@ const SupplierInputRef = builder.inputType("SupplierInput", {
 
 const CustomerInputRef = builder.inputType("CustomerInput", {
   fields: (t) => ({
+    clientRequestId: t.id(),
     name: t.string({ required: true }),
     phone: t.string(),
     address: t.string(),
@@ -464,7 +468,7 @@ builder.mutationFields((t) => ({
     type: ProductRef,
     nullable: false,
     args: { input: t.arg({ type: CreateProductInputRef, required: true }) },
-    resolve: (_parent, { input }) => createProduct(input),
+    resolve: (_parent, { input }, context) => createProduct(context, input),
   }),
   updateProduct: t.field({
     type: ProductRef,
@@ -488,7 +492,7 @@ builder.mutationFields((t) => ({
     type: CategoryRef,
     nullable: false,
     args: { input: t.arg({ type: CategoryInputRef, required: true }) },
-    resolve: (_parent, { input }) => createCategory(input),
+    resolve: (_parent, { input }, context) => createCategory(context, input),
   }),
   updateCategory: t.field({
     type: CategoryRef,
@@ -503,7 +507,7 @@ builder.mutationFields((t) => ({
     type: SupplierRef,
     nullable: false,
     args: { input: t.arg({ type: SupplierInputRef, required: true }) },
-    resolve: (_parent, { input }) => createSupplier(input),
+    resolve: (_parent, { input }, context) => createSupplier(context, input),
   }),
   updateSupplier: t.field({
     type: SupplierRef,
@@ -527,7 +531,7 @@ builder.mutationFields((t) => ({
     type: CustomerRef,
     nullable: false,
     args: { input: t.arg({ type: CustomerInputRef, required: true }) },
-    resolve: (_parent, { input }) => createCustomer(input),
+    resolve: (_parent, { input }, context) => createCustomer(context, input),
   }),
   updateCustomer: t.field({
     type: CustomerRef,
