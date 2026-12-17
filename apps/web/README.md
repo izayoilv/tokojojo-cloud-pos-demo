@@ -319,10 +319,12 @@ in `src/data/mutations.ts`:
   replays the same entity for the same key/payload and returns `CONFLICT` for a
   changed payload on the same key.
 - Other writes (product/category/customer/supplier/user/settings/device/session
-  and sale void) have no key. They never auto-retry; an unknown outcome refreshes
-  the owning lists before the user decides what to do, and a lost create
-  response can still duplicate those records until an idempotency key is added
-  to their API inputs.
+  and sale void) have no key. The API accepts optional `clientRequestId` for
+  `createCategory`, `createCustomer`, `createProduct`, `createSupplier`, and
+  `createUser`, but the web client does not send those keys yet. They never
+  auto-retry; an unknown outcome refreshes the owning lists before the user
+  decides what to do, and a lost create response can still duplicate those
+  records until the web client adopts the keys.
 - Network and 5xx mutation failures are reported as unknown outcomes. A
   `CONFLICT`/`NOT_FOUND` is a definite failure and asks for a reload.
 

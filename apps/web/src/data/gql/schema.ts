@@ -182,6 +182,7 @@ export type Category = {
 };
 
 export type CategoryInput = {
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   name: Scalars["String"]["input"];
 };
 
@@ -209,6 +210,7 @@ export type CreateOpnameInput = {
 export type CreateProductInput = {
   baseUnit: Scalars["String"]["input"];
   categoryId: Scalars["ID"]["input"];
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   name: Scalars["String"]["input"];
   sku: Scalars["String"]["input"];
   thresholds?: InputMaybe<Array<StockThresholdInput>>;
@@ -263,6 +265,7 @@ export type CreateTransferInput = {
 };
 
 export type CreateUserInput = {
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   name: Scalars["String"]["input"];
   password: Scalars["String"]["input"];
   role: UserRole;
@@ -289,6 +292,7 @@ export type CustomerFilter = {
 
 export type CustomerInput = {
   address?: InputMaybe<Scalars["String"]["input"]>;
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   name: Scalars["String"]["input"];
   notes?: InputMaybe<Scalars["String"]["input"]>;
   phone?: InputMaybe<Scalars["String"]["input"]>;
@@ -1633,6 +1637,7 @@ export type SupplierFilter = {
 
 export type SupplierInput = {
   address?: InputMaybe<Scalars["String"]["input"]>;
+  clientRequestId?: InputMaybe<Scalars["ID"]["input"]>;
   name: Scalars["String"]["input"];
   notes?: InputMaybe<Scalars["String"]["input"]>;
   phone?: InputMaybe<Scalars["String"]["input"]>;
