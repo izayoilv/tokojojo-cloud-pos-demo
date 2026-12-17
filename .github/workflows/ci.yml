@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
     paths-ignore:
       - "**/*.md"
       - "**/*.mdx"
@@ -237,6 +238,36 @@ jobs:
         working-directory: apps/android
         run: ./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings -PTOKOJOJO_API_BASE_URL=https://api.example.test --no-daemon
 
+  images:
+    name: images
+    needs: changes
+    if: github.event_name == 'pull_request' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.infra == 'true')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build API image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          tags: ghcr.io/izayoilv/tokojojo-pos-demo-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build web image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: false
+          tags: ghcr.io/izayoilv/tokojojo-pos-demo-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
   api:
     name: api
     needs: changes
@@ -369,13 +400,206 @@ jobs:
             rm -f "/tmp/$name"
           done
           output="$(podman-compose --env-file /dev/null -f infra/compose.prod.example.yaml config)"
-          if printf '%s\n' "$output" | grep -q 'ci-only-secret-placeholder'; then
-            echo "secret value leaked into compose config"
-            exit 1
-          fi
+          case "$output" in
+            *ci-only-secret-placeholder*)
+              echo "secret value leaked into compose config"
+              exit 1
+              ;;
+          esac
           for name in postgres_password password_pepper paseto_active_private_key cloudflare_tunnel_token; do
             podman secret rm "$name" >/dev/null
           done
+
+  publish:
+    name: publish
+    needs: [changes, ci-gate]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute image tags
+        id: tags
+        run: |
+          short="${GITHUB_SHA::7}"
+          {
+            echo "api=ghcr.io/izayoilv/tokojojo-pos-demo-api:latest,ghcr.io/izayoilv/tokojojo-pos-demo-api:sha-${short}"
+            echo "web=ghcr.io/izayoilv/tokojojo-pos-demo-web:latest,ghcr.io/izayoilv/tokojojo-pos-demo-web:sha-${short}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build and push API image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.api }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build and push web image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.web }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  android-artifact:
+    name: android-artifact
+    needs: ci-gate
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check Android signing secrets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          configured=false
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            configured=true
+          fi
+          echo "configured=$configured" >> "$GITHUB_OUTPUT"
+          if [ "$configured" != "true" ]; then
+            echo "::warning::Android signing secrets are not configured; no signed APK artifact will be produced."
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Signed Android APK is required for tag releases."
+              exit 1
+            fi
+          fi
+      - uses: actions/setup-java@v6
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: android-actions/setup-android@v4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          packages: "platform-tools"
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.signing.outputs.configured == 'true'
+      - name: Decode release keystore
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/android-signing/release.jks"
+      - name: Assemble signed release APK
+        if: steps.signing.outputs.configured == 'true'
+        working-directory: apps/android
+        env:
+          TOKOJOJO_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android-signing/release.jks
+          TOKOJOJO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TOKOJOJO_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TOKOJOJO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:verifyReleaseDemoStrings -PTOKOJOJO_API_BASE_URL=https://tokojojo-demo.hasino.dev --no-daemon
+      - name: Verify signed APK
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          apksigner="$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          "$apksigner" verify --verbose apps/android/app/build/outputs/apk/release/app-release.apk
+      - name: Prepare APK artifact
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "tokojojo-android-${GITHUB_REF_NAME}-${GITHUB_SHA::7}.apk"
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          name: tokojojo-android-demo
+          path: tokojojo-android-*.apk
+          if-no-files-found: error
+      - name: Attach APK to GitHub Release
+        if: steps.signing.outputs.configured == 'true' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            prerelease=""
+            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $prerelease
+          fi
+          gh release upload "$GITHUB_REF_NAME" tokojojo-android-*.apk --clobber
+
+  pos-artifact:
+    name: pos-artifact
+    needs: ci-gate
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl wget file libssl-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.13.1
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+      - run: pnpm install --frozen-lockfile
+      - name: Build POS Linux bundles
+        run: pnpm --filter @tokojojo/pos tauri build --ci --bundles deb appimage
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tokojojo-pos-linux-demo
+          path: |
+            apps/pos/src-tauri/target/release/bundle/deb/*.deb
+            apps/pos/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+      - name: Attach POS bundles to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            prerelease=""
+            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $prerelease
+          fi
+          gh release upload "$GITHUB_REF_NAME" \
+            apps/pos/src-tauri/target/release/bundle/deb/*.deb \
+            apps/pos/src-tauri/target/release/bundle/appimage/*.AppImage \
+            --clobber
 
   nix:
     name: nix
@@ -401,7 +625,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [changes, web, rust, android, api, graphql, infra, nix]
+    needs: [changes, web, rust, android, api, graphql, infra, images, nix]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -415,6 +639,7 @@ jobs:
           echo "api=${{ needs.api.result }}"
           echo "graphql=${{ needs.graphql.result }}"
           echo "infra=${{ needs.infra.result }}"
+          echo "images=${{ needs.images.result }}"
           echo "nix=${{ needs.nix.result }}"
           for result in \
             "${{ needs.changes.result }}" \
@@ -424,6 +649,7 @@ jobs:
             "${{ needs.api.result }}" \
             "${{ needs.graphql.result }}" \
             "${{ needs.infra.result }}" \
+            "${{ needs.images.result }}" \
             "${{ needs.nix.result }}"; do
             if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
               exit 1

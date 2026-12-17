@@ -113,6 +113,26 @@ Release builds read both files from `$CREDENTIALS_DIRECTORY`; the
 `POS_DEV_CREDENTIALS_DIR` override is debug-only. Never commit the pepper, a
 config file, or a copied credential directory.
 
+### Demo release bundle
+
+CI builds Linux Tauri bundles (`.deb` and AppImage) with
+`pnpm --filter @tokojojo/pos tauri build --ci --bundles deb appimage` and
+uploads them as workflow artifacts on `main` (and attaches them to GitHub
+Releases for `v*` tags). The POS binary does not bake the API URL; release
+runs read a `CREDENTIALS_DIRECTORY` containing `tokojojo-device-pepper`
+(32 raw bytes) and a `0700`-owned `tokojojo-config`, for example:
+
+```json
+{
+  "api_base_url": "https://tokojojo-demo.hasino.dev/graphql",
+  "support_phone": "+62 ..."
+}
+```
+
+For manual demo runs, point `CREDENTIALS_DIRECTORY` at that directory before
+launching; on a kiosk, pass the same two files as systemd credentials under
+the names `tokojojo-device-pepper` and `tokojojo-config`.
+
 ### WSL smoke test
 
 A fresh WSL run should not need sudo; all files are created under the user's

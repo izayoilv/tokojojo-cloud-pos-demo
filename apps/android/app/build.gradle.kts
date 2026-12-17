@@ -89,6 +89,34 @@ val debugApiBaseUrl =
         "http://10.0.2.2:3000"
     }
 
+fun signingValue(name: String): String? =
+    providers
+        .gradleProperty(name)
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: providers
+            .environmentVariable(name)
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+val releaseSigning =
+    mapOf(
+        "path" to signingValue("TOKOJOJO_ANDROID_KEYSTORE_PATH"),
+        "storePassword" to signingValue("TOKOJOJO_ANDROID_KEYSTORE_PASSWORD"),
+        "alias" to signingValue("TOKOJOJO_ANDROID_KEY_ALIAS"),
+        "keyPassword" to signingValue("TOKOJOJO_ANDROID_KEY_PASSWORD"),
+    )
+val releaseSigningConfigured = releaseSigning.values.any { it != null }
+if (releaseSigningConfigured && releaseSigning.values.any { it == null }) {
+    throw GradleException(
+        "Release signing requires all four TOKOJOJO_ANDROID_KEYSTORE_PATH, " +
+            "TOKOJOJO_ANDROID_KEYSTORE_PASSWORD, TOKOJOJO_ANDROID_KEY_ALIAS, " +
+            "and TOKOJOJO_ANDROID_KEY_PASSWORD properties or environment variables.",
+    )
+}
+
 gradle.taskGraph.whenReady {
     if (hasTask(":app:generateReleaseBuildConfig")) {
         validatedReleaseApiBaseUrl()
@@ -131,6 +159,17 @@ android {
         )
     }
 
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("release") {
+                storeFile = file(releaseSigning.getValue("path")!!)
+                storePassword = releaseSigning.getValue("storePassword")
+                keyAlias = releaseSigning.getValue("alias")
+                keyPassword = releaseSigning.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField(
@@ -140,6 +179,7 @@ android {
             )
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField(
                 "String",
                 "API_BASE_URL",

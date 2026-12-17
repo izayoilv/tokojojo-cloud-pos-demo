@@ -81,6 +81,17 @@ platform work.
   Debug builds default to `http://10.0.2.2:3000` and can override it with
   `-PTOKOJOJO_DEBUG_API_BASE_URL=http://127.0.0.1:3000` (plain HTTP or HTTPS URL
   without credentials, query, or fragment).
+- Optional release signing reads `TOKOJOJO_ANDROID_KEYSTORE_PATH`,
+  `TOKOJOJO_ANDROID_KEYSTORE_PASSWORD`, `TOKOJOJO_ANDROID_KEY_ALIAS`, and
+  `TOKOJOJO_ANDROID_KEY_PASSWORD` from Gradle properties or environment
+  variables; all four are required together. CI's `android-artifact` job builds
+  the signed demo APK with
+  `-PTOKOJOJO_API_BASE_URL=https://tokojojo-demo.hasino.dev` when the repository
+  secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` are configured. The APK is
+  uploaded as a workflow artifact on `main` and attached to GitHub Releases for
+  `v*` tags. Device enrollment still requires an OWNER/ADMIN approval in the web
+  dashboard.
 
 ## Auth flow
 
