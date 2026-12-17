@@ -92,6 +92,7 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("temporary password", () => {
@@ -152,7 +153,8 @@ describe("temporary password", () => {
 });
 
 describe("user create retry", () => {
-  it("retains the created user id when set-active fails", async () => {
+  it("retains the created user id in API mode and switches to locked edit mode", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
     mocks.saveUser
       .mockRejectedValueOnce(
         new PartialSaveError("usr-new", new Error("active failed")),
@@ -191,6 +193,7 @@ describe("user create retry", () => {
     };
     setField("Nama", "Kasir Baru");
     setField("Username", "kasirbaru");
+    setField("Password awal", "rahasia-awal");
     const saveButton = [...document.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Simpan",
     );
@@ -200,6 +203,15 @@ describe("user create retry", () => {
     await wait(60);
     expect(mocks.saveUser).toHaveBeenCalledTimes(1);
     expect(saveButton!.isConnected).toBe(true);
+    expect(document.body.textContent).toContain("Edit Pengguna");
+    const usernameLabel = [...document.querySelectorAll("label")].find(
+      (entry) => entry.textContent?.trim().startsWith("Username"),
+    );
+    expect(
+      (document.getElementById(usernameLabel!.htmlFor) as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+    expect(document.body.textContent).not.toContain("Password awal");
 
     click(saveButton!);
     await wait(60);

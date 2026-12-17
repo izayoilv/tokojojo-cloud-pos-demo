@@ -48,7 +48,7 @@ export function FinancePage() {
   const [tab, setTab] = createSignal<FinanceTab>("ARUS");
   const [modalOpen, setModalOpen] = createSignal(false);
   const [type, setType] = createSignal<"IN" | "OUT">("IN");
-  const [category, setCategory] = createSignal("Penjualan");
+  const [category, setCategory] = createSignal("Lainnya");
   const [method, setMethod] = createSignal<PaymentMethod>("TUNAI");
   const [amount, setAmount] = createSignal("");
   const [reference, setReference] = createSignal("");
@@ -416,11 +416,9 @@ export function FinancePage() {
                   value={category()}
                   onChange={(event) => setCategory(event.currentTarget.value)}
                 >
-                  <option>Penjualan</option>
-                  <option>Pembayaran Piutang</option>
-                  <option>Pembelian</option>
-                  <option>Listrik & Air</option>
-                  <option>Lainnya</option>
+                  <option value="Pengeluaran">Pengeluaran</option>
+                  <option value="Modal">Modal</option>
+                  <option value="Lainnya">Lainnya</option>
                 </Select>
               </Field>
               <Field label="Metode">

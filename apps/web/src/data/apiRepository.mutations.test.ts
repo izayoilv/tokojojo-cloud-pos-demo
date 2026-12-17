@@ -683,6 +683,36 @@ describe("non-keyed creates", () => {
     expect(cashInput.amount).toBe("25000.00");
   });
 
+  it("maps the three manual cash-flow categories and keeps the reference in notes", async () => {
+    stub = stubFetch((request) => {
+      if (operation(request) === "WebCreateCashFlow") {
+        return graphqlData({ createCashFlow: cashFlowNode });
+      }
+      throw new Error(`unexpected ${operation(request)}`);
+    });
+    const api = repository();
+
+    for (const category of ["Pengeluaran", "Modal", "Lainnya"]) {
+      await api.createCashFlow({
+        time: "2026-12-08T00:00:00Z",
+        type: "OUT",
+        category,
+        method: "TUNAI",
+        amount: 25000,
+        reference: "REF-MANUAL-01",
+      });
+    }
+
+    const categories = stub.calls.map(
+      (call) => (call.body?.variables?.input as { category: string }).category,
+    );
+    expect(categories).toEqual(["EXPENSE", "CAPITAL", "OTHER"]);
+    for (const call of stub.calls) {
+      const input = call.body?.variables?.input as { notes: string };
+      expect(input.notes).toBe("REF-MANUAL-01");
+    }
+  });
+
   it("sends purchase payment amounts as two-decimal strings", async () => {
     stub = stubFetch((request) =>
       operation(request) === "WebAddPurchasePayment"
@@ -964,6 +994,20 @@ describe("error mapping", () => {
       code: "NOT_FOUND",
       message: "Data tidak ditemukan. Data terbaru akan dimuat ulang.",
     });
+  });
+
+  it("keeps documented API errors instead of turning them into unknown outcomes", async () => {
+    stub = stubFetch(() => graphqlFailure("SHIFT_NOT_FOUND"));
+    const error = await repository()
+      .setProductActive("prd-1", true)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      name: "AppError",
+      code: "SHIFT_NOT_FOUND",
+      message: "Shift tidak ditemukan.",
+    });
+    expect(error).not.toBeInstanceOf(MutationOutcomeUnknown);
   });
 
   it("treats an unknown server code as an unknown outcome", async () => {

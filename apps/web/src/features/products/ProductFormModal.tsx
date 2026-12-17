@@ -63,6 +63,7 @@ export function ProductFormModal(props: {
   const [saving, setSaving] = createSignal(false);
   const [persistedId, setPersistedId] = createSignal(props.product?.id ?? "");
   const [errors, setErrors] = createSignal<Record<string, string>>({});
+  const isEditMode = () => Boolean(props.product || persistedId());
   const [form, setForm] = createSignal<FormState>({
     name: props.product?.name ?? "",
     sku: props.product?.sku ?? "",
@@ -170,19 +171,20 @@ export function ProductFormModal(props: {
       units,
       active: values.active,
     };
-    const existing = await repository.listProducts();
-    const next = validateProductInput(input, existing, props.product?.id);
-    if (!minStockText) {
-      next.minStock = "Stok minimum gudang wajib diisi.";
-    }
-    if (!minStoreStockText) {
-      next.minStoreStock = "Stok minimum toko wajib diisi.";
-    }
-    setErrors(next);
-    if (Object.keys(next).length > 0) return;
-
+    if (saving()) return;
     setSaving(true);
     try {
+      const existing = await repository.listProducts();
+      const next = validateProductInput(input, existing, persistedId());
+      if (!minStockText) {
+        next.minStock = "Stok minimum gudang wajib diisi.";
+      }
+      if (!minStoreStockText) {
+        next.minStoreStock = "Stok minimum toko wajib diisi.";
+      }
+      setErrors(next);
+      if (Object.keys(next).length > 0) return;
+
       const saved = await repository.saveProduct(input);
       toast.notify(`Produk ${saved.name} tersimpan.`);
       props.onSaved();
@@ -207,15 +209,15 @@ export function ProductFormModal(props: {
       open
       onOpenChange={(open) => !open && props.onClose()}
       title={
-        props.product
+        isEditMode()
           ? readOnly
             ? "Detail Produk"
             : "Edit Produk"
           : "Tambah Produk"
       }
       description={
-        props.product
-          ? `${props.product.name} · ${props.product.sku}`
+        isEditMode()
+          ? `${props.product?.name ?? form().name} · ${props.product?.sku ?? form().sku}`
           : "Tambahkan produk baru ke katalog."
       }
       size="lg"
@@ -263,7 +265,7 @@ export function ProductFormModal(props: {
             required
             error={errors().sku}
             hint={
-              !mockMode && props.product
+              !mockMode && isEditMode()
                 ? "SKU tidak dapat diubah lewat API."
                 : undefined
             }
@@ -271,7 +273,7 @@ export function ProductFormModal(props: {
             <Input
               class="font-mono"
               value={form().sku}
-              disabled={readOnly || (!mockMode && Boolean(props.product))}
+              disabled={readOnly || (!mockMode && isEditMode())}
               onInput={(event) => update("sku", event.currentTarget.value)}
             />
           </Field>

@@ -43,6 +43,7 @@ export function CustomersPage() {
   const [editing, setEditing] = createSignal<Customer | null | undefined>();
   const [createdId, setCreatedId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const isEditMode = () => Boolean(editing() || createdId());
 
   const customersQuery = createQuery(() => ({
     queryKey: queryKeys.customers(auth.user()?.id),
@@ -254,7 +255,7 @@ export function CustomersPage() {
         <Modal
           open
           onOpenChange={(open) => !open && setEditing(undefined)}
-          title={editing() ? "Edit Pelanggan" : "Tambah Pelanggan"}
+          title={isEditMode() ? "Edit Pelanggan" : "Tambah Pelanggan"}
           description="Pelanggan dipakai untuk penjualan hutang dan piutang."
           footer={
             <>

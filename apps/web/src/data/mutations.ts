@@ -433,6 +433,94 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+export type PersistedReturnIntent = { id: string; fingerprint: string };
+
+const RETURN_INTENT_PREFIX = "tokojojo:return-intents:";
+
+function returnIntentStorageKey(userId: string | null | undefined): string {
+  return `${RETURN_INTENT_PREFIX}${userId ?? "anonymous"}`;
+}
+
+function storageAvailable(): boolean {
+  return typeof sessionStorage !== "undefined";
+}
+
+export function loadReturnIntents(
+  userId: string | null | undefined,
+): Map<string, PersistedReturnIntent> {
+  const result = new Map<string, PersistedReturnIntent>();
+  if (!storageAvailable()) return result;
+  try {
+    const raw = sessionStorage.getItem(returnIntentStorageKey(userId));
+    if (!raw) return result;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return result;
+    }
+    for (const [saleId, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as { id?: unknown }).id === "string" &&
+        typeof (value as { fingerprint?: unknown }).fingerprint === "string"
+      ) {
+        result.set(saleId, {
+          id: (value as { id: string }).id,
+          fingerprint: (value as { fingerprint: string }).fingerprint,
+        });
+      }
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
+
+function writeReturnIntents(
+  userId: string | null | undefined,
+  intents: Map<string, PersistedReturnIntent>,
+): void {
+  if (!storageAvailable()) return;
+  try {
+    const key = returnIntentStorageKey(userId);
+    if (intents.size === 0) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(intents)));
+  } catch {
+    // Storage can be unavailable (quota/privacy mode); in-memory intent still works.
+  }
+}
+
+export function saveReturnIntent(
+  userId: string | null | undefined,
+  saleId: string,
+  intent: PersistedReturnIntent,
+): void {
+  const current = loadReturnIntents(userId);
+  current.set(saleId, intent);
+  writeReturnIntents(userId, current);
+}
+
+export function deleteReturnIntent(
+  userId: string | null | undefined,
+  saleId: string,
+): void {
+  const current = loadReturnIntents(userId);
+  current.delete(saleId);
+  writeReturnIntents(userId, current);
+}
+
+export function clearReturnIntents(userId: string | null | undefined): void {
+  if (!storageAvailable()) return;
+  try {
+    sessionStorage.removeItem(returnIntentStorageKey(userId));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 const keyedIntents = new Map<string, string>();
 const keyedIntentResetters = new Set<() => void>();
 
@@ -468,5 +556,17 @@ export function onKeyedIntentsReset(listener: () => void): () => void {
 
 export function resetKeyedIntents(): void {
   keyedIntents.clear();
+  if (storageAvailable()) {
+    try {
+      const keys: string[] = [];
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const key = sessionStorage.key(index);
+        if (key?.startsWith(RETURN_INTENT_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) sessionStorage.removeItem(key);
+    } catch {
+      // ignore storage failures
+    }
+  }
   for (const listener of keyedIntentResetters) listener();
 }

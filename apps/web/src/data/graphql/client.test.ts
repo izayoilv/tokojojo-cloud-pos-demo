@@ -76,6 +76,43 @@ describe("GraphQL error mapping", () => {
     },
   );
 
+  it("maps every documented API error code without collapsing to unknown", async () => {
+    const documented = [
+      "UNAUTHENTICATED",
+      "DEVICE_REVOKED",
+      "USER_DISABLED",
+      "OFFLINE_TOKEN_EXPIRED",
+      "GRACE_EXPIRED",
+      "INVALID_SIGNATURE",
+      "INVALID_NONCE",
+      "CLOCK_SKEW",
+      "RATE_LIMITED",
+      "DUPLICATE_ORDER",
+      "ORDER_FLAGGED",
+      "QUEUE_LIMIT",
+      "FORBIDDEN",
+      "SHIFT_NOT_FOUND",
+      "SHIFT_CLOSED",
+      "SHIFT_SYNC_REQUIRED",
+      "INVALID_SHIFT",
+      "CUSTOMER_INACTIVE",
+      "VALIDATION_FAILED",
+      "NOT_FOUND",
+      "CONFLICT",
+      "PENDING_APPROVAL",
+      "DEVICE_PENDING",
+      "STALE_CATALOG",
+      "SYNC_REJECTED",
+    ];
+    for (const code of documented) {
+      stub?.restore();
+      stub = stubFetch(() => graphqlFailure(code));
+      const error = await requestMe().catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ name: "AppError", code });
+      expect((error as Error).message.length).toBeGreaterThan(0);
+    }
+  });
+
   it("turns unknown and validation codes into a generic error", async () => {
     for (const code of ["SOMETHING_NEW", "GRAPHQL_VALIDATION_FAILED"]) {
       stub?.restore();

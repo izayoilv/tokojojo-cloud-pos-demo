@@ -12,9 +12,24 @@ import {
   ServerError,
   shouldRetryQuery,
 } from "../data/graphql/errors";
-import { graphqlFailure, stubFetch } from "../test/fetchStub";
+import { repository } from "../data/repository";
+import {
+  graphqlData,
+  graphqlFailure,
+  stubFetch,
+  type StubRequest,
+} from "../test/fetchStub";
 import { AuthProvider, resetAuthSession, useAuth } from "./auth";
 import { createAppQueryClient } from "./queryClient";
+
+const apiUser = {
+  id: "USR-01",
+  name: "Ko Jojo Halim",
+  username: "owner",
+  role: "OWNER",
+  isActive: true,
+  lastLoginAt: null,
+};
 
 let auth: ReturnType<typeof useAuth> | undefined;
 let dispose: (() => void) | undefined;
@@ -76,6 +91,32 @@ describe("global auth failure handler", () => {
           queryFn: () => requestMe(),
         }),
       ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+      expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+      expect(window.location.pathname).toBe("/login");
+      expect(auth?.notice()).toBe(APP_ERROR_MESSAGES.UNAUTHENTICATED);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("clears the cache and redirects from a repository request outside query callbacks", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const stub = stubFetch((request: StubRequest) => {
+      if (request.body?.operationName === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      return graphqlFailure("UNAUTHENTICATED");
+    });
+
+    try {
+      const queryClient = await mount();
+      queryClient.setQueryData(["stale"], { value: 1 });
+      window.history.replaceState(null, "", "/produk");
+
+      await expect(repository.listProducts()).rejects.toMatchObject({
+        code: "UNAUTHENTICATED",
+      });
 
       expect(queryClient.getQueryData(["stale"])).toBeUndefined();
       expect(window.location.pathname).toBe("/login");

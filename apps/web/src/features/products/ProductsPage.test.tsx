@@ -1,0 +1,185 @@
+// @vitest-environment happy-dom
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { ToastProvider } from "@tokojojo/ui";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Product } from "../../data/types";
+
+const mocks = vi.hoisted(() => ({
+  listProducts: vi.fn(),
+  listCategories: vi.fn(async () => ["Sembako"]),
+  setProductActive: vi.fn(),
+}));
+
+vi.mock("@solidjs/router", () => ({
+  useLocation: () => ({ query: {} }),
+}));
+
+vi.mock("../../app/auth", () => ({
+  useAuth: () => ({
+    user: () => ({
+      id: "usr-owner",
+      name: "Owner",
+      username: "owner",
+      role: "OWNER",
+      email: "",
+      phone: "",
+      active: true,
+      lastLogin: "",
+    }),
+    ready: () => true,
+    notice: () => null,
+    clearNotice: () => undefined,
+    login: async () => undefined,
+    logout: async () => undefined,
+  }),
+}));
+
+vi.mock("../../data/repository", () => ({
+  repository: {
+    listProducts: mocks.listProducts,
+    listCategories: mocks.listCategories,
+    setProductActive: mocks.setProductActive,
+  },
+}));
+
+import { ProductsPage } from "./ProductsPage";
+
+const product = (id: string, name: string, active = true): Product => ({
+  id,
+  sku: `SKU-${id}`,
+  barcode: `899-${id}`,
+  name,
+  category: "Sembako",
+  brand: "",
+  unit: "Pcs",
+  cost: 1000,
+  price: 2000,
+  warehouseStock: 5,
+  storeStock: 2,
+  minStock: 1,
+  minStoreStock: 1,
+  color: "",
+  active,
+  units: [
+    {
+      id: `unit-${id}`,
+      name: "Pcs",
+      conversionQty: 1,
+      sellingPrice: 2000,
+      barcode: `899-${id}`,
+      isBase: true,
+    },
+  ],
+});
+
+const wait = (milliseconds = 60) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const click = (element: Element) =>
+  element.dispatchEvent(
+    new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+  );
+
+const changeCheckbox = (element: HTMLInputElement, checked: boolean) => {
+  element.checked = checked;
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+let dispose: (() => void) | undefined;
+
+function mount() {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <ProductsPage />
+        </ToastProvider>
+      </QueryClientProvider>
+    ),
+    root,
+  );
+  return root;
+}
+
+function checkboxByLabel(root: HTMLElement, label: string) {
+  const labelElement = [...root.querySelectorAll("label")].find((entry) =>
+    entry.textContent?.includes(label),
+  );
+  return labelElement?.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  );
+}
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.innerHTML = "";
+  vi.clearAllMocks();
+});
+
+describe("product archive and restore failures", () => {
+  it("handles a partial archive batch, invalidates, and reports failures", async () => {
+    mocks.listProducts.mockResolvedValue([
+      product("prd-1", "Beras Satu"),
+      product("prd-2", "Beras Dua"),
+    ]);
+    mocks.setProductActive.mockImplementation(async (id: string) => {
+      if (id === "prd-2") throw new Error("gagal arsip");
+      return null;
+    });
+    const root = mount();
+    await wait(100);
+    expect(mocks.listProducts).toHaveBeenCalledTimes(1);
+
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Satu")!, true);
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Dua")!, true);
+    await wait(40);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Arsipkan",
+      )!,
+    );
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    click(
+      [...dialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Arsipkan",
+      )!,
+    );
+    await wait(100);
+
+    expect(mocks.setProductActive).toHaveBeenCalledTimes(2);
+    expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(document.body.textContent).toContain("1 produk diarsipkan");
+    expect(document.body.textContent).toContain("1 gagal");
+  });
+
+  it("invalidates and reports a restore failure", async () => {
+    mocks.listProducts.mockResolvedValue([
+      product("prd-1", "Beras Satu", false),
+    ]);
+    mocks.setProductActive.mockRejectedValue(new Error("gagal pulih"));
+    const root = mount();
+    await wait(100);
+
+    changeCheckbox(checkboxByLabel(root, "Tampilkan arsip")!, true);
+    await wait(60);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Pulihkan",
+      )!,
+    );
+    await wait(100);
+
+    expect(mocks.setProductActive).toHaveBeenCalledWith("prd-1", true);
+    expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(document.body.textContent).toContain("Gagal memulihkan produk");
+  });
+});

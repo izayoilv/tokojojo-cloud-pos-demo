@@ -200,6 +200,8 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
+  sessionStorage.clear();
+  localStorage.clear();
   vi.clearAllMocks();
   mocks.payments = [];
 });
@@ -310,6 +312,33 @@ describe("sale return form", () => {
     await wait(60);
 
     const secondDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(secondDialog!);
+    expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
+    const ids = mocks.createSaleReturn.mock.calls.map(
+      (call) => (call[0] as { clientReturnId: string }).clientReturnId,
+    );
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("keeps a pending return intent across page navigation and reload", async () => {
+    sessionStorage.clear();
+    mocks.createSaleReturn.mockRejectedValueOnce(new MutationOutcomeUnknown());
+    const root = mount();
+    const firstDialog = await openReturnForm(root);
+    await fillAndSubmitReturn(firstDialog!);
+    click(
+      [...firstDialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Batal",
+      )!,
+    );
+    await wait(60);
+
+    dispose?.();
+    dispose = undefined;
+    document.body.innerHTML = "";
+
+    const nextRoot = mount();
+    const secondDialog = await openReturnForm(nextRoot);
     await fillAndSubmitReturn(secondDialog!);
     expect(mocks.createSaleReturn).toHaveBeenCalledTimes(2);
     const ids = mocks.createSaleReturn.mock.calls.map(

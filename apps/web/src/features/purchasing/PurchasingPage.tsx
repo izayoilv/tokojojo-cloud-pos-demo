@@ -977,7 +977,7 @@ export function PurchasingPage() {
                 setModal(null);
               }
             }}
-            title="Tambah Supplier"
+            title={createdSupplierId() ? "Edit Supplier" : "Tambah Supplier"}
             footer={
               <>
                 <Button

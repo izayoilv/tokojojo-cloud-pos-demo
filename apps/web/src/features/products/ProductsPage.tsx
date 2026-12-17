@@ -182,20 +182,56 @@ export function ProductsPage() {
   };
 
   const archiveSelected = async () => {
-    if (selected().length === 0) return;
-    await Promise.all(
-      selected().map((id) => repository.setProductActive(id, false)),
+    const ids = selected();
+    if (ids.length === 0) return;
+    const results = await Promise.allSettled(
+      ids.map((id) => repository.setProductActive(id, false)),
     );
-    setSelected([]);
-    setArchiveConfirm(false);
+    const failedIds = ids.filter(
+      (_, index) => results[index]?.status === "rejected",
+    );
+    const succeeded = ids.length - failedIds.length;
     await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
-    toast.notify("Produk terpilih diarsipkan.", "warning");
+    setArchiveConfirm(false);
+    if (failedIds.length === 0) {
+      setSelected([]);
+      toast.notify("Produk terpilih diarsipkan.", "warning");
+      return;
+    }
+    const failedNames = products()
+      .filter((product) => failedIds.includes(product.id))
+      .map((product) => product.name);
+    setSelected(failedIds);
+    toast.notify(
+      succeeded > 0
+        ? `${succeeded} produk diarsipkan; ${failedIds.length} gagal: ${failedNames.join(", ") || `${failedIds.length} produk`}.`
+        : `Gagal mengarsipkan ${failedIds.length} produk: ${failedNames.join(", ") || `${failedIds.length} produk`}.`,
+      succeeded > 0 ? "warning" : "danger",
+    );
   };
 
   const restoreProduct = async (id: string) => {
-    await repository.setProductActive(id, true);
-    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
-    toast.notify("Produk dipulihkan.");
+    try {
+      await repository.setProductActive(id, true);
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        "setProductActive",
+      );
+      toast.notify("Produk dipulihkan.");
+    } catch (caught) {
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        "setProductActive",
+      );
+      toast.notify(
+        caught instanceof Error
+          ? `Gagal memulihkan produk: ${caught.message}`
+          : "Gagal memulihkan produk.",
+        "danger",
+      );
+    }
   };
 
   return (

@@ -1160,17 +1160,15 @@ export function createApiRepository(): Repository {
 
     async createCashFlow(input): Promise<CashFlow> {
       const category =
-        input.category === "Pembayaran hutang"
-          ? CashFlowCategory.DebtPayment
-          : input.category === "Pembelian"
-            ? CashFlowCategory.Purchase
-            : input.category === "Retur"
-              ? CashFlowCategory.Refund
-              : input.category === "Penjualan"
-                ? CashFlowCategory.Sales
-                : input.category === "Modal"
-                  ? CashFlowCategory.Capital
-                  : CashFlowCategory.Other;
+        input.category === "Pengeluaran" || input.category === "EXPENSE"
+          ? CashFlowCategory.Expense
+          : input.category === "Modal" || input.category === "CAPITAL"
+            ? CashFlowCategory.Capital
+            : input.category === "Lainnya" || input.category === "OTHER"
+              ? CashFlowCategory.Other
+              : (() => {
+                  throw new Error("Kategori kas manual tidak didukung.");
+                })();
       const payload: CreateCashFlowInput = {
         type: input.type === "IN" ? CashFlowType.In : CashFlowType.Out,
         category,

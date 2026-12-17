@@ -7,7 +7,7 @@ import { PartialSaveError } from "../../data/mutations";
 import type { Product } from "../../data/types";
 
 const mocks = vi.hoisted(() => ({
-  listProducts: vi.fn(async () => []),
+  listProducts: vi.fn(async (): Promise<Product[]> => []),
   saveProduct: vi.fn(),
 }));
 
@@ -48,18 +48,49 @@ afterEach(() => {
   dispose = undefined;
   document.body.innerHTML = "";
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("product create retry", () => {
-  it("retains the created product id when set-active fails", async () => {
+  it("retains the created product id, validates it as edit mode, and locks SKU", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    let created = false;
+    const createdProduct = {
+      id: "prd-new",
+      sku: "SKU-BARU",
+      barcode: "8999000001",
+      name: "Beras Baru",
+      category: "Sembako",
+      brand: "",
+      unit: "Pcs",
+      cost: null,
+      price: 15000,
+      warehouseStock: 0,
+      storeStock: 0,
+      minStock: 20,
+      minStoreStock: 8,
+      color: "#0F766E",
+      units: [
+        {
+          id: "unit-new",
+          name: "Pcs",
+          conversionQty: 1,
+          sellingPrice: 15000,
+          barcode: "8999000001",
+          isBase: true,
+        },
+      ],
+      active: true,
+    } satisfies Product;
+    mocks.listProducts.mockImplementation(async () =>
+      created ? [createdProduct] : [],
+    );
     mocks.saveProduct
-      .mockRejectedValueOnce(
-        new PartialSaveError("prd-new", new Error("active failed")),
-      )
-      .mockResolvedValueOnce({
-        id: "prd-new",
-        name: "Beras Baru",
-      } as Product);
+      .mockImplementationOnce(async () => {
+        created = true;
+        throw new PartialSaveError("prd-new", new Error("active failed"));
+      })
+      .mockResolvedValueOnce(createdProduct);
 
     const root = document.createElement("div");
     document.body.append(root);
@@ -96,6 +127,13 @@ describe("product create retry", () => {
     await wait(60);
     expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Edit Produk");
+    const skuLabel = [...document.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith("SKU"),
+    );
+    expect(
+      (document.getElementById(skuLabel!.htmlFor) as HTMLInputElement).disabled,
+    ).toBe(true);
 
     click(saveButton!);
     await wait(60);
@@ -103,5 +141,42 @@ describe("product create retry", () => {
     expect(mocks.saveProduct.mock.calls[1]?.[0]).toMatchObject({
       id: "prd-new",
     });
+    expect(document.body.textContent).not.toContain("SKU sudah digunakan");
+  });
+
+  it("catches a product list prefetch failure and keeps the form usable", async () => {
+    mocks.listProducts.mockRejectedValueOnce(new Error("list gagal"));
+    const root = document.createElement("div");
+    document.body.append(root);
+    const onClose = vi.fn();
+    dispose = render(
+      () => (
+        <ToastProvider>
+          <ProductFormModal
+            product={null}
+            categories={["Sembako"]}
+            canEdit
+            canViewCost
+            onClose={onClose}
+            onSaved={() => undefined}
+          />
+        </ToastProvider>
+      ),
+      root,
+    );
+    await wait(20);
+    setField("Nama produk", "Beras Baru");
+    setField("SKU", "SKU-BARU");
+    setField("Barcode utama", "8999000001");
+    setField("Harga jual dasar", "15000");
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await wait(60);
+    expect(mocks.saveProduct).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("list gagal");
   });
 });

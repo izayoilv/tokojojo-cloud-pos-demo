@@ -297,6 +297,7 @@ describe("supplier create retry", () => {
     await wait(60);
     expect(mocks.saveSupplier).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Edit Supplier");
     expect(saveButton!.isConnected).toBe(true);
 
     click(saveButton!);

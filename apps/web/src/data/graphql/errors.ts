@@ -1,24 +1,61 @@
-export type AppErrorCode =
-  | "UNAUTHENTICATED"
-  | "USER_DISABLED"
-  | "FORBIDDEN"
-  | "RATE_LIMITED"
-  | "VALIDATION_FAILED"
-  | "NOT_FOUND"
-  | "CONFLICT"
-  | "PENDING_APPROVAL"
-  | "INVALID_CREDENTIALS"
-  | "UNKNOWN";
+export const API_ERROR_CODES = [
+  "UNAUTHENTICATED",
+  "DEVICE_REVOKED",
+  "USER_DISABLED",
+  "OFFLINE_TOKEN_EXPIRED",
+  "GRACE_EXPIRED",
+  "INVALID_SIGNATURE",
+  "INVALID_NONCE",
+  "CLOCK_SKEW",
+  "RATE_LIMITED",
+  "DUPLICATE_ORDER",
+  "ORDER_FLAGGED",
+  "QUEUE_LIMIT",
+  "FORBIDDEN",
+  "SHIFT_NOT_FOUND",
+  "SHIFT_CLOSED",
+  "SHIFT_SYNC_REQUIRED",
+  "INVALID_SHIFT",
+  "CUSTOMER_INACTIVE",
+  "VALIDATION_FAILED",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PENDING_APPROVAL",
+  "DEVICE_PENDING",
+  "STALE_CATALOG",
+  "SYNC_REJECTED",
+] as const;
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
+
+export type AppErrorCode = ApiErrorCode | "INVALID_CREDENTIALS" | "UNKNOWN";
 
 export const APP_ERROR_MESSAGES: Record<AppErrorCode, string> = {
   UNAUTHENTICATED: "Sesi berakhir. Silakan masuk kembali.",
+  DEVICE_REVOKED: "Perangkat dicabut. Hubungi admin.",
   USER_DISABLED: "Akun dinonaktifkan. Hubungi admin.",
-  FORBIDDEN: "Anda tidak punya akses.",
+  OFFLINE_TOKEN_EXPIRED: "Masa offline berakhir.",
+  GRACE_EXPIRED: "Masa tenggang berakhir. POS terkunci.",
+  INVALID_SIGNATURE: "Tanda tangan transaksi tidak valid.",
+  INVALID_NONCE: "Permintaan tidak valid.",
+  CLOCK_SKEW: "Waktu perangkat tidak sinkron.",
   RATE_LIMITED: "Terlalu banyak percobaan. Coba lagi nanti.",
+  DUPLICATE_ORDER: "Transaksi sudah tersinkron.",
+  ORDER_FLAGGED: "Transaksi ditandai untuk ditinjau.",
+  QUEUE_LIMIT: "Antrean offline penuh.",
+  FORBIDDEN: "Anda tidak punya akses.",
+  SHIFT_NOT_FOUND: "Shift tidak ditemukan.",
+  SHIFT_CLOSED: "Shift sudah ditutup.",
+  SHIFT_SYNC_REQUIRED: "Shift harus disinkronkan dulu.",
+  INVALID_SHIFT: "Shift tidak valid.",
+  CUSTOMER_INACTIVE: "Customer dinonaktifkan. Pilih customer aktif.",
   VALIDATION_FAILED: "Periksa kembali isian.",
   NOT_FOUND: "Data tidak ditemukan.",
   CONFLICT: "Data sudah berubah.",
   PENDING_APPROVAL: "Menunggu persetujuan OWNER/ADMIN.",
+  DEVICE_PENDING: "Perangkat menunggu persetujuan admin.",
+  STALE_CATALOG: "Katalog perlu diperbarui.",
+  SYNC_REJECTED: "Sinkronisasi ditolak.",
   INVALID_CREDENTIALS: "Username atau password salah.",
   UNKNOWN: "Terjadi kesalahan. Coba lagi.",
 };

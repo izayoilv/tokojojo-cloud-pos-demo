@@ -599,7 +599,7 @@ export function mapCashFlow(
     category: cashFlowCategoryLabels[node.category] ?? node.category,
     method: paymentMethodFromApi[node.paymentMethod] ?? "TUNAI",
     amount: moneyToNumber(node.amount),
-    reference: node.referenceId ?? "",
+    reference: node.referenceId ?? node.notes ?? "",
     source: node.source,
     createdBy: node.createdBy.name,
   };

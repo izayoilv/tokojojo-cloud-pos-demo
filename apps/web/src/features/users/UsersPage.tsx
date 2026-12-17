@@ -52,6 +52,7 @@ export function UsersPage() {
   const [createdUserId, setCreatedUserId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
   const mockMode = isMockDataSource();
+  const isEditMode = () => Boolean(editing() || createdUserId());
   const [form, setForm] = createSignal({
     name: "",
     username: "",
@@ -391,7 +392,7 @@ export function UsersPage() {
                 setEditing(undefined);
               }
             }}
-            title={editing() ? "Edit Pengguna" : "Tambah Pengguna"}
+            title={isEditMode() ? "Edit Pengguna" : "Tambah Pengguna"}
             description="Peran menentukan akses modul dan aksi."
             footer={
               <>
@@ -431,14 +432,14 @@ export function UsersPage() {
                   label="Username"
                   required
                   hint={
-                    !mockMode && editing()
+                    !mockMode && isEditMode()
                       ? "Username tidak dapat diubah lewat API."
                       : undefined
                   }
                 >
                   <Input
                     value={form().username}
-                    disabled={!mockMode && Boolean(editing())}
+                    disabled={!mockMode && isEditMode()}
                     onInput={(event) =>
                       setForm((current) => ({
                         ...current,
@@ -494,7 +495,7 @@ export function UsersPage() {
                   />
                 </Field>
               </div>
-              <Show when={!editing() && !mockMode}>
+              <Show when={!isEditMode() && !mockMode}>
                 <Field label="Password awal" required>
                   <Input
                     type="password"

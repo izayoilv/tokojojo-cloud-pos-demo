@@ -14,6 +14,7 @@ import {
   requestLogin,
   requestLogout,
   requestMe,
+  setSessionExpiredHandler,
 } from "../data/graphql/client";
 import {
   APP_ERROR_MESSAGES,
@@ -93,8 +94,13 @@ export function AuthProvider(props: { children: JSX.Element }) {
   let logoutInFlight: Promise<LogoutResult> | null = null;
 
   resetAuthSession();
+  const clearSessionExpiredHandler = setSessionExpiredHandler((code) => {
+    queryClient.clear();
+    expireAuthSession(code);
+  });
   onCleanup(() => {
     active = false;
+    clearSessionExpiredHandler();
   });
 
   onMount(() => {

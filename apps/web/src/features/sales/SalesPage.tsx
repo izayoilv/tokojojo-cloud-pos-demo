@@ -35,11 +35,15 @@ import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
 import { canReverseSales } from "../../app/rbac";
 import {
+  clearReturnIntents,
+  deleteReturnIntent,
   invalidateMutation,
   isUnknownOutcome,
+  loadReturnIntents,
   onKeyedIntentsReset,
   parseReturnQuantity,
   preselectRefundMethod,
+  saveReturnIntent,
 } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
@@ -77,8 +81,6 @@ const methodTone = (method: string) =>
       : method === "HUTANG"
         ? "warning"
         : "violet";
-
-type ReturnIntent = { id: string; fingerprint: string };
 
 function returnIntentFingerprint(input: {
   saleId: string;
@@ -120,12 +122,19 @@ export function SalesPage() {
   const [voidError, setVoidError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
 
-  const returnIntents = new Map<string, ReturnIntent>();
+  const intentUserId = () => auth.user()?.id ?? null;
+  const returnIntents = loadReturnIntents(intentUserId());
   onCleanup(onKeyedIntentsReset(() => returnIntents.clear()));
   createEffect(
     on(
-      () => auth.user()?.id ?? null,
-      () => returnIntents.clear(),
+      intentUserId,
+      (next, previous) => {
+        if (previous !== undefined) clearReturnIntents(previous);
+        returnIntents.clear();
+        for (const [saleId, intent] of loadReturnIntents(next)) {
+          returnIntents.set(saleId, intent);
+        }
+      },
       { defer: true },
     ),
   );
@@ -246,7 +255,9 @@ export function SalesPage() {
       previousIntent?.fingerprint === fingerprint
         ? previousIntent.id
         : crypto.randomUUID();
-    returnIntents.set(sale.id, { id: clientReturnId, fingerprint });
+    const nextIntent = { id: clientReturnId, fingerprint };
+    returnIntents.set(sale.id, nextIntent);
+    saveReturnIntent(intentUserId(), sale.id, nextIntent);
 
     setSaving(true);
     setReturnError("");
@@ -259,6 +270,7 @@ export function SalesPage() {
         refundMethod,
       });
       returnIntents.delete(sale.id);
+      deleteReturnIntent(intentUserId(), sale.id);
       await invalidateSales();
       let netTotal: number | undefined;
       try {

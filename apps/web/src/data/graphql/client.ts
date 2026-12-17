@@ -11,6 +11,7 @@ import {
   type MeQuery,
 } from "../gql/graphql";
 import {
+  API_ERROR_CODES,
   AppError,
   type AppErrorCode,
   isSessionError,
@@ -78,21 +79,27 @@ export function readCsrfToken(): string | null {
   return null;
 }
 
+const API_ERROR_CODE_SET = new Set<string>(API_ERROR_CODES);
+
+type SessionExpiredHandler = (
+  code: "UNAUTHENTICATED" | "USER_DISABLED",
+) => void;
+
+let sessionExpiredHandler: SessionExpiredHandler | null = null;
+
+export function setSessionExpiredHandler(
+  handler: SessionExpiredHandler | null,
+): () => void {
+  sessionExpiredHandler = handler;
+  return () => {
+    if (sessionExpiredHandler === handler) sessionExpiredHandler = null;
+  };
+}
+
 function mapErrorCode(code: unknown): AppError {
   if (typeof code !== "string") return new AppError("UNKNOWN");
 
-  const known: AppErrorCode[] = [
-    "UNAUTHENTICATED",
-    "USER_DISABLED",
-    "FORBIDDEN",
-    "RATE_LIMITED",
-    "VALIDATION_FAILED",
-    "NOT_FOUND",
-    "CONFLICT",
-    "PENDING_APPROVAL",
-  ];
-
-  if (known.includes(code as AppErrorCode)) {
+  if (API_ERROR_CODE_SET.has(code)) {
     return new AppError(code as AppErrorCode);
   }
 
@@ -102,6 +109,7 @@ function mapErrorCode(code: unknown): AppError {
 type SendOptions = {
   csrf?: "required" | "skip";
   checkForbiddenSession?: boolean;
+  notifySessionExpired?: boolean;
   signal?: AbortSignal;
 };
 
@@ -109,6 +117,7 @@ async function recheckSession(): Promise<void> {
   try {
     await send<MeQuery>(MeDocument, undefined, {
       checkForbiddenSession: false,
+      notifySessionExpired: false,
     });
   } catch (error) {
     if (isSessionError(error)) throw error;
@@ -174,7 +183,19 @@ async function send<T>(
       signal: options.signal,
     });
   } catch (error) {
-    throw await mapRequestError(error, kind, options);
+    const mapped = await mapRequestError(error, kind, options);
+    if (
+      options.notifySessionExpired !== false &&
+      isSessionError(mapped) &&
+      sessionExpiredHandler
+    ) {
+      try {
+        sessionExpiredHandler(mapped.code);
+      } catch {
+        // A UI handler failure must not replace the transport error.
+      }
+    }
+    throw mapped;
   }
 }
 
@@ -184,14 +205,16 @@ export async function requestLogin(
   const result = await send<LoginMutation>(
     LoginDocument,
     { input },
-    { csrf: "skip", checkForbiddenSession: false },
+    { csrf: "skip", checkForbiddenSession: false, notifySessionExpired: false },
   );
 
   return result.login.user;
 }
 
 export async function requestMe(): Promise<MeQuery["me"]> {
-  const result = await send<MeQuery>(MeDocument);
+  const result = await send<MeQuery>(MeDocument, undefined, {
+    notifySessionExpired: false,
+  });
   return result.me;
 }
 

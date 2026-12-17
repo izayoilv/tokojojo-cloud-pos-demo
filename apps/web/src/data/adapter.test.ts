@@ -511,6 +511,24 @@ describe("finance and settings adapters", () => {
     });
   });
 
+  it("uses manual cash-flow notes as the visible reference after reload", () => {
+    const flow = mapCashFlow({
+      id: "cf-manual",
+      createdAt: "2026-12-08T01:00:00Z",
+      type: "OUT",
+      category: "OTHER",
+      amount: "10000.00",
+      paymentMethod: "CASH",
+      referenceType: "MANUAL",
+      referenceId: null,
+      source: "MANUAL",
+      notes: "REF-MANUAL-01",
+      createdBy: { id: "usr-1", name: "Admin" },
+    } as unknown as WebCashFlowsQuery["cashFlows"]["items"][number]);
+
+    expect(flow.reference).toBe("REF-MANUAL-01");
+  });
+
   it("maps store npwp/taxId and receipt footer/paper size", () => {
     const store = mapStoreSettings({
       storeName: "TOKO JOJO",

@@ -112,6 +112,7 @@ describe("customer create retry", () => {
     await wait(60);
     expect(mocks.saveCustomer).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Edit Pelanggan");
     expect(saveButton!.isConnected).toBe(true);
 
     click(saveButton!);
