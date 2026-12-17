@@ -438,6 +438,56 @@ describe("reset local enrollment failures", () => {
       ),
     );
     expect(root.textContent).toContain("Data lokal dipindahkan ke karantina");
+    expect(store.state.enrollmentResetAvailable()).toBe(false);
+    expect(findButton(root, "Reset local enrollment")).toBeUndefined();
+  });
+});
+
+describe("enroll versus reset concurrency", () => {
+  it("disables the reset action and confirmation while enrollment is in flight", async () => {
+    const ipc = createFakeIpc();
+    ipc.setHandler("bootstrap", () => enrollmentBootstrap(true));
+    let resolveEnroll:
+      | ((value: { deviceId: string; deviceStatus: "PENDING" }) => void)
+      | undefined;
+    ipc.setHandler("enroll", () => {
+      return new Promise((resolve) => {
+        resolveEnroll = resolve;
+      });
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+    fillEnrollment(root, "1234");
+
+    click(findButton(root, "Reset local enrollment")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Reset local enrollment?"),
+    );
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = dialog?.querySelector<HTMLButtonElement>(
+      '[data-action="confirm-reset-local-enrollment"]',
+    );
+    const resetCardButton = findButton(root, "Reset local enrollment");
+    expect(confirm).not.toBeNull();
+    expect(resetCardButton).toBeDefined();
+
+    root
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "enroll")).toBe(true),
+    );
+
+    expect(resetCardButton!.disabled).toBe(true);
+    expect(confirm!.disabled).toBe(true);
+
+    resolveEnroll?.({ deviceId: "device-1", deviceStatus: "PENDING" });
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.filter((call) => call.command === "enroll"),
+      ).toHaveLength(1),
+    );
   });
 });
 

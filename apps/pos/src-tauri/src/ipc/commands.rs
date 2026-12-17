@@ -107,6 +107,7 @@ pub async fn enroll_impl(
     device_name: &str,
     pin: &str,
 ) -> Result<EnrollmentView, PosError> {
+    let _enrollment_guard = state.enrollment_guard().await;
     let outcome = enroll_device(
         state.client(),
         state.enrollment(),
@@ -1075,19 +1076,23 @@ pub async fn enroll(
     result.map_err(PosErrorView::from)
 }
 
-#[tauri::command]
-pub fn reset_local_enrollment(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<String, PosErrorView> {
+pub async fn reset_local_enrollment_impl(state: &AppState) -> Result<String, PosError> {
+    let _enrollment_guard = state.enrollment_guard().await;
     let result = reset_incomplete_enrollment(state.data_dir());
     if result.is_ok() {
         state.set_state(PosState::Enrollment, Some("local enrollment reset"));
     }
+    result.map(|reset| reset.quarantine_dir.display().to_string())
+}
+
+#[tauri::command]
+pub async fn reset_local_enrollment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, PosErrorView> {
+    let result = reset_local_enrollment_impl(state.inner()).await;
     events::emit_state(&app, state.inner());
-    result
-        .map(|reset| reset.quarantine_dir.display().to_string())
-        .map_err(PosErrorView::from)
+    result.map_err(PosErrorView::from)
 }
 
 #[tauri::command]
@@ -3955,6 +3960,64 @@ mod tests {
             crate::ipc::dto::DeviceStatus::Pending
         );
         assert_eq!(fixture.state.pos_state(), PosState::Pending);
+
+        fixture.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn reset_waits_for_in_flight_enrollment_before_moving_files() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("mutation EnrollDevice"))
+            .respond_with(
+                ResponseTemplate::new(503).set_delay(std::time::Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let fixture = empty_fixture(&server).await;
+        let data_dir = fixture.state.data_dir().to_path_buf();
+        let started_path = crate::auth::enroll::enrollment_started_marker_path(&data_dir);
+        let db_path = data_dir.join(DATABASE_FILE_NAME);
+
+        let enroll = enroll_impl(
+            &fixture.state,
+            "owner",
+            "admin-password",
+            "Kasir Depan",
+            PIN,
+        );
+        let reset = async {
+            while !started_path.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            reset_local_enrollment_impl(&fixture.state).await
+        };
+        let observe = async {
+            while !started_path.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            (started_path.is_file(), db_path.is_file())
+        };
+
+        let ((enroll_result, reset_result), still_in_place) =
+            tokio::join!(async { tokio::join!(enroll, reset) }, observe);
+
+        assert_eq!(
+            still_in_place,
+            (true, true),
+            "reset must not move files while enrollment is in flight"
+        );
+        assert!(enroll_result.is_err(), "503 enrollment must fail");
+        let quarantine_dir = reset_result.expect("reset runs after enrollment settles");
+        assert!(!started_path.exists());
+        assert!(!db_path.exists());
+        assert!(
+            std::path::Path::new(&quarantine_dir)
+                .join(DATABASE_FILE_NAME)
+                .is_file()
+        );
 
         fixture.shutdown().await;
     }

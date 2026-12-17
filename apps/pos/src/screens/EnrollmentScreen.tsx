@@ -121,6 +121,7 @@ export function EnrollmentScreen() {
   };
 
   const openResetConfirm = () => {
+    if (busy() || resetBusy()) return;
     setResetError(null);
     setResetConfirmOpen(true);
   };
@@ -131,7 +132,7 @@ export function EnrollmentScreen() {
   };
 
   const confirmReset = async () => {
-    if (resetBusy()) return;
+    if (resetBusy() || busy()) return;
     setResetError(null);
     setResetBusy(true);
     const quarantineDir = await pos.actions.resetLocalEnrollment();
@@ -346,6 +347,7 @@ export function EnrollmentScreen() {
                   variant="secondary"
                   size="md"
                   class="mt-3"
+                  disabled={busy() || resetBusy()}
                   onClick={openResetConfirm}
                 >
                   Reset local enrollment
@@ -433,7 +435,7 @@ export function EnrollmentScreen() {
             <Button
               variant="danger"
               size="lg"
-              disabled={resetBusy()}
+              disabled={resetBusy() || busy()}
               data-action="confirm-reset-local-enrollment"
               onClick={() => void confirmReset()}
             >

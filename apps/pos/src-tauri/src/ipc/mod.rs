@@ -44,6 +44,7 @@ pub struct AppState {
     sync_wake: tokio::sync::Notify,
     sync_serial: tokio::sync::Mutex<()>,
     sync_backoff: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    enrollment_serial: tokio::sync::Mutex<()>,
 }
 
 impl AppState {
@@ -69,6 +70,7 @@ impl AppState {
             sync_wake: tokio::sync::Notify::new(),
             sync_serial: tokio::sync::Mutex::new(()),
             sync_backoff: tokio::sync::Mutex::new(None),
+            enrollment_serial: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -88,6 +90,12 @@ impl AppState {
     /// runs, never while waiting for one.
     pub(crate) async fn sync_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.sync_serial.lock().await
+    }
+
+    /// Serializes device enrollment and local enrollment reset so reset cannot
+    /// move the database or metadata while enrollment is in flight.
+    pub(crate) async fn enrollment_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.enrollment_serial.lock().await
     }
 
     /// Delays the next background sync pass after an application-level

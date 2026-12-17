@@ -776,11 +776,13 @@ export function createPosStore(options: CreatePosStoreOptions = {}) {
       return null;
     }
 
+    // The files are already quarantined. Clear the local flag immediately so a
+    // failed bootstrap refresh cannot leave reset enabled for a second attempt.
+    setEnrollmentResetAvailable(false);
     try {
       await refresh();
     } catch (cause) {
-      // The files are already quarantined; a refresh failure must not hide
-      // the successful quarantine result.
+      // A refresh failure must not hide the successful quarantine result.
       fail(cause);
     }
     return quarantineDir;
