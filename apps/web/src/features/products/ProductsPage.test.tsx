@@ -237,4 +237,30 @@ describe("product archive and restore failures", () => {
     expect(root.textContent).toContain("1 produk dipilih");
     expect(root.textContent).not.toContain("2 produk dipilih");
   });
+
+  it("ignores a double click on product restore", async () => {
+    mocks.listProducts.mockResolvedValue([
+      product("prd-1", "Beras Satu", false),
+    ]);
+    let resolveRestore: (() => void) | undefined;
+    mocks.setProductActive.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const { root } = mount();
+    await wait(100);
+    changeCheckbox(checkboxByLabel(root, "Tampilkan arsip")!, true);
+    await wait(60);
+    const restore = [...root.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Pulihkan",
+    )!;
+    click(restore);
+    click(restore);
+    await wait(40);
+    expect(mocks.setProductActive).toHaveBeenCalledTimes(1);
+    resolveRestore?.();
+    await wait(60);
+  });
 });

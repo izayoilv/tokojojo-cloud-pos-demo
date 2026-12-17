@@ -64,6 +64,14 @@ function toUser(apiUser: MeQuery["me"]): User {
   };
 }
 
+function adoptLoginUser(nextUser: User): void {
+  const previous = user();
+  if (previous && previous.id !== nextUser.id) {
+    resetKeyedIntents();
+  }
+  setUser(nextUser);
+}
+
 export function redirectToLogin(): void {
   if (typeof window === "undefined") return;
   if (window.location.pathname === "/login") return;
@@ -114,8 +122,11 @@ export function AuthProvider(props: { children: JSX.Element }) {
         const current = await requestMe();
         if (active) setUser(toUser(current));
       } catch (error) {
-        if (active && isSessionError(error) && error.code === "USER_DISABLED") {
-          setNotice(APP_ERROR_MESSAGES.USER_DISABLED);
+        if (active && isSessionError(error)) {
+          resetKeyedIntents();
+          if (error.code === "USER_DISABLED") {
+            setNotice(APP_ERROR_MESSAGES.USER_DISABLED);
+          }
         }
       } finally {
         if (active) setReady(true);
@@ -135,7 +146,7 @@ export function AuthProvider(props: { children: JSX.Element }) {
       if (isMockDataSource()) {
         const nextUser = await repository.login(username, password);
         sessionVersion += 1;
-        setUser(nextUser);
+        adoptLoginUser(nextUser);
         setNotice(null);
         queryClient.clear();
         return;
@@ -144,7 +155,7 @@ export function AuthProvider(props: { children: JSX.Element }) {
       try {
         const apiUser = await requestLogin({ username, password });
         sessionVersion += 1;
-        setUser(toUser(apiUser));
+        adoptLoginUser(toUser(apiUser));
         setNotice(null);
         queryClient.clear();
       } catch (error) {

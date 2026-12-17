@@ -74,6 +74,9 @@ export function ProductsPage() {
   const [showArchived, setShowArchived] = createSignal(false);
   const [archiveConfirm, setArchiveConfirm] = createSignal(false);
   const [archiving, setArchiving] = createSignal(false);
+  const [restoring, setRestoring] = createSignal<ReadonlySet<string>>(
+    new Set(),
+  );
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal<{
     product: Product | null;
@@ -242,6 +245,8 @@ export function ProductsPage() {
   };
 
   const restoreProduct = async (id: string) => {
+    if (restoring().has(id)) return;
+    setRestoring((current) => new Set(current).add(id));
     try {
       await repository.setProductActive(id, true);
       await invalidateMutation(
@@ -262,6 +267,12 @@ export function ProductsPage() {
           : "Gagal memulihkan produk.",
         "danger",
       );
+    } finally {
+      setRestoring((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -530,6 +541,8 @@ export function ProductsPage() {
                               <Button
                                 size="sm"
                                 variant="secondary"
+                                loading={restoring().has(product.id)}
+                                disabled={restoring().has(product.id)}
                                 onClick={() => void restoreProduct(product.id)}
                               >
                                 Pulihkan

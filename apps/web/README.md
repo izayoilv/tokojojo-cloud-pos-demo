@@ -172,7 +172,10 @@ GraphQL.js, so an unknown field fails the test.
   `X-Client-Platform: WEB` on every request. The response sets the HttpOnly
   session cookie and the readable CSRF cookie; no auth/access token is stored in
   JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs. Only
-  non-secret idempotency-intent UUIDs are kept in `sessionStorage`.
+  non-secret replay-intent state is kept in `sessionStorage`: replay UUIDs plus
+  the canonical payload keys/fingerprints used to match retries and return
+  intents. That includes submitted business payload data, not just UUIDs; never
+  tokens, passwords, CSRF values, or session secrets.
 - `readCsrfToken()` reads `__Host-tokojojo_csrf` fresh for every mutation. No
   other code path reads `document.cookie`. A mutation with no CSRF cookie is not
   sent and follows the lost-session path. Logout with no cookie clears local
@@ -185,8 +188,10 @@ GraphQL.js, so an unknown field fails the test.
   session handler runs instead.
 - `UNAUTHENTICATED` or `USER_DISABLED` clears the TanStack Query cache, resets
   the in-memory user, and returns to `/login` with a notice. Login and logout
-  also clear the cache; logout and session expiry clear replay keys so one user
-  never sees or replays another user's data.
+  also clear the cache. Replay intents are cleared on logout, session expiry,
+  when expired-session detection runs while loading `/me`, and when a different
+  user logs in; same-user reload/login keeps them so one user never sees or
+  replays another user's data.
 - The session lasts 60 minutes absolute with no refresh. An active user therefore
   sees the session-expired notice every hour; forms are never re-submitted
   automatically.
@@ -292,22 +297,27 @@ in `src/data/mutations.ts`:
   `clientRequestId` per canonical payload. An identical retry or reload reuses
   the id; an edited payload gets a new id. The key is released after a
   successful write (for `createOpname`, only after submit succeeds), is kept
-  after an error/unknown outcome so a retry can replay, and is cleared on logout
-  or session expiry. `completeTransfer` and `cancelTransfer` are
+  after an error/unknown outcome so a retry can replay, and is cleared on logout,
+  session expiry, when an expired session is found on load, or when a different
+  user logs in. `completeTransfer` and `cancelTransfer` are
   status-idempotent and carry no key. A `CONFLICT` means the key was reused with
   a different payload; the client does not retry by itself.
 - Sale returns send `clientReturnId` once per form intent, persisted in
   `sessionStorage` per user and sale across navigation and reload. An identical
   retry reuses the id even after the form is closed and reopened; editing items,
   quantity, reason, or refund method after a failure creates a new id. The id is
-  cleared after success, on logout or session expiry, and each sale keeps its own
-  intent.
+  cleared after success, on logout or session expiry, when an expired session is
+  found on load, or when a different user logs in; same-user reload/login keeps
+  it, and each sale keeps its own intent.
 - `createPurchase`, `addPurchasePayment`, and `createCashFlow` also send
-  `clientRequestId` from the persisted keyed-intent store. An identical retry or
-  reload reuses the key; a changed payload gets a new key; the key is released
-  after success, kept after error/unknown outcomes, and cleared on logout or
-  session expiry. The server replays the same entity for the same key/payload
-  and returns `CONFLICT` for a changed payload on the same key.
+  `clientRequestId` from the persisted keyed-intent store. The store keeps the
+  canonical operation-plus-payload key (payload data, not only the UUID) mapped
+  to the replay key in `sessionStorage`. An identical retry or reload reuses the
+  key; a changed payload gets a new key; the key is released after success, kept
+  after error/unknown outcomes, and cleared on logout, session expiry, when an
+  expired session is found on load, or when a different user logs in. The server
+  replays the same entity for the same key/payload and returns `CONFLICT` for a
+  changed payload on the same key.
 - Other writes (product/category/customer/supplier/user/settings/device/session
   and sale void) have no key. They never auto-retry; an unknown outcome refreshes
   the owning lists before the user decides what to do, and a lost create
@@ -329,8 +339,10 @@ returned quantities; the toast's "net total" is a display preview only.
 A retry after a lost response reuses the same `clientReturnId`, including after
 closing and reopening the form for the same sale; editing items, quantity,
 reason, or refund method after a failure generates a new id. The id is cleared
-after success or on logout/session expiry. The server keys the return by
-`(sale_id, client_return_id)` and returns the existing record for a known key.
+after success, on logout/session expiry, when an expired session is found on
+load, or when a different user logs in, and is kept for the same user. The
+server keys the return by `(sale_id, client_return_id)` and returns the existing
+record for a known key.
 
 Sale detail and reprints show gross server lines (original quantity and
 `SaleItem.subtotal`), then a separate return summary and net total when returns

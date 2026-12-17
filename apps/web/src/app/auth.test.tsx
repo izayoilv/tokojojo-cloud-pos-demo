@@ -3,7 +3,12 @@ import { QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { keyedClientRequestId } from "../data/mutations";
+import {
+  keyedClientRequestId,
+  loadReturnIntents,
+  resetKeyedIntents,
+  saveReturnIntent,
+} from "../data/mutations";
 import { queryKeys } from "../data/queryKeys";
 import {
   graphqlData,
@@ -86,6 +91,9 @@ function operation(request: StubRequest): string | undefined {
 beforeEach(() => {
   vi.stubEnv("VITE_DATA_SOURCE", "api");
   resetAuthSession();
+  resetKeyedIntents();
+  sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -99,6 +107,58 @@ afterEach(() => {
   stub = undefined;
   resetCsrfCookie();
   vi.unstubAllEnvs();
+});
+
+describe("persisted intent lifecycle", () => {
+  const payload = { marker: "persisted-probe" };
+  const seedIntents = () => {
+    const key = keyedClientRequestId("createTransfer", payload);
+    const returnIntent = {
+      id: crypto.randomUUID(),
+      fingerprint: "return-fingerprint",
+    };
+    saveReturnIntent("USR-01", "sale-1", returnIntent);
+    return { key, returnIntent };
+  };
+
+  it("clears persisted intents when load finds an expired session", async () => {
+    const { key } = seedIntents();
+    stub = stubFetch(() => graphqlFailure("UNAUTHENTICATED"));
+    mount();
+    await waitUntilReady();
+
+    expect(keyedClientRequestId("createTransfer", payload)).not.toBe(key);
+    expect(loadReturnIntents("USR-01").get("sale-1")).toBeUndefined();
+  });
+
+  it("keeps intents for the same user and clears them for a different login", async () => {
+    const { key, returnIntent } = seedIntents();
+    let nextUser = apiUser;
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        return graphqlData({ login: { user: nextUser } });
+      }
+      throw new Error("unexpected operation");
+    });
+    mount();
+    await waitUntilReady();
+
+    expect(keyedClientRequestId("createTransfer", payload)).toBe(key);
+    expect(loadReturnIntents("USR-01").get("sale-1")).toEqual(returnIntent);
+
+    nextUser = apiUser;
+    await auth!.login("owner", fixtureInput);
+    expect(loadReturnIntents("USR-01").get("sale-1")).toEqual(returnIntent);
+    expect(keyedClientRequestId("createTransfer", payload)).toBe(key);
+
+    nextUser = secondUser;
+    await auth!.login("kasir2", fixtureInput);
+    expect(loadReturnIntents("USR-01").get("sale-1")).toBeUndefined();
+    expect(keyedClientRequestId("createTransfer", payload)).not.toBe(key);
+  });
 });
 
 describe("API login", () => {

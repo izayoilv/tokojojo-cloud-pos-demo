@@ -62,6 +62,7 @@ export function ProductFormModal(props: {
   };
   const [saving, setSaving] = createSignal(false);
   const [persistedId, setPersistedId] = createSignal(props.product?.id ?? "");
+  const [requiresUnitReload, setRequiresUnitReload] = createSignal(false);
   const [errors, setErrors] = createSignal<Record<string, string>>({});
   const isEditMode = () => Boolean(props.product || persistedId());
   const [form, setForm] = createSignal<FormState>({
@@ -99,15 +100,19 @@ export function ProductFormModal(props: {
         ],
   );
 
-  const reloadPersistedProduct = async (id: string) => {
+  const hasTemporaryUnitIds = () =>
+    productUnits().some((unit) => unit.id.startsWith("PU-NEW-"));
+
+  const reloadPersistedProduct = async (id: string): Promise<boolean> => {
     try {
       const products = await repository.listProducts();
       const persisted = products.find((product) => product.id === id);
-      if (persisted?.units?.length) {
-        setProductUnits(persisted.units.map((unit) => ({ ...unit })));
-      }
+      if (!persisted?.units?.length) return false;
+      setProductUnits(persisted.units.map((unit) => ({ ...unit })));
+      return true;
     } catch {
-      // Keep the current form state; the original partial-save error is shown.
+      // Keep the current form state; the caller decides whether to show it.
+      return false;
     }
   };
 
@@ -145,59 +150,83 @@ export function ProductFormModal(props: {
   };
 
   const save = async () => {
-    const values = form();
-    const price = decimalToNumber(values.price, 2);
-    const cost =
-      values.cost.trim() === "" ? null : decimalToNumber(values.cost, 2);
-    const units = productUnits().map((unit) =>
-      isBaseUnit(unit)
-        ? {
-            ...unit,
-            sellingPrice: price,
-            barcode: values.barcode.trim(),
-          }
-        : unit,
-    );
-    const base = units.find(isBaseUnit);
-    const minStockText = values.minStock.trim();
-    const minStoreStockText = values.minStoreStock.trim();
-    const input = {
-      id: persistedId(),
-      sku: values.sku.trim(),
-      barcode: base?.barcode ?? values.barcode.trim(),
-      name: values.name.trim(),
-      category: values.category,
-      brand: values.brand.trim() || "Umum",
-      unit: base?.name ?? "Pcs",
-      cost,
-      price,
-      warehouseStock: props.product?.warehouseStock ?? 0,
-      storeStock: props.product?.storeStock ?? 0,
-      minStock:
-        minStockText === "" ? Number.NaN : quantityToNumber(minStockText),
-      minStoreStock:
-        minStoreStockText === ""
-          ? Number.NaN
-          : quantityToNumber(minStoreStockText),
-      color: props.product?.color ?? "#0F766E",
-      units,
-      active: values.active,
+    const buildInput = () => {
+      const values = form();
+      const price = decimalToNumber(values.price, 2);
+      const cost =
+        values.cost.trim() === "" ? null : decimalToNumber(values.cost, 2);
+      const units = productUnits().map((unit) =>
+        isBaseUnit(unit)
+          ? {
+              ...unit,
+              sellingPrice: price,
+              barcode: values.barcode.trim(),
+            }
+          : unit,
+      );
+      const base = units.find(isBaseUnit);
+      const minStockText = values.minStock.trim();
+      const minStoreStockText = values.minStoreStock.trim();
+      return {
+        minStockText,
+        minStoreStockText,
+        input: {
+          id: persistedId(),
+          sku: values.sku.trim(),
+          barcode: base?.barcode ?? values.barcode.trim(),
+          name: values.name.trim(),
+          category: values.category,
+          brand: values.brand.trim() || "Umum",
+          unit: base?.name ?? "Pcs",
+          cost,
+          price,
+          warehouseStock: props.product?.warehouseStock ?? 0,
+          storeStock: props.product?.storeStock ?? 0,
+          minStock:
+            minStockText === "" ? Number.NaN : quantityToNumber(minStockText),
+          minStoreStock:
+            minStoreStockText === ""
+              ? Number.NaN
+              : quantityToNumber(minStoreStockText),
+          color: props.product?.color ?? "#0F766E",
+          units,
+          active: values.active,
+        },
+      };
     };
     if (saving()) return;
     setSaving(true);
     try {
+      let built = buildInput();
       const existing = await repository.listProducts();
-      const next = validateProductInput(input, existing, persistedId());
-      if (!minStockText) {
-        next.minStock = "Stok minimum gudang wajib diisi.";
-      }
-      if (!minStoreStockText) {
-        next.minStoreStock = "Stok minimum toko wajib diisi.";
-      }
-      setErrors(next);
-      if (Object.keys(next).length > 0) return;
+      const validate = () => {
+        const next = validateProductInput(built.input, existing, persistedId());
+        if (!built.minStockText) {
+          next.minStock = "Stok minimum gudang wajib diisi.";
+        }
+        if (!built.minStoreStockText) {
+          next.minStoreStock = "Stok minimum toko wajib diisi.";
+        }
+        setErrors(next);
+        return Object.keys(next).length === 0;
+      };
+      if (!validate()) return;
 
-      const saved = await repository.saveProduct(input);
+      if (persistedId() && requiresUnitReload()) {
+        const reloaded = await reloadPersistedProduct(persistedId());
+        if (!reloaded || hasTemporaryUnitIds()) {
+          toast.notify(
+            "Gagal memuat ulang produk yang sudah dibuat. Data terbaru belum dapat diambil; tidak ada perubahan yang dikirim. Coba lagi.",
+            "danger",
+          );
+          return;
+        }
+        setRequiresUnitReload(false);
+        built = buildInput();
+        if (!validate()) return;
+      }
+
+      const saved = await repository.saveProduct(built.input);
       toast.notify(`Produk ${saved.name} tersimpan.`);
       props.onSaved();
       props.onClose();
@@ -205,7 +234,9 @@ export function ProductFormModal(props: {
       const savedId = partialSaveId(caught);
       if (savedId) {
         setPersistedId(savedId);
-        await reloadPersistedProduct(savedId);
+        setRequiresUnitReload(true);
+        const reloaded = await reloadPersistedProduct(savedId);
+        if (reloaded) setRequiresUnitReload(false);
       }
       if (isUnknownOutcome(caught) || savedId) props.onSaved();
       toast.notify(
