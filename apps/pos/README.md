@@ -116,10 +116,12 @@ config file, or a copied credential directory.
 ### Demo release bundle
 
 CI builds Linux Tauri bundles (`.deb` and AppImage) with
-`pnpm --filter @tokojojo/pos tauri build --ci --bundles deb appimage` and
-uploads them as workflow artifacts on `main` (and attaches them to GitHub
-Releases for `v*` tags). The POS binary does not bake the API URL; release
-runs read a `CREDENTIALS_DIRECTORY` containing `tokojojo-device-pepper`
+`pnpm --filter @tokojojo/pos tauri build --ci --bundles deb appimage`; the
+workspace output is under `target/release/bundle/deb/` and
+`target/release/bundle/appimage/`. The workflow uploads them as artifacts on
+`main` and attaches them to GitHub Releases for `v*` tags. The POS binary does
+not bake the API URL; release runs read a `CREDENTIALS_DIRECTORY` containing
+`tokojojo-device-pepper`
 (32 raw bytes) and a `0700`-owned `tokojojo-config`, for example:
 
 ```json
