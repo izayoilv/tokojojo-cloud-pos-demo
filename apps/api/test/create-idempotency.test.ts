@@ -8,7 +8,9 @@ import {
   hashPassword,
   loadPepperConfigFromEnv,
 } from "../src/auth/passwords.ts";
+import type { Role } from "../src/auth/permissions.ts";
 import { CSRF_COOKIE } from "../src/auth/tokens.ts";
+import { writeRequestFingerprint } from "../src/idempotency/write-requests.ts";
 import { randomSuffix, testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -27,6 +29,13 @@ interface TestServer {
 interface GraphQLBody {
   data?: Record<string, unknown>;
   errors?: Array<{ message: string; extensions?: { code?: string } }>;
+}
+
+interface TestAuth {
+  id: string;
+  username: string;
+  password: string;
+  headers: Record<string, string>;
 }
 
 async function startServer(
@@ -67,23 +76,27 @@ function errorCode(body: GraphQLBody): string | undefined {
   return body.errors?.[0]?.extensions?.code;
 }
 
-async function ownerAuth(server: TestServer) {
+async function loginAs(
+  server: TestServer,
+  role: Role = "OWNER",
+  password = "create-idem-password",
+): Promise<TestAuth> {
   const suffix = randomSuffix();
   const username = `create-idem-${suffix}`;
-  const password = "create-idem-password";
   const config = loadPepperConfigFromEnv();
   const passwordHash = await hashPassword(
     password,
     getPepper(config, config.currentVersion),
   );
-  await testSql`
+  const [inserted] = await testSql`
     insert into users (
       name, username, password_hash, password_pepper_version, role
     )
     values (
-      ${`CreateIdem ${suffix}`}, ${username}, ${passwordHash},
-      ${config.currentVersion}, 'OWNER'
-    )`;
+      ${`CreateIdem ${role} ${suffix}`}, ${username}, ${passwordHash},
+      ${config.currentVersion}, ${role}
+    )
+    returning id`;
   const result = await graphql(
     server,
     `
@@ -110,13 +123,18 @@ async function ownerAuth(server: TestServer) {
       .slice(CSRF_COOKIE.length + 1)
       .split(";")[0] ?? "",
   );
-  return { cookie, "x-csrf-token": csrf };
+  return {
+    id: inserted.id as string,
+    username,
+    password,
+    headers: { cookie, "x-csrf-token": csrf },
+  };
 }
 
 test("create mutations replay the same key+payload and reject changed payloads", async () => {
   const server = await startServer();
   try {
-    const auth = await ownerAuth(server);
+    const auth = (await loginAs(server)).headers;
     const suffix = randomSuffix();
 
     const category = async (input: Record<string, unknown>) =>
@@ -366,6 +384,201 @@ test("create mutations replay the same key+payload and reject changed payloads",
       select count(*)::int as total from users
       where username = ${userInput.username}`;
     assert.equal(userCount.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("createUser fingerprint excludes the password and replay verifies the stored hash", async () => {
+  const server = await startServer();
+  try {
+    const auth = await loginAs(server);
+    const suffix = randomSuffix();
+    const createUser = async (input: Record<string, unknown>) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateUserInput!) {
+            createUser(input: $input) {
+              id
+              username
+            }
+          }
+        `,
+        { input },
+        auth.headers,
+      );
+    const clientRequestId = crypto.randomUUID();
+    const input = {
+      clientRequestId,
+      name: `Fingerprint user ${suffix}`,
+      username: `fingerprint-user-${suffix}`,
+      password: "first-password",
+      role: "CASHIER",
+    };
+    const first = await createUser(input);
+    assert.equal(first.body.errors, undefined, JSON.stringify(first.body));
+    const userId = (first.body.data?.createUser as { id: string }).id;
+
+    const [ledger] = await testSql`
+      select payload_fingerprint
+      from write_request_ledger
+      where actor_user_id = ${auth.id}
+        and operation = 'createUser'
+        and client_request_id = ${clientRequestId}`;
+    const passwordlessFingerprint = writeRequestFingerprint({
+      name: input.name,
+      username: input.username,
+      role: input.role,
+    });
+    assert.equal(ledger.payload_fingerprint, passwordlessFingerprint);
+    assert.notEqual(
+      ledger.payload_fingerprint,
+      writeRequestFingerprint({
+        name: input.name,
+        username: input.username,
+        role: input.role,
+        password: input.password,
+      }),
+    );
+
+    const replay = await createUser(input);
+    assert.equal(replay.body.errors, undefined, JSON.stringify(replay.body));
+    assert.equal((replay.body.data?.createUser as { id: string }).id, userId);
+
+    const changedPassword = await createUser({
+      ...input,
+      password: "second-password",
+    });
+    assert.equal(errorCode(changedPassword.body), "CONFLICT");
+    const [count] = await testSql`
+      select count(*)::int as total from users
+      where username = ${input.username}`;
+    assert.equal(count.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("parallel create requests with the same key return one entity", async () => {
+  const server = await startServer();
+  try {
+    const auth = await loginAs(server);
+    const suffix = randomSuffix();
+
+    const category = async (input: Record<string, unknown>) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CategoryInput!) {
+            createCategory(input: $input) {
+              id
+            }
+          }
+        `,
+        { input },
+        auth.headers,
+      );
+    const categoryInput = {
+      clientRequestId: crypto.randomUUID(),
+      name: `Parallel category ${suffix}`,
+    };
+    const [catA, catB] = await Promise.all([
+      category(categoryInput),
+      category(categoryInput),
+    ]);
+    assert.equal(catA.body.errors, undefined, JSON.stringify(catA.body));
+    assert.equal(catB.body.errors, undefined, JSON.stringify(catB.body));
+    assert.equal(
+      (catA.body.data?.createCategory as { id: string }).id,
+      (catB.body.data?.createCategory as { id: string }).id,
+    );
+    const [catCount] = await testSql`
+      select count(*)::int as total from categories
+      where name = ${categoryInput.name}`;
+    assert.equal(catCount.total, 1);
+
+    const createUser = async (input: Record<string, unknown>) =>
+      graphql(
+        server,
+        `
+          mutation ($input: CreateUserInput!) {
+            createUser(input: $input) {
+              id
+            }
+          }
+        `,
+        { input },
+        auth.headers,
+      );
+    const userInput = {
+      clientRequestId: crypto.randomUUID(),
+      name: `Parallel user ${suffix}`,
+      username: `parallel-user-${suffix}`,
+      password: "parallel-password",
+      role: "CASHIER",
+    };
+    const [userA, userB] = await Promise.all([
+      createUser(userInput),
+      createUser(userInput),
+    ]);
+    assert.equal(userA.body.errors, undefined, JSON.stringify(userA.body));
+    assert.equal(userB.body.errors, undefined, JSON.stringify(userB.body));
+    assert.equal(
+      (userA.body.data?.createUser as { id: string }).id,
+      (userB.body.data?.createUser as { id: string }).id,
+    );
+    const [userCount] = await testSql`
+      select count(*)::int as total from users
+      where username = ${userInput.username}`;
+    assert.equal(userCount.total, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("an actor without permission cannot replay another actor's create", async () => {
+  const server = await startServer();
+  try {
+    const owner = await loginAs(server, "OWNER");
+    const cashier = await loginAs(server, "CASHIER");
+    const suffix = randomSuffix();
+    const userInput = {
+      clientRequestId: crypto.randomUUID(),
+      name: `Forbidden replay user ${suffix}`,
+      username: `forbidden-replay-${suffix}`,
+      password: "forbidden-password",
+      role: "CASHIER",
+    };
+    const mutation = `
+      mutation ($input: CreateUserInput!) {
+        createUser(input: $input) {
+          id
+        }
+      }
+    `;
+    const created = await graphql(
+      server,
+      mutation,
+      { input: userInput },
+      owner.headers,
+    );
+    assert.equal(created.body.errors, undefined, JSON.stringify(created.body));
+
+    const replay = await graphql(
+      server,
+      mutation,
+      { input: userInput },
+      cashier.headers,
+    );
+    assert.equal(errorCode(replay.body), "FORBIDDEN");
+    const [ledgerRows] = await testSql`
+      select count(*)::int as total
+      from write_request_ledger
+      where actor_user_id = ${cashier.id}
+        and operation = 'createUser'
+        and client_request_id = ${userInput.clientRequestId}`;
+    assert.equal(ledgerRows.total, 0);
   } finally {
     await server.close();
   }

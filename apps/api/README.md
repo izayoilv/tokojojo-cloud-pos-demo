@@ -193,10 +193,13 @@ adds `0005_phase2_auth_offline`, store/receipt settings and auth nonces add
 `0007_credential_version_tokens`, stock request idempotency adds
 `0008_stock_request_idempotency`, stock metadata adds `0009_stock_metadata`,
 the sale replay fingerprint adds `0010_sale_replay_fingerprint`, sale return
-replay keys add `0011_typical_paper_doll`, and non-stock write request
-idempotency adds `0012_write_request_idempotency`. They are intended for a new
-database. A pre-merge dev database that applied the earlier incremental chain
-must be reset with the compose `down -v` flow before `pnpm db:migrate`.
+replay keys add `0011_typical_paper_doll`, non-stock write request idempotency
+adds `0012_write_request_idempotency`, and create idempotency keys for
+category/customer/product/supplier/user add `0013_create_idempotency`.
+Migration `0013` only replaces the ledger CHECK constraints and upgrades a
+database that already contains `0012` ledger rows in place; a pre-merge dev
+database that skipped the earlier incremental chain must still be reset with
+the compose `down -v` flow before `pnpm db:migrate`.
 
 Tests expect the migrations to be applied. To replay from scratch on the
 disposable local compose database:
@@ -616,10 +619,11 @@ outside the viewer's shift scope still returns the generic `CONFLICT` and does n
 disclose the sale. A sale with a client order key but no stored fingerprint is
 treated as a mismatch; there is no legacy compatibility or backfill.
 
-### Non-stock write replay keys
+### Non-stock and create write replay keys
 
-`createPurchase`, `addPurchasePayment`, and `createCashFlow` accept an optional
-`clientRequestId` UUID. Sale returns do not use this key: they use
+`createPurchase`, `addPurchasePayment`, `createCashFlow`, `createCategory`,
+`createCustomer`, `createProduct`, `createSupplier`, and `createUser` accept an
+optional `clientRequestId` UUID. Sale returns do not use this key: they use
 `clientReturnId`, which is store-wide per sale (`(sale_id, client_return_id)`).
 The non-stock key is scoped to the effective actor, the device when present,
 the operation, the request ID, and a canonical payload fingerprint stored in
@@ -636,6 +640,13 @@ principal or device with the same key creates a new record. Omitting
 `clientRequestId` preserves the previous non-replay-safe behavior exactly: the
 write is accepted every time. `createCashFlow` now reads the open shift and
 writes the cash flow in one transaction; the business behavior is unchanged.
+
+`createUser` never puts the password (plaintext or hash) into the payload
+fingerprint, so the ledger cannot be used to test password guesses offline.
+The fingerprint covers name, username, and role only. On replay, the server
+verifies the supplied password against the stored Argon2 `password_hash` using
+the user's recorded pepper version; a matching password returns the existing
+user, while a different password returns `CONFLICT` without changing the user.
 
 Ledger rows are deleted after 90 days (a constant, not an environment
 variable) by the daily cleanup job. After a row is purged, the same key is

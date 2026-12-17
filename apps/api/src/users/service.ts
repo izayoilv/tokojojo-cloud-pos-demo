@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { getPepper, hashPassword } from "../auth/passwords.ts";
+import { getPepper, hashPassword, verifyPassword } from "../auth/passwords.ts";
 import {
   canManageUser,
   hasPermission,
@@ -224,7 +224,6 @@ export async function createUser(
     name,
     username,
     role: input.role,
-    password: input.password,
   });
 
   const client = await getSqlClient();
@@ -255,7 +254,27 @@ export async function createUser(
             fingerprint,
             write,
           )
-        : await client.begin(write);
+        : { ...(await client.begin(write)), replay: false as const };
+    if (outcome.replay) {
+      const existing = await findUserById(outcome.resultId);
+      let validPassword = false;
+      if (existing) {
+        try {
+          const pepper = getPepper(
+            context.auth.peppers,
+            existing.passwordPepperVersion,
+          );
+          validPassword = await context.auth.argon2.run(() =>
+            verifyPassword(existing.passwordHash, input.password, pepper),
+          );
+        } catch {
+          validPassword = false;
+        }
+      }
+      if (!validPassword) {
+        throw conflict("clientRequestId sudah dipakai dengan data berbeda.");
+      }
+    }
     const created = await getUser(outcome.resultId);
     if (!created) throw notFound("Pengguna tidak ditemukan.");
     return created;
