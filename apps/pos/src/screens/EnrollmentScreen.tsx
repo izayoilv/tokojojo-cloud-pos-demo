@@ -85,6 +85,7 @@ export function EnrollmentScreen() {
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
+    if (busy() || resetBusy()) return;
     setFormError(null);
 
     if (!adminUsername().trim() || !adminPassword()) {
@@ -127,6 +128,7 @@ export function EnrollmentScreen() {
   };
 
   const closeResetConfirm = () => {
+    if (resetBusy()) return;
     setResetError(null);
     setResetConfirmOpen(false);
   };
@@ -325,7 +327,7 @@ export function EnrollmentScreen() {
                 variant="primary"
                 size="lg"
                 type="submit"
-                disabled={busy()}
+                disabled={busy() || resetBusy()}
                 full
               >
                 {busy() ? "Mendaftarkan…" : "Daftarkan perangkat"}

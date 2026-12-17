@@ -491,6 +491,78 @@ describe("enroll versus reset concurrency", () => {
   });
 });
 
+describe("reset in flight", () => {
+  it("keeps the reset dialog open, blocks enrollment, then allows enrollment after reset", async () => {
+    const ipc = createFakeIpc();
+    let resetDone = false;
+    let resolveReset: (() => void) | undefined;
+    ipc.setHandler("bootstrap", () => enrollmentBootstrap(!resetDone));
+    ipc.setHandler("enroll", () => ({
+      deviceId: "device-1",
+      deviceStatus: "PENDING",
+    }));
+    ipc.setHandler("reset_local_enrollment", () => {
+      return new Promise((resolve) => {
+        resolveReset = () => {
+          resetDone = true;
+          resolve("/data/quarantine/enrollment-reset-20261217T000000000Z");
+        };
+      });
+    });
+
+    const { root, store } = mount(ipc);
+    await vi.waitFor(() => expect(store.state.screen()).toBe("ENROLLMENT"));
+    fillEnrollment(root, "1234");
+
+    click(findButton(root, "Reset local enrollment")!);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Reset local enrollment?"),
+    );
+    const confirm = document.body.querySelector<HTMLButtonElement>(
+      '[data-action="confirm-reset-local-enrollment"]',
+    );
+    expect(confirm).not.toBeNull();
+    click(confirm!);
+    await vi.waitFor(() =>
+      expect(
+        ipc.calls.some((call) => call.command === "reset_local_enrollment"),
+      ).toBe(true),
+    );
+
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.hasAttribute("data-expanded")).toBe(true);
+    const close = dialog?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Tutup"]',
+    );
+    expect(close).toBeDefined();
+    click(close!);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(dialog?.hasAttribute("data-expanded")).toBe(true);
+    expect(dialog?.hasAttribute("data-closed")).toBe(false);
+
+    const submit = findButton(root, "Daftarkan perangkat")!;
+    expect(submit.disabled).toBe(true);
+    root
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ipc.calls.some((call) => call.command === "enroll")).toBe(false);
+
+    resolveReset?.();
+    await vi.waitFor(() =>
+      expect(store.state.enrollmentResetAvailable()).toBe(false),
+    );
+    await vi.waitFor(() => expect(submit.disabled).toBe(false));
+    click(submit);
+    await vi.waitFor(() =>
+      expect(ipc.calls.some((call) => call.command === "enroll")).toBe(true),
+    );
+    expect(ipc.calls.find((call) => call.command === "enroll")?.args).toEqual(
+      expect.objectContaining({ pin: "1234" }),
+    );
+  });
+});
+
 describe("PIN unlock", () => {
   it("accepts a 4-digit PIN and enters the shift flow", async () => {
     const ipc = createFakeIpc();
