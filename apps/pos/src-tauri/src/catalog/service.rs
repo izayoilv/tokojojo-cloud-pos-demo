@@ -342,6 +342,7 @@ pub async fn create_customer(
             create_customer_operation::Variables {
                 input: create_customer_operation::CustomerInput {
                     address: input.address,
+                    client_request_id: None,
                     name,
                     notes: input.notes,
                     phone: input.phone,

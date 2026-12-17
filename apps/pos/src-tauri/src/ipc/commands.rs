@@ -2840,7 +2840,14 @@ mod tests {
             .map(String::as_str)
             .collect();
         fields.sort_unstable();
-        assert_eq!(fields, ["address", "name", "notes", "phone"]);
+        assert_eq!(
+            fields,
+            ["address", "clientRequestId", "name", "notes", "phone"]
+        );
+        assert!(
+            body.pointer("/variables/input/clientRequestId")
+                .is_some_and(Value::is_null)
+        );
 
         fixture.shutdown().await;
     }
