@@ -360,7 +360,17 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y podman
           fi
-          if ! command -v podman-compose >/dev/null 2>&1 || ! podman-compose --version 2>&1 | grep -q '1\.6\.0'; then
+          need_compose=false
+          if command -v podman-compose >/dev/null 2>&1; then
+            compose_version="$(podman-compose --version 2>&1 || true)"
+          else
+            compose_version=""
+          fi
+          case "$compose_version" in
+            *1.6.0*) ;;
+            *) need_compose=true ;;
+          esac
+          if [ "$need_compose" = true ]; then
             if ! python3 -m venv /tmp/podman-compose-venv; then
               sudo apt-get update
               sudo apt-get install -y python3-venv
@@ -434,8 +444,14 @@ jobs:
         run: |
           short="${GITHUB_SHA::7}"
           {
-            echo "api=ghcr.io/izayoilv/tokojojo-pos-demo-api:latest,ghcr.io/izayoilv/tokojojo-pos-demo-api:sha-${short}"
-            echo "web=ghcr.io/izayoilv/tokojojo-pos-demo-web:latest,ghcr.io/izayoilv/tokojojo-pos-demo-web:sha-${short}"
+            echo "api<<EOF"
+            echo "ghcr.io/izayoilv/tokojojo-pos-demo-api:latest"
+            echo "ghcr.io/izayoilv/tokojojo-pos-demo-api:sha-${short}"
+            echo "EOF"
+            echo "web<<EOF"
+            echo "ghcr.io/izayoilv/tokojojo-pos-demo-web:latest"
+            echo "ghcr.io/izayoilv/tokojojo-pos-demo-web:sha-${short}"
+            echo "EOF"
           } >> "$GITHUB_OUTPUT"
       - name: Build and push API image
         uses: docker/build-push-action@v7.4.0
@@ -506,6 +522,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/android-signing"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/android-signing/release.jks"
+          chmod 600 "$RUNNER_TEMP/android-signing/release.jks"
       - name: Assemble signed release APK
         if: steps.signing.outputs.configured == 'true'
         working-directory: apps/android
@@ -538,9 +555,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            prerelease=""
-            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $prerelease
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease \
+                || gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1
+            else
+              gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+                || gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1
+            fi
           fi
           gh release upload "$GITHUB_REF_NAME" tokojojo-android-*.apk --clobber
 
@@ -592,9 +613,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            prerelease=""
-            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $prerelease
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease \
+                || gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1
+            else
+              gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+                || gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1
+            fi
           fi
           gh release upload "$GITHUB_REF_NAME" \
             apps/pos/src-tauri/target/release/bundle/deb/*.deb \
