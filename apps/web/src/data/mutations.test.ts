@@ -187,8 +187,8 @@ describe("central invalidation map", () => {
     }
   });
 
-  it("documents that purchase and cash replay keys are not available yet", () => {
-    expect(KEYS_AVAILABLE).toBe(false);
+  it("documents that purchase and cash replay keys are available", () => {
+    expect(KEYS_AVAILABLE).toBe(true);
   });
 });
 

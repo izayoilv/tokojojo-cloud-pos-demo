@@ -124,6 +124,21 @@ async function recheckSession(): Promise<void> {
   }
 }
 
+function notifySessionExpired(error: unknown, options: SendOptions): void {
+  if (
+    options.notifySessionExpired === false ||
+    !isSessionError(error) ||
+    !sessionExpiredHandler
+  ) {
+    return;
+  }
+  try {
+    sessionExpiredHandler(error.code);
+  } catch {
+    // A UI handler failure must not replace the transport error.
+  }
+}
+
 async function mapRequestError(
   error: unknown,
   kind: OperationKind,
@@ -170,7 +185,9 @@ async function send<T>(
   if (kind === "mutation" && options.csrf !== "skip") {
     const csrf = readCsrfToken();
     if (!csrf) {
-      throw new AppError("UNAUTHENTICATED");
+      const error = new AppError("UNAUTHENTICATED");
+      notifySessionExpired(error, options);
+      throw error;
     }
     requestHeaders[CSRF_HEADER] = csrf;
   }
@@ -183,18 +200,14 @@ async function send<T>(
       signal: options.signal,
     });
   } catch (error) {
-    const mapped = await mapRequestError(error, kind, options);
-    if (
-      options.notifySessionExpired !== false &&
-      isSessionError(mapped) &&
-      sessionExpiredHandler
-    ) {
-      try {
-        sessionExpiredHandler(mapped.code);
-      } catch {
-        // A UI handler failure must not replace the transport error.
-      }
+    let mapped: Error;
+    try {
+      mapped = await mapRequestError(error, kind, options);
+    } catch (recheckError) {
+      notifySessionExpired(recheckError, options);
+      throw recheckError;
     }
+    notifySessionExpired(mapped, options);
     throw mapped;
   }
 }

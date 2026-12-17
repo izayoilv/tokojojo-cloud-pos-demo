@@ -17,13 +17,11 @@ import { queryKeys } from "./queryKeys";
 import type { PaymentMethod } from "./types";
 
 /**
- * W3 is wired against the schema on this branch. The API schema accepts
- * optional clientRequestId for non-stock writes since PR #61 merged, but the
- * three affected purchase/cash writes are still deliberately sent without a
- * replay key and are tracked for W3b. Sale returns use the separate
- * `clientReturnId` field.
+ * The API schema accepts optional clientRequestId for non-stock writes since
+ * PR #61 merged. All keyed web writes share the persisted keyed-intent map;
+ * sale returns use the separate `clientReturnId` field.
  */
-export const KEYS_AVAILABLE = false;
+export const KEYS_AVAILABLE = true;
 
 export type MutationName =
   | "createProduct"
@@ -523,27 +521,74 @@ export function clearReturnIntents(userId: string | null | undefined): void {
 
 const keyedIntents = new Map<string, string>();
 const keyedIntentResetters = new Set<() => void>();
+const KEYED_INTENTS_STORAGE_KEY = "tokojojo:keyed-intents";
+
+function readStoredKeyedIntents(): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!storageAvailable()) return result;
+  try {
+    const raw = sessionStorage.getItem(KEYED_INTENTS_STORAGE_KEY);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return result;
+    }
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string") result.set(key, value);
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
+
+function writeStoredKeyedIntents(intents: Map<string, string>): void {
+  if (!storageAvailable()) return;
+  try {
+    if (intents.size === 0) {
+      sessionStorage.removeItem(KEYED_INTENTS_STORAGE_KEY);
+      return;
+    }
+    sessionStorage.setItem(
+      KEYED_INTENTS_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(intents)),
+    );
+  } catch {
+    // Storage can be unavailable (quota/privacy mode); memory still works.
+  }
+}
 
 /**
  * One UUID per user intent. The canonical payload is the key, so an identical
- * retry reuses the id while an edited payload gets a new id. The map lives only
- * in memory and is never persisted.
+ * retry or reload reuses the id while an edited payload gets a new id. The map
+ * is mirrored in sessionStorage and cleared on success/logout/expiry.
  */
 export function keyedClientRequestId(
   operation: string,
   payload: unknown,
 ): string {
   const key = `${operation}:${canonicalJson(payload)}`;
-  const existing = keyedIntents.get(key);
-  if (existing) return existing;
+  const inMemory = keyedIntents.get(key);
+  if (inMemory) return inMemory;
+  const stored = readStoredKeyedIntents().get(key);
+  if (stored) {
+    keyedIntents.set(key, stored);
+    return stored;
+  }
 
   const id = crypto.randomUUID();
   keyedIntents.set(key, id);
+  const storedIntents = readStoredKeyedIntents();
+  storedIntents.set(key, id);
+  writeStoredKeyedIntents(storedIntents);
   return id;
 }
 
 export function releaseKeyedIntent(operation: string, payload: unknown): void {
-  keyedIntents.delete(`${operation}:${canonicalJson(payload)}`);
+  const key = `${operation}:${canonicalJson(payload)}`;
+  keyedIntents.delete(key);
+  const stored = readStoredKeyedIntents();
+  if (stored.delete(key)) writeStoredKeyedIntents(stored);
 }
 
 /** Register in-memory intent state that must also clear on logout/expiry. */
@@ -558,6 +603,7 @@ export function resetKeyedIntents(): void {
   keyedIntents.clear();
   if (storageAvailable()) {
     try {
+      sessionStorage.removeItem(KEYED_INTENTS_STORAGE_KEY);
       const keys: string[] = [];
       for (let index = 0; index < sessionStorage.length; index += 1) {
         const key = sessionStorage.key(index);

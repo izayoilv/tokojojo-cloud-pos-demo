@@ -105,7 +105,7 @@ function mount() {
     ),
     root,
   );
-  return root;
+  return { root, queryClient };
 }
 
 function checkboxByLabel(root: HTMLElement, label: string) {
@@ -134,7 +134,7 @@ describe("product archive and restore failures", () => {
       if (id === "prd-2") throw new Error("gagal arsip");
       return null;
     });
-    const root = mount();
+    const { root } = mount();
     await wait(100);
     expect(mocks.listProducts).toHaveBeenCalledTimes(1);
 
@@ -166,7 +166,7 @@ describe("product archive and restore failures", () => {
       product("prd-1", "Beras Satu", false),
     ]);
     mocks.setProductActive.mockRejectedValue(new Error("gagal pulih"));
-    const root = mount();
+    const { root } = mount();
     await wait(100);
 
     changeCheckbox(checkboxByLabel(root, "Tampilkan arsip")!, true);
@@ -181,5 +181,60 @@ describe("product archive and restore failures", () => {
     expect(mocks.setProductActive).toHaveBeenCalledWith("prd-1", true);
     expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(document.body.textContent).toContain("Gagal memulihkan produk");
+  });
+
+  it("ignores a double click on batch archive", async () => {
+    mocks.listProducts.mockResolvedValue([
+      product("prd-1", "Beras Satu"),
+      product("prd-2", "Beras Dua"),
+    ]);
+    let resolveActive: (() => void) | undefined;
+    mocks.setProductActive.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveActive = resolve;
+        }),
+    );
+    const { root } = mount();
+    await wait(100);
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Satu")!, true);
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Dua")!, true);
+    await wait(40);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Arsipkan",
+      )!,
+    );
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = [...dialog!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Arsipkan",
+    )!;
+    click(confirm);
+    click(confirm);
+    await wait(40);
+    expect(mocks.setProductActive).toHaveBeenCalledTimes(2);
+    resolveActive?.();
+    await wait(60);
+  });
+
+  it("clears stale ids from the selection after products refresh", async () => {
+    mocks.listProducts.mockResolvedValueOnce([
+      product("prd-1", "Beras Satu"),
+      product("prd-2", "Beras Dua"),
+    ]);
+    mocks.listProducts.mockResolvedValue([product("prd-1", "Beras Satu")]);
+    const { root, queryClient } = mount();
+    await wait(100);
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Satu")!, true);
+    changeCheckbox(checkboxByLabel(root, "Pilih Beras Dua")!, true);
+    await wait(40);
+    expect(root.textContent).toContain("2 produk dipilih");
+
+    await queryClient.refetchQueries();
+    await wait(100);
+
+    expect(root.textContent).toContain("1 produk dipilih");
+    expect(root.textContent).not.toContain("2 produk dipilih");
   });
 });

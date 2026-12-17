@@ -16,6 +16,8 @@ import { repository } from "../data/repository";
 import {
   graphqlData,
   graphqlFailure,
+  resetCsrfCookie,
+  setCsrfCookie,
   stubFetch,
   type StubRequest,
 } from "../test/fetchStub";
@@ -122,6 +124,78 @@ describe("global auth failure handler", () => {
       expect(window.location.pathname).toBe("/login");
       expect(auth?.notice()).toBe(APP_ERROR_MESSAGES.UNAUTHENTICATED);
     } finally {
+      stub.restore();
+    }
+  });
+
+  it("clears the cache and redirects when a mutation has no CSRF cookie", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const stub = stubFetch((request: StubRequest) => {
+      if (request.body?.operationName === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      throw new Error(`unexpected ${request.body?.operationName}`);
+    });
+
+    try {
+      setCsrfCookie("csrf-one");
+      const queryClient = await mount();
+      setCsrfCookie(null);
+      queryClient.setQueryData(["stale"], { value: 1 });
+      window.history.replaceState(null, "", "/produk");
+
+      await expect(
+        repository.setProductActive("prd-1", true),
+      ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+      expect(stub.calls.map((call) => call.body?.operationName)).toEqual([
+        "Me",
+      ]);
+      expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+      expect(window.location.pathname).toBe("/login");
+      expect(auth?.notice()).toBe(APP_ERROR_MESSAGES.UNAUTHENTICATED);
+    } finally {
+      resetCsrfCookie();
+      stub.restore();
+    }
+  });
+
+  it("clears the cache once when the FORBIDDEN recheck is unauthenticated", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    let meCalls = 0;
+    const stub = stubFetch((request: StubRequest) => {
+      if (request.body?.operationName === "Me") {
+        meCalls += 1;
+        return meCalls === 1
+          ? graphqlData({ me: apiUser })
+          : graphqlFailure("UNAUTHENTICATED");
+      }
+      if (request.body?.operationName === "WebSetProductActive") {
+        return graphqlFailure("FORBIDDEN");
+      }
+      throw new Error(`unexpected ${request.body?.operationName}`);
+    });
+
+    try {
+      setCsrfCookie("csrf-one");
+      const queryClient = await mount();
+      queryClient.setQueryData(["stale"], { value: 1 });
+      window.history.replaceState(null, "", "/produk");
+
+      await expect(
+        repository.setProductActive("prd-1", true),
+      ).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+
+      expect(stub.calls.map((call) => call.body?.operationName)).toEqual([
+        "Me",
+        "WebSetProductActive",
+        "Me",
+      ]);
+      expect(queryClient.getQueryData(["stale"])).toBeUndefined();
+      expect(window.location.pathname).toBe("/login");
+      expect(auth?.notice()).toBe(APP_ERROR_MESSAGES.UNAUTHENTICATED);
+    } finally {
+      resetCsrfCookie();
       stub.restore();
     }
   });

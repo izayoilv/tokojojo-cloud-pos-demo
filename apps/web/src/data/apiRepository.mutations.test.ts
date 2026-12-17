@@ -656,31 +656,181 @@ describe("non-keyed creates", () => {
     expect(Object.keys(api)).not.toContain("mock");
   });
 
-  it("does not send clientRequestId on writes without replay keys", async () => {
+  it("keys createCashFlow retries and releases the key after success", async () => {
+    let attempts = 0;
     stub = stubFetch((request) => {
       if (operation(request) === "WebCreateCashFlow") {
-        return graphqlData({ createCashFlow: cashFlowNode });
+        attempts += 1;
+        return attempts === 1
+          ? jsonResponse({ message: "boom" }, 503)
+          : graphqlData({ createCashFlow: cashFlowNode });
       }
       throw new Error(`unexpected ${operation(request)}`);
     });
     const api = repository();
-
-    await api.createCashFlow({
+    const input = {
       time: "2026-12-08T00:00:00Z",
-      type: "IN",
+      type: "IN" as const,
       category: "Lainnya",
-      method: "TUNAI",
+      method: "TUNAI" as const,
       amount: 25000,
       reference: "manual",
-    });
+    };
 
-    for (const call of stub.calls) {
-      expect(call.body?.variables?.input).not.toHaveProperty("clientRequestId");
-    }
-    const cashInput = stub.calls.find(
-      (call) => operation(call) === "WebCreateCashFlow",
-    )?.body?.variables?.input as Record<string, unknown>;
-    expect(cashInput.amount).toBe("25000.00");
+    await expect(api.createCashFlow(input)).rejects.toMatchObject({
+      name: "MutationOutcomeUnknown",
+    });
+    await api.createCashFlow(input);
+    await api.createCashFlow(input);
+
+    const inputs = stub.calls
+      .filter((call) => operation(call) === "WebCreateCashFlow")
+      .map(
+        (call) =>
+          call.body?.variables?.input as {
+            clientRequestId?: string;
+            amount: string;
+          },
+      );
+    expect(inputs[0]?.clientRequestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(inputs[1]?.clientRequestId).toBe(inputs[0]?.clientRequestId);
+    expect(inputs[2]?.clientRequestId).not.toBe(inputs[0]?.clientRequestId);
+    expect(inputs[0]?.amount).toBe("25000.00");
+  });
+
+  it("keys createPurchase retries and releases the key after success", async () => {
+    const purchaseNode = {
+      id: "pur-1",
+      purchaseNo: "PO-1",
+      supplierId: "sup-1",
+      supplierName: "PT Sumber",
+      supplierInvoiceNo: "INV-1",
+      dueDate: "2026-12-20",
+      receivedAt: "2026-12-08T00:00:00Z",
+      createdAt: "2026-12-08T00:00:00Z",
+      status: "OPEN",
+      paymentStatus: "UNPAID",
+      totalAmount: "100000.00",
+      paid: "0.00",
+      outstanding: "100000.00",
+      items: [],
+    };
+    let attempts = 0;
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebSuppliers":
+          return graphqlData({
+            suppliers: { pageInfo: emptyPage, items: [supplierNode] },
+          });
+        case "WebCreatePurchase":
+          attempts += 1;
+          return attempts === 1
+            ? jsonResponse({ message: "boom" }, 503)
+            : graphqlData({ createPurchase: purchaseNode });
+        case "WebPurchases":
+          return graphqlData({
+            purchases: { pageInfo: emptyPage, items: [] },
+          });
+        case "WebPayables":
+          return graphqlData({ payables: { pageInfo: emptyPage, items: [] } });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+    const input = {
+      supplierName: "PT Sumber",
+      invoice: "INV-1",
+      due: "2026-12-20",
+      items: [
+        {
+          productId: "prd-1",
+          productName: "Beras",
+          productUnitId: "unit-1",
+          unitName: "Kilogram",
+          quantity: 2,
+          unitCost: 50000,
+        },
+      ],
+    };
+
+    await expect(api.createPurchase(input)).rejects.toMatchObject({
+      name: "MutationOutcomeUnknown",
+    });
+    await api.createPurchase(input);
+    await api.createPurchase(input);
+
+    const ids = stub.calls
+      .filter((call) => operation(call) === "WebCreatePurchase")
+      .map(
+        (call) =>
+          (call.body?.variables?.input as { clientRequestId?: string })
+            .clientRequestId,
+      );
+    expect(ids[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("keys addPurchasePayment retries and releases the key after success", async () => {
+    const purchaseNode = {
+      id: "pur-1",
+      purchaseNo: "PO-1",
+      supplierId: "sup-1",
+      supplierName: "PT Sumber",
+      supplierInvoiceNo: null,
+      dueDate: null,
+      receivedAt: "2026-12-08T00:00:00Z",
+      createdAt: "2026-12-08T00:00:00Z",
+      status: "OPEN",
+      paymentStatus: "PARTIAL",
+      totalAmount: "100000.00",
+      paid: "20000.00",
+      outstanding: "80000.00",
+      items: [],
+    };
+    let attempts = 0;
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebAddPurchasePayment":
+          attempts += 1;
+          return attempts === 1
+            ? jsonResponse({ message: "boom" }, 503)
+            : graphqlData({ addPurchasePayment: purchaseNode });
+        case "WebPurchases":
+          return graphqlData({
+            purchases: { pageInfo: emptyPage, items: [] },
+          });
+        case "WebPayables":
+          return graphqlData({ payables: { pageInfo: emptyPage, items: [] } });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+
+    await expect(
+      api.payPurchase("pur-1", 20000, "TUNAI"),
+    ).rejects.toMatchObject({ name: "MutationOutcomeUnknown" });
+    await api.payPurchase("pur-1", 20000, "TUNAI");
+    await api.payPurchase("pur-1", 20000, "TUNAI");
+
+    const ids = stub.calls
+      .filter((call) => operation(call) === "WebAddPurchasePayment")
+      .map(
+        (call) =>
+          (call.body?.variables?.input as { clientRequestId?: string })
+            .clientRequestId,
+      );
+    expect(ids[0]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
   });
 
   it("maps the three manual cash-flow categories and keeps the reference in notes", async () => {

@@ -914,17 +914,21 @@ export function createApiRepository(): Repository {
         throw new Error("Satuan setiap barang wajib dipilih.");
       }
 
-      const payload: CreatePurchaseInput = {
+      const basePayload = {
         supplierId,
         supplierInvoiceNo: optionalText(input.invoice),
         dueDate: optionalText(input.due),
         items,
       };
+      const requestPayload: CreatePurchaseInput = {
+        ...basePayload,
+        clientRequestId: keyedClientRequestId("createPurchase", basePayload),
+      };
 
       const data = await runMutationWithRefresh(
         () =>
           requestGraphQL<WebCreatePurchaseMutation>(WebCreatePurchaseDocument, {
-            input: payload,
+            input: requestPayload,
           }),
         [
           () =>
@@ -939,6 +943,7 @@ export function createApiRepository(): Repository {
             }),
         ],
       );
+      releaseKeyedIntent("createPurchase", basePayload);
       return mapPurchase(data.createPurchase);
     },
 
@@ -947,10 +952,17 @@ export function createApiRepository(): Repository {
       amount: number,
       method: PaymentMethod,
     ): Promise<Purchase> {
-      const input: AddPurchasePaymentInput = {
+      const basePayload = {
         purchaseId: id,
         amount: moneyString(amount) ?? "0.00",
         paymentMethod: apiPaymentMethod(method),
+      };
+      const input: AddPurchasePaymentInput = {
+        ...basePayload,
+        clientRequestId: keyedClientRequestId(
+          "addPurchasePayment",
+          basePayload,
+        ),
       };
       const data = await runMutationWithRefresh(
         () =>
@@ -971,6 +983,7 @@ export function createApiRepository(): Repository {
             }),
         ],
       );
+      releaseKeyedIntent("addPurchasePayment", basePayload);
       return mapPurchase(data.addPurchasePayment);
     },
 
@@ -1169,12 +1182,16 @@ export function createApiRepository(): Repository {
               : (() => {
                   throw new Error("Kategori kas manual tidak didukung.");
                 })();
-      const payload: CreateCashFlowInput = {
+      const basePayload = {
         type: input.type === "IN" ? CashFlowType.In : CashFlowType.Out,
         category,
         paymentMethod: apiPaymentMethod(input.method),
         amount: moneyString(input.amount) ?? "0.00",
         notes: optionalText(input.reference),
+      };
+      const payload: CreateCashFlowInput = {
+        ...basePayload,
+        clientRequestId: keyedClientRequestId("createCashFlow", basePayload),
       };
 
       const data = await runMutationWithRefresh(
@@ -1190,6 +1207,7 @@ export function createApiRepository(): Repository {
             }),
         ],
       );
+      releaseKeyedIntent("createCashFlow", basePayload);
       return mapCashFlow(data.createCashFlow);
     },
 

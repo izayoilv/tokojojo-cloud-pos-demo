@@ -99,6 +99,18 @@ export function ProductFormModal(props: {
         ],
   );
 
+  const reloadPersistedProduct = async (id: string) => {
+    try {
+      const products = await repository.listProducts();
+      const persisted = products.find((product) => product.id === id);
+      if (persisted?.units?.length) {
+        setProductUnits(persisted.units.map((unit) => ({ ...unit })));
+      }
+    } catch {
+      // Keep the current form state; the original partial-save error is shown.
+    }
+  };
+
   const update = (key: keyof FormState, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: "" }));
@@ -191,7 +203,10 @@ export function ProductFormModal(props: {
       props.onClose();
     } catch (caught) {
       const savedId = partialSaveId(caught);
-      if (savedId) setPersistedId(savedId);
+      if (savedId) {
+        setPersistedId(savedId);
+        await reloadPersistedProduct(savedId);
+      }
       if (isUnknownOutcome(caught) || savedId) props.onSaved();
       toast.notify(
         caught instanceof Error ? caught.message : "Produk gagal disimpan.",

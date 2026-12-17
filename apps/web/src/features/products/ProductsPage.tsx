@@ -73,6 +73,7 @@ export function ProductsPage() {
   const [page, setPage] = createSignal(1);
   const [showArchived, setShowArchived] = createSignal(false);
   const [archiveConfirm, setArchiveConfirm] = createSignal(false);
+  const [archiving, setArchiving] = createSignal(false);
   const [selected, setSelected] = createSignal<string[]>([]);
   const [editing, setEditing] = createSignal<{
     product: Product | null;
@@ -140,6 +141,18 @@ export function ProductsPage() {
     });
   });
 
+  createEffect(() => {
+    const activeIds = new Set(
+      products()
+        .filter((product) => product.active)
+        .map((product) => product.id),
+    );
+    setSelected((current) => {
+      const next = current.filter((id) => activeIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  });
+
   const pageSize = 8;
   const paged = createMemo(() =>
     filtered().slice((page() - 1) * pageSize, page() * pageSize),
@@ -182,32 +195,50 @@ export function ProductsPage() {
   };
 
   const archiveSelected = async () => {
-    const ids = selected();
-    if (ids.length === 0) return;
-    const results = await Promise.allSettled(
-      ids.map((id) => repository.setProductActive(id, false)),
+    if (archiving()) return;
+    const activeIds = new Set(
+      products()
+        .filter((product) => product.active)
+        .map((product) => product.id),
     );
-    const failedIds = ids.filter(
-      (_, index) => results[index]?.status === "rejected",
-    );
-    const succeeded = ids.length - failedIds.length;
-    await invalidateMutation(queryClient, auth.user()?.id, "setProductActive");
-    setArchiveConfirm(false);
-    if (failedIds.length === 0) {
-      setSelected([]);
-      toast.notify("Produk terpilih diarsipkan.", "warning");
+    const ids = selected().filter((id) => activeIds.has(id));
+    if (ids.length === 0) {
+      setArchiveConfirm(false);
       return;
     }
-    const failedNames = products()
-      .filter((product) => failedIds.includes(product.id))
-      .map((product) => product.name);
-    setSelected(failedIds);
-    toast.notify(
-      succeeded > 0
-        ? `${succeeded} produk diarsipkan; ${failedIds.length} gagal: ${failedNames.join(", ") || `${failedIds.length} produk`}.`
-        : `Gagal mengarsipkan ${failedIds.length} produk: ${failedNames.join(", ") || `${failedIds.length} produk`}.`,
-      succeeded > 0 ? "warning" : "danger",
-    );
+    setArchiving(true);
+    try {
+      const results = await Promise.allSettled(
+        ids.map((id) => repository.setProductActive(id, false)),
+      );
+      const failedIds = ids.filter(
+        (_, index) => results[index]?.status === "rejected",
+      );
+      const succeeded = ids.length - failedIds.length;
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        "setProductActive",
+      );
+      setArchiveConfirm(false);
+      if (failedIds.length === 0) {
+        setSelected([]);
+        toast.notify("Produk terpilih diarsipkan.", "warning");
+        return;
+      }
+      const failedNames = products()
+        .filter((product) => failedIds.includes(product.id))
+        .map((product) => product.name);
+      setSelected(failedIds);
+      toast.notify(
+        succeeded > 0
+          ? `${succeeded} produk diarsipkan; ${failedIds.length} gagal: ${failedNames.join(", ") || `${failedIds.length} produk`}.`
+          : `Gagal mengarsipkan ${failedIds.length} produk: ${failedNames.join(", ") || `${failedIds.length} produk`}.`,
+        succeeded > 0 ? "warning" : "danger",
+      );
+    } finally {
+      setArchiving(false);
+    }
   };
 
   const restoreProduct = async (id: string) => {
@@ -350,6 +381,7 @@ export function ProductsPage() {
                 size="sm"
                 variant="soft-danger"
                 class="ml-auto"
+                disabled={archiving()}
                 onClick={() => setArchiveConfirm(true)}
               >
                 Arsipkan
@@ -531,6 +563,8 @@ export function ProductsPage() {
             <Button onClick={() => setArchiveConfirm(false)}>Batal</Button>
             <Button
               variant="soft-danger"
+              loading={archiving()}
+              disabled={archiving()}
               onClick={() => void archiveSelected()}
             >
               Arsipkan

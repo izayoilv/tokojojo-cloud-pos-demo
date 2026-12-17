@@ -121,7 +121,7 @@ export function UsersPage() {
       toast.notify("Nama dan username wajib diisi.", "danger");
       return;
     }
-    if (!editing() && !mockMode && !newPassword()) {
+    if (!isEditMode() && !mockMode && !newPassword()) {
       toast.notify("Password awal wajib diisi.", "danger");
       return;
     }
@@ -168,7 +168,7 @@ export function UsersPage() {
     await invalidateMutation(
       queryClient,
       auth.user()?.id,
-      editing() ? "updateUser" : "createUser",
+      isEditMode() ? "updateUser" : "createUser",
     );
     setNewPassword("");
     setCreatedUserId("");

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   graphqlData,
@@ -16,6 +16,7 @@ import {
   requestLogin,
   requestLogout,
   requestMe,
+  setSessionExpiredHandler,
 } from "./client";
 import { AppError, NetworkError, RequestRejected, ServerError } from "./errors";
 
@@ -174,6 +175,49 @@ describe("GraphQL error mapping", () => {
     );
 
     await expect(requestMe()).rejects.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe("session-expired transport notifications", () => {
+  it("notifies once when a mutation is attempted without a CSRF cookie", async () => {
+    const handler = vi.fn();
+    const clear = setSessionExpiredHandler(handler);
+    try {
+      setCsrfCookie(null);
+      stub = stubFetch(respond);
+      await expect(requestLogout()).rejects.toMatchObject({
+        code: "UNAUTHENTICATED",
+      });
+      expect(stub.calls).toHaveLength(0);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledWith("UNAUTHENTICATED");
+    } finally {
+      clear();
+    }
+  });
+
+  it("notifies once when a FORBIDDEN recheck returns UNAUTHENTICATED", async () => {
+    const handler = vi.fn();
+    const clear = setSessionExpiredHandler(handler);
+    try {
+      setCsrfCookie("csrf-one");
+      stub = stubFetch((request) =>
+        request.body?.operationName === "Me"
+          ? graphqlFailure("UNAUTHENTICATED")
+          : graphqlFailure("FORBIDDEN"),
+      );
+      await expect(requestLogout()).rejects.toMatchObject({
+        code: "UNAUTHENTICATED",
+      });
+      expect(stub.calls.map((call) => call.body?.operationName)).toEqual([
+        "Logout",
+        "Me",
+      ]);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledWith("UNAUTHENTICATED");
+    } finally {
+      clear();
+    }
   });
 });
 

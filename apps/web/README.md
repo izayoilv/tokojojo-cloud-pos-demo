@@ -170,8 +170,9 @@ GraphQL.js, so an unknown field fails the test.
 
 - Login is the `login(input: { username, password })` mutation with
   `X-Client-Platform: WEB` on every request. The response sets the HttpOnly
-  session cookie and the readable CSRF cookie; no token is stored in
-  JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs.
+  session cookie and the readable CSRF cookie; no auth/access token is stored in
+  JavaScript, `localStorage`, `sessionStorage`, IndexedDB, URLs, or logs. Only
+  non-secret idempotency-intent UUIDs are kept in `sessionStorage`.
 - `readCsrfToken()` reads `__Host-tokojojo_csrf` fresh for every mutation. No
   other code path reads `document.cookie`. A mutation with no CSRF cookie is not
   sent and follows the lost-session path. Logout with no cookie clears local
@@ -288,27 +289,30 @@ in `src/data/mutations.ts`:
 ## Mutations, replay, and unknown outcomes
 
 - Keyed stock writes (`createTransfer`, `createOpname`) send one
-  `clientRequestId` per canonical payload. An identical retry reuses the id; an
-  edited payload gets a new id. The key is released after a successful write
-  (for `createOpname`, only after submit succeeds), is kept after an
-  error/unknown outcome so a retry can replay, and is cleared on logout or
-  session expiry. `completeTransfer` and `cancelTransfer` are
+  `clientRequestId` per canonical payload. An identical retry or reload reuses
+  the id; an edited payload gets a new id. The key is released after a
+  successful write (for `createOpname`, only after submit succeeds), is kept
+  after an error/unknown outcome so a retry can replay, and is cleared on logout
+  or session expiry. `completeTransfer` and `cancelTransfer` are
   status-idempotent and carry no key. A `CONFLICT` means the key was reused with
   a different payload; the client does not retry by itself.
-- Sale returns send `clientReturnId` once per form intent, tracked in memory per
-  sale. An identical retry reuses the id even after the form is closed and
-  reopened; editing items, quantity, reason, or refund method after a failure
-  creates a new id. The id is cleared after success, on logout or session
-  expiry, and each sale keeps its own intent.
-- `createPurchase`, `addPurchasePayment`, and `createCashFlow` have no replay key
-  yet. The API accepts optional `clientRequestId` fields for these writes since
-  PR #61 merged, but the web client does not send them. A lost response is an
-  unknown outcome: the client refreshes the affected lists and asks the user to
-  inspect them before submitting again. Purchases move stock and average cost, so
-  a duplicate is never submitted automatically.
-- Other writes (product/customer/supplier/user/settings/device/session and sale
-  void) have no key. They never auto-retry; an unknown outcome refreshes the
-  owning lists before the user decides what to do.
+- Sale returns send `clientReturnId` once per form intent, persisted in
+  `sessionStorage` per user and sale across navigation and reload. An identical
+  retry reuses the id even after the form is closed and reopened; editing items,
+  quantity, reason, or refund method after a failure creates a new id. The id is
+  cleared after success, on logout or session expiry, and each sale keeps its own
+  intent.
+- `createPurchase`, `addPurchasePayment`, and `createCashFlow` also send
+  `clientRequestId` from the persisted keyed-intent store. An identical retry or
+  reload reuses the key; a changed payload gets a new key; the key is released
+  after success, kept after error/unknown outcomes, and cleared on logout or
+  session expiry. The server replays the same entity for the same key/payload
+  and returns `CONFLICT` for a changed payload on the same key.
+- Other writes (product/category/customer/supplier/user/settings/device/session
+  and sale void) have no key. They never auto-retry; an unknown outcome refreshes
+  the owning lists before the user decides what to do, and a lost create
+  response can still duplicate those records until an idempotency key is added
+  to their API inputs.
 - Network and 5xx mutation failures are reported as unknown outcomes. A
   `CONFLICT`/`NOT_FOUND` is a definite failure and asks for a reload.
 

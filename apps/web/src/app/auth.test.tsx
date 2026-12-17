@@ -401,6 +401,35 @@ describe("logout", () => {
     );
   });
 
+  it("handles an expired session during logout once without looping", async () => {
+    stub = stubFetch((request) => {
+      if (operation(request) === "Me") {
+        return graphqlData({ me: apiUser });
+      }
+      if (operation(request) === "Login") {
+        return graphqlData({ login: { user: apiUser } });
+      }
+      if (operation(request) === "Logout") {
+        return graphqlFailure("UNAUTHENTICATED");
+      }
+      throw new Error("unexpected operation");
+    });
+    setCsrfCookie("csrf-one");
+    mount();
+    await waitUntilReady();
+    await auth!.login("owner", fixtureInput);
+
+    const result = await auth!.logout();
+
+    expect(result).toEqual({ serverRevoked: false, superseded: true });
+    expect(auth!.user()).toBeNull();
+    expect(auth!.notice()).toBe("Sesi berakhir. Silakan masuk kembali.");
+    expect(
+      stub.calls.filter((request) => operation(request) === "Logout"),
+    ).toHaveLength(1);
+    expect(window.location.pathname).toBe("/login");
+  });
+
   it("resets keyed intents on logout", async () => {
     stub = stubFetch(() => graphqlFailure("UNAUTHENTICATED"));
     mount();
