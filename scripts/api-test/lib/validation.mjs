@@ -40,7 +40,11 @@ export function classifyNotFoundProductResult(result) {
 
 export function classifyUnitCostZeroResult(result) {
   const code = errorCode(result);
-  if (code === "VALIDATION_FAILED") {
+  if (
+    result?.status === 200 &&
+    code === "VALIDATION_FAILED" &&
+    /unitCost/i.test(errorMessage(result))
+  ) {
     return { outcome: "pass", detail: "unitCost 0 rejected" };
   }
 

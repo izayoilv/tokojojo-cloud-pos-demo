@@ -59,14 +59,7 @@ export function makeClient(baseUrl, fixedHeaders = {}) {
 
   async function gql(query, variables, options = {}) {
     const result = await request(query, variables, options);
-    if (result.body.errors) {
-      const err = new Error(
-        result.body.errors.map((e) => e.message).join("; "),
-      );
-      err.result = result;
-      throw err;
-    }
-    return result.body.data;
+    return expectGraphqlSuccess(result);
   }
 
   return { baseUrl, request, gql, headers: fixedHeaders };
@@ -141,6 +134,39 @@ export function operationList(schema) {
     for (const name of Object.keys(root.getFields())) out.push({ name, kind });
   }
   return out;
+}
+
+export function expectGraphqlSuccess(result, field) {
+  if (result?.status !== 200) {
+    const error = new Error(`expected HTTP 200, got ${result?.status}`);
+    error.result = result;
+    throw error;
+  }
+  if (result.body?.errors) {
+    const error = new Error(errorMessage(result));
+    error.result = result;
+    throw error;
+  }
+  const data = result.body?.data;
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    const error = new Error("GraphQL response data object missing");
+    error.result = result;
+    throw error;
+  }
+  if (field !== undefined) {
+    if (!Object.hasOwn(data, field)) {
+      const error = new Error(`GraphQL response missing field ${field}`);
+      error.result = result;
+      throw error;
+    }
+    if (data[field] === null || data[field] === undefined) {
+      const error = new Error(`GraphQL field ${field} returned null`);
+      error.result = result;
+      throw error;
+    }
+    return data[field];
+  }
+  return data;
 }
 
 export function errorCode(result) {

@@ -35,6 +35,39 @@ test("unitCost zero check fails when API accepts zero without error", () => {
   assert.match(outcome.detail, /service\.ts:392/);
 });
 
+test("unitCost zero check fails for non-200 VALIDATION_FAILED", () => {
+  const outcome = classifyUnitCostZeroResult({
+    status: 400,
+    body: {
+      errors: [
+        {
+          message: "unitCost harus rupiah bulat lebih dari 0.",
+          extensions: { code: "VALIDATION_FAILED" },
+        },
+      ],
+    },
+  });
+
+  assert.equal(outcome.outcome, "fail");
+});
+
+test("unitCost zero check fails for an unrelated VALIDATION_FAILED", () => {
+  const outcome = classifyUnitCostZeroResult({
+    status: 200,
+    body: {
+      errors: [
+        {
+          message: "qty harus lebih dari 0.",
+          extensions: { code: "VALIDATION_FAILED" },
+        },
+      ],
+    },
+  });
+
+  assert.equal(outcome.outcome, "fail");
+  assert.match(outcome.detail, /qty harus/);
+});
+
 test("unitCost zero check fails when the error has no code", () => {
   const outcome = classifyUnitCostZeroResult({
     status: 500,

@@ -1,4 +1,4 @@
-import { makeClient, errorCode } from "./graphql.mjs";
+import { errorCode, expectGraphqlSuccess, makeClient } from "./graphql.mjs";
 import { newKey, signedHeaders, webCookieHeaders } from "./native.mjs";
 
 export const WEB_PASSWORD = "tokojojo_dev";
@@ -24,14 +24,16 @@ export async function webLogin(baseUrl, username, password = WEB_PASSWORD) {
     }),
   });
   const body = await response.json();
-  if (body.errors)
-    throw new Error(`web login ${username}: ${JSON.stringify(body.errors)}`);
+  const login = expectGraphqlSuccess(
+    { status: response.status, body },
+    "login",
+  );
   const cookies = webCookieHeaders(response.headers.getSetCookie());
   const headers = { "x-client-platform": "WEB", ...cookies };
   return {
     ...makeClient(baseUrl, headers),
     username,
-    user: body.data.login.user,
+    user: login.user,
     headers,
     csrf: cookies["x-csrf-token"],
   };
@@ -54,13 +56,12 @@ export async function enrollAndroid(baseUrl, username, name) {
     },
     { headers: { "x-client-platform": "ANDROID" } },
   );
-  if (enroll.body.errors)
-    throw new Error(`enroll: ${JSON.stringify(enroll.body.errors)}`);
+  const enrolled = expectGraphqlSuccess(enroll, "enrollDevice");
   return {
     client,
     key,
-    device: enroll.body.data.enrollDevice.device,
-    user: enroll.body.data.enrollDevice.user,
+    device: enrolled.device,
+    user: enrolled.user,
   };
 }
 
@@ -92,9 +93,7 @@ export async function signedAndroidLogin(
     { input: { username, password: WEB_PASSWORD } },
     { headers },
   );
-  if (result.body.errors)
-    throw new Error(`android login: ${JSON.stringify(result.body.errors)}`);
-  const auth = result.body.data.login;
+  const auth = expectGraphqlSuccess(result, "login");
   return {
     ...client,
     headers: {
@@ -127,9 +126,7 @@ export async function signedRefresh(
     { input: { refreshToken } },
     { headers },
   );
-  if (result.body.errors)
-    throw new Error(`android refresh: ${JSON.stringify(result.body.errors)}`);
-  const auth = result.body.data.refresh;
+  const auth = expectGraphqlSuccess(result, "refresh");
   android.accessToken = auth.accessToken;
   android.refreshToken = auth.refreshToken;
   android.headers.authorization = `Bearer ${auth.accessToken}`;
@@ -158,10 +155,9 @@ export async function rotateAndroidKey(android) {
     },
     { headers: { ...headers, authorization: `Bearer ${android.accessToken}` } },
   );
-  if (result.body.errors)
-    throw new Error(`rotate: ${JSON.stringify(result.body.errors)}`);
+  const rotated = expectGraphqlSuccess(result, "rotateDeviceKey");
   android.key = next;
-  return result.body.data.rotateDeviceKey;
+  return rotated;
 }
 
 export async function webMe(client) {

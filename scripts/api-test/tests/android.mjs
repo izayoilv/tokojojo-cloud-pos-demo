@@ -1,4 +1,4 @@
-import { errorCode, errorMessage } from "../lib/graphql.mjs";
+import { errorCode, expectGraphqlSuccess } from "../lib/graphql.mjs";
 import {
   approveDevice,
   enrollAndroid,
@@ -17,6 +17,9 @@ export async function runAndroidFlow(ctx) {
     const start = Date.now();
     try {
       const value = await fn();
+      if (value === null || value === undefined) {
+        throw new Error("happy path returned no data");
+      }
       rec.pass(`op.${field}`, area, "happy path", start, "android");
       ctx.covered.add(field);
       return value;
@@ -91,9 +94,7 @@ export async function runAndroidFlow(ctx) {
       const result = await android.request(query, variables, {
         headers: android.headers,
       });
-      if (result.body.errors)
-        throw Object.assign(new Error(errorMessage(result)), { result });
-      return result.body.data;
+      return expectGraphqlSuccess(result, field);
     });
   }
 
@@ -163,9 +164,7 @@ export async function runAndroidFlow(ctx) {
       },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.receiveStock;
+    return expectGraphqlSuccess(result, "receiveStock");
   });
   await androidOp("adjustStock", async () => {
     const result = await android.request(
@@ -181,9 +180,7 @@ export async function runAndroidFlow(ctx) {
       },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.adjustStock;
+    return expectGraphqlSuccess(result, "adjustStock");
   });
 
   const transfer = await androidOp("createTransfer", async () => {
@@ -205,9 +202,7 @@ export async function runAndroidFlow(ctx) {
       },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.createTransfer;
+    return expectGraphqlSuccess(result, "createTransfer");
   });
   await androidOp("completeTransfer", async () => {
     const result = await android.request(
@@ -215,9 +210,7 @@ export async function runAndroidFlow(ctx) {
       { id: transfer.id },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.completeTransfer;
+    return expectGraphqlSuccess(result, "completeTransfer");
   });
   await read(
     "transfers",
@@ -246,9 +239,7 @@ export async function runAndroidFlow(ctx) {
       },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.createTransfer;
+    return expectGraphqlSuccess(result, "createTransfer");
   });
   await androidOp("cancelTransfer", async () => {
     const result = await android.request(
@@ -256,9 +247,7 @@ export async function runAndroidFlow(ctx) {
       { id: cancellable.id },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.cancelTransfer;
+    return expectGraphqlSuccess(result, "cancelTransfer");
   });
 
   const opname = await androidOp("createOpname", async () => {
@@ -273,9 +262,7 @@ export async function runAndroidFlow(ctx) {
       },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.createOpname;
+    return expectGraphqlSuccess(result, "createOpname");
   });
   await androidOp("submitOpname", async () => {
     const result = await android.request(
@@ -283,9 +270,7 @@ export async function runAndroidFlow(ctx) {
       { id: opname.id },
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.submitOpname;
+    return expectGraphqlSuccess(result, "submitOpname");
   });
   await read(
     "opnames",
@@ -300,18 +285,14 @@ export async function runAndroidFlow(ctx) {
       "query($deviceId:ID!){device(deviceId:$deviceId){id status platform}}",
       { deviceId: ctx.ids.androidDevice },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.device;
+    return expectGraphqlSuccess(result, "device");
   });
 
   await op("devices", async () => {
     const result = await owner.request(
       "query { devices(page:{page:1,pageSize:10}) { items { id status platform } } }",
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.devices;
+    return expectGraphqlSuccess(result, "devices");
   });
 
   await op("syncStatus", async () => {
@@ -320,9 +301,7 @@ export async function runAndroidFlow(ctx) {
       undefined,
       { headers: android.headers },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.syncStatus;
+    return expectGraphqlSuccess(result, "syncStatus");
   });
 
   await op("rotateDeviceKey", async () => {
@@ -340,9 +319,7 @@ export async function runAndroidFlow(ctx) {
     const result = await android.request("mutation { logout }", undefined, {
       headers: android.headers,
     });
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.logout;
+    return expectGraphqlSuccess(result, "logout");
   });
 
   await op("revokeDevice", async () => {
@@ -350,9 +327,7 @@ export async function runAndroidFlow(ctx) {
       "mutation($deviceId:ID!){revokeDevice(deviceId:$deviceId){id status}}",
       { deviceId: ctx.ids.androidDevice },
     );
-    if (result.body.errors)
-      throw Object.assign(new Error(errorMessage(result)), { result });
-    return result.body.data.revokeDevice;
+    return expectGraphqlSuccess(result, "revokeDevice");
   });
 
   // After revocation the bearer must be rejected with DEVICE_REVOKED.
@@ -372,6 +347,7 @@ export async function runAndroidFlow(ctx) {
     );
     ctx.errorReached.add("DEVICE_REVOKED");
   } else {
+    ctx.errorFailed?.add("DEVICE_REVOKED");
     rec.fail(
       "errors.DEVICE_REVOKED",
       "errors",

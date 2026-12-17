@@ -1,15 +1,11 @@
-import { errorCode, errorMessage } from "../lib/graphql.mjs";
+import { errorCode, expectGraphqlSuccess } from "../lib/graphql.mjs";
 import { webLogin } from "../lib/auth.mjs";
 import { classifyUnitCostZeroResult } from "../lib/validation.mjs";
-
-const TYPENAME = " { __typename }";
 
 export async function runWebFlow(ctx) {
   const { rec, clients, runId, mutationsEnabled } = ctx;
   const owner = clients.owner;
-  const admin = clients.admin;
   const cashier = clients.cashier;
-  const warehouse = clients.warehouse;
   const ids = {};
   const canMutate = mutationsEnabled === true;
   const readOnlyReason =
@@ -27,6 +23,9 @@ export async function runWebFlow(ctx) {
     const start = Date.now();
     try {
       const value = await fn(client);
+      if (value === null || value === undefined) {
+        throw new Error("happy path returned no data");
+      }
       rec.pass(`op.${field}`, area, "happy path", start);
       ctx.covered.add(field);
       return value;
@@ -69,8 +68,7 @@ export async function runWebFlow(ctx) {
       area,
       async () => {
         const result = await client.request(query, variables);
-        if (result.body.errors)
-          throw Object.assign(new Error(errorMessage(result)), { result });
+        expectGraphqlSuccess(result, field);
         return result.body.data;
       },
       client,
@@ -376,8 +374,6 @@ export async function runWebFlow(ctx) {
           check.detail,
           validationStart,
         );
-      } else if (check.outcome === "na") {
-        rec.na("validation.unitCost-zero", "validation", check.detail, "web");
       } else {
         throw Object.assign(new Error(check.detail), { result });
       }

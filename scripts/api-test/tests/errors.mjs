@@ -1,7 +1,30 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { makeClient, errorCode, errorMessage } from "../lib/graphql.mjs";
+import { makeClient, errorCode } from "../lib/graphql.mjs";
 import { classifyNotFoundProductResult } from "../lib/validation.mjs";
+
+export function buildErrorCodeRows({
+  documented,
+  reached,
+  failed,
+  reasons,
+  notReachable,
+}) {
+  return documented.map((code) => {
+    const passed = reached.has(code);
+    const didFail = !passed && failed.has(code);
+    return {
+      code,
+      testId: passed || didFail ? `errors.${code}` : null,
+      status: passed ? "PASS" : didFail ? "FAIL" : "NOT REACHABLE",
+      reason: passed
+        ? ""
+        : didFail
+          ? "error probe failed"
+          : (reasons[code] ?? notReachable[code] ?? "not exercised"),
+    };
+  });
+}
 
 export async function runErrorChecks(ctx) {
   const { baseUrl, rec, clients, root, runId, mutationsEnabled } = ctx;
@@ -21,6 +44,7 @@ export async function runErrorChecks(ctx) {
       .matchAll(/"([A-Z_]+)"/g),
   ].map((m) => m[1]);
   const reasons = {};
+  const failed = (ctx.errorFailed ??= new Set());
   const test = async (code, id, fn) => {
     const start = Date.now();
     try {
@@ -28,6 +52,7 @@ export async function runErrorChecks(ctx) {
       rec.pass(id, "errors", detail, start);
       ctx.errorReached.add(code);
     } catch (error) {
+      failed.add(code);
       rec.fail(
         id,
         "errors",
@@ -95,6 +120,7 @@ export async function runErrorChecks(ctx) {
         throw Object.assign(new Error(check.detail), { result });
       }
     } catch (error) {
+      failed.add("NOT_FOUND");
       rec.fail(
         "errors.NOT_FOUND",
         "errors",
@@ -315,12 +341,11 @@ export async function runErrorChecks(ctx) {
     STALE_CATALOG: "Tauri offline sync only",
     SYNC_REJECTED: "Tauri offline sync only",
   };
-  ctx.errorCodes = documented.map((code) => ({
-    code,
-    testId: ctx.errorReached.has(code) ? `errors.${code}` : null,
-    status: ctx.errorReached.has(code) ? "PASS" : "NOT REACHABLE",
-    reason: ctx.errorReached.has(code)
-      ? ""
-      : (reasons[code] ?? notReachable[code] ?? "not exercised"),
-  }));
+  ctx.errorCodes = buildErrorCodeRows({
+    documented,
+    reached: ctx.errorReached,
+    failed,
+    reasons,
+    notReachable,
+  });
 }

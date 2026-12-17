@@ -177,6 +177,7 @@ try {
     failedOps: new Set(),
     skippedOps: new Set(),
     errorReached: new Set(),
+    errorFailed: new Set(),
     mutationsEnabled,
     ids: {},
     runId,
@@ -316,6 +317,13 @@ try {
     await signalExitPromise;
     process.exit(signalExitCode ?? 1);
   }
-  await cleanupAll();
+  try {
+    await cleanupAll();
+  } catch (error) {
+    console.error(
+      `Cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    exitCode = 1;
+  }
 }
 process.exit(exitCode);

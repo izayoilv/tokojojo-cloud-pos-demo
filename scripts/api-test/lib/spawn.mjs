@@ -46,7 +46,9 @@ export async function stopProcessGroup(child) {
   signalProcessGroup(child.pid, "SIGTERM");
   if (await waitForProcessGroupExit(child.pid, STOP_TIMEOUT_MS)) return;
   signalProcessGroup(child.pid, "SIGKILL");
-  await waitForProcessGroupExit(child.pid, KILL_TIMEOUT_MS);
+  if (!(await waitForProcessGroupExit(child.pid, KILL_TIMEOUT_MS))) {
+    throw new Error(`process group ${child.pid} did not exit after SIGKILL`);
+  }
 }
 
 export async function freePort() {
@@ -74,6 +76,75 @@ async function run(command, args, options = {}) {
   }
 }
 
+export function watchSpawnErrors(child) {
+  const state = { error: null };
+  child.on("error", (error) => {
+    state.error = error;
+    console.error(
+      `Failed to start API process: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  return state;
+}
+
+export async function cleanupThrowawayResources({
+  container,
+  volume,
+  stopApi = async () => {},
+  endLog = () => {},
+  runCommand = run,
+  wait = delay,
+  attempts = 50,
+}) {
+  let stopError = null;
+  try {
+    await stopApi();
+  } catch (error) {
+    stopError = error;
+  }
+  try {
+    endLog();
+  } catch {}
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      await runCommand("podman", ["rm", "-f", container]);
+    } catch (error) {
+      console.error(
+        `Cleanup podman rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      await runCommand("podman", ["volume", "rm", volume]);
+    } catch (error) {
+      console.error(
+        `Cleanup podman volume rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const containerExists = await runCommand("podman", [
+      "container",
+      "exists",
+      container,
+    ])
+      .then(() => true)
+      .catch(() => false);
+    const volumeExists = await runCommand("podman", [
+      "volume",
+      "exists",
+      volume,
+    ])
+      .then(() => true)
+      .catch(() => false);
+    if (!containerExists && !volumeExists) {
+      if (stopError) throw stopError;
+      return;
+    }
+    await wait(200);
+  }
+  throw new Error(
+    `Cleanup could not remove podman container ${container} or volume ${volume}.`,
+  );
+}
+
 export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
   const runId = `tokojojo-showcase-${process.pid}-${Date.now().toString(36)}`;
   const container = runId;
@@ -95,45 +166,14 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
   let cleanupPromise = null;
   const cleanup = () => {
     if (!cleanupPromise) {
-      cleanupPromise = (async () => {
-        await stopProcessGroup(api).catch(() => {});
-        try {
+      cleanupPromise = cleanupThrowawayResources({
+        container,
+        volume,
+        stopApi: () => stopProcessGroup(api),
+        endLog: () => {
           log?.end();
-        } catch {}
-        // An aborted `podman run` can still finish creating the container after
-        // its CLI process is killed, so retry until both resources are gone.
-        for (let attempt = 0; attempt < 50; attempt += 1) {
-          try {
-            await run("podman", ["rm", "-f", container]);
-          } catch (error) {
-            console.error(
-              `Cleanup podman rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-          try {
-            await run("podman", ["volume", "rm", volume]);
-          } catch (error) {
-            console.error(
-              `Cleanup podman volume rm failed (attempt ${attempt + 1}): ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-          const containerExists = await run("podman", [
-            "container",
-            "exists",
-            container,
-          ])
-            .then(() => true)
-            .catch(() => false);
-          const volumeExists = await run("podman", ["volume", "exists", volume])
-            .then(() => true)
-            .catch(() => false);
-          if (!containerExists && !volumeExists) return;
-          await delay(200);
-        }
-        console.error(
-          `Cleanup could not remove podman container ${container} or volume ${volume}.`,
-        );
-      })();
+        },
+      });
     }
     return cleanupPromise;
   };
@@ -218,11 +258,17 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
         detached: true,
       },
     );
+    const apiSpawn = watchSpawnErrors(api);
     api.stdout.pipe(log);
     api.stderr.pipe(log);
     const baseUrl = `http://127.0.0.1:${apiPort}`;
     for (let i = 0; i < 120; i += 1) {
       signal?.throwIfAborted();
+      if (apiSpawn.error) {
+        throw new Error(
+          `API process failed to start: ${apiSpawn.error instanceof Error ? apiSpawn.error.message : String(apiSpawn.error)}`,
+        );
+      }
       try {
         const response = await fetch(`${baseUrl}/healthz`, { signal });
         if (response.ok) {
@@ -243,7 +289,13 @@ export async function startThrowaway({ root, outDir, signal, onCleanupReady }) {
     }
     throw new Error("API did not become healthy");
   } catch (error) {
-    await cleanup();
+    try {
+      await cleanup();
+    } catch (cleanupError) {
+      console.error(
+        `Cleanup failed during startup: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+      );
+    }
     throw error;
   }
 }
