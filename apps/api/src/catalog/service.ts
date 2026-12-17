@@ -13,7 +13,12 @@ import {
 import type { RequestContext } from "../graphql/context.ts";
 import { conflict, notFound, validationFailed } from "../graphql/errors.ts";
 import {
+  fingerprintMoney,
+  fingerprintQuantity,
+  fingerprintText,
+  fingerprintUuid,
   runWriteRequest,
+  sortCanonicalFingerprintItems,
   writeRequestFingerprint,
 } from "../idempotency/write-requests.ts";
 
@@ -424,18 +429,24 @@ export async function createProduct(
   const name = assertNonBlank(input.name, "Nama produk");
   const baseUnit = assertNonBlank(input.baseUnit, "Base unit");
   const fingerprint = writeRequestFingerprint({
-    sku,
-    name,
-    categoryId: input.categoryId,
-    baseUnit,
-    units: input.units.map((unit) => ({
-      productUnitId: unit.productUnitId ?? null,
-      unitName: unit.unitName.trim(),
-      conversionQty: unit.conversionQty,
-      sellingPrice: unit.sellingPrice,
-      barcode: unit.barcode ?? null,
-    })),
-    thresholds: input.thresholds ?? [],
+    sku: fingerprintText(sku),
+    name: fingerprintText(name),
+    categoryId: fingerprintUuid(input.categoryId),
+    baseUnit: fingerprintText(baseUnit),
+    units: sortCanonicalFingerprintItems(
+      input.units.map((unit) => ({
+        unitName: fingerprintText(unit.unitName),
+        conversionQty: fingerprintQuantity(unit.conversionQty),
+        sellingPrice: fingerprintMoney(unit.sellingPrice),
+        barcode: unit.barcode ?? null,
+      })),
+    ),
+    thresholds: sortCanonicalFingerprintItems(
+      (input.thresholds ?? []).map((threshold) => ({
+        location: threshold.location,
+        minQty: fingerprintQuantity(threshold.minQty),
+      })),
+    ),
   });
 
   const client = await getSqlClient();
@@ -659,7 +670,7 @@ export async function createCategory(
   input: { clientRequestId?: string | null; name: string },
 ): Promise<CategoryView> {
   const name = assertNonBlank(input.name, "Nama kategori");
-  const fingerprint = writeRequestFingerprint({ name });
+  const fingerprint = writeRequestFingerprint({ name: fingerprintText(name) });
   const client = await getSqlClient();
   try {
     const write = async (transaction: DbClient) => {
@@ -785,7 +796,7 @@ export async function createSupplier(
 ): Promise<SupplierView> {
   const name = assertNonBlank(input.name, "Nama supplier");
   const fingerprint = writeRequestFingerprint({
-    name,
+    name: fingerprintText(name),
     phone: input.phone ?? null,
     address: input.address ?? null,
     notes: input.notes ?? null,
@@ -944,7 +955,7 @@ export async function createCustomer(
 ): Promise<CustomerView> {
   const name = assertNonBlank(input.name, "Nama customer");
   const fingerprint = writeRequestFingerprint({
-    name,
+    name: fingerprintText(name),
     phone: input.phone ?? null,
     address: input.address ?? null,
     notes: input.notes ?? null,

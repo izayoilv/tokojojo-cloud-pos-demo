@@ -50,14 +50,16 @@ export function fingerprintMoney(value: string): string {
   return Number.isFinite(number) ? String(toMoney(number)) : value.trim();
 }
 
-export function sortFingerprintItems<
-  T extends { productId: string; productUnitId?: string },
->(items: T[]): T[] {
-  return [...items].sort((left, right) => {
-    const leftKey = `${fingerprintUuid(left.productId)}:${left.productUnitId ? fingerprintUuid(left.productUnitId) : ""}`;
-    const rightKey = `${fingerprintUuid(right.productId)}:${right.productUnitId ? fingerprintUuid(right.productUnitId) : ""}`;
-    return leftKey.localeCompare(rightKey);
-  });
+export function sortFingerprintItems<T>(
+  items: T[],
+  keyOf?: (item: T) => string,
+): T[] {
+  const defaultKey = (item: T) => {
+    const value = item as { productId: string; productUnitId?: string };
+    return `${fingerprintUuid(value.productId)}:${value.productUnitId ? fingerprintUuid(value.productUnitId) : ""}`;
+  };
+  const key = keyOf ?? defaultKey;
+  return [...items].sort((left, right) => key(left).localeCompare(key(right)));
 }
 
 export function stockRequestFingerprint(payload: unknown): string {

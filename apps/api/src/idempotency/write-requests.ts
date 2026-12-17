@@ -9,6 +9,7 @@ import {
   sortFingerprintItems,
   stockRequestFingerprint,
 } from "../stock/idempotency.ts";
+import { canonicalJson } from "../sync/canonical.ts";
 
 export {
   fingerprintMoney,
@@ -16,6 +17,14 @@ export {
   fingerprintUuid,
   sortFingerprintItems,
 };
+
+export function fingerprintText(value: string): string {
+  return value.trim();
+}
+
+export function sortCanonicalFingerprintItems<T>(items: T[]): T[] {
+  return sortFingerprintItems(items, (item) => canonicalJson(item));
+}
 
 export type WriteRequestOperation =
   | "createPurchase"

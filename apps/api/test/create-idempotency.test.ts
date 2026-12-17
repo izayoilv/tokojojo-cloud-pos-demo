@@ -583,3 +583,542 @@ test("an actor without permission cannot replay another actor's create", async (
     await server.close();
   }
 });
+
+test("create fingerprints canonicalize equivalent formats without changing stored data", async () => {
+  const server = await startServer();
+  try {
+    const auth = (await loginAs(server)).headers;
+    const suffix = randomSuffix();
+
+    const categoryMutation = `
+      mutation ($input: CategoryInput!) {
+        createCategory(input: $input) {
+          id
+          name
+        }
+      }
+    `;
+    const categoryKey = crypto.randomUUID();
+    const categoryName = `Canon category ${suffix}`;
+    const categoryFirst = await graphql(
+      server,
+      categoryMutation,
+      {
+        input: {
+          clientRequestId: categoryKey,
+          name: `  ${categoryName}  `,
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      categoryFirst.body.errors,
+      undefined,
+      JSON.stringify(categoryFirst.body),
+    );
+    const category = categoryFirst.body.data?.createCategory as {
+      id: string;
+      name: string;
+    };
+    assert.equal(category.name, categoryName);
+    const categoryReplay = await graphql(
+      server,
+      categoryMutation,
+      { input: { clientRequestId: categoryKey, name: categoryName } },
+      auth,
+    );
+    assert.equal(
+      categoryReplay.body.errors,
+      undefined,
+      JSON.stringify(categoryReplay.body),
+    );
+    assert.equal(
+      (categoryReplay.body.data?.createCategory as { id: string }).id,
+      category.id,
+    );
+
+    const productMutation = `
+      mutation ($input: CreateProductInput!) {
+        createProduct(input: $input) {
+          id
+          sku
+          name
+          baseUnit
+          thresholds {
+            location
+            minQty
+          }
+        }
+      }
+    `;
+    const productKey = crypto.randomUUID();
+    const productSku = `CANON-${suffix}`;
+    const productName = `Canon Product ${suffix}`;
+    const productInput = {
+      clientRequestId: productKey,
+      sku: `  ${productSku}  `,
+      name: `  ${productName}  `,
+      categoryId: category.id.toUpperCase(),
+      baseUnit: " pcs ",
+      units: [
+        {
+          unitName: "pcs",
+          conversionQty: "1",
+          sellingPrice: "5000",
+          barcode: null,
+        },
+        {
+          unitName: "dus",
+          conversionQty: "5",
+          sellingPrice: "25000",
+          barcode: `BC-${suffix}`,
+        },
+      ],
+      thresholds: [
+        { location: "STORE", minQty: "2" },
+        { location: "WAREHOUSE", minQty: "1" },
+      ],
+    };
+    const productFirst = await graphql(
+      server,
+      productMutation,
+      { input: productInput },
+      auth,
+    );
+    assert.equal(
+      productFirst.body.errors,
+      undefined,
+      JSON.stringify(productFirst.body),
+    );
+    const product = productFirst.body.data?.createProduct as {
+      id: string;
+      sku: string;
+      name: string;
+      baseUnit: string;
+    };
+    assert.equal(product.sku, productSku);
+    assert.equal(product.name, productName);
+    assert.equal(product.baseUnit, "pcs");
+
+    const productReplay = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          clientRequestId: productKey,
+          sku: productSku,
+          name: productName,
+          categoryId: category.id.toLowerCase(),
+          baseUnit: "pcs",
+          units: [
+            {
+              unitName: "dus",
+              conversionQty: "5.000",
+              sellingPrice: "25000.00",
+              barcode: `BC-${suffix}`,
+            },
+            {
+              unitName: "pcs",
+              conversionQty: "1.000",
+              sellingPrice: "5000.00",
+              barcode: null,
+            },
+          ],
+          thresholds: [
+            { location: "WAREHOUSE", minQty: "1.000" },
+            { location: "STORE", minQty: "2.000" },
+          ],
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      productReplay.body.errors,
+      undefined,
+      JSON.stringify(productReplay.body),
+    );
+    assert.equal(
+      (productReplay.body.data?.createProduct as { id: string }).id,
+      product.id,
+    );
+
+    const unitsChanged = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...productInput,
+          units: productInput.units.map((unit, index) =>
+            index === 0 ? { ...unit, sellingPrice: "5001" } : unit,
+          ),
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(unitsChanged.body), "CONFLICT");
+
+    const thresholdsChanged = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...productInput,
+          thresholds: [
+            { location: "STORE", minQty: "3" },
+            { location: "WAREHOUSE", minQty: "1" },
+          ],
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(thresholdsChanged.body), "CONFLICT");
+
+    const barcodeChanged = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...productInput,
+          units: productInput.units.map((unit, index) =>
+            index === 0 ? { ...unit, barcode: "   " } : unit,
+          ),
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(barcodeChanged.body), "CONFLICT");
+
+    const noThresholdKey = crypto.randomUUID();
+    const noThresholdInput = {
+      clientRequestId: noThresholdKey,
+      sku: `CANON-EMPTY-${suffix}`,
+      name: `Canon Empty ${suffix}`,
+      categoryId: category.id,
+      baseUnit: "pcs",
+      units: [
+        {
+          unitName: "pcs",
+          conversionQty: "1.000",
+          sellingPrice: "1000.00",
+        },
+      ],
+      thresholds: [],
+    };
+    const noThresholdFirst = await graphql(
+      server,
+      productMutation,
+      { input: noThresholdInput },
+      auth,
+    );
+    assert.equal(
+      noThresholdFirst.body.errors,
+      undefined,
+      JSON.stringify(noThresholdFirst.body),
+    );
+    assert.deepEqual(
+      (
+        noThresholdFirst.body.data?.createProduct as {
+          thresholds: Array<{ location: string; minQty: string }>;
+        }
+      ).thresholds,
+      [],
+    );
+    const noThresholdReplay = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...noThresholdInput,
+          units: [{ ...noThresholdInput.units[0], productUnitId: null }],
+          thresholds: null,
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      noThresholdReplay.body.errors,
+      undefined,
+      JSON.stringify(noThresholdReplay.body),
+    );
+    assert.equal(
+      (noThresholdReplay.body.data?.createProduct as { id: string }).id,
+      (noThresholdFirst.body.data?.createProduct as { id: string }).id,
+    );
+    assert.deepEqual(
+      (
+        noThresholdReplay.body.data?.createProduct as {
+          thresholds: Array<{ location: string; minQty: string }>;
+        }
+      ).thresholds,
+      [],
+    );
+
+    const ignoredUnitIdReplay = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...noThresholdInput,
+          units: [
+            {
+              ...noThresholdInput.units[0],
+              productUnitId: crypto.randomUUID(),
+            },
+          ],
+          thresholds: null,
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      ignoredUnitIdReplay.body.errors,
+      undefined,
+      JSON.stringify(ignoredUnitIdReplay.body),
+    );
+    assert.equal(
+      (ignoredUnitIdReplay.body.data?.createProduct as { id: string }).id,
+      (noThresholdFirst.body.data?.createProduct as { id: string }).id,
+    );
+
+    const supplierMutation = `
+      mutation ($input: SupplierInput!) {
+        createSupplier(input: $input) {
+          id
+          name
+          phone
+          address
+          notes
+        }
+      }
+    `;
+    const supplierKey = crypto.randomUUID();
+    const supplierName = `Canon Supplier ${suffix}`;
+    const supplierFirst = await graphql(
+      server,
+      supplierMutation,
+      {
+        input: {
+          clientRequestId: supplierKey,
+          name: `  ${supplierName}  `,
+          phone: " 0811 ",
+          address: "  Jl. A  ",
+          notes: "   ",
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      supplierFirst.body.errors,
+      undefined,
+      JSON.stringify(supplierFirst.body),
+    );
+    const supplier = supplierFirst.body.data?.createSupplier as {
+      id: string;
+      name: string;
+      phone: string | null;
+      address: string | null;
+      notes: string | null;
+    };
+    assert.equal(supplier.name, supplierName);
+    assert.equal(supplier.phone, " 0811 ");
+    assert.equal(supplier.address, "  Jl. A  ");
+    assert.equal(supplier.notes, "   ");
+
+    const supplierReplay = await graphql(
+      server,
+      supplierMutation,
+      {
+        input: {
+          clientRequestId: supplierKey,
+          name: supplierName,
+          phone: " 0811 ",
+          address: "  Jl. A  ",
+          notes: "   ",
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      supplierReplay.body.errors,
+      undefined,
+      JSON.stringify(supplierReplay.body),
+    );
+    assert.equal(
+      (supplierReplay.body.data?.createSupplier as { id: string }).id,
+      supplier.id,
+    );
+
+    const supplierTrimmed = await graphql(
+      server,
+      supplierMutation,
+      {
+        input: {
+          clientRequestId: supplierKey,
+          name: supplierName,
+          phone: "0811",
+          address: "Jl. A",
+          notes: null,
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(supplierTrimmed.body), "CONFLICT");
+
+    const customerMutation = `
+      mutation ($input: CustomerInput!) {
+        createCustomer(input: $input) {
+          id
+          name
+          phone
+          address
+          notes
+        }
+      }
+    `;
+    const customerKey = crypto.randomUUID();
+    const customerName = `Canon Customer ${suffix}`;
+    const customerFirst = await graphql(
+      server,
+      customerMutation,
+      {
+        input: {
+          clientRequestId: customerKey,
+          name: `  ${customerName}  `,
+          phone: " 0811 ",
+          address: "  Jl. B  ",
+          notes: "   ",
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      customerFirst.body.errors,
+      undefined,
+      JSON.stringify(customerFirst.body),
+    );
+    const customer = customerFirst.body.data?.createCustomer as {
+      id: string;
+      name: string;
+      phone: string | null;
+      address: string | null;
+      notes: string | null;
+    };
+    assert.equal(customer.name, customerName);
+    assert.equal(customer.phone, " 0811 ");
+    assert.equal(customer.address, "  Jl. B  ");
+    assert.equal(customer.notes, "   ");
+
+    const customerReplay = await graphql(
+      server,
+      customerMutation,
+      {
+        input: {
+          clientRequestId: customerKey,
+          name: customerName,
+          phone: " 0811 ",
+          address: "  Jl. B  ",
+          notes: "   ",
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      customerReplay.body.errors,
+      undefined,
+      JSON.stringify(customerReplay.body),
+    );
+    assert.equal(
+      (customerReplay.body.data?.createCustomer as { id: string }).id,
+      customer.id,
+    );
+
+    const customerTrimmed = await graphql(
+      server,
+      customerMutation,
+      {
+        input: {
+          clientRequestId: customerKey,
+          name: customerName,
+          phone: "0811",
+          address: "Jl. B",
+          notes: null,
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(customerTrimmed.body), "CONFLICT");
+
+    const userMutation = `
+      mutation ($input: CreateUserInput!) {
+        createUser(input: $input) {
+          id
+          name
+          username
+        }
+      }
+    `;
+    const userKey = crypto.randomUUID();
+    const userInput = {
+      clientRequestId: userKey,
+      name: `  Canon User ${suffix}  `,
+      username: `  canon-user-${suffix}  `,
+      password: "canon-password",
+      role: "CASHIER",
+    };
+    const userFirst = await graphql(
+      server,
+      userMutation,
+      { input: userInput },
+      auth,
+    );
+    assert.equal(
+      userFirst.body.errors,
+      undefined,
+      JSON.stringify(userFirst.body),
+    );
+    const user = userFirst.body.data?.createUser as {
+      id: string;
+      name: string;
+      username: string;
+    };
+    assert.equal(user.name, `Canon User ${suffix}`);
+    assert.equal(user.username, `canon-user-${suffix}`);
+
+    const userReplay = await graphql(
+      server,
+      userMutation,
+      {
+        input: {
+          ...userInput,
+          name: `Canon User ${suffix}`,
+          username: `canon-user-${suffix}`,
+        },
+      },
+      auth,
+    );
+    assert.equal(
+      userReplay.body.errors,
+      undefined,
+      JSON.stringify(userReplay.body),
+    );
+    assert.equal(
+      (userReplay.body.data?.createUser as { id: string }).id,
+      user.id,
+    );
+
+    const caseChanged = await graphql(
+      server,
+      productMutation,
+      {
+        input: {
+          ...productInput,
+          name: productName.toLowerCase(),
+        },
+      },
+      auth,
+    );
+    assert.equal(errorCode(caseChanged.body), "CONFLICT");
+  } finally {
+    await server.close();
+  }
+});

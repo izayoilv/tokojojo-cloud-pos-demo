@@ -40,6 +40,7 @@ import {
   validationFailed,
 } from "../graphql/errors.ts";
 import {
+  fingerprintText,
   runWriteRequest,
   writeRequestFingerprint,
 } from "../idempotency/write-requests.ts";
@@ -221,8 +222,8 @@ export async function createUser(
     hashPassword(input.password, pepper),
   );
   const fingerprint = writeRequestFingerprint({
-    name,
-    username,
+    name: fingerprintText(name),
+    username: fingerprintText(username),
     role: input.role,
   });
 
