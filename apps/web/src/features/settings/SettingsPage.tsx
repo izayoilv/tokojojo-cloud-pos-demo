@@ -34,6 +34,7 @@ import {
 
 import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
+import { errorMessage } from "../../data/graphql/errors";
 import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
@@ -456,9 +457,7 @@ export function SettingsPage() {
         values.newPassword,
       );
     } catch (caught) {
-      setPasswordError(
-        caught instanceof Error ? caught.message : "Password gagal diubah.",
-      );
+      setPasswordError(errorMessage(caught, "Password gagal diubah."));
       setChangingPassword(false);
       return;
     }

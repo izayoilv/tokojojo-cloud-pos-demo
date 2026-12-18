@@ -82,6 +82,7 @@ vi.mock("../../data/repository", () => ({
   },
 }));
 
+import { AppError } from "../../data/graphql/errors";
 import { SettingsPage } from "./SettingsPage";
 
 const wait = (milliseconds = 30) =>
@@ -180,7 +181,12 @@ describe("account password change", () => {
 
   it("shows a wrong current password error without leaving the account form", async () => {
     mocks.changePassword.mockRejectedValueOnce(
-      new Error("Password saat ini salah."),
+      new AppError(
+        "VALIDATION_FAILED",
+        "Periksa kembali isian.",
+        undefined,
+        "Password saat ini salah.",
+      ),
     );
     const root = mount();
     await wait(100);
