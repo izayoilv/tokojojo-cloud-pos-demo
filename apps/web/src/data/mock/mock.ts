@@ -604,5 +604,5 @@ export const settings: StoreSettings = {
   receiptSize: "40x30mm",
   showPrice: true,
   defaultLocation: "WH-BACK",
-  lowStockPercent: 20,
+  lowStockGuidance: "Stok menipis: segera lakukan pembelian ulang.",
 };

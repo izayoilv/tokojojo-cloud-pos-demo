@@ -145,7 +145,7 @@ export type StoreSettings = {
   receiptSize: string;
   showPrice: boolean;
   defaultLocation: LocationCode;
-  lowStockPercent: number | null;
+  lowStockGuidance: string;
 };
 
 export type SaleTotals = {

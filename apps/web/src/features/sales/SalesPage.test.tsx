@@ -108,7 +108,7 @@ vi.mock("../../data/repository", () => ({
       receiptSize: "",
       showPrice: true,
       defaultLocation: "WH-BACK",
-      lowStockPercent: null,
+      lowStockGuidance: "",
     }),
     createSaleReturn: mocks.createSaleReturn,
     voidSale: async () => {

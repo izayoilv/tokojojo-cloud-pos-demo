@@ -112,7 +112,7 @@ describe("reports role gate", () => {
       receiptSize: "",
       showPrice: true,
       defaultLocation: "WH-BACK",
-      lowStockPercent: null,
+      lowStockGuidance: "",
     });
     mocks.getInventoryReport.mockResolvedValue({
       generatedAt: "2026-12-08T01:00:00Z",
@@ -207,7 +207,7 @@ describe("reports role gate", () => {
       receiptSize: "",
       showPrice: true,
       defaultLocation: "WH-BACK",
-      lowStockPercent: null,
+      lowStockGuidance: "",
     });
     const root = document.createElement("div");
     document.body.append(root);

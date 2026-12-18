@@ -5,6 +5,20 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  location: { query: { tab: "perangkat" } as { tab?: string } },
+  getSettings: vi.fn(async () => ({
+    name: "TOKO JOJO",
+    tagline: "",
+    address: "",
+    city: "",
+    phone: "",
+    taxId: "",
+    receiptSize: "",
+    showPrice: false,
+    defaultLocation: "WH-BACK",
+    lowStockGuidance: "Segera restok.",
+  })),
+  saveSettings: vi.fn(async (settings: unknown) => settings),
   devices: [] as Array<{
     id: string;
     name: string;
@@ -17,7 +31,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@solidjs/router", () => ({
   useBeforeLeave: () => undefined,
-  useLocation: () => ({ pathname: "/pengaturan", query: { tab: "perangkat" } }),
+  useLocation: () => ({ pathname: "/pengaturan", query: mocks.location.query }),
   useNavigate: () => () => undefined,
 }));
 
@@ -43,18 +57,8 @@ vi.mock("../../app/auth", () => ({
 
 vi.mock("../../data/repository", () => ({
   repository: {
-    getSettings: async () => ({
-      name: "TOKO JOJO",
-      tagline: "",
-      address: "",
-      city: "",
-      phone: "",
-      taxId: "",
-      receiptSize: "",
-      showPrice: false,
-      defaultLocation: "WH-BACK",
-      lowStockPercent: null,
-    }),
+    getSettings: mocks.getSettings,
+    saveSettings: mocks.saveSettings,
     getReceiptSettings: async () => ({
       paperSize: "58mm",
       showPrice: true,
@@ -107,8 +111,62 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
+  mocks.location.query = { tab: "perangkat" };
   mocks.devices = [];
   vi.clearAllMocks();
+});
+
+describe("store stock guidance", () => {
+  it("loads, saves, and clears lowStockGuidance from the Stok tab", async () => {
+    mocks.location.query = { tab: "stok" };
+    const root = mount();
+    await wait(100);
+
+    expect(root.textContent).not.toContain("Ambang stok menipis");
+    const field = root.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Panduan stok menipis"]',
+    );
+    expect(field).not.toBeNull();
+    expect(field!.value).toBe("Segera restok.");
+
+    const setValue = (value: string) => {
+      field!.value = value;
+      field!.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const save = () =>
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      ) as HTMLButtonElement;
+    const clickSave = () =>
+      save().dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }),
+      );
+
+    expect(save().disabled).toBe(true);
+    setValue("Hubungi gudang.");
+    await wait(30);
+    expect(save().disabled).toBe(false);
+    clickSave();
+    await wait(100);
+
+    expect(mocks.saveSettings).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        lowStockGuidance: "Hubungi gudang.",
+        defaultLocation: "WH-BACK",
+      }),
+    );
+
+    setValue("");
+    await wait(30);
+    clickSave();
+    await wait(100);
+
+    expect(mocks.saveSettings).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ lowStockGuidance: "" }),
+    );
+  });
 });
 
 describe("session self-revoke", () => {

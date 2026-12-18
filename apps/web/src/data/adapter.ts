@@ -690,7 +690,7 @@ export function mapStoreSettings(
     receiptSize: "",
     showPrice: false,
     defaultLocation: locationFromApi[node.defaultLocation] ?? "WH-BACK",
-    lowStockPercent: null,
+    lowStockGuidance: node.lowStockGuidance ?? "",
   };
 }
 

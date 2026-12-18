@@ -1367,6 +1367,7 @@ export function createApiRepository(): Repository {
         defaultLocation: apiLocations.locationToApi[
           settingsValue.defaultLocation
         ] as unknown as StockLocation,
+        lowStockGuidance: optionalText(settingsValue.lowStockGuidance),
       };
       const data = await runMutation(() =>
         requestGraphQL<WebUpdateStoreSettingsMutation>(

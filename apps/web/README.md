@@ -142,6 +142,12 @@ VITE_DATA_SOURCE=mock pnpm --filter @tokojojo/web dev
 The mock remains until #42 is resolved. Removing it is a separate decision and
 is not part of this slice.
 
+## Store settings
+
+The Settings Stok tab edits `lowStockGuidance`, the optional guidance text
+stored by `updateStoreSettings`. The fake non-persisted `lowStockPercent`
+control was removed because the API has no such field.
+
 ## List pagination limit
 
 List queries load every page sequentially, capped at 20 pages × 100 = 2,000

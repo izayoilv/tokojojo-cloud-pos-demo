@@ -103,16 +103,14 @@ export function SettingsPage() {
     footer: "",
     autoPrint: false,
   });
-  const [lowStockPercent, setLowStockPercent] = createSignal<number | null>(
-    null,
-  );
+  const [lowStockGuidance, setLowStockGuidance] = createSignal("");
   const [defaultLocation, setDefaultLocation] = createSignal<
     "WH-BACK" | "STORE-FRONT"
   >("WH-BACK");
   const [storeBaseline, setStoreBaseline] = createSignal(storeForm());
   const [receiptBaseline, setReceiptBaseline] = createSignal(receiptForm());
   const [stockBaseline, setStockBaseline] = createSignal({
-    lowStockPercent: lowStockPercent(),
+    lowStockGuidance: lowStockGuidance(),
     defaultLocation: defaultLocation(),
   });
   const [pendingTab, setPendingTab] = createSignal<SettingsTab | null>(null);
@@ -135,7 +133,10 @@ export function SettingsPage() {
     }
 
     if (activeTab() === "STOK") {
-      return defaultLocation() !== stockBaseline().defaultLocation;
+      return (
+        defaultLocation() !== stockBaseline().defaultLocation ||
+        lowStockGuidance() !== stockBaseline().lowStockGuidance
+      );
     }
 
     return false;
@@ -200,10 +201,10 @@ export function SettingsPage() {
     };
     setStoreForm(next);
     setStoreBaseline(next);
-    setLowStockPercent(settings.lowStockPercent);
+    setLowStockGuidance(settings.lowStockGuidance ?? "");
     setDefaultLocation(settings.defaultLocation);
     setStockBaseline({
-      lowStockPercent: settings.lowStockPercent,
+      lowStockGuidance: settings.lowStockGuidance ?? "",
       defaultLocation: settings.defaultLocation,
     });
     setReceiptForm(receipt);
@@ -217,7 +218,7 @@ export function SettingsPage() {
     await repository.saveSettings({
       ...settings,
       ...storeForm(),
-      lowStockPercent: lowStockPercent(),
+      lowStockGuidance: lowStockGuidance(),
       defaultLocation: defaultLocation(),
     });
     await invalidateMutation(
@@ -227,7 +228,7 @@ export function SettingsPage() {
     );
     setStoreBaseline(storeForm());
     setStockBaseline({
-      lowStockPercent: lowStockPercent(),
+      lowStockGuidance: lowStockGuidance(),
       defaultLocation: defaultLocation(),
     });
     toast.notify("Profil toko tersimpan.");
@@ -249,7 +250,7 @@ export function SettingsPage() {
     if (!settings) return;
     await repository.saveSettings({
       ...settings,
-      lowStockPercent: lowStockPercent(),
+      lowStockGuidance: lowStockGuidance(),
       defaultLocation: defaultLocation(),
     });
     await invalidateMutation(
@@ -258,7 +259,7 @@ export function SettingsPage() {
       "updateStoreSettings",
     );
     setStockBaseline({
-      lowStockPercent: lowStockPercent(),
+      lowStockGuidance: lowStockGuidance(),
       defaultLocation: defaultLocation(),
     });
     toast.notify("Pengaturan stok tersimpan.");
@@ -296,10 +297,10 @@ export function SettingsPage() {
       };
       setStoreForm(next);
       setStoreBaseline(next);
-      setLowStockPercent(settings.lowStockPercent);
+      setLowStockGuidance(settings.lowStockGuidance ?? "");
       setDefaultLocation(settings.defaultLocation);
       setStockBaseline({
-        lowStockPercent: settings.lowStockPercent,
+        lowStockGuidance: settings.lowStockGuidance ?? "",
         defaultLocation: settings.defaultLocation,
       });
     }
@@ -613,16 +614,17 @@ export function SettingsPage() {
                       </Select>
                     </SettingsRow>
                     <SettingsRow
-                      label="Ambang stok menipis"
-                      description="Persentase di atas minimum. Tidak disimpan oleh server API."
+                      label="Panduan stok menipis"
+                      description="Teks bantuan yang ditampilkan saat stok menipis."
                     >
-                      <Input
-                        aria-label="Ambang stok menipis"
-                        type="number"
-                        class="w-24"
-                        placeholder="Tidak tersedia"
-                        value={lowStockPercent() ?? ""}
-                        disabled
+                      <Textarea
+                        aria-label="Panduan stok menipis"
+                        class="min-h-16 w-72"
+                        placeholder="Mis. Segera restok sebelum habis."
+                        value={lowStockGuidance()}
+                        onInput={(event) =>
+                          setLowStockGuidance(event.currentTarget.value)
+                        }
                       />
                     </SettingsRow>
                   </Panel>

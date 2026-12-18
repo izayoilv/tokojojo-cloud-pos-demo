@@ -529,8 +529,8 @@ describe("finance and settings adapters", () => {
     expect(flow.reference).toBe("REF-MANUAL-01");
   });
 
-  it("maps store npwp/taxId and receipt footer/paper size", () => {
-    const store = mapStoreSettings({
+  it("maps store npwp/taxId, stock guidance and receipt footer/paper size", () => {
+    const storeNode = {
       storeName: "TOKO JOJO",
       tagline: null,
       address: null,
@@ -538,17 +538,26 @@ describe("finance and settings adapters", () => {
       phone: null,
       npwp: "12.345",
       defaultLocation: "STORE",
-      lowStockGuidance: null,
+      lowStockGuidance: "Segera restok.",
       updatedAt: "2026-12-08T01:00:00Z",
-    } as unknown as WebStoreSettingsQuery["storeSettings"]);
+    };
+    const store = mapStoreSettings(
+      storeNode as unknown as WebStoreSettingsQuery["storeSettings"],
+    );
 
     expect(store).toMatchObject({
       name: "TOKO JOJO",
       taxId: "12.345",
       defaultLocation: "STORE-FRONT",
       receiptSize: "",
-      lowStockPercent: null,
+      lowStockGuidance: "Segera restok.",
     });
+
+    const blank = mapStoreSettings({
+      ...storeNode,
+      lowStockGuidance: null,
+    } as unknown as WebStoreSettingsQuery["storeSettings"]);
+    expect(blank.lowStockGuidance).toBe("");
 
     const receipt = mapReceiptSettings({
       paperSize: "MM80",
