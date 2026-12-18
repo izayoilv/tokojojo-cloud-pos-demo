@@ -125,14 +125,15 @@ export async function runHttpChecks(ctx) {
     const body = await response.json().catch(() => null);
     const code =
       body?.errors?.[0]?.extensions?.code ?? body?.error?.code ?? null;
-    // Observed API behavior (#81): Yoga executes GET queries and returns
-    // HTTP 200 {"data":{"__typename":"Query"}}. GET /graphql must be rejected
-    // for this showcase contract, so 200 is never accepted; require an
-    // explicit 400/405 rejection with an error code.
-    if (response.status === 200) {
-      throw new Error(`GET /graphql executed with 200 ${JSON.stringify(body)}`);
-    }
-    if (![400, 405].includes(response.status) || !code) {
+    // GET /graphql must be rejected at the HTTP boundary with 405
+    // VALIDATION_FAILED and the request-scoped error body.
+    if (
+      response.status !== 405 ||
+      code !== "VALIDATION_FAILED" ||
+      typeof body?.error?.message !== "string" ||
+      typeof body?.requestId !== "string" ||
+      body.requestId.length === 0
+    ) {
       throw new Error(
         `GET /graphql unexpected ${response.status} ${JSON.stringify(body)}`,
       );

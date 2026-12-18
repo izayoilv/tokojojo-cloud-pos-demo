@@ -108,6 +108,22 @@ export function graphqlGuardMiddleware(
   );
 
   return (request, response, next) => {
+    if (request.method === "GET") {
+      const requestId =
+        typeof response.locals.requestId === "string"
+          ? response.locals.requestId
+          : "";
+      response.setHeader("Allow", "POST");
+      response.status(405).json({
+        error: {
+          code: "VALIDATION_FAILED",
+          message: "GET is not supported for /graphql; use POST.",
+        },
+        requestId,
+      });
+      return;
+    }
+
     const bodyQuery =
       request.body && typeof request.body === "object"
         ? (request.body as { query?: unknown }).query

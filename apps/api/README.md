@@ -70,8 +70,9 @@ cluster in the same volume. Dump/restore the old data, or delete the
 
 `APP_ENV` is required and must be exactly `development`, `test`, or `production`
 (`NODE_ENV` is accepted as a fallback). The API refuses to start when it is unset
-or unknown. Introspection and GraphiQL are enabled only for explicit
-`development`/`test`; production disables both.
+or unknown. Introspection is enabled only for explicit `development`/`test`;
+production disables it. All GraphQL execution uses `POST /graphql`; `GET
+/graphql` is rejected with HTTP 405.
 
 Web and native auth read the versioned server pepper from `PASSWORD_PEPPER` and
 `PASSWORD_PEPPER_VERSION`; keep old values as `PASSWORD_PEPPER_V<n>` during a
@@ -155,13 +156,15 @@ Development and test builds serve the bundled Altair client at
 a devDependency and is imported lazily, so production installs do not need it.
 
 - Use Altair to run login, catalog, and dashboard queries with the same cookies
-  the web app uses. Altair is preconfigured with `X-Client-Platform: WEB`; in
-  GraphiQL, add that header manually before `login` or it returns
+  the web app uses. Altair is preconfigured with `X-Client-Platform: WEB`; other
+  clients must send that header manually before `login` or it returns
   `VALIDATION_FAILED`.
 - Mutations need the CSRF token: read the CSRF cookie set by login and send it as
   `X-CSRF-Token`.
-- GraphiQL remains available at `/graphql` in development for a zero-setup
-  explorer.
+- `GET /graphql` is rejected with HTTP 405 and an HTTP-style JSON body
+  `{"error":{"code":"VALIDATION_FAILED","message":"..."},"requestId":"..."}`
+  plus `Allow: POST`; all GraphQL execution uses `POST /graphql`, including
+  requests from Altair at `/altair/` in development.
 - Automated tests use `yoga.fetch` for in-process HTTP injection; see
   `test/yoga-fetch.test.ts`.
 
@@ -762,8 +765,9 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
 
 - GraphQL requests are limited by depth (default 15) and complexity (default
   1000), configurable with `GRAPHQL_MAX_DEPTH` / `GRAPHQL_MAX_COMPLEXITY`.
-- Introspection and GraphiQL are disabled in production; unknown/internal errors
-  are masked, while documented `extensions.code` errors pass through.
+- Introspection is disabled in production; `GET /graphql` is rejected with HTTP
+  405 in all environments; unknown/internal errors are masked, while documented
+  `extensions.code` errors pass through.
 - Request/error logs contain request metadata only, never bodies, headers, tokens,
   passwords, nonces, or signatures.
 - Login, refresh, nonce, upgrade, and sync use in-process rate limiters with a

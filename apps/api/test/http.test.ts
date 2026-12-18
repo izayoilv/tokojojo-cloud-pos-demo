@@ -133,6 +133,53 @@ test("GraphQL is mounted at /graphql and echoes the request id", async () => {
   }
 });
 
+test("GET /graphql with a query is rejected with 405 VALIDATION_FAILED and request id", async () => {
+  const server = await startServer({ checkDatabase: async () => {} });
+
+  try {
+    const response = await fetch(
+      `${server.baseUrl}/graphql?query=${encodeURIComponent("{ __typename }")}`,
+      { headers: { "x-request-id": "request-id-get-query" } },
+    );
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("allow"), "POST");
+    assert.equal(response.headers.get("x-request-id"), "request-id-get-query");
+
+    const body = (await response.json()) as {
+      error?: { code?: string; message?: string };
+      requestId?: string;
+      data?: unknown;
+    };
+    assert.equal(body.error?.code, "VALIDATION_FAILED");
+    assert.equal(typeof body.error?.message, "string");
+    assert.equal(body.requestId, "request-id-get-query");
+    assert.equal(body.data, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("GET /graphql without a query is rejected too", async () => {
+  const server = await startServer({ checkDatabase: async () => {} });
+
+  try {
+    const response = await fetch(`${server.baseUrl}/graphql`, {
+      headers: { accept: "text/html" },
+    });
+    assert.equal(response.status, 405);
+    const body = (await response.json()) as {
+      error?: { code?: string; message?: string };
+      requestId?: string;
+    };
+    assert.equal(body.error?.code, "VALIDATION_FAILED");
+    assert.equal(typeof body.error?.message, "string");
+    assert.equal(typeof body.requestId, "string");
+    assert.ok(body.requestId && body.requestId.length > 0);
+  } finally {
+    await server.close();
+  }
+});
+
 test("anonymous me maps to the documented UNAUTHENTICATED code", async () => {
   const server = await startServer({ checkDatabase: async () => {} });
 

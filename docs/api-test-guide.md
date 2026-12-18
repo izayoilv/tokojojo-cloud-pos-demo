@@ -45,11 +45,11 @@ Mutasi (pengaturan, shift, penjualan, user, device Android, dan operasi tulis la
 - Tabel **Operation coverage** harus berisi semua operasi dari `packages/graphql/schema.graphql` (saat ini 87 operasi, termasuk `posUsers`). Jika ada yang hilang, `coverage.operations` FAIL.
 - Tabel **Role matrix** menunjukkan role yang diizinkan dan hasil probe `FORBIDDEN`.
 - Tabel **Error codes** menunjukkan kode yang berhasil dipicu atau alasannya tidak dapat dipicu.
-- Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap. Selama issue #81 masih open, `--spawn --showcase` diharapkan exit 1 dengan **hanya** `http.get-graphql` yang FAIL karena `GET /graphql` masih dieksekusi Yoga; FAIL lain tetap harus diperbaiki. Setelah #81 selesai, hasilnya harus exit 0 tanpa FAIL.
+- Exit code `0` hanya jika tidak ada FAIL dan coverage lengkap. `--spawn --showcase` harus exit 0 tanpa FAIL; `http.get-graphql` mengharapkan `GET /graphql` ditolak HTTP 405 dengan code `VALIDATION_FAILED` dan body error bertanda `requestId`.
 
 ## 5. Demo showcase (5 menit)
 
-1. Jalankan `node scripts/api-test/runner.mjs --spawn --showcase`. Selama #81 masih open, tunjukkan bahwa exit 1 hanya berasal dari `http.get-graphql` yang memang dicatat sebagai known gap; jika semua temuan sudah selesai, verdict-nya `ALL API TESTS PASSED`.
+1. Jalankan `node scripts/api-test/runner.mjs --spawn --showcase`; verdict yang diharapkan adalah `ALL API TESTS PASSED` dengan semua cek termasuk `http.get-graphql` PASS.
 2. Buka `http://127.0.0.1:<port>/altair/` dari log/report; jalankan query `{ me { id role } }` setelah login web.
 3. Jalankan satu query role berbeda (mis. CASHIER) dan tunjukkan `FORBIDDEN` untuk `payables`.
 4. Tunjukkan `avgCost` CASHIER bernilai `null` dan `avgCost` OWNER/WAREHOUSE bernilai angka.
@@ -73,7 +73,6 @@ UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak di
 
 ## Known API gaps
 
-- `GET /graphql` saat ini dieksekusi oleh Yoga dan membalas HTTP 200 (`{"data":{"__typename":"Query"}}`). Script menolak 200 tersebut; `http.get-graphql` akan FAIL dan `--spawn --showcase` diharapkan berakhir dengan exit 1 sampai API menolak eksekusi GET di `/graphql` (#81).
 - `product(id: ...)` untuk produk yang tidak ada mengembalikan `null` tanpa error code `NOT_FOUND`; `errors.NOT_FOUND` ditandai NOT APPLICABLE dengan alasan "API returns null for a missing product (no NOT_FOUND code)" dan akan menjadi PASS bila API mulai mengembalikan `NOT_FOUND`.
 - `createSaleReturn` dengan refund CASH memerlukan shift OPEN milik aktor, sedangkan CASHIER tidak memiliki izin `sales:return`; showcase membuka shift OWNER singkat sebelum retur dan menutupnya sesudahnya (hanya saat mutasi aktif).
 
@@ -88,7 +87,7 @@ UI, perangkat fisik, deployment/HTTPS nyata, dan perilaku Tauri offline tidak di
 
 ## Checklist showcase
 
-- [ ] `--spawn --showcase` selesai dengan exit code 0 setelah #81 diperbaiki; selama #81 masih open, exit 1 dengan hanya `http.get-graphql` FAIL adalah hasil yang diharapkan.
+- [ ] `--spawn --showcase` selesai dengan exit code 0 dan `http.get-graphql` PASS (GET ditolak 405 `VALIDATION_FAILED`).
 - [ ] Tabel coverage tidak punya FAIL.
 - [ ] Role matrix dan error-code table ditunjukkan.
 - [ ] `/altair/` terbuka dan query contoh berjalan.

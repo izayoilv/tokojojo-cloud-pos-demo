@@ -3,5 +3,6 @@
 Run `node scripts/api-test/runner.mjs --spawn --showcase` from the repo root.
 See `docs/api-test-guide.md` for profiles, reports, and troubleshooting.
 
-While #81 is open, `--spawn --showcase` is expected to exit 1 with only
-`http.get-graphql` failing; `validation.unitCost-zero` must PASS since #84.
+`--spawn --showcase` is expected to exit 0; `http.get-graphql` checks that
+`GET /graphql` is rejected with HTTP 405 `VALIDATION_FAILED`, and
+`validation.unitCost-zero` must PASS since #84.
