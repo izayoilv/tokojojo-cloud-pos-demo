@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../data/graphql/errors";
-import { PartialSaveError } from "../../data/mutations";
+import { MutationOutcomeUnknown, PartialSaveError } from "../../data/mutations";
 
 const mocks = vi.hoisted(() => ({
   listUsers: vi.fn(async () => [
@@ -196,9 +196,80 @@ describe("temporary password", () => {
 
     expect(mocks.resetUserPassword).toHaveBeenCalledWith("usr-owner");
     expect(document.body.textContent).toContain("Reset gagal di server.");
+    expect(confirmation?.textContent).toContain("Reset password Owner?");
+    expect(confirmButton(confirmation!).hasAttribute("disabled")).toBe(false);
     expect(
       document.querySelector('input[aria-label="Password sementara"]'),
     ).toBeNull();
+  });
+
+  it("reconciles lists on an unknown reset outcome for another user", async () => {
+    mocks.resetUserPassword.mockRejectedValueOnce(new MutationOutcomeUnknown());
+    const { root } = mount();
+    await wait(80);
+
+    click(
+      root.querySelector<HTMLButtonElement>(
+        'button[aria-label="Reset password Owner"]',
+      )!,
+    );
+    await wait(40);
+    const confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    click(confirmButton(confirmation!));
+    await wait(80);
+
+    expect(mocks.resetUserPassword).toHaveBeenCalledWith("usr-owner");
+    expect(mocks.listUsers.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(document.body.textContent).toContain(
+      "Status tidak diketahui. Muat ulang dan periksa data terbaru",
+    );
+  });
+
+  it("keeps the temporary password visible when resetting the signed-in account", async () => {
+    mocks.listUsers.mockResolvedValueOnce([
+      {
+        id: "usr-admin",
+        name: "Admin",
+        username: "admin",
+        role: "ADMIN",
+        email: "",
+        phone: "",
+        active: true,
+        lastLogin: "",
+      },
+      {
+        id: "usr-owner",
+        name: "Owner",
+        username: "owner",
+        role: "OWNER",
+        email: "",
+        phone: "",
+        active: true,
+        lastLogin: "",
+      },
+    ]);
+    const { root } = mount();
+    await wait(80);
+
+    click(
+      root.querySelector<HTMLButtonElement>(
+        'button[aria-label="Reset password Admin"]',
+      )!,
+    );
+    await wait(40);
+    const confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(confirmation?.textContent).toContain("Ini adalah akun Anda sendiri");
+    expect(confirmation?.textContent).toContain("password sementara");
+    click(confirmButton(confirmation!));
+    await wait(80);
+
+    expect(mocks.resetUserPassword).toHaveBeenCalledWith("usr-admin");
+    expect(mocks.listUsers).toHaveBeenCalledTimes(1);
+    expect(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Password sementara"]',
+      )?.value,
+    ).toBe("tj-rahasia-sekali");
   });
 
   it("ignores repeated confirm clicks while a reset is in flight", async () => {

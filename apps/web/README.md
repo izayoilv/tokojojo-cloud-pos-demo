@@ -201,7 +201,9 @@ GraphQL.js, so an unknown field fails the test.
 - Admin password reset on the Users page opens a confirmation dialog first.
   Confirming generates a random temporary password, revokes the target user's
   sessions and tokens, and shows the temporary password once; cancelling makes
-  no request.
+  no request. Resetting your own account also signs you out after the reset, so
+  the dialog warns first and the temporary password stays visible without
+  triggering a session-expiring refresh.
 - Queries do not retry auth, forbidden, validation, not-found, conflict, or
   origin-rejection errors. Network and 5xx failures retry at most twice with
   backoff. Mutations never retry automatically.

@@ -106,23 +106,39 @@ export function UsersPage() {
     if (resetting()) return;
     const target = resetTarget();
     if (!target) return;
+    const isSelf = target.id === auth.user()?.id;
     setResetting(true);
+    let password: string;
     try {
-      const password = await repository.resetUserPassword(target.id);
-      setResetTarget(null);
-      setTemporaryPassword(password);
-      await invalidateMutation(
-        queryClient,
-        auth.user()?.id,
-        "resetUserPassword",
-      );
+      password = await repository.resetUserPassword(target.id);
     } catch (caught) {
+      if (isUnknownOutcome(caught) && !isSelf) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "resetUserPassword",
+        );
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Password gagal direset.",
         "danger",
       );
-    } finally {
       setResetting(false);
+      return;
+    }
+    setResetTarget(null);
+    setTemporaryPassword(password);
+    setResetting(false);
+    if (!isSelf) {
+      try {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "resetUserPassword",
+        );
+      } catch {
+        // Keep the one-time password visible even if list refresh fails.
+      }
     }
   };
 
@@ -576,6 +592,13 @@ export function UsersPage() {
                 kembali dengan password baru. Tindakan ini tidak dapat
                 dibatalkan.
               </p>
+              <Show when={user().id === auth.user()?.id}>
+                <p class="mt-2 text-sm font-semibold text-danger">
+                  Ini adalah akun Anda sendiri. Setelah reset, sesi Anda akan
+                  berakhir dan Anda harus masuk kembali dengan password
+                  sementara tersebut.
+                </p>
+              </Show>
             </Modal>
           )}
         </Show>
