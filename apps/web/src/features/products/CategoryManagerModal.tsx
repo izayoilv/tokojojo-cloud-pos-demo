@@ -3,7 +3,7 @@ import { Button, Field, Input, Modal, useToast } from "@tokojojo/ui";
 import { createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
-import { invalidateMutation } from "../../data/mutations";
+import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { repository } from "../../data/repository";
 
 export function CategoryManagerModal(props: {
@@ -28,7 +28,7 @@ export function CategoryManagerModal(props: {
   };
 
   const create = async () => {
-    if (creating()) return;
+    if (creating() || renaming()) return;
     const trimmed = newName().trim();
     if (!trimmed) {
       toast.notify("Nama kategori wajib diisi.", "danger");
@@ -41,6 +41,13 @@ export function CategoryManagerModal(props: {
       setNewName("");
       toast.notify(`Kategori ${created} ditambahkan.`);
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "createCategory",
+        );
+      }
       toast.notify(
         caught instanceof Error
           ? caught.message
@@ -64,7 +71,7 @@ export function CategoryManagerModal(props: {
 
   const rename = async () => {
     const current = renameTarget();
-    if (renaming() || !current) return;
+    if (creating() || renaming() || !current) return;
     const next = renameValue().trim();
     if (!next) {
       toast.notify("Nama kategori wajib diisi.", "danger");
@@ -81,6 +88,13 @@ export function CategoryManagerModal(props: {
       cancelRename();
       toast.notify(`Kategori diubah menjadi ${updated}.`);
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "updateCategory",
+        );
+      }
       toast.notify(
         caught instanceof Error ? caught.message : "Kategori gagal diubah.",
         "danger",
@@ -106,14 +120,14 @@ export function CategoryManagerModal(props: {
             <Input
               placeholder="Mis. Minuman"
               value={newName()}
-              disabled={creating()}
+              disabled={creating() || renaming()}
               onInput={(event) => setNewName(event.currentTarget.value)}
             />
           </Field>
           <Button
             variant="primary"
             loading={creating()}
-            disabled={creating()}
+            disabled={creating() || renaming()}
             onClick={() => void create()}
           >
             Tambah kategori
@@ -161,7 +175,7 @@ export function CategoryManagerModal(props: {
                         class="flex-1"
                         aria-label={`Nama baru untuk ${category}`}
                         value={renameValue()}
-                        disabled={renaming()}
+                        disabled={renaming() || creating()}
                         onInput={(event) =>
                           setRenameValue(event.currentTarget.value)
                         }
@@ -171,7 +185,7 @@ export function CategoryManagerModal(props: {
                           size="sm"
                           variant="primary"
                           loading={renaming()}
-                          disabled={renaming()}
+                          disabled={renaming() || creating()}
                           onClick={() => void rename()}
                         >
                           Simpan nama
@@ -179,7 +193,7 @@ export function CategoryManagerModal(props: {
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={renaming()}
+                          disabled={renaming() || creating()}
                           onClick={cancelRename}
                         >
                           Batal

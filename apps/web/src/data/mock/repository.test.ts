@@ -56,6 +56,15 @@ describe("mock dashboard stock balances", () => {
     );
   });
 
+  it("rejects saving a product with an unknown category", async () => {
+    const repo = await freshMockRepository();
+    const [first] = await repo.listProducts();
+
+    await expect(
+      repo.saveProduct({ ...first!, category: "Tidak Ada" }),
+    ).rejects.toThrow("Kategori produk tidak ditemukan.");
+  });
+
   it("derives low stock from each product-location balance", async () => {
     const repo = await freshMockRepository();
     const products = await repo.listProducts();

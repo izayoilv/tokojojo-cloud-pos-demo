@@ -349,6 +349,10 @@ const mockRepository = {
 
   async saveProduct(product: Product): Promise<Product> {
     await delay();
+    const category = product.category.trim();
+    if (!localCategories.includes(category)) {
+      throw new Error("Kategori produk tidak ditemukan.");
+    }
     const index = localProducts.findIndex((item) => item.id === product.id);
     const isNew = index === -1;
     const usedUnitIds = new Set(
@@ -380,6 +384,7 @@ const mockRepository = {
     const factor = declared?.conversionQty ?? 1;
     const normalized: Product = {
       ...product,
+      category,
       sku: product.sku.trim(),
       barcode: base?.barcode ?? product.barcode.trim(),
       unit: base?.name ?? product.unit,

@@ -333,7 +333,8 @@ in `src/data/mutations.ts`:
 - The category manager modal on Products lets OWNER/ADMIN users create
   categories and rename them. Category names can exist before any product uses
   them, and product creation requires a real category instead of a fabricated
-  `Lainnya` fallback. Renames refresh both category and product lists.
+  `Lainnya` fallback. Renames refresh both category and product lists, and
+  unknown create/rename outcomes also trigger a refresh before retrying.
 - Other writes (settings/device/session and sale void) have no key. They never
   auto-retry; an unknown outcome refreshes the owning lists before the user
   decides what to do.

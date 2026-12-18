@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../data/graphql/errors";
-import { PartialSaveError } from "../../data/mutations";
+import { MutationOutcomeUnknown, PartialSaveError } from "../../data/mutations";
 import type { Product } from "../../data/types";
 
 const mocks = vi.hoisted(() => ({
@@ -374,6 +374,13 @@ describe("category management", () => {
     );
     const { root } = mount();
     await wait(100);
+    const categoryFilter = root.querySelector<HTMLSelectElement>(
+      'select[aria-label="Kategori"]',
+    )!;
+    categoryFilter.value = "Sembako";
+    categoryFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(30);
+    expect(root.textContent).toContain("Beras Satu");
 
     click(buttonByText(root, "Kelola Kategori")!);
     await wait(40);
@@ -391,8 +398,67 @@ describe("category management", () => {
     expect(mocks.renameCategory).toHaveBeenCalledWith("Sembako", "Bahan Pokok");
     expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(mocks.listCategories.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(categoryFilter.value).toBe("");
+    expect(root.textContent).toContain("Beras Satu");
     expect(dialog?.textContent).toContain("Bahan Pokok");
     expect(dialog?.textContent).not.toContain("Sembako");
+  });
+
+  it("selects a category when categories arrive after the product form opens", async () => {
+    let resolveCategories: ((value: string[]) => void) | undefined;
+    mocks.listProducts.mockResolvedValue([]);
+    mocks.listCategories.mockImplementation(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveCategories = resolve;
+        }),
+    );
+    const { root } = mount();
+    await wait(60);
+
+    click(buttonByText(root, "Tambah Produk")!);
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Belum ada kategori");
+
+    resolveCategories?.(["Sembako"]);
+    await wait(80);
+    const categoryLabel = [...dialog!.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith("Kategori"),
+    );
+    const categorySelect = document.getElementById(
+      categoryLabel!.htmlFor,
+    ) as HTMLSelectElement | null;
+    expect(categorySelect?.value).toBe("Sembako");
+    expect(
+      (buttonByText(dialog!, "Simpan perubahan") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("refreshes categories after an unknown create outcome", async () => {
+    mocks.listProducts.mockResolvedValue([]);
+    mocks.createCategory.mockRejectedValueOnce(new MutationOutcomeUnknown());
+    const { root } = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Kelola Kategori")!);
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    const label = [...dialog!.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.includes("Nama kategori baru"),
+    );
+    const input = document.getElementById(
+      label!.htmlFor,
+    ) as HTMLInputElement | null;
+    setInputValue(input!, "Minuman");
+    click(buttonByText(dialog!, "Tambah kategori")!);
+    await wait(120);
+
+    expect(mocks.createCategory).toHaveBeenCalledWith("Minuman");
+    expect(mocks.listCategories.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(document.body.textContent).toContain(
+      "Status tidak diketahui. Muat ulang dan periksa data terbaru",
+    );
   });
 
   it("shows an empty category state with an action instead of Lainnya", async () => {

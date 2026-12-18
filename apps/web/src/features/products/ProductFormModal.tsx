@@ -10,7 +10,7 @@ import {
   useToast,
 } from "@tokojojo/ui";
 import { Plus, Trash2 } from "lucide-solid";
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { isMockDataSource } from "../../app/dataSource";
 import {
@@ -157,6 +157,17 @@ export function ProductFormModal(props: {
       );
     }
   };
+
+  createEffect(() => {
+    const options = categoryOptions();
+    if (options.length === 0) {
+      if (form().category) update("category", "");
+      return;
+    }
+    if (!options.includes(form().category)) {
+      update("category", options[0]!);
+    }
+  });
 
   const updateUnit = (
     index: number,

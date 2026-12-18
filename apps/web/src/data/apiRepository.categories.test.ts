@@ -20,6 +20,7 @@ const categoryNodes = [
   { id: "cat-1", name: "Sembako" },
   { id: "cat-2", name: "Minuman" },
 ];
+const emptyPage = { page: 1, pageSize: 100, total: 0, totalPages: 1 };
 
 let stub: ReturnType<typeof stubFetch> | undefined;
 
@@ -45,13 +46,15 @@ describe("API repository categories", () => {
           return graphqlData({
             categories: [{ id: "cat-1", name: "Sembako" }],
           });
-        case "WebCreateCategory":
+        case "WebCreateCategory": {
           attempts += 1;
-          return attempts === 1
-            ? jsonResponse({ message: "boom" }, 503)
-            : graphqlData({
-                createCategory: { id: "cat-2", name: "Minuman" },
-              });
+          if (attempts === 1) return jsonResponse({ message: "boom" }, 503);
+          const input = request.body?.variables?.input as { name?: string };
+          const name = input?.name ?? "Minuman";
+          return graphqlData({
+            createCategory: { id: `cat-${attempts}`, name },
+          });
+        }
         default:
           throw new Error(`unexpected ${operation(request)}`);
       }
@@ -66,15 +69,18 @@ describe("API repository categories", () => {
     ).toHaveLength(1);
     expect(await api.createCategory("Minuman")).toBe("Minuman");
     expect(await api.createCategory("Minuman")).toBe("Minuman");
+    expect(await api.createCategory("Teh")).toBe("Teh");
 
     const inputs = stub.calls
       .filter((call) => operation(call) === "WebCreateCategory")
       .map((call) => call.body?.variables?.input as Record<string, unknown>);
-    expect(inputs).toHaveLength(3);
+    expect(inputs).toHaveLength(4);
     expect(inputs[0]?.clientRequestId).toMatch(UUID);
     expect(inputs[0]?.name).toBe("Minuman");
     expect(inputs[1]?.clientRequestId).toBe(inputs[0]?.clientRequestId);
     expect(inputs[2]?.clientRequestId).not.toBe(inputs[0]?.clientRequestId);
+    expect(inputs[3]?.name).toBe("Teh");
+    expect(inputs[3]?.clientRequestId).not.toBe(inputs[2]?.clientRequestId);
   });
 
   it("releases the createCategory key after a definite CONFLICT", async () => {
@@ -148,6 +154,43 @@ describe("API repository categories", () => {
       input: { name: "Bahan Pokok" },
     });
     expect(update?.body?.variables).not.toHaveProperty("input.clientRequestId");
+  });
+
+  it("refreshes categories and products after an unknown rename outcome", async () => {
+    let attempts = 0;
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCategories":
+          return graphqlData({ categories: categoryNodes });
+        case "WebUpdateCategory":
+          attempts += 1;
+          return attempts === 1
+            ? jsonResponse({ message: "boom" }, 503)
+            : graphqlData({
+                updateCategory: { id: "cat-1", name: "Bahan Pokok" },
+              });
+        case "WebProducts":
+          return graphqlData({
+            products: { pageInfo: emptyPage, items: [] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = createApiRepository();
+
+    await expect(
+      api.renameCategory("Sembako", "Bahan Pokok"),
+    ).rejects.toBeInstanceOf(MutationOutcomeUnknown);
+    expect(stub.calls.map(operation)).toEqual([
+      "WebCategories",
+      "WebUpdateCategory",
+      "WebCategories",
+      "WebProducts",
+    ]);
+    expect(await api.renameCategory("Sembako", "Bahan Pokok")).toBe(
+      "Bahan Pokok",
+    );
   });
 
   it("reports a missing category before updating", async () => {

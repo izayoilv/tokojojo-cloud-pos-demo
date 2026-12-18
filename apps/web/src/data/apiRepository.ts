@@ -507,6 +507,11 @@ export function createApiRepository(): Repository {
       if (!category) throw new Error("Kategori tidak ditemukan.");
       const refresh = [
         () => requestGraphQL<WebCategoriesQuery>(WebCategoriesDocument),
+        () =>
+          requestGraphQL<WebProductsQuery>(WebProductsDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "name", direction: "ASC" },
+          }),
       ];
       const updated = await runMutationWithRefresh(async () => {
         const data = await requestGraphQL<WebUpdateCategoryMutation>(
