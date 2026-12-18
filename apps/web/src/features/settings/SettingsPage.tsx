@@ -919,7 +919,7 @@ export function SettingsPage() {
                       <Field
                         label="Password baru"
                         required
-                        hint="Minimal 12 karakter dan bukan password demo."
+                        hint="Minimal 12 karakter dan bukan kata sandi demo."
                       >
                         <Input
                           type="password"
