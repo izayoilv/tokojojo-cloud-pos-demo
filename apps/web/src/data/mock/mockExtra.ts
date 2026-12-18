@@ -549,4 +549,21 @@ export const opnames: Opname[] = [
       },
     ],
   },
+  {
+    id: "OPN-003",
+    number: "OPN/2026/11/003",
+    location: "STORE-FRONT",
+    status: "DRAFT",
+    created: "2026-12-08T09:00:00+07:00",
+    createdBy: "Hendra Saputra",
+    reviewedBy: null,
+    items: [
+      {
+        productId: "PRD-005",
+        productName: "Kopi Kapal Api Special Mix Renceng",
+        systemQty: 18,
+        physicalQty: 17,
+      },
+    ],
+  },
 ];

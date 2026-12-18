@@ -637,6 +637,26 @@ describe("repository opnames", () => {
     expect(after.storeStock).toBe(before.storeStock + 2);
   });
 
+  it("updates and submits a draft opname", async () => {
+    const draftOpname = (await repository.listOpnames()).find(
+      (item) => item.status === "DRAFT",
+    );
+    expect(draftOpname).toBeDefined();
+    const productId = draftOpname!.items[0]!.productId;
+
+    const updated = await repository.updateOpname(draftOpname!.id, [
+      { productId, physicalQty: 2 },
+    ]);
+    expect(updated.status).toBe("DRAFT");
+    expect(updated.items[0]?.physicalQty).toBe(2);
+
+    const submitted = await repository.submitOpname(draftOpname!.id);
+    expect(submitted.status).toBe("PENDING_REVIEW");
+    await expect(
+      repository.updateOpname(draftOpname!.id, [{ productId, physicalQty: 1 }]),
+    ).rejects.toThrow("Opname sudah dikirim untuk review.");
+  });
+
   it("rejects changing a decided opname", async () => {
     const opname = (await repository.listOpnames()).find(
       (item) => item.status === "APPROVED" || item.status === "REJECTED",

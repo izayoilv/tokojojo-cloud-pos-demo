@@ -38,6 +38,8 @@ const REPOSITORY_METHODS = [
   "cancelTransfer",
   "listOpnames",
   "createOpname",
+  "updateOpname",
+  "submitOpname",
   "setOpnameStatus",
   "listCashFlows",
   "createCashFlow",

@@ -333,7 +333,7 @@ describe("app smoke", () => {
     );
     await wait(500);
 
-    expect(root.textContent).toContain("OPN/2026/11/003");
+    expect(root.textContent).toContain("OPN/2026/11/004");
     expect(root.textContent).toContain("Menunggu review");
   });
 

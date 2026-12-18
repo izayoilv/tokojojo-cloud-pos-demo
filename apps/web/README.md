@@ -158,6 +158,16 @@ sends name, phone, address, and notes through `createSupplier` or
 `setSupplierActive` for the active/inactive toggle. Unsupported code,
 contact-name, and payment-term columns are not shown.
 
+## Stock opname drafts
+
+DRAFT stock opname rows can be edited, saved with `updateOpname`, and submitted
+explicitly with `submitOpname` from the Opname tab. Cancelling the edit modal
+discards local edits; there is no delete-draft API, so the draft row stays until
+it is submitted and reviewed. When an inline create-submit fails, the draft row
+remains listed with its Edit and Ajukan actions, and keyed create retries keep
+the same clientRequestId so a retry replays the existing draft rather than
+creating a duplicate.
+
 ## List pagination limit
 
 List queries load every page sequentially, capped at 20 pages × 100 = 2,000

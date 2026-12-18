@@ -1284,6 +1284,32 @@ export type WebCreateOpnameMutation = {
   };
 };
 
+export type WebUpdateOpnameMutationVariables = Exact<{
+  id: string | number;
+  input: Types.UpdateOpnameInput;
+}>;
+
+export type WebUpdateOpnameMutation = {
+  updateOpname: {
+    id: string;
+    opnameNo: string;
+    location: Types.StockLocation;
+    status: Types.OpnameStatus;
+    createdAt: string;
+    submittedAt: string | null;
+    createdBy: { id: string; name: string };
+    reviewedBy: { id: string; name: string } | null;
+    items: Array<{
+      id: string;
+      productId: string;
+      physicalQty: string;
+      systemQty: string;
+      diffQty: string;
+      product: { id: string; name: string };
+    }>;
+  };
+};
+
 export type WebSubmitOpnameMutationVariables = Exact<{
   id: string | number;
 }>;
@@ -7482,6 +7508,145 @@ export const WebCreateOpnameDocument = {
 } as unknown as DocumentNode<
   WebCreateOpnameMutation,
   WebCreateOpnameMutationVariables
+>;
+export const WebUpdateOpnameDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebUpdateOpname" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "id" } },
+          type: {
+            kind: "NonNullType",
+            type: { kind: "NamedType", name: { kind: "Name", value: "ID" } },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "UpdateOpnameInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "updateOpname" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "id" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "id" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebOpnameFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebOpnameFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "StockOpname" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "opnameNo" } },
+          { kind: "Field", name: { kind: "Name", value: "location" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "createdAt" } },
+          { kind: "Field", name: { kind: "Name", value: "submittedAt" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "createdBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "reviewedBy" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+              ],
+            },
+          },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "items" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "productId" } },
+                { kind: "Field", name: { kind: "Name", value: "physicalQty" } },
+                { kind: "Field", name: { kind: "Name", value: "systemQty" } },
+                { kind: "Field", name: { kind: "Name", value: "diffQty" } },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "product" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "id" } },
+                      { kind: "Field", name: { kind: "Name", value: "name" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebUpdateOpnameMutation,
+  WebUpdateOpnameMutationVariables
 >;
 export const WebSubmitOpnameDocument = {
   kind: "Document",

@@ -130,6 +130,40 @@ const nextId = (prefix: string, values: Array<{ id: string }>) => {
   return `${prefix}-${String(highest + 1).padStart(3, "0")}`;
 };
 
+function resolveOpnameItems(
+  location: LocationCode,
+  items: Array<{ productId: string; physicalQty: number }>,
+): Opname["items"] {
+  if (items.length === 0) {
+    throw new Error("Tambahkan minimal satu produk.");
+  }
+
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (ids.has(item.productId)) {
+      throw new Error("Produk tidak boleh duplikat.");
+    }
+    ids.add(item.productId);
+    if (!Number.isInteger(item.physicalQty) || item.physicalQty < 0) {
+      throw new Error("Jumlah fisik harus angka bulat nol atau lebih.");
+    }
+  }
+
+  return items.map((item) => {
+    const product = localProducts.find((entry) => entry.id === item.productId);
+    if (!product) {
+      throw new Error("Produk tidak ditemukan.");
+    }
+    return {
+      productId: product.id,
+      productName: product.name,
+      systemQty:
+        location === "WH-BACK" ? product.warehouseStock : product.storeStock,
+      physicalQty: item.physicalQty,
+    };
+  });
+}
+
 function syncSupplierPayable(supplierName: string): void {
   const name = supplierName.trim();
   const outstanding = localPayables
@@ -1281,43 +1315,7 @@ const mockRepository = {
     items: Array<{ productId: string; physicalQty: number }>;
   }): Promise<Opname> {
     await delay();
-
-    if (input.items.length === 0) {
-      throw new Error("Tambahkan minimal satu produk.");
-    }
-
-    const ids = new Set<string>();
-
-    for (const item of input.items) {
-      if (ids.has(item.productId)) {
-        throw new Error("Produk tidak boleh duplikat.");
-      }
-      ids.add(item.productId);
-
-      if (!Number.isInteger(item.physicalQty) || item.physicalQty < 0) {
-        throw new Error("Jumlah fisik harus angka bulat nol atau lebih.");
-      }
-    }
-
-    const items = input.items.map((item) => {
-      const product = localProducts.find(
-        (entry) => entry.id === item.productId,
-      );
-
-      if (!product) {
-        throw new Error("Produk tidak ditemukan.");
-      }
-
-      return {
-        productId: product.id,
-        productName: product.name,
-        systemQty:
-          input.location === "WH-BACK"
-            ? product.warehouseStock
-            : product.storeStock,
-        physicalQty: item.physicalQty,
-      };
-    });
+    const items = resolveOpnameItems(input.location, input.items);
     const opname: Opname = {
       id: nextId("OPN", localOpnames),
       number: `OPN/2026/11/${String(localOpnames.length + 1).padStart(3, "0")}`,
@@ -1331,6 +1329,52 @@ const mockRepository = {
 
     localOpnames = [opname, ...localOpnames];
     return clone(opname);
+  },
+
+  async updateOpname(
+    id: string,
+    items: Array<{ productId: string; physicalQty: number }>,
+  ): Promise<Opname> {
+    await delay();
+    const opname = localOpnames.find((item) => item.id === id);
+    if (!opname) {
+      throw new Error("Opname tidak ditemukan.");
+    }
+    if (opname.status === "PENDING_REVIEW") {
+      throw new Error("Opname sudah dikirim untuk review.");
+    }
+    if (opname.status !== "DRAFT") {
+      throw new Error("Opname sudah direview.");
+    }
+
+    const updated: Opname = {
+      ...opname,
+      items: resolveOpnameItems(opname.location, items),
+    };
+    localOpnames = localOpnames.map((item) =>
+      item.id === id ? updated : item,
+    );
+    return clone(updated);
+  },
+
+  async submitOpname(id: string): Promise<Opname> {
+    await delay();
+    const opname = localOpnames.find((item) => item.id === id);
+    if (!opname) {
+      throw new Error("Opname tidak ditemukan.");
+    }
+    if (opname.status === "APPROVED" || opname.status === "REJECTED") {
+      throw new Error("Opname sudah direview.");
+    }
+    if (opname.status === "PENDING_REVIEW") {
+      return clone(opname);
+    }
+
+    const submitted: Opname = { ...opname, status: "PENDING_REVIEW" };
+    localOpnames = localOpnames.map((item) =>
+      item.id === id ? submitted : item,
+    );
+    return clone(submitted);
   },
 
   async setOpnameStatus(id: string, status: Opname["status"]): Promise<void> {

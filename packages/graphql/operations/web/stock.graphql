@@ -203,6 +203,12 @@ mutation WebCreateOpname($input: CreateOpnameInput!) {
   }
 }
 
+mutation WebUpdateOpname($id: ID!, $input: UpdateOpnameInput!) {
+  updateOpname(id: $id, input: $input) {
+    ...WebOpnameFields
+  }
+}
+
 mutation WebSubmitOpname($id: ID!) {
   submitOpname(id: $id) {
     ...WebOpnameFields

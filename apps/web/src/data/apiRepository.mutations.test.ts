@@ -538,6 +538,83 @@ describe("keyed stock writes", () => {
     expect(submitIds).toEqual(["opn-1", "opn-1", "opn-2"]);
     expect(drafts.size).toBe(2);
   });
+
+  it("updates a draft opname and submits it explicitly", async () => {
+    const draftNode = { ...opnameNode, submittedAt: null };
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateOpname":
+          return graphqlData({ updateOpname: draftNode });
+        case "WebSubmitOpname":
+          return graphqlData({
+            submitOpname: {
+              ...opnameNode,
+              submittedAt: "2026-12-08T01:00:00Z",
+            },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+
+    const updated = await repository().updateOpname("opn-1", [
+      { productId: "prd-1", physicalQty: 3 },
+    ]);
+    expect(updated.status).toBe("DRAFT");
+    expect(updated.items[0]?.physicalQty).toBe(2);
+    const submitted = await repository().submitOpname("opn-1");
+    expect(submitted.status).toBe("PENDING_REVIEW");
+
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateOpname",
+      "WebSubmitOpname",
+    ]);
+    expect(stub.calls[0]?.body?.variables).toMatchObject({
+      id: "opn-1",
+      input: { items: [{ productId: "prd-1", physicalQty: "3.000" }] },
+    });
+    expect(stub.calls[1]?.body?.variables).toMatchObject({ id: "opn-1" });
+  });
+
+  it("refreshes opnames after unknown updateOpname and submitOpname outcomes", async () => {
+    let updateAttempts = 0;
+    let submitAttempts = 0;
+    const draftNode = { ...opnameNode, submittedAt: null };
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebUpdateOpname":
+          updateAttempts += 1;
+          return updateAttempts === 1
+            ? jsonResponse({ message: "boom" }, 503)
+            : graphqlData({ updateOpname: draftNode });
+        case "WebSubmitOpname":
+          submitAttempts += 1;
+          return submitAttempts === 1
+            ? jsonResponse({ message: "boom" }, 503)
+            : graphqlData({ submitOpname: opnameNode });
+        case "WebOpnames":
+          return graphqlData({
+            opnames: { pageInfo: emptyPage, items: [draftNode] },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+
+    await expect(
+      api.updateOpname("opn-1", [{ productId: "prd-1", physicalQty: 3 }]),
+    ).rejects.toBeInstanceOf(MutationOutcomeUnknown);
+    await expect(api.submitOpname("opn-1")).rejects.toBeInstanceOf(
+      MutationOutcomeUnknown,
+    );
+    expect(stub.calls.map(operation)).toEqual([
+      "WebUpdateOpname",
+      "WebOpnames",
+      "WebSubmitOpname",
+      "WebOpnames",
+    ]);
+  });
 });
 
 describe("other web mutations", () => {

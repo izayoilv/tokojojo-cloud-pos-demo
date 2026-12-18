@@ -32,7 +32,12 @@ import {
 } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
-import type { LocationCode, Transfer, TransferItem } from "../../data/types";
+import type {
+  LocationCode,
+  Opname,
+  Transfer,
+  TransferItem,
+} from "../../data/types";
 import { baseUnit, productUnits, unitById } from "../../lib/calc";
 import {
   quantityAdd,
@@ -75,6 +80,7 @@ export function WarehousePage() {
     transfer: Transfer;
   } | null>(null);
   const [opnameOpen, setOpnameOpen] = createSignal(false);
+  const [editingOpname, setEditingOpname] = createSignal<Opname | null>(null);
   const [opnameLocation, setOpnameLocation] =
     createSignal<LocationCode>("STORE-FRONT");
   const [opnameRows, setOpnameRows] = createSignal<
@@ -82,6 +88,9 @@ export function WarehousePage() {
   >([{ productId: "", physicalQty: 0 }]);
   const [opnameError, setOpnameError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [submittingOpname, setSubmittingOpname] = createSignal<string | null>(
+    null,
+  );
   const [decidingOpname, setDecidingOpname] = createSignal(false);
   const [opnameDecision, setOpnameDecision] = createSignal<{
     opname: { id: string; number: string };
@@ -308,10 +317,30 @@ export function WarehousePage() {
   };
 
   const openOpname = () => {
+    setEditingOpname(null);
     setOpnameLocation("STORE-FRONT");
     setOpnameRows([{ productId: "", physicalQty: 0 }]);
     setOpnameError("");
     setOpnameOpen(true);
+  };
+
+  const openEditOpname = (opname: Opname) => {
+    setEditingOpname(opname);
+    setOpnameLocation(opname.location);
+    setOpnameRows(
+      opname.items.map((item) => ({
+        productId: item.productId,
+        physicalQty: item.physicalQty,
+      })),
+    );
+    setOpnameError("");
+    setOpnameOpen(true);
+  };
+
+  const closeOpname = () => {
+    setEditingOpname(null);
+    setOpnameOpen(false);
+    setOpnameError("");
   };
 
   const saveOpname = async () => {
@@ -326,26 +355,54 @@ export function WarehousePage() {
       return;
     }
 
+    const editing = editingOpname();
     setSaving(true);
     try {
       await mutate(
         () =>
-          repository.createOpname({
-            location: opnameLocation(),
-            items: opnameRows(),
-          }),
-        "Opname dibuat — menunggu review.",
-        "createOpname",
+          editing
+            ? repository.updateOpname(editing.id, opnameRows())
+            : repository.createOpname({
+                location: opnameLocation(),
+                items: opnameRows(),
+              }),
+        editing
+          ? "Draf opname diperbarui."
+          : "Opname dibuat — menunggu review.",
+        editing ? "updateOpname" : "createOpname",
       );
+      setEditingOpname(null);
       setOpnameOpen(false);
     } catch (caught) {
-      // A failed submit leaves a draft: refresh so the DRAFT row is visible.
-      await invalidateWarehouse("createOpname");
+      // Refresh so a failed submit leaves the recoverable DRAFT row visible.
+      await invalidateWarehouse(editing ? "updateOpname" : "createOpname");
       setOpnameError(
         caught instanceof Error ? caught.message : "Opname gagal dibuat.",
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const submitDraftOpname = async (opname: Opname) => {
+    if (submittingOpname()) return;
+    setSubmittingOpname(opname.id);
+    try {
+      await mutate(
+        () => repository.submitOpname(opname.id),
+        "Opname diajukan — menunggu review.",
+        "submitOpname",
+      );
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateWarehouse("submitOpname");
+      }
+      toast.notify(
+        caught instanceof Error ? caught.message : "Opname gagal diajukan.",
+        "danger",
+      );
+    } finally {
+      setSubmittingOpname(null);
     }
   };
 
@@ -552,6 +609,33 @@ export function WarehousePage() {
                             {opname.createdBy}
                           </div>
                         </div>
+                        <Show
+                          when={
+                            opname.status === "DRAFT" &&
+                            can(auth.user()?.role, "stock:opname")
+                          }
+                        >
+                          <div class="flex gap-2">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              aria-label={`Edit opname ${opname.number}`}
+                              onClick={() => openEditOpname(opname)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              aria-label={`Ajukan opname ${opname.number}`}
+                              loading={submittingOpname() === opname.id}
+                              disabled={submittingOpname() !== null}
+                              onClick={() => void submitDraftOpname(opname)}
+                            >
+                              Ajukan
+                            </Button>
+                          </div>
+                        </Show>
                         <Show
                           when={
                             opname.status === "PENDING_REVIEW" &&
@@ -835,16 +919,19 @@ export function WarehousePage() {
           <Modal
             open
             onOpenChange={(open) => {
-              setOpnameOpen(open);
-              if (!open) setOpnameError("");
+              if (!open) closeOpname();
             }}
-            title="Buat Opname"
-            description="Masukkan jumlah fisik hasil hitung. Selisih menunggu review OWNER/ADMIN."
+            title={editingOpname() ? "Edit Opname" : "Buat Opname"}
+            description={
+              editingOpname()
+                ? "Perbarui jumlah fisik draf sebelum diajukan untuk review."
+                : "Masukkan jumlah fisik hasil hitung. Selisih menunggu review OWNER/ADMIN."
+            }
             footer={
               <>
-                <Button onClick={() => setOpnameOpen(false)}>Batal</Button>
+                <Button onClick={closeOpname}>Batal</Button>
                 <Button variant="primary" onClick={() => void saveOpname()}>
-                  Simpan opname
+                  {editingOpname() ? "Simpan draf" : "Simpan opname"}
                 </Button>
               </>
             }
@@ -853,6 +940,7 @@ export function WarehousePage() {
               <Field label="Lokasi">
                 <Select
                   value={opnameLocation()}
+                  disabled={Boolean(editingOpname())}
                   onChange={(event) => {
                     const next = event.currentTarget.value as LocationCode;
                     setOpnameLocation(next);

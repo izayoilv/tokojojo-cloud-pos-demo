@@ -127,6 +127,8 @@ import {
   type WebUpdateCategoryMutation,
   WebUpdateCustomerDocument,
   type WebUpdateCustomerMutation,
+  WebUpdateOpnameDocument,
+  type WebUpdateOpnameMutation,
   WebUpdateProductDocument,
   type WebUpdateProductMutation,
   WebUpdateReceiptSettingsDocument,
@@ -159,6 +161,7 @@ import {
   StockLocation,
   type StockThresholdInput,
   type SupplierInput,
+  type UpdateOpnameInput,
   type UpdateProductInput,
   type UpdateReceiptSettingsInput,
   type UpdateStoreSettingsInput,
@@ -1254,6 +1257,54 @@ export function createApiRepository(): Repository {
           `Opname tersimpan sebagai draf dan belum diajukan: ${message}`,
         );
       }
+    },
+
+    async updateOpname(
+      id: string,
+      items: Array<{ productId: string; physicalQty: number }>,
+    ): Promise<Opname> {
+      const input: UpdateOpnameInput = {
+        items: items
+          .map((item) => ({
+            productId: item.productId,
+            physicalQty: quantityString(item.physicalQty),
+          }))
+          .sort((left, right) => left.productId.localeCompare(right.productId)),
+      };
+      const refresh = [
+        () =>
+          requestGraphQL<WebOpnamesQuery>(WebOpnamesDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "createdAt", direction: "DESC" },
+          }),
+      ];
+      const data = await runMutationWithRefresh(
+        () =>
+          requestGraphQL<WebUpdateOpnameMutation>(WebUpdateOpnameDocument, {
+            id,
+            input,
+          }),
+        refresh,
+      );
+      return mapOpname(data.updateOpname);
+    },
+
+    async submitOpname(id: string): Promise<Opname> {
+      const refresh = [
+        () =>
+          requestGraphQL<WebOpnamesQuery>(WebOpnamesDocument, {
+            page: { page: 1, pageSize: 100 },
+            sort: { field: "createdAt", direction: "DESC" },
+          }),
+      ];
+      const data = await runMutationWithRefresh(
+        () =>
+          requestGraphQL<WebSubmitOpnameMutation>(WebSubmitOpnameDocument, {
+            id,
+          }),
+        refresh,
+      );
+      return mapOpname(data.submitOpname);
     },
 
     async setOpnameStatus(id, status): Promise<void> {
