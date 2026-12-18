@@ -30,6 +30,7 @@ export function createNonceHandler(
   options: { trustedProxies?: readonly string[] } = {},
 ): RequestHandler {
   return async (request, response, next) => {
+    response.setHeader("Cache-Control", "no-store");
     try {
       const deviceId = request.get("x-device-id");
       const keyId = request.get("x-device-key-id");
@@ -69,7 +70,6 @@ export function createNonceHandler(
       }
       auth.nonceRateLimit.recordDeviceFailure(deviceId);
 
-      response.setHeader("Cache-Control", "no-store");
       response.status(200).json({
         nonce: issued.nonce,
         serverTime: issued.serverTime.toISOString(),

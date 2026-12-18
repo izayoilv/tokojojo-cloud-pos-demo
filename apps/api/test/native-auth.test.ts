@@ -1829,6 +1829,7 @@ test("nonce endpoint rejects revoked devices and rate limits", async () => {
       },
     });
     assert.equal(first.status, 200);
+    assert.equal(first.headers.get("cache-control"), "no-store");
 
     const limited = await fetch(`${server.baseUrl}/auth/nonce`, {
       headers: {
@@ -1837,6 +1838,7 @@ test("nonce endpoint rejects revoked devices and rate limits", async () => {
       },
     });
     assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("cache-control"), "no-store");
     const limitedBody = (await limited.json()) as {
       error?: { code?: string };
     };
@@ -1855,6 +1857,7 @@ test("nonce endpoint rejects revoked devices and rate limits", async () => {
         },
       });
       assert.equal(revoked.status, 403);
+      assert.equal(revoked.headers.get("cache-control"), "no-store");
       const revokedBody = (await revoked.json()) as {
         error?: { code?: string };
       };
