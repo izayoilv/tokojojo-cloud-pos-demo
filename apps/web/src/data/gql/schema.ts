@@ -186,6 +186,11 @@ export type CategoryInput = {
   name: Scalars["String"]["input"];
 };
 
+export type ChangePasswordInput = {
+  currentPassword: Scalars["String"]["input"];
+  newPassword: Scalars["String"]["input"];
+};
+
 export type CloseShiftInput = {
   actualCash: Scalars["String"]["input"];
   closedAtClient?: InputMaybe<Scalars["DateTime"]["input"]>;
@@ -458,6 +463,7 @@ export type Mutation = {
   approveOpname: StockOpname;
   cancelPurchase: Purchase;
   cancelTransfer: StockTransfer;
+  changePassword: Scalars["Boolean"]["output"];
   closeShift: CashierShift;
   completeTransfer: StockTransfer;
   createCashFlow: CashFlow;
@@ -522,6 +528,10 @@ export type MutationCancelPurchaseArgs = {
 
 export type MutationCancelTransferArgs = {
   id: Scalars["ID"]["input"];
+};
+
+export type MutationChangePasswordArgs = {
+  input: ChangePasswordInput;
 };
 
 export type MutationCloseShiftArgs = {

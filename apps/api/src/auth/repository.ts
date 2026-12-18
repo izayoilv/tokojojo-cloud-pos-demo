@@ -162,12 +162,21 @@ export async function revokeSessionById(
 export async function revokeActiveSessionsForUser(
   client: DbClient,
   userId: string,
+  exceptSessionId?: string,
 ): Promise<Array<{ id: string; userId: string }>> {
-  const rows = await client`
-    update sessions
-    set revoked_at = now()
-    where user_id = ${userId} and revoked_at is null
-    returning id, user_id`;
+  const rows = exceptSessionId
+    ? await client`
+        update sessions
+        set revoked_at = now()
+        where user_id = ${userId}
+          and revoked_at is null
+          and id <> ${exceptSessionId}
+        returning id, user_id`
+    : await client`
+        update sessions
+        set revoked_at = now()
+        where user_id = ${userId} and revoked_at is null
+        returning id, user_id`;
 
   return rows.map((row: postgres.Row) => ({
     id: row.id,

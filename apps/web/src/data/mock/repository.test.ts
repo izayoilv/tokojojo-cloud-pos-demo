@@ -206,6 +206,28 @@ describe("mock dashboard stock balances", () => {
     ).rejects.toThrow("Kategori produk tidak ditemukan.");
   });
 
+  it("validates and changes the signed-in mock user's password", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+
+    await expect(
+      repo.changePassword("password-salah", "password-baru-123"),
+    ).rejects.toThrow("Password saat ini salah.");
+    await expect(repo.changePassword("tokojojo123", "pendek")).rejects.toThrow(
+      "Password baru minimal 12 karakter.",
+    );
+    await expect(
+      repo.changePassword("tokojojo123", "tokojojo_dev"),
+    ).rejects.toThrow("password demo");
+
+    await repo.changePassword("tokojojo123", "password-baru-123");
+    await expect(repo.login("owner", "tokojojo123")).rejects.toThrow(
+      "Nama pengguna atau kata sandi salah",
+    );
+    const loggedIn = await repo.login("owner", "password-baru-123");
+    expect(loggedIn.id).toBe("USR-01");
+  });
+
   it("derives low stock from each product-location balance", async () => {
     const repo = await freshMockRepository();
     const products = await repo.listProducts();

@@ -32,8 +32,8 @@ const policies = Object.keys(OPERATION_POLICIES).sort();
 
 test("every SDL operation has exactly one RBAC policy", () => {
   assert.equal(queryFields.length, 41);
-  assert.equal(mutationFields.length, 46);
-  assert.equal(operations.length, 87);
+  assert.equal(mutationFields.length, 47);
+  assert.equal(operations.length, 88);
   assert.deepEqual(policies, operations);
 
   for (const operation of ANDROID_ALLOWED_OPERATIONS) {
@@ -147,6 +147,7 @@ test("device and admin-only operations use the intended policy shape", () => {
   });
   assert.equal(isOperationAllowedOnPlatform("ANDROID", "posUsers"), false);
   assert.equal(isWebSessionOnly("users"), true);
+  assert.equal(isWebSessionOnly("changePassword"), true);
   assert.equal(isWebSessionOnly("posUsers"), false);
   assert.equal(isWebSessionOnly("dashboardSummary"), false);
   assert.equal(isWebSessionOnly("createSale"), false);

@@ -139,6 +139,7 @@ const requiredMutations = [
   "updateUser",
   "setUserActive",
   "resetUserPassword",
+  "changePassword",
   "updateStoreSettings",
   "updateReceiptSettings",
   "syncOfflineBatch",

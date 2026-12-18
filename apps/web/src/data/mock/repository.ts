@@ -113,7 +113,9 @@ let localDevices = clone(devices);
 let localSessions = clone(webSessions);
 let localOpnames = clone(opnames);
 let localUsers = clone(users);
+let activeUserId: string | null = null;
 const temporaryPasswords = new Map<string, string>();
+const changedPasswords = new Map<string, string>();
 let localSettings = clone(settings);
 let localReceiptSettings = clone(receiptSettings);
 let localPurchases = clone(purchases);
@@ -328,13 +330,20 @@ const mockRepository = {
       throw new Error("Nama pengguna atau kata sandi salah");
     }
 
+    const changed = changedPasswords.get(user.id);
     const temporary = temporaryPasswords.get(user.id);
-    if (password !== demoPassword && password !== temporary) {
+    const matches =
+      changed !== undefined
+        ? password === changed
+        : password === demoPassword ||
+          (temporary !== undefined && password === temporary);
+    if (!matches) {
       throw new Error("Nama pengguna atau kata sandi salah");
     }
     if (temporary && password === temporary) {
       temporaryPasswords.delete(user.id);
     }
+    activeUserId = user.id;
 
     return clone(user);
   },
@@ -706,8 +715,45 @@ const mockRepository = {
     const bytes = new Uint8Array(6);
     crypto.getRandomValues(bytes);
     const password = `tj-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+    changedPasswords.delete(user.id);
     temporaryPasswords.set(user.id, password);
     return password;
+  },
+
+  async changePassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<void> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const user = localUsers.find((item) => item.id === activeUserId);
+    if (!user) throw new Error("Pengguna tidak ditemukan.");
+    if (!currentPassword.trim()) {
+      throw new Error("Password saat ini wajib diisi.");
+    }
+    if (!newPassword.trim()) {
+      throw new Error("Password baru wajib diisi.");
+    }
+    if (newPassword.length < 12) {
+      throw new Error("Password baru minimal 12 karakter.");
+    }
+    if (newPassword === "tokojojo_dev") {
+      throw new Error("Password baru tidak boleh memakai password demo.");
+    }
+    const changed = changedPasswords.get(user.id);
+    const temporary = temporaryPasswords.get(user.id);
+    const currentValid =
+      changed !== undefined
+        ? currentPassword === changed
+        : currentPassword === demoPassword ||
+          (temporary !== undefined && currentPassword === temporary);
+    if (!currentValid) {
+      throw new Error("Password saat ini salah.");
+    }
+    changedPasswords.set(user.id, newPassword);
+    temporaryPasswords.delete(user.id);
   },
 
   async setUserActive(id: string, active: boolean): Promise<void> {

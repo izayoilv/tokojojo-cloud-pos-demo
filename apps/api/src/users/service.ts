@@ -482,3 +482,112 @@ export async function resetUserPassword(
 
   return { user: toContext(user), temporaryPassword };
 }
+
+const DEMO_PASSWORD = "tokojojo_dev";
+
+export async function changePassword(
+  context: RequestContext,
+  input: { currentPassword: string; newPassword: string },
+): Promise<boolean> {
+  if (!context.user || !context.session) {
+    throw forbidden("Operasi ini memerlukan sesi web.");
+  }
+  const actorId = context.user.id;
+  const currentPassword = input.currentPassword;
+  const newPassword = input.newPassword;
+
+  if (!currentPassword.trim()) {
+    throw validationFailed("Password saat ini wajib diisi.");
+  }
+  if (!newPassword.trim()) {
+    throw validationFailed("Password baru wajib diisi.");
+  }
+  if (newPassword.length < 12) {
+    throw validationFailed("Password baru minimal 12 karakter.");
+  }
+  if (newPassword === DEMO_PASSWORD) {
+    throw validationFailed("Password baru tidak boleh memakai password demo.");
+  }
+
+  const user = await findUserById(actorId);
+  if (!user) throw notFound("Pengguna tidak ditemukan.");
+
+  let recordedPepper: string;
+  try {
+    recordedPepper = getPepper(
+      context.auth.peppers,
+      user.passwordPepperVersion,
+    );
+  } catch {
+    throw validationFailed("Password saat ini salah.");
+  }
+  const currentValid = await context.auth.argon2.run(() =>
+    verifyPassword(user.passwordHash, currentPassword, recordedPepper),
+  );
+  if (!currentValid) {
+    throw validationFailed("Password saat ini salah.");
+  }
+
+  const currentPepper = getPepper(
+    context.auth.peppers,
+    context.auth.peppers.currentVersion,
+  );
+  const passwordHash = await context.auth.argon2.run(() =>
+    hashPassword(newPassword, currentPepper),
+  );
+
+  const client = await getSqlClient();
+  await client.begin(async (transaction) => {
+    const updated = await resetUserPasswordById(transaction, {
+      userId: actorId,
+      passwordHash,
+      pepperVersion: context.auth.peppers.currentVersion,
+    });
+    if (!updated) throw notFound("Pengguna tidak ditemukan.");
+
+    const sessions = await revokeActiveSessionsForUser(
+      transaction,
+      actorId,
+      context.session!.id,
+    );
+    const refresh = await revokeRefreshTokensForUser(transaction, actorId);
+    const offlineTokens = await revokeOfflineTokensForUser(
+      transaction,
+      actorId,
+    );
+
+    await insertAuditEvent(transaction, {
+      eventType: "USER_PASSWORD_CHANGED",
+      actorUserId: actorId,
+      entityType: "user",
+      entityId: updated.id,
+      metadata: { username: updated.username },
+    });
+    await insertAuditEvent(transaction, {
+      eventType: "AUTH_TOKENS_REVOKED",
+      actorUserId: actorId,
+      entityType: "user",
+      entityId: updated.id,
+      metadata: {
+        reason: "PASSWORD_CHANGED",
+        refreshFamilies: refresh.families,
+        refreshTokens: refresh.tokens,
+        offlineTokens,
+      },
+    });
+    for (const session of sessions) {
+      await insertAuditEvent(transaction, {
+        eventType: "SESSION_REVOKED",
+        actorUserId: actorId,
+        entityType: "session",
+        entityId: session.id,
+        metadata: {
+          sessionUserId: session.userId,
+          reason: "PASSWORD_CHANGED",
+        },
+      });
+    }
+  });
+
+  return true;
+}

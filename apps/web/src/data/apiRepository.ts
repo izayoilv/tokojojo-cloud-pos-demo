@@ -45,6 +45,8 @@ import {
   type WebCashFlowsQuery,
   WebCategoriesDocument,
   type WebCategoriesQuery,
+  WebChangePasswordDocument,
+  type WebChangePasswordMutation,
   WebCompleteTransferDocument,
   type WebCompleteTransferMutation,
   WebCreateCashFlowDocument,
@@ -1487,6 +1489,17 @@ export function createApiRepository(): Repository {
         ),
       );
       return data.resetUserPassword.temporaryPassword;
+    },
+
+    async changePassword(
+      currentPassword: string,
+      newPassword: string,
+    ): Promise<void> {
+      await runMutation(() =>
+        requestGraphQL<WebChangePasswordMutation>(WebChangePasswordDocument, {
+          input: { currentPassword, newPassword },
+        }),
+      );
     },
 
     async saveSettings(settingsValue): Promise<StoreSettings> {

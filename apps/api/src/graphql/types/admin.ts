@@ -9,6 +9,7 @@ import type {
   UserPageView,
 } from "../../users/service.ts";
 import {
+  changePassword,
   createUser,
   getUser,
   listUsers,
@@ -56,6 +57,13 @@ const UpdateUserInputRef = builder.inputType("UpdateUserInput", {
   fields: (t) => ({
     name: t.string(),
     role: t.field({ type: UserRoleEnum }),
+  }),
+});
+
+const ChangePasswordInputRef = builder.inputType("ChangePasswordInput", {
+  fields: (t) => ({
+    currentPassword: t.string({ required: true }),
+    newPassword: t.string({ required: true }),
   }),
 });
 
@@ -210,5 +218,13 @@ builder.mutationFields((t) => ({
     args: { id: t.arg.id({ required: true }) },
     resolve: (_parent, { id }, context) =>
       resetUserPassword(context, String(id)),
+  }),
+  changePassword: t.field({
+    type: "Boolean",
+    nullable: false,
+    args: {
+      input: t.arg({ type: ChangePasswordInputRef, required: true }),
+    },
+    resolve: (_parent, { input }, context) => changePassword(context, input),
   }),
 }));
