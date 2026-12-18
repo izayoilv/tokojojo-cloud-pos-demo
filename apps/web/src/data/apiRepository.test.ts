@@ -37,6 +37,19 @@ afterEach(() => {
   stub = undefined;
 });
 
+const shiftNode = {
+  id: "shift-1",
+  userId: "user-1",
+  status: "OPEN",
+  source: "ONLINE",
+  openedAt: "2026-12-08T01:00:00Z",
+  closedAt: null,
+  openingCash: "150000.00",
+  expectedCash: null,
+  actualCash: null,
+  user: { id: "user-1", name: "Owner", role: "OWNER" },
+};
+
 const salesReport = {
   generatedAt: "2026-12-08T01:00:00Z",
   salesTotal: "22500.00",
@@ -243,5 +256,47 @@ describe("API repository reads", () => {
     await expect(repository.listProducts()).rejects.toThrow(
       "tidak dapat dimuat lengkap",
     );
+  });
+
+  it("maps the current shift and paginated shift history", async () => {
+    stub = stubFetch((request) => {
+      if (operation(request) === "WebCurrentShift") {
+        return graphqlData({ currentShift: shiftNode });
+      }
+      if (operation(request) === "WebShifts") {
+        return graphqlData({
+          shifts: {
+            pageInfo: { ...emptyPage, total: 1, totalPages: 1 },
+            items: [shiftNode],
+          },
+        });
+      }
+      throw new Error(`unexpected ${operation(request)}`);
+    });
+    const repository = createApiRepository();
+
+    const current = await repository.currentShift();
+    expect(current).toMatchObject({
+      id: "shift-1",
+      userName: "Owner",
+      status: "OPEN",
+      openingCash: 150000,
+      expectedCash: null,
+      actualCash: null,
+    });
+
+    const list = await repository.listShifts();
+    expect(list).toHaveLength(1);
+    const listCall = stub.calls.find(
+      (request) => operation(request) === "WebShifts",
+    );
+    expect(listCall?.body?.variables).toMatchObject({
+      sort: { field: "openedAt", direction: "DESC" },
+    });
+  });
+
+  it("returns null when the user has no open shift", async () => {
+    stub = stubFetch(() => graphqlData({ currentShift: null }));
+    await expect(createApiRepository().currentShift()).resolves.toBeNull();
   });
 });

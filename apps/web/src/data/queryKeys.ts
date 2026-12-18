@@ -30,6 +30,10 @@ export const queryKeys = {
     [...namespace(userId), "sales"] as const,
   sale: (userId: string | null | undefined, id: string) =>
     [...namespace(userId), "sale", id] as const,
+  shifts: (userId: string | null | undefined) =>
+    [...namespace(userId), "shifts"] as const,
+  currentShift: (userId: string | null | undefined) =>
+    [...namespace(userId), "currentShift"] as const,
   stockBalances: (userId: string | null | undefined) =>
     [...namespace(userId), "stockBalances"] as const,
   lowStockProducts: (userId: string | null | undefined) =>

@@ -8,6 +8,7 @@ import type {
   Purchase,
   ReceiptSettings,
   Receivable,
+  Shift,
   StockMovement,
   Supplier,
   WebSession,
@@ -498,6 +499,33 @@ export const webSessions: WebSession[] = [
     created: "2026-11-22T09:30:00+07:00",
     lastSeen: "2026-11-23T18:10:00+07:00",
     current: false,
+  },
+];
+
+export const shifts: Shift[] = [
+  {
+    id: "SHF-001",
+    userId: "USR-03",
+    userName: "Dewi Lestari",
+    status: "CLOSED",
+    source: "ONLINE",
+    openedAt: "2026-11-23T08:00:00+07:00",
+    closedAt: "2026-11-23T17:00:00+07:00",
+    openingCash: 200000,
+    expectedCash: 1250000,
+    actualCash: 1240000,
+  },
+  {
+    id: "SHF-002",
+    userId: "USR-01",
+    userName: "Ko Jojo Halim",
+    status: "CLOSED",
+    source: "ONLINE",
+    openedAt: "2026-11-24T08:00:00+07:00",
+    closedAt: "2026-11-24T16:30:00+07:00",
+    openingCash: 500000,
+    expectedCash: 1850000,
+    actualCash: 1850000,
   },
 ];
 

@@ -312,4 +312,69 @@ describe("mock dashboard stock balances", () => {
         summary.stockStatus.habis,
     ).toBe(products.length * 2);
   });
+
+  it("opens one shift per user, scopes cashier history, and closes it", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    expect(await repo.currentShift()).toBeNull();
+
+    await expect(repo.openShift(1.5)).rejects.toThrow("rupiah bulat");
+    const opened = await repo.openShift(150000);
+    expect(opened).toMatchObject({
+      status: "OPEN",
+      openingCash: 150000,
+      userName: "Ko Jojo Halim",
+    });
+    expect((await repo.currentShift())?.id).toBe(opened.id);
+    await expect(repo.openShift(100000)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect((await repo.listShifts()).map((shift) => shift.id)).toContain(
+      opened.id,
+    );
+
+    const closed = await repo.closeShift(opened.id, 140000);
+    expect(closed).toMatchObject({
+      status: "CLOSED",
+      expectedCash: 150000,
+      actualCash: 140000,
+    });
+    expect(await repo.currentShift()).toBeNull();
+    await expect(repo.closeShift(opened.id, 140000)).rejects.toMatchObject({
+      code: "SHIFT_CLOSED",
+    });
+
+    await repo.login("kasir", "tokojojo123");
+    const cashierShifts = await repo.listShifts();
+    expect(cashierShifts.length).toBeGreaterThan(0);
+    expect(cashierShifts.every((shift) => shift.userId === "USR-03")).toBe(
+      true,
+    );
+  });
+
+  it("requires an open shift for cash refunds", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    const sales = await repo.listSales();
+    const sale = sales.find(
+      (entry) =>
+        entry.status === "COMPLETED" &&
+        entry.method === "TUNAI" &&
+        entry.items.some((item) => item.quantity > item.returned),
+    )!;
+    const item = sale.items.find((entry) => entry.quantity > entry.returned)!;
+    const request = {
+      saleId: sale.id,
+      items: [{ saleItemId: item.id, qty: "1" }],
+      reason: "Rusak",
+      refundMethod: "TUNAI" as const,
+    };
+
+    await expect(repo.createSaleReturn(request)).rejects.toMatchObject({
+      code: "SHIFT_NOT_FOUND",
+    });
+    await repo.openShift(100000);
+    const result = await repo.createSaleReturn(request);
+    expect(result.cashRefund).toBeGreaterThan(0);
+  });
 });

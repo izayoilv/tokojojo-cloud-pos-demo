@@ -1042,6 +1042,102 @@ export type WebRevokeSessionMutationVariables = Exact<{
 
 export type WebRevokeSessionMutation = { revokeSession: boolean };
 
+export type WebShiftFieldsFragment = {
+  id: string;
+  userId: string;
+  status: Types.ShiftStatus;
+  source: Types.ShiftSource;
+  openedAt: string;
+  closedAt: string | null;
+  openingCash: string;
+  expectedCash: string | null;
+  actualCash: string | null;
+  user: { id: string; name: string; role: Types.UserRole };
+};
+
+export type WebCurrentShiftQueryVariables = Exact<{ [key: string]: never }>;
+
+export type WebCurrentShiftQuery = {
+  currentShift: {
+    id: string;
+    userId: string;
+    status: Types.ShiftStatus;
+    source: Types.ShiftSource;
+    openedAt: string;
+    closedAt: string | null;
+    openingCash: string;
+    expectedCash: string | null;
+    actualCash: string | null;
+    user: { id: string; name: string; role: Types.UserRole };
+  } | null;
+};
+
+export type WebShiftsQueryVariables = Exact<{
+  page?: Types.PageInput | null | undefined;
+  sort?: Types.SortInput | null | undefined;
+}>;
+
+export type WebShiftsQuery = {
+  shifts: {
+    pageInfo: {
+      page: number;
+      pageSize: number;
+      total: number;
+      totalPages: number;
+    };
+    items: Array<{
+      id: string;
+      userId: string;
+      status: Types.ShiftStatus;
+      source: Types.ShiftSource;
+      openedAt: string;
+      closedAt: string | null;
+      openingCash: string;
+      expectedCash: string | null;
+      actualCash: string | null;
+      user: { id: string; name: string; role: Types.UserRole };
+    }>;
+  };
+};
+
+export type WebOpenShiftMutationVariables = Exact<{
+  input: Types.OpenShiftInput;
+}>;
+
+export type WebOpenShiftMutation = {
+  openShift: {
+    id: string;
+    userId: string;
+    status: Types.ShiftStatus;
+    source: Types.ShiftSource;
+    openedAt: string;
+    closedAt: string | null;
+    openingCash: string;
+    expectedCash: string | null;
+    actualCash: string | null;
+    user: { id: string; name: string; role: Types.UserRole };
+  };
+};
+
+export type WebCloseShiftMutationVariables = Exact<{
+  input: Types.CloseShiftInput;
+}>;
+
+export type WebCloseShiftMutation = {
+  closeShift: {
+    id: string;
+    userId: string;
+    status: Types.ShiftStatus;
+    source: Types.ShiftSource;
+    openedAt: string;
+    closedAt: string | null;
+    openingCash: string;
+    expectedCash: string | null;
+    actualCash: string | null;
+    user: { id: string; name: string; role: Types.UserRole };
+  };
+};
+
 export type WebStockMovementsQueryVariables = Exact<{
   filter?: Types.StockMovementFilter | null | undefined;
   page?: Types.PageInput | null | undefined;
@@ -1838,6 +1934,45 @@ export const WebDeviceFieldsFragmentDoc = {
     },
   ],
 } as unknown as DocumentNode<WebDeviceFieldsFragment, unknown>;
+export const WebShiftFieldsFragmentDoc = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebShiftFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "CashierShift" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "userId" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "source" } },
+          { kind: "Field", name: { kind: "Name", value: "openedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "closedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "openingCash" } },
+          { kind: "Field", name: { kind: "Name", value: "expectedCash" } },
+          { kind: "Field", name: { kind: "Name", value: "actualCash" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "user" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+                { kind: "Field", name: { kind: "Name", value: "role" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebShiftFieldsFragment, unknown>;
 export const WebTransferFieldsFragmentDoc = {
   kind: "Document",
   definitions: [
@@ -6413,6 +6548,379 @@ export const WebRevokeSessionDocument = {
 } as unknown as DocumentNode<
   WebRevokeSessionMutation,
   WebRevokeSessionMutationVariables
+>;
+export const WebCurrentShiftDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "query",
+      name: { kind: "Name", value: "WebCurrentShift" },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "currentShift" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebShiftFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebShiftFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "CashierShift" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "userId" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "source" } },
+          { kind: "Field", name: { kind: "Name", value: "openedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "closedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "openingCash" } },
+          { kind: "Field", name: { kind: "Name", value: "expectedCash" } },
+          { kind: "Field", name: { kind: "Name", value: "actualCash" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "user" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+                { kind: "Field", name: { kind: "Name", value: "role" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCurrentShiftQuery,
+  WebCurrentShiftQueryVariables
+>;
+export const WebShiftsDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "query",
+      name: { kind: "Name", value: "WebShifts" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "page" } },
+          type: {
+            kind: "NamedType",
+            name: { kind: "Name", value: "PageInput" },
+          },
+        },
+        {
+          kind: "VariableDefinition",
+          variable: { kind: "Variable", name: { kind: "Name", value: "sort" } },
+          type: {
+            kind: "NamedType",
+            name: { kind: "Name", value: "SortInput" },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "shifts" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "page" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "page" },
+                },
+              },
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "sort" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "sort" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "pageInfo" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      { kind: "Field", name: { kind: "Name", value: "page" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "pageSize" },
+                      },
+                      { kind: "Field", name: { kind: "Name", value: "total" } },
+                      {
+                        kind: "Field",
+                        name: { kind: "Name", value: "totalPages" },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: "Field",
+                  name: { kind: "Name", value: "items" },
+                  selectionSet: {
+                    kind: "SelectionSet",
+                    selections: [
+                      {
+                        kind: "FragmentSpread",
+                        name: { kind: "Name", value: "WebShiftFields" },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebShiftFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "CashierShift" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "userId" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "source" } },
+          { kind: "Field", name: { kind: "Name", value: "openedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "closedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "openingCash" } },
+          { kind: "Field", name: { kind: "Name", value: "expectedCash" } },
+          { kind: "Field", name: { kind: "Name", value: "actualCash" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "user" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+                { kind: "Field", name: { kind: "Name", value: "role" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<WebShiftsQuery, WebShiftsQueryVariables>;
+export const WebOpenShiftDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebOpenShift" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "OpenShiftInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "openShift" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebShiftFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebShiftFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "CashierShift" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "userId" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "source" } },
+          { kind: "Field", name: { kind: "Name", value: "openedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "closedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "openingCash" } },
+          { kind: "Field", name: { kind: "Name", value: "expectedCash" } },
+          { kind: "Field", name: { kind: "Name", value: "actualCash" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "user" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+                { kind: "Field", name: { kind: "Name", value: "role" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebOpenShiftMutation,
+  WebOpenShiftMutationVariables
+>;
+export const WebCloseShiftDocument = {
+  kind: "Document",
+  definitions: [
+    {
+      kind: "OperationDefinition",
+      operation: "mutation",
+      name: { kind: "Name", value: "WebCloseShift" },
+      variableDefinitions: [
+        {
+          kind: "VariableDefinition",
+          variable: {
+            kind: "Variable",
+            name: { kind: "Name", value: "input" },
+          },
+          type: {
+            kind: "NonNullType",
+            type: {
+              kind: "NamedType",
+              name: { kind: "Name", value: "CloseShiftInput" },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "closeShift" },
+            arguments: [
+              {
+                kind: "Argument",
+                name: { kind: "Name", value: "input" },
+                value: {
+                  kind: "Variable",
+                  name: { kind: "Name", value: "input" },
+                },
+              },
+            ],
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                {
+                  kind: "FragmentSpread",
+                  name: { kind: "Name", value: "WebShiftFields" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: "FragmentDefinition",
+      name: { kind: "Name", value: "WebShiftFields" },
+      typeCondition: {
+        kind: "NamedType",
+        name: { kind: "Name", value: "CashierShift" },
+      },
+      selectionSet: {
+        kind: "SelectionSet",
+        selections: [
+          { kind: "Field", name: { kind: "Name", value: "id" } },
+          { kind: "Field", name: { kind: "Name", value: "userId" } },
+          { kind: "Field", name: { kind: "Name", value: "status" } },
+          { kind: "Field", name: { kind: "Name", value: "source" } },
+          { kind: "Field", name: { kind: "Name", value: "openedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "closedAt" } },
+          { kind: "Field", name: { kind: "Name", value: "openingCash" } },
+          { kind: "Field", name: { kind: "Name", value: "expectedCash" } },
+          { kind: "Field", name: { kind: "Name", value: "actualCash" } },
+          {
+            kind: "Field",
+            name: { kind: "Name", value: "user" },
+            selectionSet: {
+              kind: "SelectionSet",
+              selections: [
+                { kind: "Field", name: { kind: "Name", value: "id" } },
+                { kind: "Field", name: { kind: "Name", value: "name" } },
+                { kind: "Field", name: { kind: "Name", value: "role" } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  WebCloseShiftMutation,
+  WebCloseShiftMutationVariables
 >;
 export const WebStockMovementsDocument = {
   kind: "Document",

@@ -22,6 +22,7 @@ import {
   mapSale,
   mapSalesReport,
   mapSession,
+  mapShift,
   mapStoreSettings,
   mapSupplier,
   mapSuppliersWithPayables,
@@ -47,6 +48,8 @@ import {
   type WebCategoriesQuery,
   WebChangePasswordDocument,
   type WebChangePasswordMutation,
+  WebCloseShiftDocument,
+  type WebCloseShiftMutation,
   WebCompleteTransferDocument,
   type WebCompleteTransferMutation,
   WebCreateCashFlowDocument,
@@ -69,6 +72,8 @@ import {
   type WebCreateTransferMutation,
   WebCreateUserDocument,
   type WebCreateUserMutation,
+  WebCurrentShiftDocument,
+  type WebCurrentShiftQuery,
   WebCustomersDocument,
   type WebCustomersQuery,
   WebDashboardSummaryDocument,
@@ -79,6 +84,8 @@ import {
   type WebFinanceReportQuery,
   WebInventoryReportDocument,
   type WebInventoryReportQuery,
+  WebOpenShiftDocument,
+  type WebOpenShiftMutation,
   WebOpnamesDocument,
   type WebOpnamesQuery,
   WebPayablesDocument,
@@ -113,6 +120,8 @@ import {
   type WebSetSupplierActiveMutation,
   WebSetUserActiveDocument,
   type WebSetUserActiveMutation,
+  WebShiftsDocument,
+  type WebShiftsQuery,
   WebStockBalancesDocument,
   type WebStockBalancesQuery,
   WebStockMovementsDocument,
@@ -150,6 +159,7 @@ import {
   type AddPurchasePaymentInput,
   CashFlowCategory,
   CashFlowType,
+  type CloseShiftInput,
   type CreateCashFlowInput,
   type CreateOpnameInput,
   type CreateProductInput,
@@ -158,6 +168,7 @@ import {
   type CreateTransferInput,
   type CreateUserInput,
   type CustomerInput,
+  type OpenShiftInput,
   PaymentMethod as ApiPaymentMethod,
   ReceiptPaperSize,
   StockLocation,
@@ -201,6 +212,7 @@ import type {
   SaleReturnResult,
   SalesReportData,
   SalesReportGroup,
+  Shift,
   StoreSettings,
   Transfer,
   User,
@@ -768,6 +780,49 @@ export function createApiRepository(): Repository {
     async listSessions() {
       const data = await requestGraphQL<WebSessionsQuery>(WebSessionsDocument);
       return data.sessions.map(mapSession);
+    },
+
+    async currentShift(): Promise<Shift | null> {
+      const data = await requestGraphQL<WebCurrentShiftQuery>(
+        WebCurrentShiftDocument,
+      );
+      return data.currentShift ? mapShift(data.currentShift) : null;
+    },
+
+    async listShifts(): Promise<Shift[]> {
+      const result = await fetchAllPages<
+        WebShiftsQuery["shifts"]["items"][number]
+      >(async (page, pageSize) => {
+        const data = await requestGraphQL<WebShiftsQuery>(WebShiftsDocument, {
+          page: { page, pageSize },
+          sort: { field: "openedAt", direction: "DESC" },
+        });
+        return data.shifts;
+      });
+      return complete(result, "Shift").map(mapShift);
+    },
+
+    async openShift(openingCash: number): Promise<Shift> {
+      const openingCashText = moneyString(openingCash);
+      if (!openingCashText) throw new Error("Kas awal wajib diisi.");
+      const input: OpenShiftInput = { openingCash: openingCashText };
+      const data = await runMutation(() =>
+        requestGraphQL<WebOpenShiftMutation>(WebOpenShiftDocument, { input }),
+      );
+      return mapShift(data.openShift);
+    },
+
+    async closeShift(shiftId: string, actualCash: number): Promise<Shift> {
+      const actualCashText = moneyString(actualCash);
+      if (!actualCashText) throw new Error("Kas aktual wajib diisi.");
+      const input: CloseShiftInput = {
+        shiftId,
+        actualCash: actualCashText,
+      };
+      const data = await runMutation(() =>
+        requestGraphQL<WebCloseShiftMutation>(WebCloseShiftDocument, { input }),
+      );
+      return mapShift(data.closeShift);
     },
 
     async getSettings() {

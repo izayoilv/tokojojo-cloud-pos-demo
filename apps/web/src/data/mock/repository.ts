@@ -23,6 +23,7 @@ import {
   scaledPercentage,
   scaledToNumber,
 } from "../../lib/decimal";
+import { AppError } from "../graphql/errors";
 import type {
   AuditEvent,
   CashFlow,
@@ -45,6 +46,7 @@ import type {
   SaleItem,
   SalesReportData,
   SalesReportGroup,
+  Shift,
   StockMovement,
   StoreSettings,
   Supplier,
@@ -64,6 +66,7 @@ import {
   purchases,
   receiptSettings,
   receivables,
+  shifts,
   stockMovements,
   suppliers,
   webSessions,
@@ -111,6 +114,7 @@ let localTransfers = clone(transfers);
 let localCashFlows = clone(cashFlows);
 let localDevices = clone(devices);
 let localSessions = clone(webSessions);
+let localShifts = clone(shifts);
 let localOpnames = clone(opnames);
 let localUsers = clone(users);
 let activeUserId: string | null = null;
@@ -640,9 +644,28 @@ const mockRepository = {
       if (!item) throw new Error("Item retur tidak ada pada transaksi ini.");
       return {
         productId: item.productId,
+        item,
         quantity: quantityToNumber(line.qty),
       };
     });
+    const previewRefund = lines.reduce(
+      (sum, line) =>
+        sum + line.quantity * (line.item.price - line.item.discount),
+      0,
+    );
+    const chosenRefund =
+      input.refundMethod ??
+      (recordsCashRefund(sale.method) ? sale.method : null);
+    if (previewRefund > 0 && chosenRefund === "TUNAI") {
+      const activeUser = localUsers.find(
+        (item) => item.id === activeUserId,
+      );
+      if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+      const openShift = localShifts.find(
+        (shift) => shift.userId === activeUser.id && shift.status === "OPEN",
+      );
+      if (!openShift) throw new AppError("SHIFT_NOT_FOUND");
+    }
     const updated = await applySaleReturn(input.saleId, lines, input.reason);
     const totalRefundScaled = input.items.reduce((sum, line) => {
       const item = updated.items.find((entry) => entry.id === line.saleItemId);
@@ -1590,6 +1613,100 @@ const mockRepository = {
   async listSessions(): Promise<WebSession[]> {
     await delay();
     return clone(localSessions);
+  },
+
+  async currentShift(): Promise<Shift | null> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const current = localShifts.find(
+      (shift) => shift.userId === activeUserId && shift.status === "OPEN",
+    );
+    return current ? clone(current) : null;
+  },
+
+  async listShifts(): Promise<Shift[]> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    const restricted =
+      activeUser.role === "CASHIER" || activeUser.role === "WAREHOUSE";
+    return clone(
+      localShifts
+        .filter((shift) => !restricted || shift.userId === activeUser.id)
+        .sort((left, right) => right.openedAt.localeCompare(left.openedAt)),
+    );
+  },
+
+  async openShift(openingCash: number): Promise<Shift> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    if (activeUser.role === "WAREHOUSE") {
+      throw new AppError("FORBIDDEN");
+    }
+    if (!Number.isInteger(openingCash) || openingCash < 0) {
+      throw new Error("Kas awal harus rupiah bulat non-negatif.");
+    }
+    const existing = localShifts.find(
+      (shift) => shift.userId === activeUser.id && shift.status === "OPEN",
+    );
+    if (existing) {
+      throw new AppError("CONFLICT", "Pengguna sudah memiliki shift terbuka.");
+    }
+    const created: Shift = {
+      id: nextId("SHF", localShifts),
+      userId: activeUser.id,
+      userName: activeUser.name,
+      status: "OPEN",
+      source: "ONLINE",
+      openedAt: new Date().toISOString(),
+      closedAt: null,
+      openingCash,
+      expectedCash: null,
+      actualCash: null,
+    };
+    localShifts = [...localShifts, created];
+    return clone(created);
+  },
+
+  async closeShift(shiftId: string, actualCash: number): Promise<Shift> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    const shift = localShifts.find((item) => item.id === shiftId);
+    if (!shift) throw new AppError("SHIFT_NOT_FOUND");
+    if (shift.status === "CLOSED") throw new AppError("SHIFT_CLOSED");
+    if (shift.userId !== activeUser.id) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Hanya pemilik shift yang dapat menutup shift.",
+      );
+    }
+    if (!Number.isInteger(actualCash) || actualCash < 0) {
+      throw new Error("Kas aktual harus rupiah bulat non-negatif.");
+    }
+    const closed: Shift = {
+      ...shift,
+      status: "CLOSED",
+      closedAt: new Date().toISOString(),
+      expectedCash: shift.openingCash,
+      actualCash,
+    };
+    localShifts = localShifts.map((item) =>
+      item.id === shiftId ? closed : item,
+    );
+    return clone(closed);
   },
 
   async revokeSession(id: string): Promise<void> {

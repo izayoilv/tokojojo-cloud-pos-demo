@@ -287,6 +287,19 @@ export type WebSession = {
   current: boolean | null;
 };
 
+export type Shift = {
+  id: string;
+  userId: string;
+  userName: string;
+  status: "OPEN" | "CLOSED";
+  source: "ONLINE" | "OFFLINE";
+  openedAt: string;
+  closedAt: string | null;
+  openingCash: number;
+  expectedCash: number | null;
+  actualCash: number | null;
+};
+
 export type ReceiptSettings = {
   paperSize: "58mm" | "80mm";
   showPrice: boolean;

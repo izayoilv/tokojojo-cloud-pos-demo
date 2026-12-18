@@ -10,6 +10,8 @@ import {
   Modal,
   PageHeader,
   Panel,
+  PanelBody,
+  PanelHeader,
   SearchInput,
   Select,
   Table,
@@ -34,6 +36,7 @@ import {
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
 import { canReverseSales } from "../../app/rbac";
+import { AppError, errorMessage } from "../../data/graphql/errors";
 import {
   clearReturnIntents,
   deleteReturnIntent,
@@ -51,6 +54,7 @@ import type { PaymentMethod, Sale } from "../../data/types";
 import { saleTotals } from "../../lib/calc";
 import {
   moneyCompare,
+  moneyToNumber,
   quantityCompare,
   quantitySubtract,
 } from "../../lib/decimal";
@@ -98,6 +102,26 @@ function returnIntentFingerprint(input: {
   });
 }
 
+function parseShiftCash(
+  raw: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) {
+    return {
+      ok: false,
+      error: "Masukkan nominal rupiah bulat non-negatif.",
+    };
+  }
+  const value = moneyToNumber(text);
+  if (!Number.isSafeInteger(value)) {
+    return {
+      ok: false,
+      error: "Nominal rupiah terlalu besar.",
+    };
+  }
+  return { ok: true, value };
+}
+
 export function SalesPage() {
   const auth = useAuth();
   const toast = useToast();
@@ -121,6 +145,12 @@ export function SalesPage() {
   const [voidReason, setVoidReason] = createSignal("");
   const [voidError, setVoidError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [shiftSaving, setShiftSaving] = createSignal(false);
+  const [openShiftCash, setOpenShiftCash] = createSignal("");
+  const [openShiftError, setOpenShiftError] = createSignal("");
+  const [closeShiftOpen, setCloseShiftOpen] = createSignal(false);
+  const [closeShiftActual, setCloseShiftActual] = createSignal("");
+  const [closeShiftError, setCloseShiftError] = createSignal("");
 
   const intentUserId = () => auth.user()?.id ?? null;
   const returnIntents = loadReturnIntents(intentUserId());
@@ -149,6 +179,18 @@ export function SalesPage() {
     queryFn: () => repository.getSettings(),
     enabled: can(auth.user()?.role, "settings:read"),
   }));
+  const canReadShifts = () => can(auth.user()?.role, "shifts:read");
+  const canWriteShifts = () => can(auth.user()?.role, "shifts:write");
+  const currentShiftQuery = createQuery(() => ({
+    queryKey: queryKeys.currentShift(auth.user()?.id),
+    queryFn: () => repository.currentShift(),
+    enabled: canReadShifts(),
+  }));
+  const shiftsQuery = createQuery(() => ({
+    queryKey: queryKeys.shifts(auth.user()?.id),
+    queryFn: () => repository.listShifts(),
+    enabled: canReadShifts(),
+  }));
 
   const sales = createMemo(() => {
     const needle = search().trim().toLowerCase();
@@ -168,6 +210,91 @@ export function SalesPage() {
 
   const invalidateSales = async () => {
     await invalidateMutation(queryClient, auth.user()?.id, "voidSale");
+  };
+
+  const invalidateShifts = async (mutation: "openShift" | "closeShift") => {
+    await invalidateMutation(queryClient, auth.user()?.id, mutation);
+  };
+
+  const openShift = async () => {
+    if (shiftSaving()) return;
+    const parsed = parseShiftCash(openShiftCash());
+    if (!parsed.ok) {
+      setOpenShiftError(parsed.error);
+      return;
+    }
+    setShiftSaving(true);
+    setOpenShiftError("");
+    try {
+      await repository.openShift(parsed.value);
+      await invalidateShifts("openShift");
+      setOpenShiftCash("");
+      toast.notify("Shift kasir dibuka.", "success");
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateShifts("openShift");
+        setOpenShiftError(
+          `${errorMessage(caught, "Shift gagal dibuka.")} Status shift dimuat ulang.`,
+        );
+      } else if (caught instanceof AppError && caught.code === "CONFLICT") {
+        await invalidateShifts("openShift");
+        const message =
+          "Anda sudah memiliki shift terbuka. Status shift dimuat ulang.";
+        setOpenShiftError(message);
+        toast.notify(message, "warning");
+      } else {
+        setOpenShiftError(errorMessage(caught, "Shift gagal dibuka."));
+      }
+    } finally {
+      setShiftSaving(false);
+    }
+  };
+
+  const openCloseShift = () => {
+    setCloseShiftActual("");
+    setCloseShiftError("");
+    setCloseShiftOpen(true);
+  };
+
+  const submitCloseShift = async () => {
+    const shift = currentShiftQuery.data;
+    if (!shift || shiftSaving()) return;
+    const parsed = parseShiftCash(closeShiftActual());
+    if (!parsed.ok) {
+      setCloseShiftError(parsed.error);
+      return;
+    }
+    setShiftSaving(true);
+    setCloseShiftError("");
+    try {
+      const closed = await repository.closeShift(shift.id, parsed.value);
+      setCloseShiftOpen(false);
+      await invalidateShifts("closeShift");
+      const expected =
+        closed.expectedCash === null
+          ? ""
+          : ` · kas seharusnya ${formatRupiah(closed.expectedCash)}`;
+      toast.notify(
+        `Shift ditutup · kas aktual ${formatRupiah(
+          closed.actualCash ?? parsed.value,
+        )}${expected}`,
+        "success",
+      );
+    } catch (caught) {
+      if (
+        isUnknownOutcome(caught) ||
+        (caught instanceof AppError && caught.code === "SHIFT_CLOSED")
+      ) {
+        await invalidateShifts("closeShift");
+        setCloseShiftError(
+          `${errorMessage(caught, "Shift gagal ditutup.")} Status shift dimuat ulang.`,
+        );
+      } else {
+        setCloseShiftError(errorMessage(caught, "Shift gagal ditutup."));
+      }
+    } finally {
+      setShiftSaving(false);
+    }
   };
 
   const reprint = (sale: Sale) => {
@@ -301,9 +428,14 @@ export function SalesPage() {
         if (caught instanceof Error && "code" in caught) {
           await invalidateSales();
         }
-        setReturnError(
-          caught instanceof Error ? caught.message : "Retur gagal disimpan.",
-        );
+        if (caught instanceof AppError && caught.code === "SHIFT_NOT_FOUND") {
+          await invalidateShifts("openShift");
+          setReturnError(
+            "Shift kasir belum dibuka untuk retur tunai. Buka shift di panel Shift kasir, atau pilih metode refund non-tunai.",
+          );
+        } else {
+          setReturnError(errorMessage(caught, "Retur gagal disimpan."));
+        }
       }
     } finally {
       setSaving(false);
@@ -344,6 +476,149 @@ export function SalesPage() {
         title="Penjualan"
         subtitle="Riwayat transaksi, pembayaran, retur, dan void."
       />
+
+      <Show when={canReadShifts()}>
+        <Panel class="mb-4">
+          <PanelHeader
+            title="Shift kasir"
+            description="Buka shift sebelum menerima retur tunai, lalu tutup dengan menghitung kas aktual."
+          />
+          <PanelBody class="space-y-4">
+            <Show
+              when={!currentShiftQuery.isError}
+              fallback={
+                <ErrorState
+                  message="Status shift tidak dapat dimuat."
+                  onRetry={() => void currentShiftQuery.refetch()}
+                />
+              }
+            >
+              <Show
+                when={!currentShiftQuery.isPending}
+                fallback={
+                  <p class="text-sm text-ink-muted">Memuat status shift…</p>
+                }
+              >
+                <Show
+                  when={currentShiftQuery.data}
+                  fallback={
+                    <div class="space-y-3">
+                      <p class="text-sm text-ink-secondary">
+                        Belum ada shift terbuka untuk{" "}
+                        {auth.user()?.name ?? "pengguna ini"}.
+                      </p>
+                      <Show when={canWriteShifts()}>
+                        <div class="flex flex-wrap items-end gap-3">
+                          <div class="w-full max-w-56">
+                            <Field label="Kas awal">
+                              <Input
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputmode="numeric"
+                                placeholder="0"
+                                aria-label="Kas awal shift"
+                                value={openShiftCash()}
+                                onInput={(event) => {
+                                  setOpenShiftCash(event.currentTarget.value);
+                                  setOpenShiftError("");
+                                }}
+                              />
+                            </Field>
+                          </div>
+                          <Button
+                            variant="primary"
+                            loading={shiftSaving()}
+                            onClick={() => void openShift()}
+                          >
+                            Buka shift
+                          </Button>
+                        </div>
+                        <Show when={openShiftError()}>
+                          <p
+                            role="alert"
+                            class="text-xs font-semibold text-danger"
+                          >
+                            {openShiftError()}
+                          </p>
+                        </Show>
+                      </Show>
+                    </div>
+                  }
+                >
+                  {(shift) => (
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="space-y-1 text-sm">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <Badge tone="success">Buka</Badge>
+                          <b class="text-ink">{shift().userName}</b>
+                        </div>
+                        <div class="text-xs text-ink-muted">
+                          Dibuka {formatDateTime(shift().openedAt)} · kas awal{" "}
+                          {formatRupiah(shift().openingCash)}
+                        </div>
+                      </div>
+                      <Show when={canWriteShifts()}>
+                        <Button
+                          size="sm"
+                          variant="soft-danger"
+                          onClick={openCloseShift}
+                        >
+                          Tutup shift
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+              </Show>
+            </Show>
+
+            <Show when={!shiftsQuery.isError}>
+              <Show when={(shiftsQuery.data?.length ?? 0) > 0}>
+                <div class="border-t border-line pt-4">
+                  <div class="mb-2 text-xs font-semibold text-ink-muted">
+                    Riwayat shift terbaru
+                  </div>
+                  <ul class="divide-y divide-line rounded-[8px] border border-line">
+                    <For each={(shiftsQuery.data ?? []).slice(0, 5)}>
+                      {(shift) => (
+                        <li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                          <div class="min-w-0">
+                            <b class="text-ink">{shift.userName}</b>
+                            <div class="text-xs text-ink-muted">
+                              {formatDateTime(shift.openedAt)} · kas awal{" "}
+                              {formatRupiah(shift.openingCash)}
+                            </div>
+                          </div>
+                          <div class="text-right text-xs text-ink-muted">
+                            <Badge
+                              tone={
+                                shift.status === "OPEN" ? "success" : "neutral"
+                              }
+                            >
+                              {shift.status === "OPEN" ? "Buka" : "Tutup"}
+                            </Badge>
+                            <Show when={shift.expectedCash !== null}>
+                              <div>
+                                Seharusnya {formatRupiah(shift.expectedCash!)}
+                              </div>
+                            </Show>
+                            <Show when={shift.actualCash !== null}>
+                              <div>
+                                Aktual {formatRupiah(shift.actualCash!)}
+                              </div>
+                            </Show>
+                          </div>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+            </Show>
+          </PanelBody>
+        </Panel>
+      </Show>
 
       <Panel>
         <div class="border-b border-line p-4">
@@ -749,6 +1024,59 @@ export function SalesPage() {
               <Show when={voidError()}>
                 <p role="alert" class="text-xs font-semibold text-danger">
                   {voidError()}
+                </p>
+              </Show>
+            </div>
+          </Modal>
+        )}
+      </Show>
+
+      <Show when={closeShiftOpen() && currentShiftQuery.data}>
+        {(shift) => (
+          <Modal
+            open
+            onOpenChange={(open) => {
+              setCloseShiftOpen(open);
+              if (!open) setCloseShiftError("");
+            }}
+            title="Tutup shift"
+            description={`${shift().userName} · dibuka ${formatDateTime(shift().openedAt)}`}
+            footer={
+              <>
+                <Button onClick={() => setCloseShiftOpen(false)}>Batal</Button>
+                <Button
+                  variant="primary"
+                  loading={shiftSaving()}
+                  onClick={() => void submitCloseShift()}
+                >
+                  Tutup shift
+                </Button>
+              </>
+            }
+          >
+            <div class="space-y-3">
+              <p class="text-sm text-ink-secondary">
+                Kas seharusnya dihitung server dari kas awal, penjualan tunai,
+                retur tunai, dan arus kas manual shift ini. Masukkan jumlah uang
+                tunai aktual di laci kasir.
+              </p>
+              <Field label="Kas aktual" required>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  aria-label="Kas aktual shift"
+                  value={closeShiftActual()}
+                  onInput={(event) => {
+                    setCloseShiftActual(event.currentTarget.value);
+                    setCloseShiftError("");
+                  }}
+                />
+              </Field>
+              <Show when={closeShiftError()}>
+                <p role="alert" class="text-xs font-semibold text-danger">
+                  {closeShiftError()}
                 </p>
               </Show>
             </div>
