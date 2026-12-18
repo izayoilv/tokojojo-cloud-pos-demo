@@ -394,9 +394,7 @@ export function WarehousePage() {
         "submitOpname",
       );
     } catch (caught) {
-      if (isUnknownOutcome(caught)) {
-        await invalidateWarehouse("submitOpname");
-      }
+      await invalidateWarehouse("submitOpname");
       toast.notify(
         caught instanceof Error ? caught.message : "Opname gagal diajukan.",
         "danger",
@@ -620,6 +618,7 @@ export function WarehousePage() {
                               size="sm"
                               variant="secondary"
                               aria-label={`Edit opname ${opname.number}`}
+                              disabled={submittingOpname() !== null}
                               onClick={() => openEditOpname(opname)}
                             >
                               Edit

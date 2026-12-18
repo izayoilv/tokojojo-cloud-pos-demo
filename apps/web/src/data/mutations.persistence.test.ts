@@ -38,4 +38,20 @@ describe("persisted keyed intents", () => {
       retainedKey,
     );
   });
+
+  it("releases a keyed intent by remembered result id across module reloads", async () => {
+    sessionStorage.clear();
+    const payload = { location: "STORE", items: [] };
+    vi.resetModules();
+    const first = await import("./mutations");
+    const key = first.keyedClientRequestId("createOpname", payload);
+    first.rememberKeyedResult("createOpname", payload, "opn-1");
+
+    vi.resetModules();
+    const reloaded = await import("./mutations");
+    reloaded.releaseKeyedIntentForResult("createOpname", "opn-1");
+    expect(reloaded.keyedClientRequestId("createOpname", payload)).not.toBe(
+      key,
+    );
+  });
 });

@@ -166,7 +166,10 @@ discards local edits; there is no delete-draft API, so the draft row stays until
 it is submitted and reviewed. When an inline create-submit fails, the draft row
 remains listed with its Edit and Ajukan actions, and keyed create retries keep
 the same clientRequestId so a retry replays the existing draft rather than
-creating a duplicate.
+creating a duplicate. Explicitly updating or submitting that draft releases the
+failed-create keyed intent so a later create with the same payload starts a new
+opname. Submit failures refresh the opname list and keep conflicts/errors visible
+on the draft row.
 
 ## List pagination limit
 

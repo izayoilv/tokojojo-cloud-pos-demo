@@ -176,10 +176,13 @@ import {
   keyedClientRequestId,
   mapMutationError,
   moneyString,
+  MutationOutcomeUnknown,
   PartialSaveError,
   quantityString,
   refundMethodToApi,
   releaseKeyedIntent,
+  releaseKeyedIntentForResult,
+  rememberKeyedResult,
 } from "./mutations";
 import type { Repository } from "./repository";
 import type {
@@ -397,6 +400,13 @@ async function runKeyedCreate<T>(
       releaseKeyedIntent(operation, payload);
     }
     throw error;
+  }
+}
+
+class OpnameDraftSubmitUnknown extends MutationOutcomeUnknown {
+  constructor(message: string) {
+    super(message);
+    Object.setPrototypeOf(this, OpnameDraftSubmitUnknown.prototype);
   }
 }
 
@@ -1234,25 +1244,27 @@ export function createApiRepository(): Repository {
           input: createInput,
         }),
       );
+      const createdId = created.createOpname.id;
 
       try {
         const submitted = await runMutation(() =>
           requestGraphQL<WebSubmitOpnameMutation>(WebSubmitOpnameDocument, {
-            id: created.createOpname.id,
+            id: createdId,
           }),
         );
         const opname = mapOpname(submitted.submitOpname);
         releaseKeyedIntent("createOpname", canonical);
+        releaseKeyedIntentForResult("createOpname", createdId);
         return opname;
       } catch (error) {
-        await Promise.allSettled([
-          requestGraphQL<WebOpnamesQuery>(WebOpnamesDocument, {
-            page: { page: 1, pageSize: 100 },
-            sort: { field: "createdAt", direction: "DESC" },
-          }),
-        ]);
+        rememberKeyedResult("createOpname", canonical, createdId);
         const message =
           error instanceof Error ? error.message : "Pengajuan opname gagal.";
+        if (isUnknownOutcome(error)) {
+          throw new OpnameDraftSubmitUnknown(
+            `Opname tersimpan sebagai draf dan belum diajukan: ${message}`,
+          );
+        }
         throw new Error(
           `Opname tersimpan sebagai draf dan belum diajukan: ${message}`,
         );
@@ -1286,6 +1298,7 @@ export function createApiRepository(): Repository {
           }),
         refresh,
       );
+      releaseKeyedIntentForResult("createOpname", id);
       return mapOpname(data.updateOpname);
     },
 
@@ -1304,6 +1317,7 @@ export function createApiRepository(): Repository {
           }),
         refresh,
       );
+      releaseKeyedIntentForResult("createOpname", id);
       return mapOpname(data.submitOpname);
     },
 

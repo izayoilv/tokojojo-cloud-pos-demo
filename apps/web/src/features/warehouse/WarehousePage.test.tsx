@@ -220,10 +220,36 @@ describe("opname draft recovery", () => {
     await wait(100);
 
     expect(mocks.submitOpname).toHaveBeenCalledWith("opn-draft");
+    expect(mocks.listOpnames.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(root.textContent).toContain("Draf");
     expect(root.textContent).toContain("Server sibuk.");
     expect(buttonByText(root, "Edit")).toBeDefined();
     expect(buttonByText(root, "Ajukan")).toBeDefined();
+  });
+
+  it("disables Edit while a draft submission is in flight", async () => {
+    let finishSubmit: ((value: Opname) => void) | undefined;
+    mocks.listOpnames.mockResolvedValue([draftOpname()]);
+    mocks.submitOpname.mockImplementation(
+      () =>
+        new Promise<Opname>((resolve) => {
+          finishSubmit = resolve;
+        }),
+    );
+    const root = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Ajukan")!);
+    await wait(30);
+    expect((buttonByText(root, "Edit") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    finishSubmit?.(draftOpname({ status: "PENDING_REVIEW" }));
+    await wait(80);
+    expect(
+      (buttonByText(root, "Edit") as HTMLButtonElement | undefined)?.disabled ??
+        false,
+    ).toBe(false);
   });
 
   it("shows a failed-create draft after closing the create modal", async () => {

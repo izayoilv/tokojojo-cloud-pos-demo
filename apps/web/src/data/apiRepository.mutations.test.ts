@@ -432,17 +432,13 @@ describe("keyed stock writes", () => {
     expect(opnameInput.items[0]?.physicalQty).toBe("1.000");
   });
 
-  it("keeps a draft and refreshes when submit fails", async () => {
+  it("keeps a draft and preserves unknown outcome when submit fails", async () => {
     stub = stubFetch((request) => {
       switch (operation(request)) {
         case "WebCreateOpname":
           return graphqlData({ createOpname: opnameNode });
         case "WebSubmitOpname":
           return jsonResponse({ message: "boom" }, 503);
-        case "WebOpnames":
-          return graphqlData({
-            opnames: { pageInfo: emptyPage, items: [opnameNode] },
-          });
         default:
           throw new Error(`unexpected ${operation(request)}`);
       }
@@ -456,11 +452,11 @@ describe("keyed stock writes", () => {
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(Error);
+    expect(isUnknownOutcome(error)).toBe(true);
     expect((error as Error).message).toContain("draf");
     expect(stub.calls.map(operation)).toEqual([
       "WebCreateOpname",
       "WebSubmitOpname",
-      "WebOpnames",
     ]);
   });
 
@@ -614,6 +610,76 @@ describe("keyed stock writes", () => {
       "WebSubmitOpname",
       "WebOpnames",
     ]);
+  });
+
+  it("releases the failed-create intent after explicit recovery so the same payload creates a new opname", async () => {
+    const createKeys: string[] = [];
+    const drafts = new Map<
+      string,
+      Omit<typeof opnameNode, "submittedAt"> & { submittedAt: string | null }
+    >();
+    let submitAttempts = 0;
+
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateOpname": {
+          const input = request.body?.variables?.input as {
+            clientRequestId: string;
+          };
+          createKeys.push(input.clientRequestId);
+          let draft = drafts.get(input.clientRequestId);
+          if (!draft) {
+            const created = {
+              ...opnameNode,
+              id: `opn-${drafts.size + 1}`,
+              submittedAt: null,
+            };
+            drafts.set(input.clientRequestId, created);
+            draft = created;
+          }
+          return graphqlData({ createOpname: draft });
+        }
+        case "WebSubmitOpname": {
+          submitAttempts += 1;
+          if (submitAttempts === 1) {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          const id = request.body?.variables?.id as string;
+          return graphqlData({
+            submitOpname: {
+              ...opnameNode,
+              id,
+              status: "PENDING",
+              submittedAt: "2026-12-08T01:00:00Z",
+            },
+          });
+        }
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+    const input = {
+      location: "STORE-FRONT" as const,
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    };
+
+    const error = await api
+      .createOpname(input)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(
+      "Opname tersimpan sebagai draf dan belum diajukan",
+    );
+    expect(createKeys).toHaveLength(1);
+
+    const submitted = await api.submitOpname("opn-1");
+    expect(submitted.status).toBe("PENDING_REVIEW");
+
+    const fresh = await api.createOpname(input);
+    expect(fresh.id).toBe("opn-2");
+    expect(createKeys).toHaveLength(2);
+    expect(createKeys[1]).not.toBe(createKeys[0]);
   });
 });
 
