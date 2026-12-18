@@ -287,7 +287,9 @@ nix build .#tokojojo-pos
 - Output: `packages.x86_64-linux.tokojojo-pos`, binary `bin/tokojojo-pos`,
   `meta.mainProgram = "tokojojo-pos"`.
 - The build runs `pnpm --filter @tokojojo/pos build` and `check:demo-bundle`
-  before `buildRustPackage` compiles the Tauri binary.
+  before `buildRustPackage` compiles the Tauri binary, with the app's
+  `custom-protocol` feature (`tauri/custom-protocol`) enabled so embedded
+  production assets load without a dev server.
 - The package has no keyring/Secret Service integration and no in-app updater.
   NixOS owns the app version; update the OS flake input instead of updating in
   place.

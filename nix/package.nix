@@ -40,6 +40,8 @@ rustPlatform.buildRustPackage {
 
   inherit pnpmDeps;
 
+  buildFeatures = [ "custom-protocol" ];
+
   nativeBuildInputs = [
     nodejs
     pnpm
