@@ -98,6 +98,43 @@ afterEach(() => {
 });
 
 describe("temporary password", () => {
+  const confirmButton = (dialog: HTMLElement) => {
+    const button = [...dialog.querySelectorAll("button")].find(
+      (entry) => entry.textContent?.trim() === "Reset password",
+    );
+    expect(button).toBeDefined();
+    return button!;
+  };
+
+  it("requires confirmation before resetting and makes no call on cancel", async () => {
+    const { root } = mount();
+    await wait(80);
+
+    const reset = root.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset password Owner"]',
+    );
+    expect(reset).not.toBeNull();
+    click(reset!);
+    await wait(40);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Reset password Owner?");
+    expect(dialog?.textContent).toContain("password sementara acak");
+    expect(dialog?.textContent).toContain("Sesi dan token");
+    expect(dialog?.textContent).toContain("dicabut");
+    expect(mocks.resetUserPassword).not.toHaveBeenCalled();
+
+    const cancel = [...dialog!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Batal",
+    );
+    expect(cancel).toBeDefined();
+    click(cancel!);
+    await wait(40);
+
+    expect(mocks.resetUserPassword).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   it("stays in component memory only and clears when the modal closes", async () => {
     const { root, queryClient } = mount();
     await wait(80);
@@ -108,8 +145,13 @@ describe("temporary password", () => {
     expect(reset).not.toBeNull();
     expect(reset!.disabled).toBe(false);
     click(reset!);
+    await wait(40);
+    const confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(confirmation?.textContent).toContain("Reset password Owner?");
+    click(confirmButton(confirmation!));
     await wait(60);
 
+    expect(mocks.resetUserPassword).toHaveBeenCalledWith("usr-owner");
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     const password = dialog?.querySelector<HTMLInputElement>(
       'input[aria-label="Password sementara"]',
@@ -133,6 +175,63 @@ describe("temporary password", () => {
     await wait(60);
 
     expect(document.body.textContent).not.toContain("tj-rahasia-sekali");
+  });
+
+  it("reports a reset failure without showing a temporary password", async () => {
+    mocks.resetUserPassword.mockRejectedValueOnce(
+      new Error("Reset gagal di server."),
+    );
+    const { root } = mount();
+    await wait(80);
+
+    click(
+      root.querySelector<HTMLButtonElement>(
+        'button[aria-label="Reset password Owner"]',
+      )!,
+    );
+    await wait(40);
+    const confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    click(confirmButton(confirmation!));
+    await wait(60);
+
+    expect(mocks.resetUserPassword).toHaveBeenCalledWith("usr-owner");
+    expect(document.body.textContent).toContain("Reset gagal di server.");
+    expect(
+      document.querySelector('input[aria-label="Password sementara"]'),
+    ).toBeNull();
+  });
+
+  it("ignores repeated confirm clicks while a reset is in flight", async () => {
+    let finish: ((password: string) => void) | undefined;
+    mocks.resetUserPassword.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { root } = mount();
+    await wait(80);
+
+    click(
+      root.querySelector<HTMLButtonElement>(
+        'button[aria-label="Reset password Owner"]',
+      )!,
+    );
+    await wait(40);
+    const confirmation = document.querySelector<HTMLElement>('[role="dialog"]');
+    const confirm = confirmButton(confirmation!);
+    click(confirm);
+    click(confirm);
+    await wait(20);
+
+    expect(mocks.resetUserPassword).toHaveBeenCalledTimes(1);
+    finish?.("tj-rahasia-sekali");
+    await wait(60);
+    expect(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Password sementara"]',
+      )?.value,
+    ).toBe("tj-rahasia-sekali");
   });
 
   it("does not pre-empt OWNER protection for an ADMIN", async () => {

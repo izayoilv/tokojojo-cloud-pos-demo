@@ -49,6 +49,8 @@ export function UsersPage() {
   const [temporaryPassword, setTemporaryPassword] = createSignal<string | null>(
     null,
   );
+  const [resetTarget, setResetTarget] = createSignal<User | null>(null);
+  const [resetting, setResetting] = createSignal(false);
   const [newPassword, setNewPassword] = createSignal("");
   const [createdUserId, setCreatedUserId] = createSignal("");
   const [saving, setSaving] = createSignal(false);
@@ -99,6 +101,30 @@ export function UsersPage() {
     setTemporaryPassword(null);
     setNewPassword("");
   });
+
+  const confirmResetPassword = async () => {
+    if (resetting()) return;
+    const target = resetTarget();
+    if (!target) return;
+    setResetting(true);
+    try {
+      const password = await repository.resetUserPassword(target.id);
+      setResetTarget(null);
+      setTemporaryPassword(password);
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        "resetUserPassword",
+      );
+    } catch (caught) {
+      toast.notify(
+        caught instanceof Error ? caught.message : "Password gagal direset.",
+        "danger",
+      );
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const openEditor = (user: User | null) => {
     setNewPassword("");
@@ -350,22 +376,8 @@ export function UsersPage() {
                                     size="sm"
                                     variant="ghost"
                                     aria-label={`Reset password ${user.name}`}
-                                    onClick={async () => {
-                                      try {
-                                        const password =
-                                          await repository.resetUserPassword(
-                                            user.id,
-                                          );
-                                        setTemporaryPassword(password);
-                                      } catch (caught) {
-                                        toast.notify(
-                                          caught instanceof Error
-                                            ? caught.message
-                                            : "Password gagal direset.",
-                                          "danger",
-                                        );
-                                      }
-                                    }}
+                                    disabled={resetting()}
+                                    onClick={() => setResetTarget(user)}
                                   >
                                     <KeyRound size={14} />
                                   </Button>
@@ -524,6 +536,48 @@ export function UsersPage() {
               </Field>
             </div>
           </Modal>
+        </Show>
+
+        <Show when={resetTarget()}>
+          {(user) => (
+            <Modal
+              open
+              onOpenChange={(open) => {
+                if (!open && !resetting()) setResetTarget(null);
+              }}
+              title={`Reset password ${user().name}?`}
+              description="Password saat ini akan diganti dan pengguna harus masuk kembali."
+              footer={
+                <>
+                  <Button
+                    onClick={() => setResetTarget(null)}
+                    disabled={resetting()}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    variant="soft-danger"
+                    loading={resetting()}
+                    disabled={resetting()}
+                    onClick={() => void confirmResetPassword()}
+                  >
+                    Reset password
+                  </Button>
+                </>
+              }
+            >
+              <p class="text-sm text-ink-secondary">
+                Password pengguna <b class="text-ink">{user().name}</b> (
+                <span class="font-mono">{user().username}</span>) akan diganti
+                dengan password sementara acak.
+              </p>
+              <p class="mt-2 text-sm text-ink-secondary">
+                Sesi dan token pengguna ini akan dicabut sehingga ia harus masuk
+                kembali dengan password baru. Tindakan ini tidak dapat
+                dibatalkan.
+              </p>
+            </Modal>
+          )}
         </Show>
 
         <Show when={temporaryPassword()}>
