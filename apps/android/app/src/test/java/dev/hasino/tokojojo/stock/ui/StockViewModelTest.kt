@@ -27,6 +27,8 @@ import dev.hasino.tokojojo.stock.data.StockSession
 import dev.hasino.tokojojo.stock.data.TextSize
 import dev.hasino.tokojojo.stock.data.ThemeMode
 import dev.hasino.tokojojo.stock.data.TransferLine
+import dev.hasino.tokojojo.stock.ui.navigation.HomeKey
+import dev.hasino.tokojojo.stock.ui.navigation.navTitle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -69,6 +71,22 @@ class StockViewModelTest {
             assertEquals(12, vm.uiState.value.products.size)
             assertNull(vm.uiState.value.loginError)
             assertEquals(DeviceStatus.APPROVED, vm.uiState.value.device.status)
+        }
+
+    @Test
+    fun `greeting follows the signed-in user name instead of username`() =
+        runTest {
+            val vm = viewModel(this)
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+
+            val session = vm.uiState.value.session
+            assertEquals("Admin Toko", session?.name)
+            assertEquals("admin", session?.username)
+            assertEquals(
+                "Selamat pagi, Admin Toko",
+                navTitle(HomeKey, session?.name).second,
+            )
         }
 
     @Test

@@ -99,7 +99,7 @@ private fun MainShell(
     val colors = LocalTokoColors.current
     val backStack = rememberNavBackStack(HomeKey)
     val current = backStack.lastOrNull()
-    val titleSubtitle = navTitle(current)
+    val titleSubtitle = navTitle(current, state.session?.name)
     val topLevel = current == null || current in topLevelKeys
     val snackbarHostState = remember { SnackbarHostState() }
     var scannerOpen by remember { mutableStateOf(false) }

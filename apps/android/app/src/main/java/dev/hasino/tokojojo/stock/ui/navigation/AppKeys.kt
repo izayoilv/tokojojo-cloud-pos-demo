@@ -39,9 +39,12 @@ val topLevelKeys =
         MoreKey,
     )
 
-fun navTitle(key: NavKey?): Pair<String, String> =
+fun navTitle(
+    key: NavKey?,
+    userName: String? = null,
+): Pair<String, String> =
     when (key) {
-        HomeKey -> "Beranda" to "Selamat pagi, Hendra"
+        HomeKey -> "Beranda" to homeSubtitle(userName)
         StockKey -> "Stok" to "Cari dan periksa stok"
         ReceiveKey -> "Terima Stok" to "Penerimaan barang"
         MoreKey -> "Lainnya" to "Akun dan pengaturan"
@@ -49,5 +52,10 @@ fun navTitle(key: NavKey?): Pair<String, String> =
         is AdjustKey -> "Sesuaikan Stok" to "Ajukan selisih"
         TransferKey -> "Mutasi Stok" to "Gudang dan area toko"
         OpnameKey -> "Opname" to "Hitung stok fisik"
-        else -> "Beranda" to "Selamat pagi, Hendra"
+        else -> "Beranda" to homeSubtitle(userName)
     }
+
+private fun homeSubtitle(userName: String?): String {
+    val name = userName?.trim().orEmpty()
+    return if (name.isEmpty()) "Selamat pagi" else "Selamat pagi, $name"
+}

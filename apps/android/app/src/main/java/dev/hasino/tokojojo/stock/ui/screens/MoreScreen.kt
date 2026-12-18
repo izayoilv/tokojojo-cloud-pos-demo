@@ -100,7 +100,7 @@ fun MoreScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        state.session?.name ?: "Hendra Saputra",
+                        state.session?.name ?: "Pengguna",
                         color = colors.ink,
                         fontFamily = PlusJakarta,
                         fontSize = 16.sp,
