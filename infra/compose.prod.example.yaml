@@ -22,7 +22,7 @@
 #
 # Run one-off database tasks with the API image, for example:
 #   podman-compose --env-file .env -f compose.yaml run --rm api \
-#     pnpm --filter @tokojojo/api db:migrate
+#     ./node_modules/.bin/drizzle-kit migrate
 
 services:
   caddy:

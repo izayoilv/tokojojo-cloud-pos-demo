@@ -26,6 +26,7 @@ COPY apps/api /app/apps/api
 COPY --chmod=755 apps/api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chown -R node:node /app
+WORKDIR /app/apps/api
 USER node
 
 EXPOSE 3000
