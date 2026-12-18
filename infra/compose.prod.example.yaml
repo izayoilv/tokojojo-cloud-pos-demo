@@ -3,7 +3,7 @@
 # Topology:
 #   browser / Android / POS
 #       -> https://tokojojo-demo.hasino.dev -> Cloudflare Tunnel (outbound)
-#       -> caddy (SPA + /graphql proxy) -> api -> postgres
+#       -> caddy (SPA + /graphql + /auth/nonce proxy) -> api -> postgres
 #
 # Values:
 #   - API_IMAGE and WEB_IMAGE are public GHCR images built by CI.

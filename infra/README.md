@@ -12,15 +12,18 @@ https://tokojojo-demo.hasino.dev
 Cloudflare Tunnel (outbound-only cloudflared container)
         |
         v
-caddy (web image: SPA + /graphql proxy)
+caddy (web image: SPA + /graphql + /auth/nonce proxy)
         |
         v
 api (API image) ---> postgres (private data network)
 ```
 
 The demo is public (no Cloudflare Access gate). The web dashboard, Android
-app, and Tauri POS all use the same hostname and `/graphql` endpoint. The
-current `compose.prod.example.yaml` is the deployment template; Caddyfile and
+app, and Tauri POS all use the same hostname and `/graphql` endpoint. Native
+clients also need `GET /auth/nonce` on that hostname for signed requests; Caddy
+must proxy both paths to the API so the SPA fallback never answers them with
+`index.html`. The current `compose.prod.example.yaml` is the deployment
+template; Caddyfile and
 SPA assets are baked into the web image. Caddy and the API publish no host
 ports. Secret values live only in external Podman secrets. This repository
 provides the images, CI publishing, and runbook; provisioning EC2, Cloudflare
@@ -178,8 +181,8 @@ In the Cloudflare dashboard for `hasino.dev`:
 2. Add a public hostname `tokojojo-demo.hasino.dev` routed to
    `http://caddy:80`.
 3. Leave Cloudflare Access disabled for this public demo. Do not enable caching
-   or header transforms on `/graphql`; preserve `Host`, `Origin`, `Cookie`,
-   `Set-Cookie`, and `X-CSRF-Token`.
+   or header transforms on `/graphql` or `/auth/nonce`; preserve `Host`,
+   `Origin`, `Cookie`, `Set-Cookie`, and `X-CSRF-Token`.
 4. Do not publish Caddy ports on the host; Cloudflare Tunnel is the only ingress.
 
 `cloudflared` reads `TUNNEL_TOKEN_FILE=/run/secrets/cloudflare_tunnel_token` and
@@ -239,6 +242,11 @@ podman exec "$container" wget -qO- --header='Host: tokojojo-demo.hasino.dev' \
 # Public checks once the tunnel route is active
 curl -fsS https://tokojojo-demo.hasino.dev/ | grep -q '<div id="root">'
 curl -sS -o /dev/null -w '%{http_code}\n' https://tokojojo-demo.hasino.dev/assets/missing.js  # expect 404
+# Native nonce endpoint must return API JSON, never the SPA index.html
+curl -sS -D - -o /dev/null \
+  -H 'X-Device-Id: 00000000-0000-4000-8000-000000000000' \
+  -H 'X-Device-Key-Id: check' \
+  https://tokojojo-demo.hasino.dev/auth/nonce | grep -qi '^content-type: application/json'
 
 # Web login + CSRF mutation
 curl -i -c /tmp/tokojojo.cookies \
@@ -384,8 +392,8 @@ migration must be reverted.
 - [ ] Seeded OWNER/demo credentials rotated before sharing the URL.
 - [ ] Android keystore/passwords stored only as GitHub Actions secrets; never
       committed. POS pepper/config never committed.
-- [ ] `Caddyfile` CSP hash and Caddy validation pass in CI; `infra` compose
-      validation passes.
+- [ ] `Caddyfile` CSP hash, native proxy routes (`/graphql`, `/auth/nonce`),
+      and Caddy validation pass in CI; `infra` compose validation passes.
 - [ ] Daily backup runs and a restore has been tested; EBS volume snapshot
       policy decided.
 - [ ] GHCR packages are public and EC2 can pull without registry credentials.

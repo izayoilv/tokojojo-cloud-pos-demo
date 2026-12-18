@@ -354,6 +354,8 @@ jobs:
           node-version: 26.13.1
       - name: Check Caddy CSP script hash
         run: node infra/check-csp-hash.mjs
+      - name: Check Caddy native proxy routes
+        run: node infra/check-caddy-routes.mjs
       - name: Prepare podman tooling
         run: |
           if ! command -v podman >/dev/null 2>&1; then

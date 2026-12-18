@@ -3,6 +3,7 @@
 # Browser -> https://<dashboard-host> -> Cloudflare Access/Tunnel -> Caddy
 #   Caddy -> /srv/web (static SPA)
 #   Caddy -> /graphql -> API upstream on the private app network
+#   Caddy -> /auth/nonce -> API upstream (native device request nonces)
 #
 # The API accepts same-origin writes by comparing the browser Origin host with
 # the request Host header (apps/api/src/http/cors.ts). Caddy must therefore
@@ -101,8 +102,21 @@
 		}
 	}
 
+	# Native Android and POS clients fetch a one-time nonce before signing
+	# login/refresh requests. Proxy it to the API; otherwise the SPA fallback
+	# below returns index.html and native sign-in fails after device approval.
+	handle /auth/nonce {
+		reverse_proxy {$API_UPSTREAM:api:3000} {
+			header_up CF-Connecting-IP {client_ip}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Real-IP {client_ip}
+			header_up -Forwarded
+			header_up -X-Forwarded-Server
+		}
+	}
+
 	# Optional edge health endpoint. Remove it if the public dashboard should
-	# expose only the SPA and /graphql.
+	# expose only the SPA and the native/API routes.
 	handle /healthz {
 		reverse_proxy {$API_UPSTREAM:api:3000} {
 			header_up CF-Connecting-IP {client_ip}
