@@ -487,3 +487,87 @@ describe("category management", () => {
     ).toBe(true);
   });
 });
+
+describe("category duplicate handling", () => {
+  const buttonByText = (container: ParentNode, text: string) =>
+    [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === text,
+    );
+
+  const setInputValue = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const openCategoryManager = async (categories: string[]) => {
+    mocks.listProducts.mockResolvedValue([]);
+    mocks.listCategories.mockResolvedValue(categories);
+    const { root } = mount();
+    await wait(100);
+    click(buttonByText(root, "Kelola Kategori")!);
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const label = [...dialog!.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.includes("Nama kategori baru"),
+    );
+    expect(label).toBeDefined();
+    const input = document.getElementById(
+      label!.htmlFor,
+    ) as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    return { dialog: dialog!, input: input! };
+  };
+
+  beforeEach(() => {
+    mocks.createCategory.mockReset();
+    mocks.renameCategory.mockReset();
+  });
+
+  it("does not create and selects the existing category for a case-insensitive match", async () => {
+    const { dialog, input } = await openCategoryManager(["Sembako"]);
+    setInputValue(input, "sembako");
+    click(buttonByText(dialog, "Tambah kategori")!);
+    await wait(100);
+
+    expect(mocks.createCategory).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Kategori sudah ada");
+    expect(
+      dialog.querySelector('[data-selected="true"]')?.textContent,
+    ).toContain("Sembako");
+  });
+
+  it("ignores surrounding whitespace when matching an existing category", async () => {
+    const { dialog, input } = await openCategoryManager(["Minuman"]);
+    setInputValue(input, "  minuman  ");
+    click(buttonByText(dialog, "Tambah kategori")!);
+    await wait(100);
+
+    expect(mocks.createCategory).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Kategori sudah ada");
+    expect(
+      dialog.querySelector('[data-selected="true"]')?.textContent,
+    ).toContain("Minuman");
+  });
+
+  it("still creates a genuinely different category name", async () => {
+    const { dialog, input } = await openCategoryManager(["Sembako"]);
+    mocks.createCategory.mockResolvedValueOnce("Sembako Baru");
+    setInputValue(input, "Sembako Baru");
+    click(buttonByText(dialog, "Tambah kategori")!);
+    await wait(100);
+
+    expect(mocks.createCategory).toHaveBeenCalledWith("Sembako Baru");
+  });
+
+  it("shows the duplicate message when the server returns CONFLICT", async () => {
+    const { dialog, input } = await openCategoryManager(["Sembako"]);
+    mocks.createCategory.mockRejectedValueOnce(new AppError("CONFLICT"));
+    setInputValue(input, "Minuman");
+    click(buttonByText(dialog, "Tambah kategori")!);
+    await wait(100);
+
+    expect(mocks.createCategory).toHaveBeenCalledWith("Minuman");
+    expect(document.body.textContent).toContain("Kategori sudah ada");
+  });
+});

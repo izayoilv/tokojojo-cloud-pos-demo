@@ -3,6 +3,7 @@ import { Button, Field, Input, Modal, useToast } from "@tokojojo/ui";
 import { createSignal, For, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
+import { AppError } from "../../data/graphql/errors";
 import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { repository } from "../../data/repository";
 
@@ -15,6 +16,7 @@ export function CategoryManagerModal(props: {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [newName, setNewName] = createSignal("");
+  const [selectedCategory, setSelectedCategory] = createSignal("");
   const [creating, setCreating] = createSignal(false);
   const [renameTarget, setRenameTarget] = createSignal("");
   const [renameValue, setRenameValue] = createSignal("");
@@ -22,6 +24,7 @@ export function CategoryManagerModal(props: {
 
   const close = () => {
     setNewName("");
+    setSelectedCategory("");
     setRenameTarget("");
     setRenameValue("");
     props.onClose();
@@ -34,11 +37,21 @@ export function CategoryManagerModal(props: {
       toast.notify("Nama kategori wajib diisi.", "danger");
       return;
     }
+    const existing = props.categories.find(
+      (category) => category.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (existing) {
+      setSelectedCategory(existing);
+      setNewName("");
+      toast.notify("Kategori sudah ada.", "danger");
+      return;
+    }
     setCreating(true);
     try {
       const created = await repository.createCategory(trimmed);
       await invalidateMutation(queryClient, auth.user()?.id, "createCategory");
       setNewName("");
+      setSelectedCategory(created);
       toast.notify(`Kategori ${created} ditambahkan.`);
     } catch (caught) {
       if (isUnknownOutcome(caught)) {
@@ -48,12 +61,21 @@ export function CategoryManagerModal(props: {
           "createCategory",
         );
       }
-      toast.notify(
-        caught instanceof Error
-          ? caught.message
-          : "Kategori gagal ditambahkan.",
-        "danger",
-      );
+      if (caught instanceof AppError && caught.code === "CONFLICT") {
+        const duplicate = props.categories.find(
+          (category) => category.trim().toLowerCase() === trimmed.toLowerCase(),
+        );
+        if (duplicate) setSelectedCategory(duplicate);
+        setNewName("");
+        toast.notify("Kategori sudah ada.", "danger");
+      } else {
+        toast.notify(
+          caught instanceof Error
+            ? caught.message
+            : "Kategori gagal ditambahkan.",
+          "danger",
+        );
+      }
     } finally {
       setCreating(false);
     }
@@ -151,7 +173,14 @@ export function CategoryManagerModal(props: {
             <ul class="divide-y divide-line">
               <For each={props.categories}>
                 {(category) => (
-                  <li class="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
+                  <li
+                    class={`flex flex-col gap-2 p-3 sm:flex-row sm:items-center ${
+                      selectedCategory() === category ? "bg-subtle" : ""
+                    }`}
+                    data-selected={
+                      selectedCategory() === category ? "true" : undefined
+                    }
+                  >
                     <Show
                       when={renameTarget() === category}
                       fallback={
@@ -159,6 +188,11 @@ export function CategoryManagerModal(props: {
                           <span class="flex-1 text-sm font-medium text-ink">
                             {category}
                           </span>
+                          <Show when={selectedCategory() === category}>
+                            <span class="text-xs font-semibold text-primary">
+                              Dipilih
+                            </span>
+                          </Show>
                           <Button
                             size="sm"
                             variant="secondary"
