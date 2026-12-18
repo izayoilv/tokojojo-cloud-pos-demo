@@ -152,9 +152,11 @@ control was removed because the API has no such field.
 
 The Purchasing Supplier tab shows only API-backed supplier fields: name,
 address, phone, notes, payable balance, and active status. Creating or editing
-uses `createSupplier` or `updateSupplier` with name, phone, address, notes, and
-active status; row actions call `setSupplierActive` for the active/inactive
-toggle. Unsupported code, contact-name, and payment-term columns are not shown.
+sends name, phone, address, and notes through `createSupplier` or
+`updateSupplier`; active status is applied separately through
+`setSupplierActive` when it changes, and row actions also call
+`setSupplierActive` for the active/inactive toggle. Unsupported code,
+contact-name, and payment-term columns are not shown.
 
 ## List pagination limit
 
@@ -399,7 +401,8 @@ current session if it was the one revoked.
 The SDL has no field for these values, so the UI leaves them blank/null or
 derives a display value. They are never invented as zero or sent as fake input:
 
-- supplier code, contact person, and term days
+- supplier code, contact person, and payment terms (not exposed by the Supplier
+  API or UI; the old blank columns were removed)
 - user email and phone
 - product brand and color
 - receivable due date

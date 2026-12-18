@@ -379,10 +379,20 @@ describe("supplier management", () => {
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog?.textContent).toContain("Edit Supplier");
-    setField("Nama supplier", "Supplier Baru");
-    setField("Telepon", "0812-0000");
-    setField("Alamat", "Jl. Baru 1");
-    setField("Catatan", "Kirim pagi");
+    const valueOf = (label: string) => {
+      const labelElement = [...document.querySelectorAll("label")].find(
+        (entry) => entry.textContent?.trim().startsWith(label),
+      );
+      expect(labelElement).toBeDefined();
+      return (
+        document.getElementById(labelElement!.htmlFor) as
+          HTMLInputElement | HTMLTextAreaElement
+      ).value;
+    };
+    expect(valueOf("Nama supplier")).toBe("Supplier A");
+    expect(valueOf("Telepon")).toBe("0778-123456");
+    expect(valueOf("Alamat")).toBe("Batam Centre");
+    expect(valueOf("Catatan")).toBe("Catatan lama");
     const statusLabel = [...document.querySelectorAll("label")].find((entry) =>
       entry.textContent?.trim().startsWith("Status"),
     );
@@ -390,6 +400,11 @@ describe("supplier management", () => {
     const status = document.getElementById(
       statusLabel!.htmlFor,
     ) as HTMLSelectElement;
+    expect(status.value).toBe("active");
+    setField("Nama supplier", "Supplier Baru");
+    setField("Telepon", "0812-0000");
+    setField("Alamat", "Jl. Baru 1");
+    setField("Catatan", "Kirim pagi");
     select(status, "inactive");
     click(
       [...document.querySelectorAll("button")].find(
@@ -480,11 +495,8 @@ describe("supplier management", () => {
 
     expect(mocks.setSupplierActive).toHaveBeenCalledWith("sup-1", false);
     expect(mocks.listSuppliers.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(root.textContent).not.toContain("Nonaktifkan");
     expect(root.textContent).toContain("Nonaktif");
-    expect(
-      [...root.querySelectorAll("button")].some(
-        (button) => button.textContent?.trim() === "Aktifkan",
-      ),
-    ).toBe(true);
+    expect(root.textContent).toContain("Aktifkan");
   });
 });
