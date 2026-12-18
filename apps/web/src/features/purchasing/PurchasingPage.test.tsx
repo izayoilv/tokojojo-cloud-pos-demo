@@ -11,12 +11,10 @@ const mocks = vi.hoisted(() => ({
   listSuppliers: vi.fn(async () => [
     {
       id: "sup-1",
-      code: "SUP-1",
       name: "Supplier A",
-      contact: "",
-      phone: "",
-      address: "",
-      termDays: null,
+      phone: "0778-123456",
+      address: "Batam Centre",
+      notes: "Catatan lama",
       payable: 0,
       active: true,
     },
@@ -24,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   listPayables: vi.fn(async () => []),
   listProducts: vi.fn(),
   saveSupplier: vi.fn(),
+  setSupplierActive: vi.fn<(id: string, active: boolean) => Promise<unknown>>(
+    async () => undefined,
+  ),
   createPurchase: vi.fn(async () => ({
     id: "pur-1",
     number: "PUR-1",
@@ -72,6 +73,7 @@ vi.mock("../../data/repository", () => ({
     listPayables: mocks.listPayables,
     listProducts: mocks.listProducts,
     saveSupplier: mocks.saveSupplier,
+    setSupplierActive: mocks.setSupplierActive,
     createPurchase: mocks.createPurchase,
   },
 }));
@@ -310,5 +312,179 @@ describe("supplier create retry", () => {
     expect(mocks.saveSupplier.mock.calls[1]?.[0]).toMatchObject({
       id: "sup-new",
     });
+  });
+});
+
+describe("supplier management", () => {
+  const supplier = (overrides: Record<string, unknown> = {}) => ({
+    id: "sup-1",
+    name: "Supplier A",
+    phone: "0778-123456",
+    address: "Batam Centre",
+    notes: "Catatan lama",
+    payable: 0,
+    active: true,
+    ...overrides,
+  });
+
+  const setField = (label: string, value: string) => {
+    const labelElement = [...document.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith(label),
+    );
+    expect(labelElement).toBeDefined();
+    const field = document.getElementById(labelElement!.htmlFor) as
+      HTMLInputElement | HTMLTextAreaElement | null;
+    expect(field).not.toBeNull();
+    field!.value = value;
+    field!.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  const openSupplierTab = async () => {
+    const root = mount();
+    await wait(90);
+    const supplierTab = [
+      ...root.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ].find((tab) => tab.textContent?.includes("Supplier"));
+    expect(supplierTab).toBeDefined();
+    click(supplierTab!);
+    await wait(60);
+    return root;
+  };
+
+  beforeEach(() => {
+    mocks.listSuppliers.mockImplementation(async () => [supplier()]);
+    mocks.saveSupplier.mockReset();
+    mocks.setSupplierActive.mockReset();
+  });
+
+  it("shows API-backed supplier columns and edits name, contact details, notes, and status", async () => {
+    const root = await openSupplierTab();
+
+    expect(root.textContent).not.toContain("Kode");
+    expect(root.textContent).not.toContain("Kontak");
+    expect(root.textContent).not.toContain("Term");
+    expect(root.textContent).toContain("Batam Centre");
+    expect(root.textContent).toContain("Catatan lama");
+
+    const row = [...root.querySelectorAll("tbody tr")].find((entry) =>
+      entry.textContent?.includes("Supplier A"),
+    );
+    expect(row).toBeDefined();
+    click(
+      [...row!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Edit",
+      )!,
+    );
+    await wait(40);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Edit Supplier");
+    setField("Nama supplier", "Supplier Baru");
+    setField("Telepon", "0812-0000");
+    setField("Alamat", "Jl. Baru 1");
+    setField("Catatan", "Kirim pagi");
+    const statusLabel = [...document.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith("Status"),
+    );
+    expect(statusLabel).toBeDefined();
+    const status = document.getElementById(
+      statusLabel!.htmlFor,
+    ) as HTMLSelectElement;
+    select(status, "inactive");
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan",
+      )!,
+    );
+    await wait(80);
+
+    const payload = mocks.saveSupplier.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toMatchObject({
+      id: "sup-1",
+      name: "Supplier Baru",
+      phone: "0812-0000",
+      address: "Jl. Baru 1",
+      notes: "Kirim pagi",
+      active: false,
+      payable: 0,
+    });
+    expect(payload).not.toHaveProperty("code");
+    expect(payload).not.toHaveProperty("contact");
+    expect(payload).not.toHaveProperty("termDays");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("creates a supplier with address, notes, and inactive status", async () => {
+    mocks.saveSupplier.mockResolvedValueOnce(supplier());
+    await openSupplierTab();
+
+    click(
+      [...document.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("Tambah Supplier"),
+      )!,
+    );
+    await wait(40);
+    setField("Nama supplier", "Supplier Baru");
+    setField("Telepon", "0813-1111");
+    setField("Alamat", "Batu Aji");
+    setField("Catatan", "Bayar transfer");
+    const statusLabel = [...document.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.trim().startsWith("Status"),
+    );
+    const status = document.getElementById(
+      statusLabel!.htmlFor,
+    ) as HTMLSelectElement;
+    select(status, "inactive");
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan",
+      )!,
+    );
+    await wait(80);
+
+    expect(mocks.saveSupplier).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "",
+        name: "Supplier Baru",
+        phone: "0813-1111",
+        address: "Batu Aji",
+        notes: "Bayar transfer",
+        active: false,
+      }),
+    );
+  });
+
+  it("toggles supplier active status from the row and refreshes", async () => {
+    let active = true;
+    mocks.listSuppliers.mockImplementation(async () => [supplier({ active })]);
+    mocks.setSupplierActive.mockImplementation(
+      async (_id: string, next: boolean) => {
+        active = next;
+        return supplier({ active });
+      },
+    );
+    const root = await openSupplierTab();
+
+    const row = [...root.querySelectorAll("tbody tr")].find((entry) =>
+      entry.textContent?.includes("Supplier A"),
+    );
+    click(
+      [...row!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Nonaktifkan",
+      )!,
+    );
+    await wait(100);
+
+    expect(mocks.setSupplierActive).toHaveBeenCalledWith("sup-1", false);
+    expect(mocks.listSuppliers.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(root.textContent).toContain("Nonaktif");
+    expect(
+      [...root.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === "Aktifkan",
+      ),
+    ).toBe(true);
   });
 });

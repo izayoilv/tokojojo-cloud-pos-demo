@@ -963,12 +963,10 @@ describe("other web mutations", () => {
 
     await api.saveSupplier({
       id: "",
-      code: "SUP-1",
       name: "PT Sumber",
-      contact: "Tidak disimpan",
       phone: "021",
       address: "Gudang",
-      termDays: 14,
+      notes: "Kirim pagi",
       payable: 0,
       active: true,
     });
@@ -982,6 +980,7 @@ describe("other web mutations", () => {
       "notes",
       "phone",
     ]);
+    expect(supplierInput.notes).toBe("Kirim pagi");
     expect(supplierInput.clientRequestId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
@@ -1211,12 +1210,10 @@ describe("customer and supplier active status", () => {
   });
   const supplier = (overrides: Record<string, unknown> = {}) => ({
     id: "",
-    code: "SUP-1",
     name: "PT Sumber",
-    contact: "",
     phone: "",
     address: "",
-    termDays: 14,
+    notes: "",
     payable: 0,
     active: true,
     ...overrides,

@@ -108,12 +108,10 @@ const customer = {
 
 const supplier = {
   id: "",
-  code: "SUP-1",
   name: "PT Sumber",
-  contact: "",
   phone: "021",
   address: "Gudang",
-  termDays: 14,
+  notes: "Kirim pagi",
   payable: 0,
   active: true,
 };

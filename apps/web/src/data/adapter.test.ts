@@ -670,9 +670,7 @@ describe("identity and administration adapters", () => {
     )[0];
 
     expect(supplier).toMatchObject({
-      code: "",
-      contact: "",
-      termDays: null,
+      notes: "",
       payable: 50000,
     });
   });

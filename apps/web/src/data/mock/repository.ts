@@ -148,12 +148,10 @@ function syncSupplierPayable(supplierName: string): void {
     ...localSuppliers,
     {
       id: nextId("SUP", localSuppliers),
-      code: `SUP-${String(localSuppliers.length + 1).padStart(2, "0")}`,
       name,
-      contact: "",
       phone: "",
       address: "",
-      termDays: 14,
+      notes: "",
       payable: outstanding,
       active: true,
     },

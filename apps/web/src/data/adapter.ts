@@ -476,12 +476,10 @@ export function mapSupplier(
 ): Supplier {
   return {
     id: node.id,
-    code: "",
     name: node.name,
-    contact: "",
     phone: node.phone ?? "",
     address: node.address ?? "",
-    termDays: null,
+    notes: node.notes ?? "",
     payable,
     active: node.isActive,
   };

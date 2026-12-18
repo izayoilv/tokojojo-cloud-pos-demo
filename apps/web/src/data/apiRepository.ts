@@ -329,12 +329,13 @@ function supplierInput(supplier: {
   name: string;
   phone: string;
   address: string;
+  notes: string;
 }): SupplierInput {
   return {
     name: supplier.name.trim(),
     phone: optionalText(supplier.phone),
     address: optionalText(supplier.address),
-    notes: null,
+    notes: optionalText(supplier.notes),
   };
 }
 

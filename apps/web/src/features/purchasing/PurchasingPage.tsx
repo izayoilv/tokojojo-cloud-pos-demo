@@ -17,6 +17,7 @@ import {
   TableWrap,
   Tabs,
   Td,
+  Textarea,
   Th,
   useToast,
 } from "@tokojojo/ui";
@@ -38,6 +39,7 @@ import type {
   Product,
   Purchase,
   PurchaseItem,
+  Supplier,
 } from "../../data/types";
 import { baseUnit, baseUnitCost, productUnits, unitById } from "../../lib/calc";
 import {
@@ -84,6 +86,14 @@ const emptyDraft = (): PurchaseDraft => ({
   items: [emptyLine()],
 });
 
+const emptySupplierForm = () => ({
+  name: "",
+  phone: "",
+  address: "",
+  notes: "",
+  active: true,
+});
+
 const purchaseOutstanding = (purchase: Purchase) =>
   purchase.outstanding ?? moneySubtract(purchase.total, purchase.paid);
 
@@ -106,14 +116,13 @@ export function PurchasingPage() {
   const [modal, setModal] = createSignal<
     "purchase" | "supplier" | "payment" | null
   >(null);
-  const [form, setForm] = createSignal({
-    supplier: "",
-    invoice: "",
-    total: "",
-    due: "",
-    name: "",
-    phone: "",
-  });
+  const [supplierForm, setSupplierForm] = createSignal(emptySupplierForm());
+  const [editingSupplier, setEditingSupplier] = createSignal<Supplier | null>(
+    null,
+  );
+  const [supplierToggling, setSupplierToggling] = createSignal<string | null>(
+    null,
+  );
   const [purchaseDraft, setPurchaseDraft] =
     createSignal<PurchaseDraft>(emptyDraft());
   const [purchaseError, setPurchaseError] = createSignal("");
@@ -175,7 +184,9 @@ export function PurchasingPage() {
       (supplier) =>
         !needle ||
         supplier.name.toLowerCase().includes(needle) ||
-        supplier.code.toLowerCase().includes(needle),
+        supplier.phone.toLowerCase().includes(needle) ||
+        supplier.address.toLowerCase().includes(needle) ||
+        supplier.notes.toLowerCase().includes(needle),
     );
   });
 
@@ -189,36 +200,53 @@ export function PurchasingPage() {
     );
   });
 
+  const openSupplierEditor = (supplier: Supplier | null) => {
+    setEditingSupplier(supplier);
+    setCreatedSupplierId("");
+    setSupplierForm({
+      name: supplier?.name ?? "",
+      phone: supplier?.phone ?? "",
+      address: supplier?.address ?? "",
+      notes: supplier?.notes ?? "",
+      active: supplier?.active ?? true,
+    });
+    setModal("supplier");
+  };
+
+  const closeSupplierEditor = () => {
+    setEditingSupplier(null);
+    setCreatedSupplierId("");
+    setSupplierForm(emptySupplierForm());
+    setModal(null);
+  };
+
   const saveSupplier = async () => {
-    if (!form().name.trim()) {
+    const values = supplierForm();
+    if (!values.name.trim()) {
       toast.notify("Nama supplier wajib diisi.", "danger");
       return;
     }
     if (saving()) return;
+    const existing = editingSupplier();
+    const existingId = existing?.id ?? createdSupplierId();
+    const isUpdate = Boolean(existingId);
     setSaving(true);
     try {
       await repository.saveSupplier({
-        id: createdSupplierId(),
-        code: `SUP-${Date.now().toString().slice(-4)}`,
-        name: form().name.trim(),
-        contact: "",
-        phone: form().phone.trim(),
-        address: "",
-        termDays: 14,
-        payable: 0,
-        active: true,
+        id: existingId,
+        name: values.name.trim(),
+        phone: values.phone.trim(),
+        address: values.address.trim(),
+        notes: values.notes.trim(),
+        payable: existing?.payable ?? 0,
+        active: values.active,
       });
-      await invalidateMutation(queryClient, auth.user()?.id, "createSupplier");
-      setCreatedSupplierId("");
-      setModal(null);
-      setForm({
-        supplier: "",
-        invoice: "",
-        total: "",
-        due: "",
-        name: "",
-        phone: "",
-      });
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        isUpdate ? "updateSupplier" : "createSupplier",
+      );
+      closeSupplierEditor();
       toast.notify("Supplier tersimpan.");
     } catch (caught) {
       const savedId = partialSaveId(caught);
@@ -229,7 +257,7 @@ export function PurchasingPage() {
         await invalidateMutation(
           queryClient,
           auth.user()?.id,
-          "createSupplier",
+          isUpdate ? "updateSupplier" : "createSupplier",
         );
       }
       toast.notify(
@@ -238,6 +266,38 @@ export function PurchasingPage() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleSupplierActive = async (supplier: Supplier) => {
+    if (supplierToggling()) return;
+    setSupplierToggling(supplier.id);
+    try {
+      await repository.setSupplierActive(supplier.id, !supplier.active);
+      await invalidateMutation(
+        queryClient,
+        auth.user()?.id,
+        "setSupplierActive",
+      );
+      toast.notify(
+        supplier.active ? "Supplier dinonaktifkan." : "Supplier diaktifkan.",
+      );
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        await invalidateMutation(
+          queryClient,
+          auth.user()?.id,
+          "setSupplierActive",
+        );
+      }
+      toast.notify(
+        caught instanceof Error
+          ? caught.message
+          : "Status supplier gagal diubah.",
+        "danger",
+      );
+    } finally {
+      setSupplierToggling(null);
     }
   };
 
@@ -570,49 +630,38 @@ export function PurchasingPage() {
                   <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => {
-                      setCreatedSupplierId("");
-                      setModal("supplier");
-                    }}
+                    onClick={() => openSupplierEditor(null)}
                   >
                     <Plus size={14} /> Tambah Supplier
                   </Button>
                 </div>
                 <TableWrap>
-                  <Table>
+                  <Table class="min-w-[860px]">
                     <thead>
                       <tr>
-                        <Th>Kode</Th>
                         <Th>Supplier</Th>
-                        <Th>Kontak</Th>
-                        <Th align="center">Term</Th>
+                        <Th>Telepon</Th>
+                        <Th>Catatan</Th>
                         <Th align="right">Hutang</Th>
                         <Th>Status</Th>
+                        <Th align="center">Aksi</Th>
                       </tr>
                     </thead>
                     <tbody>
                       <For each={suppliers()}>
                         {(supplier) => (
                           <tr class="hover:bg-hover">
-                            <Td class="font-mono text-xs">
-                              {formatOptionalText(supplier.code)}
-                            </Td>
                             <Td>
                               <b class="text-ink">{supplier.name}</b>
                               <div class="text-xs text-ink-muted">
                                 {formatOptionalText(supplier.address)}
                               </div>
                             </Td>
+                            <Td>{formatOptionalText(supplier.phone)}</Td>
                             <Td>
-                              {formatOptionalText(supplier.contact)}
-                              <div class="text-xs text-ink-muted">
-                                {formatOptionalText(supplier.phone)}
-                              </div>
-                            </Td>
-                            <Td align="center">
-                              {supplier.termDays === null
-                                ? "—"
-                                : `${supplier.termDays} hari`}
+                              <span class="block max-w-[260px] truncate">
+                                {formatOptionalText(supplier.notes)}
+                              </span>
                             </Td>
                             <Td align="right">
                               {formatRupiah(supplier.payable)}
@@ -623,6 +672,29 @@ export function PurchasingPage() {
                               >
                                 {supplier.active ? "Aktif" : "Nonaktif"}
                               </Badge>
+                            </Td>
+                            <Td align="center">
+                              <div class="flex justify-center gap-1">
+                                <Button
+                                  size="sm"
+                                  onClick={() => openSupplierEditor(supplier)}
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant={
+                                    supplier.active ? "soft-danger" : "success"
+                                  }
+                                  loading={supplierToggling() === supplier.id}
+                                  disabled={supplierToggling() !== null}
+                                  onClick={() =>
+                                    void toggleSupplierActive(supplier)
+                                  }
+                                >
+                                  {supplier.active ? "Nonaktifkan" : "Aktifkan"}
+                                </Button>
+                              </div>
                             </Td>
                           </tr>
                         )}
@@ -975,22 +1047,16 @@ export function PurchasingPage() {
           <Modal
             open
             onOpenChange={(open) => {
-              if (!open) {
-                setCreatedSupplierId("");
-                setModal(null);
-              }
+              if (!open) closeSupplierEditor();
             }}
-            title={createdSupplierId() ? "Edit Supplier" : "Tambah Supplier"}
+            title={
+              editingSupplier() || createdSupplierId()
+                ? "Edit Supplier"
+                : "Tambah Supplier"
+            }
             footer={
               <>
-                <Button
-                  onClick={() => {
-                    setCreatedSupplierId("");
-                    setModal(null);
-                  }}
-                >
-                  Batal
-                </Button>
+                <Button onClick={closeSupplierEditor}>Batal</Button>
                 <Button variant="primary" onClick={() => void saveSupplier()}>
                   Simpan
                 </Button>
@@ -1000,22 +1066,60 @@ export function PurchasingPage() {
             <div class="space-y-3">
               <Field label="Nama supplier" required>
                 <Input
-                  value={form().name}
+                  value={supplierForm().name}
                   onInput={(event) =>
-                    setForm((current) => ({
+                    setSupplierForm((current) => ({
                       ...current,
                       name: event.currentTarget.value,
                     }))
                   }
                 />
               </Field>
-              <Field label="Telepon">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Telepon">
+                  <Input
+                    value={supplierForm().phone}
+                    onInput={(event) =>
+                      setSupplierForm((current) => ({
+                        ...current,
+                        phone: event.currentTarget.value,
+                      }))
+                    }
+                  />
+                </Field>
+                <Field label="Status">
+                  <Select
+                    value={supplierForm().active ? "active" : "inactive"}
+                    onChange={(event) =>
+                      setSupplierForm((current) => ({
+                        ...current,
+                        active: event.currentTarget.value === "active",
+                      }))
+                    }
+                  >
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </Select>
+                </Field>
+              </div>
+              <Field label="Alamat">
                 <Input
-                  value={form().phone}
+                  value={supplierForm().address}
                   onInput={(event) =>
-                    setForm((current) => ({
+                    setSupplierForm((current) => ({
                       ...current,
-                      phone: event.currentTarget.value,
+                      address: event.currentTarget.value,
+                    }))
+                  }
+                />
+              </Field>
+              <Field label="Catatan">
+                <Textarea
+                  value={supplierForm().notes}
+                  onInput={(event) =>
+                    setSupplierForm((current) => ({
+                      ...current,
+                      notes: event.currentTarget.value,
                     }))
                   }
                 />

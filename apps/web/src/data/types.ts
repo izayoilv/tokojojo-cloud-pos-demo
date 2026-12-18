@@ -166,12 +166,10 @@ export type SalesKpis = {
 
 export type Supplier = {
   id: string;
-  code: string;
   name: string;
-  contact: string;
   phone: string;
   address: string;
-  termDays: number | null;
+  notes: string;
   payable: number;
   active: boolean;
 };

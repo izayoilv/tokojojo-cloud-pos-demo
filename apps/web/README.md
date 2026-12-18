@@ -148,6 +148,14 @@ The Settings Stok tab edits `lowStockGuidance`, the optional guidance text
 stored by `updateStoreSettings`. The fake non-persisted `lowStockPercent`
 control was removed because the API has no such field.
 
+## Supplier management
+
+The Purchasing Supplier tab shows only API-backed supplier fields: name,
+address, phone, notes, payable balance, and active status. Creating or editing
+uses `createSupplier` or `updateSupplier` with name, phone, address, notes, and
+active status; row actions call `setSupplierActive` for the active/inactive
+toggle. Unsupported code, contact-name, and payment-term columns are not shown.
+
 ## List pagination limit
 
 List queries load every page sequentially, capped at 20 pages × 100 = 2,000
