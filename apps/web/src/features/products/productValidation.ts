@@ -80,6 +80,9 @@ export function validateProductInput(
   }
 
   const units = input.units ?? [];
+  if (!input.category.trim()) {
+    errors.category = "Kategori produk wajib dipilih.";
+  }
   if (units.length === 0) {
     errors.units = "Tambahkan minimal satu satuan.";
   } else {

@@ -41,6 +41,20 @@ query WebCategories {
   }
 }
 
+mutation WebCreateCategory($input: CategoryInput!) {
+  createCategory(input: $input) {
+    id
+    name
+  }
+}
+
+mutation WebUpdateCategory($id: ID!, $input: CategoryInput!) {
+  updateCategory(id: $id, input: $input) {
+    id
+    name
+  }
+}
+
 query WebStockBalances(
   $filter: StockBalanceFilter
   $page: PageInput

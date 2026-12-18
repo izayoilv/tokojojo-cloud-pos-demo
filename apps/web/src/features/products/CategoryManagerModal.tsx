@@ -1,0 +1,198 @@
+import { useQueryClient } from "@tanstack/solid-query";
+import { Button, Field, Input, Modal, useToast } from "@tokojojo/ui";
+import { createSignal, For, Show } from "solid-js";
+
+import { useAuth } from "../../app/auth";
+import { invalidateMutation } from "../../data/mutations";
+import { repository } from "../../data/repository";
+
+export function CategoryManagerModal(props: {
+  open: boolean;
+  categories: string[];
+  onClose: () => void;
+}) {
+  const auth = useAuth();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [newName, setNewName] = createSignal("");
+  const [creating, setCreating] = createSignal(false);
+  const [renameTarget, setRenameTarget] = createSignal("");
+  const [renameValue, setRenameValue] = createSignal("");
+  const [renaming, setRenaming] = createSignal(false);
+
+  const close = () => {
+    setNewName("");
+    setRenameTarget("");
+    setRenameValue("");
+    props.onClose();
+  };
+
+  const create = async () => {
+    if (creating()) return;
+    const trimmed = newName().trim();
+    if (!trimmed) {
+      toast.notify("Nama kategori wajib diisi.", "danger");
+      return;
+    }
+    setCreating(true);
+    try {
+      const created = await repository.createCategory(trimmed);
+      await invalidateMutation(queryClient, auth.user()?.id, "createCategory");
+      setNewName("");
+      toast.notify(`Kategori ${created} ditambahkan.`);
+    } catch (caught) {
+      toast.notify(
+        caught instanceof Error
+          ? caught.message
+          : "Kategori gagal ditambahkan.",
+        "danger",
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const startRename = (category: string) => {
+    setRenameTarget(category);
+    setRenameValue(category);
+  };
+
+  const cancelRename = () => {
+    setRenameTarget("");
+    setRenameValue("");
+  };
+
+  const rename = async () => {
+    const current = renameTarget();
+    if (renaming() || !current) return;
+    const next = renameValue().trim();
+    if (!next) {
+      toast.notify("Nama kategori wajib diisi.", "danger");
+      return;
+    }
+    if (next === current) {
+      cancelRename();
+      return;
+    }
+    setRenaming(true);
+    try {
+      const updated = await repository.renameCategory(current, next);
+      await invalidateMutation(queryClient, auth.user()?.id, "updateCategory");
+      cancelRename();
+      toast.notify(`Kategori diubah menjadi ${updated}.`);
+    } catch (caught) {
+      toast.notify(
+        caught instanceof Error ? caught.message : "Kategori gagal diubah.",
+        "danger",
+      );
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      title="Kelola Kategori"
+      description="Tambah kategori baru atau ganti nama kategori yang sudah ada."
+      footer={<Button onClick={close}>Tutup</Button>}
+    >
+      <div class="space-y-4">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <Field label="Nama kategori baru" class="flex-1">
+            <Input
+              placeholder="Mis. Minuman"
+              value={newName()}
+              disabled={creating()}
+              onInput={(event) => setNewName(event.currentTarget.value)}
+            />
+          </Field>
+          <Button
+            variant="primary"
+            loading={creating()}
+            disabled={creating()}
+            onClick={() => void create()}
+          >
+            Tambah kategori
+          </Button>
+        </div>
+        <div class="rounded-[8px] border border-line">
+          <div class="border-b border-line px-3 py-2">
+            <h3 class="text-sm font-bold text-ink">Kategori tersimpan</h3>
+            <p class="text-xs text-ink-muted">
+              Ganti nama akan memperbarui produk yang memakai kategori tersebut.
+            </p>
+          </div>
+          <Show
+            when={props.categories.length > 0}
+            fallback={
+              <p class="p-3 text-sm text-ink-secondary">
+                Belum ada kategori tersimpan.
+              </p>
+            }
+          >
+            <ul class="divide-y divide-line">
+              <For each={props.categories}>
+                {(category) => (
+                  <li class="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
+                    <Show
+                      when={renameTarget() === category}
+                      fallback={
+                        <>
+                          <span class="flex-1 text-sm font-medium text-ink">
+                            {category}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-label={`Ubah nama ${category}`}
+                            disabled={renaming() || creating()}
+                            onClick={() => startRename(category)}
+                          >
+                            Ubah nama
+                          </Button>
+                        </>
+                      }
+                    >
+                      <Input
+                        class="flex-1"
+                        aria-label={`Nama baru untuk ${category}`}
+                        value={renameValue()}
+                        disabled={renaming()}
+                        onInput={(event) =>
+                          setRenameValue(event.currentTarget.value)
+                        }
+                      />
+                      <div class="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={renaming()}
+                          disabled={renaming()}
+                          onClick={() => void rename()}
+                        >
+                          Simpan nama
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={renaming()}
+                          onClick={cancelRename}
+                        >
+                          Batal
+                        </Button>
+                      </div>
+                    </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </div>
+      </div>
+    </Modal>
+  );
+}

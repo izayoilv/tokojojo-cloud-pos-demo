@@ -55,6 +55,14 @@ describe("validateProductInput", () => {
     ).toEqual({});
   });
 
+  it("rejects a blank category", () => {
+    expect(
+      validateProductInput(draft({ category: "   " }), [existing()]),
+    ).toMatchObject({
+      category: "Kategori produk wajib dipilih.",
+    });
+  });
+
   it("rejects duplicate SKU and barcode case-insensitively", () => {
     expect(
       validateProductInput(draft({ sku: "smb-brs-001" }), [existing()]).sku,

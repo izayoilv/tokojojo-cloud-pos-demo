@@ -12,6 +12,7 @@ import {
 import { queryKeys } from "./queryKeys";
 
 const groups = {
+  category: ["categories", "products"],
   product: [
     "products",
     "product",
@@ -81,6 +82,8 @@ const groups = {
 } as const;
 
 const expected: Record<MutationName, readonly string[]> = {
+  createCategory: groups.category,
+  updateCategory: groups.category,
   createProduct: groups.product,
   updateProduct: groups.product,
   setProductActive: groups.product,
@@ -124,7 +127,7 @@ function names(mutation: MutationName): string[] {
 describe("central invalidation map", () => {
   it("covers every mutation exactly once", () => {
     const mutations = Object.keys(expected) as MutationName[];
-    expect(mutations).toHaveLength(32);
+    expect(mutations).toHaveLength(34);
     for (const mutation of mutations) {
       expect(names(mutation)).toEqual(expected[mutation]);
     }
@@ -141,6 +144,14 @@ describe("central invalidation map", () => {
     );
     for (const call of invalidateQueries.mock.calls as unknown[][]) {
       expect(call[0]).toHaveProperty("queryKey");
+    }
+  });
+
+  it("invalidates categories and products after category changes", () => {
+    for (const mutation of ["createCategory", "updateCategory"] as const) {
+      expect(names(mutation)).toEqual(
+        expect.arrayContaining(["categories", "products"]),
+      );
     }
   });
 

@@ -44,6 +44,7 @@ import {
   stockStatus,
 } from "../../lib/calc";
 import { formatRupiah } from "../../lib/format";
+import { CategoryManagerModal } from "./CategoryManagerModal";
 import { downloadCsv, productsToCsv } from "./productCsv";
 import {
   matchesLocationFilter,
@@ -81,6 +82,7 @@ export function ProductsPage() {
   const [editing, setEditing] = createSignal<{
     product: Product | null;
   } | null>(null);
+  const [categoryManagerOpen, setCategoryManagerOpen] = createSignal(false);
 
   createEffect(
     on(queryParam, (value) => {
@@ -290,6 +292,13 @@ export function ProductsPage() {
               <Download size={14} /> Ekspor CSV
             </Button>
             <Show when={canEdit()}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setCategoryManagerOpen(true)}
+              >
+                Kelola Kategori
+              </Button>
               <Button
                 size="sm"
                 variant="primary"
@@ -599,6 +608,10 @@ export function ProductsPage() {
             canEdit={canEdit()}
             canViewCost={canSeeCost()}
             onClose={() => setEditing(null)}
+            onManageCategories={() => {
+              setEditing(null);
+              setCategoryManagerOpen(true);
+            }}
             onSaved={() => {
               const savedProduct = editing()?.product;
               void invalidateMutation(
@@ -610,6 +623,12 @@ export function ProductsPage() {
           />
         )}
       </Show>
+
+      <CategoryManagerModal
+        open={categoryManagerOpen()}
+        categories={categories().filter((name) => name !== "Semua")}
+        onClose={() => setCategoryManagerOpen(false)}
+      />
     </>
   );
 }

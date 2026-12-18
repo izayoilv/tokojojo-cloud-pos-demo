@@ -49,6 +49,8 @@ import {
   type WebCompleteTransferMutation,
   WebCreateCashFlowDocument,
   type WebCreateCashFlowMutation,
+  WebCreateCategoryDocument,
+  type WebCreateCategoryMutation,
   WebCreateCustomerDocument,
   type WebCreateCustomerMutation,
   WebCreateOpnameDocument,
@@ -121,6 +123,8 @@ import {
   type WebSuppliersQuery,
   WebTransfersDocument,
   type WebTransfersQuery,
+  WebUpdateCategoryDocument,
+  type WebUpdateCategoryMutation,
   WebUpdateCustomerDocument,
   type WebUpdateCustomerMutation,
   WebUpdateProductDocument,
@@ -351,11 +355,10 @@ async function runMutation<T>(work: () => Promise<T>): Promise<T> {
 /**
  * Refreshes the affected lists after an unknown mutation outcome so the user
  * can inspect the committed state before deciding whether to submit again.
- * Keyed creates (product, customer, supplier, user, purchase, purchase payment,
- * cash flow) keep their clientRequestId for replay through this wrapper.
- * Updates and non-keyed writes cannot be replayed safely, so a duplicate submit
- * could duplicate their effects. `createCategory` has no web writer path yet,
- * so it does not send a key.
+ * Keyed creates (product, category, customer, supplier, user, purchase,
+ * purchase payment, cash flow) keep their clientRequestId for replay through
+ * this wrapper. Updates and non-keyed writes cannot be replayed safely, so a
+ * duplicate submit could duplicate their effects.
  */
 async function runMutationWithRefresh<T>(
   work: () => Promise<T>,
@@ -464,6 +467,55 @@ export function createApiRepository(): Repository {
         WebCategoriesDocument,
       );
       return mapCategories(data.categories);
+    },
+
+    async createCategory(name: string): Promise<string> {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("Nama kategori wajib diisi.");
+      const input = { name: trimmed };
+      const refresh = [
+        () => requestGraphQL<WebCategoriesQuery>(WebCategoriesDocument),
+      ];
+      const created = await runKeyedCreate(
+        "createCategory",
+        input,
+        async (clientRequestId) => {
+          const data = await requestGraphQL<WebCreateCategoryMutation>(
+            WebCreateCategoryDocument,
+            { input: { ...input, clientRequestId } },
+          );
+          return data.createCategory;
+        },
+        refresh,
+      );
+      return created.name;
+    },
+
+    async renameCategory(
+      currentName: string,
+      newName: string,
+    ): Promise<string> {
+      const current = currentName.trim();
+      const next = newName.trim();
+      if (!next) throw new Error("Nama kategori wajib diisi.");
+      const categories = await requestGraphQL<WebCategoriesQuery>(
+        WebCategoriesDocument,
+      );
+      const category = categories.categories.find(
+        (entry) => entry.name === current,
+      );
+      if (!category) throw new Error("Kategori tidak ditemukan.");
+      const refresh = [
+        () => requestGraphQL<WebCategoriesQuery>(WebCategoriesDocument),
+      ];
+      const updated = await runMutationWithRefresh(async () => {
+        const data = await requestGraphQL<WebUpdateCategoryMutation>(
+          WebUpdateCategoryDocument,
+          { id: category.id, input: { name: next } },
+        );
+        return data.updateCategory;
+      }, refresh);
+      return updated.name;
     },
 
     async listCustomers() {

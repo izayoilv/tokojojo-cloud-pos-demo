@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../data/graphql/errors";
 import { PartialSaveError } from "../../data/mutations";
@@ -11,6 +11,8 @@ import type { Product } from "../../data/types";
 const mocks = vi.hoisted(() => ({
   listProducts: vi.fn(),
   listCategories: vi.fn(async () => ["Sembako"]),
+  createCategory: vi.fn(),
+  renameCategory: vi.fn(),
   setProductActive: vi.fn(),
   saveProduct: vi.fn(),
 }));
@@ -43,6 +45,8 @@ vi.mock("../../data/repository", () => ({
   repository: {
     listProducts: mocks.listProducts,
     listCategories: mocks.listCategories,
+    createCategory: mocks.createCategory,
+    renameCategory: mocks.renameCategory,
     setProductActive: mocks.setProductActive,
     saveProduct: mocks.saveProduct,
   },
@@ -299,5 +303,121 @@ describe("product update partial save", () => {
       "Data tersimpan, tetapi status aktif gagal diubah.",
     );
     expect(document.body.textContent).toContain("Anda tidak punya akses.");
+  });
+});
+
+describe("category management", () => {
+  const buttonByText = (container: ParentNode, text: string) =>
+    [...container.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === text,
+    );
+
+  const setInputValue = (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  beforeEach(() => {
+    mocks.listCategories.mockImplementation(async () => ["Sembako"]);
+    mocks.createCategory.mockReset();
+    mocks.renameCategory.mockReset();
+  });
+
+  it("creates a category from the management modal and refreshes categories", async () => {
+    let categories = ["Sembako"];
+    mocks.listProducts.mockResolvedValue([]);
+    mocks.listCategories.mockImplementation(async () => [...categories]);
+    mocks.createCategory.mockImplementation(async (name: string) => {
+      categories = [...categories, name].sort();
+      return name;
+    });
+    const { root } = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Kelola Kategori")!);
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Kelola Kategori");
+
+    const label = [...dialog!.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.includes("Nama kategori baru"),
+    );
+    expect(label).toBeDefined();
+    const input = document.getElementById(
+      label!.htmlFor,
+    ) as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    setInputValue(input!, "Minuman");
+    click(buttonByText(dialog!, "Tambah kategori")!);
+    await wait(120);
+
+    expect(mocks.createCategory).toHaveBeenCalledWith("Minuman");
+    expect(mocks.listCategories.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(dialog?.textContent).toContain("Minuman");
+  });
+
+  it("renames a category and refreshes categories and products", async () => {
+    let categories = ["Sembako"];
+    let products = [product("prd-1", "Beras Satu")];
+    mocks.listProducts.mockImplementation(async () => products);
+    mocks.listCategories.mockImplementation(async () => [...categories]);
+    mocks.renameCategory.mockImplementation(
+      async (current: string, next: string) => {
+        categories = categories
+          .map((name) => (name === current ? next : name))
+          .sort();
+        products = products.map((entry) =>
+          entry.category === current ? { ...entry, category: next } : entry,
+        );
+        return next;
+      },
+    );
+    const { root } = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Kelola Kategori")!);
+    await wait(40);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    click(dialog!.querySelector('button[aria-label="Ubah nama Sembako"]')!);
+    await wait(30);
+    const input = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Nama baru untuk Sembako"]',
+    );
+    expect(input).not.toBeNull();
+    setInputValue(input!, "Bahan Pokok");
+    click(buttonByText(dialog!, "Simpan nama")!);
+    await wait(120);
+
+    expect(mocks.renameCategory).toHaveBeenCalledWith("Sembako", "Bahan Pokok");
+    expect(mocks.listProducts.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(mocks.listCategories.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(dialog?.textContent).toContain("Bahan Pokok");
+    expect(dialog?.textContent).not.toContain("Sembako");
+  });
+
+  it("shows an empty category state with an action instead of Lainnya", async () => {
+    mocks.listProducts.mockResolvedValue([]);
+    mocks.listCategories.mockResolvedValue([]);
+    const { root } = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Tambah Produk")!);
+    await wait(60);
+    const productDialog =
+      document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(productDialog?.textContent).toContain("Belum ada kategori");
+    expect(productDialog?.textContent).not.toContain("Lainnya");
+    expect(
+      (buttonByText(productDialog!, "Simpan perubahan") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    click(buttonByText(productDialog!, "Kelola kategori")!);
+    await wait(60);
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(
+        (dialog) => dialog.textContent?.includes("Kelola Kategori"),
+      ),
+    ).toBe(true);
   });
 });

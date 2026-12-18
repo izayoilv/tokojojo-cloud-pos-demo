@@ -102,6 +102,9 @@ function saleItemBaseQty(item: SaleItem, quantity = item.quantity): number {
 }
 
 let localProducts = clone(products);
+let localCategories = [
+  ...new Set(localProducts.map((product) => product.category)),
+].sort();
 let localCustomers = clone(customers);
 let localSuppliers = clone(suppliers);
 let localTransfers = clone(transfers);
@@ -311,9 +314,37 @@ const mockRepository = {
 
   async listCategories(): Promise<string[]> {
     await delay();
-    return [
-      ...new Set(localProducts.map((product) => product.category)),
-    ].sort();
+    return [...localCategories];
+  },
+
+  async createCategory(name: string): Promise<string> {
+    await delay();
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Nama kategori wajib diisi.");
+    if (localCategories.includes(trimmed)) {
+      throw new Error("Nama kategori sudah dipakai.");
+    }
+    localCategories = [...localCategories, trimmed].sort();
+    return trimmed;
+  },
+
+  async renameCategory(currentName: string, newName: string): Promise<string> {
+    await delay();
+    const current = currentName.trim();
+    const next = newName.trim();
+    if (!next) throw new Error("Nama kategori wajib diisi.");
+    const index = localCategories.indexOf(current);
+    if (index === -1) throw new Error("Kategori tidak ditemukan.");
+    if (next !== current && localCategories.includes(next)) {
+      throw new Error("Nama kategori sudah dipakai.");
+    }
+    localCategories = localCategories
+      .map((name, nameIndex) => (nameIndex === index ? next : name))
+      .sort();
+    localProducts = localProducts.map((product) =>
+      product.category === current ? { ...product, category: next } : product,
+    );
+    return next;
   },
 
   async saveProduct(product: Product): Promise<Product> {
