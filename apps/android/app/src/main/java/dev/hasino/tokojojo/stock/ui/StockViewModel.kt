@@ -99,6 +99,7 @@ data class StockUiState(
     val submittingOperations: Set<StockDraftOperation> = emptySet(),
     val submittingTransferIds: Set<String> = emptySet(),
     val submittingDraftIds: Set<String> = emptySet(),
+    val adjustFormResetVersion: Int = 0,
     val canWriteStock: Boolean = false,
     val logoutPrompt: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -547,7 +548,14 @@ class StockViewModel(
         _uiState.update { it.copy(loading = true, error = null) }
         workScope.launch {
             try {
-                if (!applyProducts(repository.loadProducts(stockSession, ProductQuery(page = 1, pageSize = 100)))) {
+                if (
+                    !applyProducts(
+                        repository.loadProducts(
+                            stockSession,
+                            ProductQuery(page = 1, pageSize = 100, isActive = true),
+                        ),
+                    )
+                ) {
                     return@launch
                 }
                 if (authSession !== session) return@launch
@@ -1065,6 +1073,10 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Harga satuan wajib diisi.") }
             return
         }
+        if (lines.any { line -> _uiState.value.products.none { it.id == line.productId && it.isActive } }) {
+            _uiState.update { it.copy(message = "Produk tidak aktif atau tidak ditemukan.") }
+            return
+        }
 
         val operation = StockDraftOperation.RECEIVE
         val guardKey = MutationGuardKey.DraftOperation(operation)
@@ -1114,7 +1126,7 @@ class StockViewModel(
         reason: String,
     ) {
         val session = writableSession() ?: return
-        val product = _uiState.value.products.firstOrNull { it.id == productId }
+        val product = _uiState.value.products.firstOrNull { it.id == productId && it.isActive }
         if (product == null) {
             _uiState.update { it.copy(message = "Produk wajib dipilih.") }
             return
@@ -1185,7 +1197,7 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Jumlah setiap barang harus lebih dari nol.") }
             return false
         }
-        if (lines.any { line -> _uiState.value.products.none { it.id == line.productId } }) {
+        if (lines.any { line -> _uiState.value.products.none { it.id == line.productId && it.isActive } }) {
             _uiState.update { it.copy(message = "Produk tidak ditemukan.") }
             return false
         }
@@ -1316,7 +1328,7 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Jumlah fisik harus nol atau lebih.") }
             return false
         }
-        if (items.any { item -> _uiState.value.products.none { it.id == item.productId } }) {
+        if (items.any { item -> _uiState.value.products.none { it.id == item.productId && it.isActive } }) {
             _uiState.update { it.copy(message = "Produk opname tidak ditemukan.") }
             return false
         }
@@ -1836,6 +1848,7 @@ class StockViewModel(
     ) {
         if (submittedAt != null) {
             markSent(draft, opnameId, opnameNumber)
+            markAdjustFormSubmitted(draft)
             _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
             refreshStockData(session)
             return
@@ -1883,6 +1896,7 @@ class StockViewModel(
             return
         }
         markSent(draft, opname.id, opname.number)
+        markAdjustFormSubmitted(draft)
         _uiState.update { it.copy(message = "Opname terkirim — menunggu persetujuan OWNER/ADMIN.") }
         refreshStockData(session)
     }
@@ -1901,6 +1915,7 @@ class StockViewModel(
         if (current != null && (current.submittedAt != null || current.status != "PENDING")) {
             applyOpnameResult(current)
             markSent(draft, current.id, current.number)
+            markAdjustFormSubmitted(draft)
             _uiState.update { it.copy(message = "Opname sudah dikirim atau direview.") }
             refreshStockData(session)
         } else {
@@ -1913,6 +1928,13 @@ class StockViewModel(
         if (current.state == StockDraftState.SENT) return
         draftStore.updateState(draft.localDraftId, StockDraftState.UNKNOWN_OUTCOME, "PROCESS_INTERRUPTED")
         loadDrafts()
+    }
+
+    private fun markAdjustFormSubmitted(draft: StockDraft) {
+        if (draft.operation != StockDraftOperation.ADJUST) return
+        _uiState.update {
+            it.copy(adjustFormResetVersion = it.adjustFormResetVersion + 1)
+        }
     }
 
     private suspend fun markSent(

@@ -74,6 +74,18 @@ class StockViewModelTest {
         }
 
     @Test
+    fun `stock catalog query requests only active products`() =
+        runTest {
+            val repository = ProductQueryRecordingRepository()
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+
+            assertTrue(repository.queries.isNotEmpty())
+            assertTrue(repository.queries.all { it.isActive == true })
+        }
+
+    @Test
     fun `greeting follows the signed-in user name instead of username`() =
         runTest {
             val vm = viewModel(this)
@@ -260,6 +272,56 @@ class StockViewModelTest {
                     .storeStock
                     .compareTo(BigDecimal("85")),
             )
+        }
+
+    @Test
+    fun `successful adjustment signals the form to reset once`() =
+        runTest {
+            val repository = FakeStockServerRepository()
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.adjustFormResetVersion)
+
+            vm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83.toBigDecimal(), reason = "Kemasan sobek")
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.adjustFormResetVersion)
+            assertEquals(1, repository.sentOperations.count { it == "adjustStock" })
+            assertEquals(1, repository.sentOperations.count { it == "submitOpname" })
+        }
+
+    @Test
+    fun `offline or rejected adjustment does not signal the form to reset`() =
+        runTest {
+            val offlineDrafts = FakeStockDraftStore()
+            val offlineVm = viewModel(this, FakeStockServerRepository(), offlineDrafts)
+            offlineVm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            offlineVm.setConnection(ConnectionState.OFFLINE)
+
+            offlineVm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83.toBigDecimal(), reason = "Kemasan sobek")
+            advanceUntilIdle()
+
+            assertEquals(0, offlineVm.uiState.value.adjustFormResetVersion)
+            assertEquals(
+                StockDraftState.DRAFT,
+                offlineDrafts.drafts.values
+                    .single()
+                    .state,
+            )
+
+            val failingVm =
+                viewModel(
+                    this,
+                    FakeStockServerRepository().apply { adjustError = AppError.ValidationFailed },
+                )
+            failingVm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            failingVm.submitAdjustment("PRD-003", Location.STORE, physicalQty = 83.toBigDecimal(), reason = "Kemasan sobek")
+            advanceUntilIdle()
+
+            assertEquals(0, failingVm.uiState.value.adjustFormResetVersion)
         }
 
     @Test
@@ -951,6 +1013,20 @@ private class FakeStockPreferences(
 
     override fun setLastUsername(username: String) {
         this.username = username
+    }
+}
+
+private class ProductQueryRecordingRepository(
+    private val delegate: StockRepository = FakeStockServerRepository(),
+) : StockRepository by delegate {
+    val queries: MutableList<ProductQuery> = mutableListOf()
+
+    override suspend fun loadProducts(
+        session: StockSession,
+        query: ProductQuery,
+    ): StockResult<Paged<StockProduct>> {
+        queries += query
+        return delegate.loadProducts(session, query)
     }
 }
 

@@ -61,6 +61,7 @@ data class Product(
     val minStore: BigDecimal,
     val isNegative: Boolean = false,
     val serverStatus: StockStatus? = null,
+    val isActive: Boolean = true,
 ) {
     val baseUnit: ProductUnit
         get() = units.firstOrNull { it.conversionQty.compareTo(BigDecimal.ONE) == 0 } ?: units.first()

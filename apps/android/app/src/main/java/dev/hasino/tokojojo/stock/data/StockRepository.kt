@@ -48,7 +48,7 @@ interface StockRepository {
         session: StockSession,
         barcode: String,
     ): StockResult<StockProduct?> {
-        val match = resolveScan(products, barcode)
+        val match = resolveScan(products.filter { it.isActive }, barcode)
         return StockResult.Success(match?.product?.toStockProduct())
     }
 

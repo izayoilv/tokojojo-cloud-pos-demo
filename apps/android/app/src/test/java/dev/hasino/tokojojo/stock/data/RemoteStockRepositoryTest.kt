@@ -77,6 +77,36 @@ class RemoteStockRepositoryTest {
                 assertNull(product?.toUiProduct()?.cost)
                 val request = server.takeRequest().body.utf8()
                 assertTrue(request.contains("\"barcode\":\"899123\""))
+                assertTrue(
+                    "barcode lookup must exclude archived products",
+                    request.contains("\"isActive\":true"),
+                )
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `product by id stays readable after the product is archived`() =
+        runTest {
+            val server = MockServer()
+            try {
+                server.enqueue(
+                    jsonResponse(
+                        "\"product\":${productJson(id = "p1", isActive = false)}",
+                    ),
+                )
+                server.enqueue(balancesResponse(emptyList()))
+                val repository = repository(server)
+
+                val result = repository.loadProduct(session, "p1")
+
+                assertTrue(result is StockResult.Success)
+                val product = (result as StockResult.Success).data
+                assertNotNull(product)
+                assertFalse(product!!.isActive)
+                assertFalse(product.toUiProduct().isActive)
+                assertEquals("Produk p1", product.toUiProduct().name)
             } finally {
                 server.close()
             }
@@ -299,9 +329,10 @@ class RemoteStockRepositoryTest {
         id: String,
         avgCost: String? = "1200",
         barcode: String = "899123",
+        isActive: Boolean = true,
     ): String =
         """
-        {"__typename":"Product","id":"$id","sku":"SKU-$id","name":"Produk $id","categoryId":"cat-1","baseUnit":"Pcs","avgCost":${avgCost ?: "null"},"isActive":true,"category":{"__typename":"Category","id":"cat-1","name":"Makanan"},"thresholds":[{"__typename":"ProductStockThreshold","location":"WAREHOUSE","minQty":"10.000"},{"__typename":"ProductStockThreshold","location":"STORE","minQty":"2.000"}],"units":[{"__typename":"ProductUnit","id":"u-$id","unitName":"Pcs","conversionQty":"1.000","sellingPrice":"5000","barcode":"$barcode"}]}
+        {"__typename":"Product","id":"$id","sku":"SKU-$id","name":"Produk $id","categoryId":"cat-1","baseUnit":"Pcs","avgCost":${avgCost ?: "null"},"isActive":$isActive,"category":{"__typename":"Category","id":"cat-1","name":"Makanan"},"thresholds":[{"__typename":"ProductStockThreshold","location":"WAREHOUSE","minQty":"10.000"},{"__typename":"ProductStockThreshold","location":"STORE","minQty":"2.000"}],"units":[{"__typename":"ProductUnit","id":"u-$id","unitName":"Pcs","conversionQty":"1.000","sellingPrice":"5000","barcode":"$barcode"}]}
         """.trimIndent()
 
     private fun balanceJson(

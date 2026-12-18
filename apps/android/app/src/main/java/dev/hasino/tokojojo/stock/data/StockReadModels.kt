@@ -276,6 +276,7 @@ fun StockProduct.toUiProduct(): Product {
         minWarehouse = warehouseMin ?: BigDecimal.ZERO,
         minStore = storeMin ?: BigDecimal.ZERO,
         isNegative = warehouseNegative || storeNegative,
+        isActive = isActive,
     )
 }
 
@@ -288,7 +289,7 @@ fun Product.toStockProduct(): StockProduct =
         categoryName = category,
         baseUnit = baseUnit.name,
         avgCost = cost?.toBigDecimal(),
-        isActive = true,
+        isActive = isActive,
         units =
             units.map {
                 StockUnit(

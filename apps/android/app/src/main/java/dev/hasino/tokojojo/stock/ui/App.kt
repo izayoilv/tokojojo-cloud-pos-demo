@@ -152,7 +152,7 @@ private fun MainShell(
 
     if (scannerOpen) {
         ScannerDialog(
-            products = state.products,
+            products = state.products.filter { it.isActive },
             onLookup = viewModel::lookupBarcode,
             onDismiss = { scannerOpen = false },
             onProductPicked = { match ->

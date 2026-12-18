@@ -94,9 +94,12 @@ fun AdjustScreen(
     var reason by remember { mutableStateOf("") }
     var scannerOpen by remember { mutableStateOf(false) }
     var productMenu by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var lastHandledResetVersion by remember { mutableStateOf(state.adjustFormResetVersion) }
 
     val submitting = StockDraftOperation.ADJUST in state.submittingOperations
-    val product = state.products.firstOrNull { it.id == productId }
+    val activeProducts = state.products.filter { it.isActive }
+    val product = activeProducts.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
     val physicalQty = parseQuantity(physicalText, allowZero = true)
     val physicalError =
@@ -109,7 +112,20 @@ fun AdjustScreen(
         )
     val variance = physicalQty?.let { stockVariance(systemQty, it) }
 
-    LaunchedEffect(productId, location) {
+    LaunchedEffect(productId, location, state.adjustFormResetVersion) {
+        if (state.adjustFormResetVersion > lastHandledResetVersion) {
+            lastHandledResetVersion = state.adjustFormResetVersion
+            productId = null
+            physicalText = ""
+            physicalTouched = false
+            physicalFocused = false
+            reason = ""
+            productMenu = false
+            scannerOpen = false
+            focusManager.clearFocus()
+            submitted = true
+            return@LaunchedEffect
+        }
         if (product != null) {
             physicalText = formatQuantityDisplay(stockAt(product, location))
             physicalTouched = false
@@ -118,10 +134,11 @@ fun AdjustScreen(
 
     if (scannerOpen) {
         ScannerDialog(
-            products = state.products,
+            products = activeProducts,
             onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
+                submitted = false
                 productId = it.product.id
                 scannerOpen = false
             },
@@ -143,6 +160,13 @@ fun AdjustScreen(
             body = "Ajukan selisih untuk persetujuan OWNER/ADMIN. Stok tidak berubah sebelum disetujui.",
             tone = BannerTone.INFO,
         )
+        if (submitted) {
+            InfoBanner(
+                title = "Penyesuaian terkirim",
+                body = "Menunggu persetujuan OWNER/ADMIN.",
+                tone = BannerTone.SUCCESS,
+            )
+        }
         DraftActions(
             operation = StockDraftOperation.ADJUST,
             drafts = state.drafts,
@@ -158,10 +182,20 @@ fun AdjustScreen(
         SegmentedControl(
             options = listOf(Location.WAREHOUSE to "Gudang", Location.STORE to "Area Toko"),
             selected = location,
-            onSelect = { location = it },
+            onSelect = {
+                submitted = false
+                location = it
+            },
         )
 
-        SectionHeader(title = "Produk", actionLabel = "Scan", onAction = { scannerOpen = true })
+        SectionHeader(
+            title = "Produk",
+            actionLabel = "Scan",
+            onAction = {
+                submitted = false
+                scannerOpen = true
+            },
+        )
         if (product == null) {
             TokoCard {
                 EmptyState(
@@ -208,10 +242,11 @@ fun AdjustScreen(
                 Icon(TokoIcons.Rounded.ArrowDropDown, contentDescription = null, tint = colors.inkMuted)
             }
             DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
-                state.products.forEach { item ->
+                activeProducts.forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
                         onClick = {
+                            submitted = false
                             productId = item.id
                             productMenu = false
                         },
@@ -273,6 +308,7 @@ fun AdjustScreen(
                 OutlinedTextField(
                     value = physicalText,
                     onValueChange = {
+                        submitted = false
                         physicalText = it.filter { char -> char.isDigit() || char == '.' || char == ',' }
                         physicalTouched = true
                     },
@@ -337,7 +373,10 @@ fun AdjustScreen(
         FieldLabel("Alasan penyesuaian", required = true)
         OutlinedTextField(
             value = reason,
-            onValueChange = { reason = it },
+            onValueChange = {
+                submitted = false
+                reason = it
+            },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
             placeholder = { Text("cth: kemasan sobek, salah hitung, barang rusak...", fontSize = 14.sp) },
@@ -348,11 +387,11 @@ fun AdjustScreen(
         PrimaryButton(
             text = "Kirim untuk persetujuan",
             onClick = {
-                if (!submitting) {
+                if (!submitting && !submitted) {
                     product?.let { onSubmit(it.id, location, physicalQty ?: BigDecimal.ZERO, reason) }
                 }
             },
-            enabled = state.canWriteStock && product != null && physicalQty != null && reason.isNotBlank(),
+            enabled = state.canWriteStock && product != null && physicalQty != null && reason.isNotBlank() && !submitted,
             loading = submitting,
         )
 

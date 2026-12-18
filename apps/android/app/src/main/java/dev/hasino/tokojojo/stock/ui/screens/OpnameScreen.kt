@@ -171,10 +171,11 @@ private fun OpnameCreateDialog(
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val activeProducts = state.products.filter { it.isActive }
     var location by remember { mutableStateOf(state.defaultLocation) }
     var productId by remember {
         mutableStateOf(
-            state.products
+            activeProducts
                 .firstOrNull()
                 ?.id
                 .orEmpty(),
@@ -189,7 +190,7 @@ private fun OpnameCreateDialog(
     var submitting by remember { mutableStateOf(false) }
     val operationSubmitting = StockDraftOperation.OPNAME_CREATE in state.submittingOperations
     val isSubmitting = submitting || operationSubmitting
-    val product = state.products.firstOrNull { it.id == productId }
+    val product = activeProducts.firstOrNull { it.id == productId }
     val systemQty = product?.let { stockAt(it, location) } ?: java.math.BigDecimal.ZERO
 
     fun addItem() {
@@ -272,7 +273,7 @@ private fun OpnameCreateDialog(
                     )
                 }
                 DropdownMenu(expanded = productMenu, onDismissRequest = { productMenu = false }) {
-                    state.products.forEach { item ->
+                    activeProducts.forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item.name, fontFamily = PlusJakarta, fontSize = 14.sp) },
                             onClick = {

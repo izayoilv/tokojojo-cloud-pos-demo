@@ -171,7 +171,7 @@ class RemoteStockRepository(
     ): StockResult<StockProduct?> =
         cached(
             session = session,
-            key = "product:barcode:${barcode.trim()}",
+            key = "product:barcode:active:${barcode.trim()}",
             encode = { product -> product?.let(StockCacheCodec::encodeProduct).orEmpty() },
             decode = { payload -> payload.takeIf { it.isNotEmpty() }?.let(StockCacheCodec::decodeProduct) },
         ) {
@@ -180,7 +180,13 @@ class RemoteStockRepository(
                     execute(
                         token,
                         ProductsQuery(
-                            filter = Optional.present(ProductFilter(barcode = Optional.present(barcode.trim()))),
+                            filter =
+                                Optional.present(
+                                    ProductFilter(
+                                        barcode = Optional.present(barcode.trim()),
+                                        isActive = Optional.present(true),
+                                    ),
+                                ),
                             page = Optional.present(PageInput(page = Optional.present(1), pageSize = Optional.present(1))),
                             sort = Optional.Absent,
                         ),

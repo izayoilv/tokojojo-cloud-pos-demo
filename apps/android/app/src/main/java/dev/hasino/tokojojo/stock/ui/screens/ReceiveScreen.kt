@@ -121,8 +121,11 @@ fun ReceiveScreen(
         }
     }
 
+    val activeProducts = state.products.filter { it.isActive }
+
     fun addProduct(match: ScanMatch) {
         val product = match.product
+        if (!product.isActive) return
         val unit = match.unit
         rowsState =
             rowsState.addOrIncrement(
@@ -142,7 +145,7 @@ fun ReceiveScreen(
 
     if (scannerOpen) {
         ScannerDialog(
-            products = state.products,
+            products = activeProducts,
             onLookup = onLookup,
             onDismiss = { scannerOpen = false },
             onProductPicked = {
