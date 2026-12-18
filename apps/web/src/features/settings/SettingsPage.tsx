@@ -126,6 +126,13 @@ export function SettingsPage() {
   });
   const [passwordError, setPasswordError] = createSignal("");
   const [changingPassword, setChangingPassword] = createSignal(false);
+  const updatePasswordField = (
+    key: "currentPassword" | "newPassword" | "confirmPassword",
+    value: string,
+  ) => {
+    setPasswordForm((current) => ({ ...current, [key]: value }));
+    setPasswordError("");
+  };
   const [saving, setSaving] = createSignal(false);
   const [hydrated, setHydrated] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
@@ -220,6 +227,17 @@ export function SettingsPage() {
     setReceiptForm(receipt);
     setReceiptBaseline(receipt);
     setHydrated(true);
+  });
+
+  createEffect(() => {
+    if (activeTab() !== "AKUN") {
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+      setPasswordError("");
+    }
   });
 
   const saveStore = async () => {
@@ -441,10 +459,6 @@ export function SettingsPage() {
       setPasswordError("Password baru minimal 12 karakter.");
       return;
     }
-    if (values.newPassword === "tokojojo_dev") {
-      setPasswordError("Password baru tidak boleh memakai password demo.");
-      return;
-    }
     if (values.newPassword !== values.confirmPassword) {
       setPasswordError("Konfirmasi password baru tidak cocok.");
       return;
@@ -457,6 +471,17 @@ export function SettingsPage() {
         values.newPassword,
       );
     } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        try {
+          await invalidateMutation(
+            queryClient,
+            auth.user()?.id,
+            "changePassword",
+          );
+        } catch {
+          // Keep the password error visible even if refresh fails.
+        }
+      }
       setPasswordError(errorMessage(caught, "Password gagal diubah."));
       setChangingPassword(false);
       return;
@@ -884,10 +909,10 @@ export function SettingsPage() {
                           autocomplete="current-password"
                           value={passwordForm().currentPassword}
                           onInput={(event) =>
-                            setPasswordForm((current) => ({
-                              ...current,
-                              currentPassword: event.currentTarget.value,
-                            }))
+                            updatePasswordField(
+                              "currentPassword",
+                              event.currentTarget.value,
+                            )
                           }
                         />
                       </Field>
@@ -901,10 +926,10 @@ export function SettingsPage() {
                           autocomplete="new-password"
                           value={passwordForm().newPassword}
                           onInput={(event) =>
-                            setPasswordForm((current) => ({
-                              ...current,
-                              newPassword: event.currentTarget.value,
-                            }))
+                            updatePasswordField(
+                              "newPassword",
+                              event.currentTarget.value,
+                            )
                           }
                         />
                       </Field>
@@ -914,10 +939,10 @@ export function SettingsPage() {
                           autocomplete="new-password"
                           value={passwordForm().confirmPassword}
                           onInput={(event) =>
-                            setPasswordForm((current) => ({
-                              ...current,
-                              confirmPassword: event.currentTarget.value,
-                            }))
+                            updatePasswordField(
+                              "confirmPassword",
+                              event.currentTarget.value,
+                            )
                           }
                         />
                       </Field>

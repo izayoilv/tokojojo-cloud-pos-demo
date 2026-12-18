@@ -116,6 +116,7 @@ let localUsers = clone(users);
 let activeUserId: string | null = null;
 const temporaryPasswords = new Map<string, string>();
 const changedPasswords = new Map<string, string>();
+const sessionPasswords = new Map<string, string>();
 let localSettings = clone(settings);
 let localReceiptSettings = clone(receiptSettings);
 let localPurchases = clone(purchases);
@@ -344,6 +345,7 @@ const mockRepository = {
       temporaryPasswords.delete(user.id);
     }
     activeUserId = user.id;
+    sessionPasswords.set(user.id, password);
 
     return clone(user);
   },
@@ -717,6 +719,7 @@ const mockRepository = {
     const password = `tj-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
     changedPasswords.delete(user.id);
     temporaryPasswords.set(user.id, password);
+    sessionPasswords.delete(user.id);
     return password;
   },
 
@@ -736,24 +739,25 @@ const mockRepository = {
     if (!newPassword.trim()) {
       throw new Error("Password baru wajib diisi.");
     }
+    if (newPassword === "tokojojo_dev" || newPassword === demoPassword) {
+      throw new Error("Password baru tidak boleh memakai password demo.");
+    }
     if (newPassword.length < 12) {
       throw new Error("Password baru minimal 12 karakter.");
     }
-    if (newPassword === "tokojojo_dev") {
-      throw new Error("Password baru tidak boleh memakai password demo.");
-    }
-    const changed = changedPasswords.get(user.id);
-    const temporary = temporaryPasswords.get(user.id);
     const currentValid =
-      changed !== undefined
-        ? currentPassword === changed
-        : currentPassword === demoPassword ||
-          (temporary !== undefined && currentPassword === temporary);
+      currentPassword ===
+      (changedPasswords.get(user.id) ??
+        temporaryPasswords.get(user.id) ??
+        sessionPasswords.get(user.id) ??
+        demoPassword);
     if (!currentValid) {
       throw new Error("Password saat ini salah.");
     }
     changedPasswords.set(user.id, newPassword);
     temporaryPasswords.delete(user.id);
+    sessionPasswords.set(user.id, newPassword);
+    localSessions = localSessions.filter((session) => session.current === true);
   },
 
   async setUserActive(id: string, active: boolean): Promise<void> {

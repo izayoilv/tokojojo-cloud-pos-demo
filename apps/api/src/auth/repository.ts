@@ -417,18 +417,33 @@ export async function resetUserPasswordById(
     userId: string;
     passwordHash: string;
     pepperVersion: number;
+    expectedCredentialVersion?: number;
   },
 ): Promise<UserRow | null> {
-  const [row] = await client`
-    update users
-    set
-      password_hash = ${input.passwordHash},
-      password_pepper_version = ${input.pepperVersion},
-      password_changed_at = now(),
-      credential_version = credential_version + 1,
-      updated_at = now()
-    where id = ${input.userId}
-    returning ${USER_COLUMNS(client)}`;
+  const rows =
+    input.expectedCredentialVersion === undefined
+      ? await client`
+          update users
+          set
+            password_hash = ${input.passwordHash},
+            password_pepper_version = ${input.pepperVersion},
+            password_changed_at = now(),
+            credential_version = credential_version + 1,
+            updated_at = now()
+          where id = ${input.userId}
+          returning ${USER_COLUMNS(client)}`
+      : await client`
+          update users
+          set
+            password_hash = ${input.passwordHash},
+            password_pepper_version = ${input.pepperVersion},
+            password_changed_at = now(),
+            credential_version = credential_version + 1,
+            updated_at = now()
+          where id = ${input.userId}
+            and credential_version = ${input.expectedCredentialVersion}
+          returning ${USER_COLUMNS(client)}`;
+  const [row] = rows;
   return row ? mapUserRow(row) : null;
 }
 

@@ -212,6 +212,11 @@ describe("account password change", () => {
       "Password baru minimal 12 karakter.",
     );
 
+    setField("Password baru", "password-baru-123");
+    await wait(10);
+    expect(document.body.textContent).not.toContain(
+      "Password baru minimal 12 karakter.",
+    );
     fill("tokojojo123", "password-baru-123", "password-baru-456");
     submit();
     await wait(30);

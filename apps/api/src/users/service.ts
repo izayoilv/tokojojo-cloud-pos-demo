@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 
+import { writeLoginFailureAudit } from "../auth/credentials.ts";
 import { getPepper, hashPassword, verifyPassword } from "../auth/passwords.ts";
 import {
   canManageUser,
@@ -34,6 +35,7 @@ import {
 import type { RequestContext } from "../graphql/context.ts";
 import type { ContextUser } from "../graphql/context.ts";
 import {
+  apiError,
   conflict,
   forbidden,
   notFound,
@@ -512,6 +514,14 @@ export async function changePassword(
   const user = await findUserById(actorId);
   if (!user) throw notFound("Pengguna tidak ditemukan.");
 
+  const ip = context.ip ?? "unknown";
+  if (!context.auth.passwordChangeRateLimit.check(ip, user.username)) {
+    await writeLoginFailureAudit(context, user, user.username, "RATE_LIMITED", {
+      operation: "changePassword",
+    });
+    throw apiError("RATE_LIMITED");
+  }
+
   let recordedPepper: string;
   try {
     recordedPepper = getPepper(
@@ -525,6 +535,14 @@ export async function changePassword(
     verifyPassword(user.passwordHash, currentPassword, recordedPepper),
   );
   if (!currentValid) {
+    context.auth.passwordChangeRateLimit.recordFailure(ip, user.username);
+    await writeLoginFailureAudit(
+      context,
+      user,
+      user.username,
+      "CURRENT_PASSWORD_MISMATCH",
+      { operation: "changePassword" },
+    );
     throw validationFailed("Password saat ini salah.");
   }
 
@@ -542,8 +560,11 @@ export async function changePassword(
       userId: actorId,
       passwordHash,
       pepperVersion: context.auth.peppers.currentVersion,
+      expectedCredentialVersion: user.credentialVersion,
     });
-    if (!updated) throw notFound("Pengguna tidak ditemukan.");
+    if (!updated) {
+      throw conflict("Password sudah berubah. Coba lagi.");
+    }
 
     const sessions = await revokeActiveSessionsForUser(
       transaction,
@@ -589,5 +610,6 @@ export async function changePassword(
     }
   });
 
+  context.auth.passwordChangeRateLimit.reset(ip, user.username);
   return true;
 }

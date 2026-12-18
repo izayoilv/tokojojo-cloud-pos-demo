@@ -741,6 +741,12 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   version, revokes other web sessions plus all refresh and offline tokens, and
   keeps the current session active. Audit events record
   `USER_PASSWORD_CHANGED`, `AUTH_TOKENS_REVOKED`, and each revoked session.
+  Current-password guesses use a failure-only per-user/IP rate limit; failures
+  write `AUTH_LOGIN_FAILED` audit events with `CURRENT_PASSWORD_MISMATCH` or
+  `RATE_LIMITED` reasons, and success resets the budget. The update is
+  conditional on the credential version loaded for verification, so a
+  concurrent password reset/change returns `CONFLICT` instead of overwriting
+  the newer password.
 - `resetUserPassword` returns a one-time temporary password, bumps the credential
   version, and in one transaction revokes active web sessions, refresh-token
   families, and offline tokens. The audit event `AUTH_TOKENS_REVOKED` records

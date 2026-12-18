@@ -246,6 +246,52 @@ test("changePassword validates input and wrong current passwords without mutatin
   }
 });
 
+test("changePassword rate-limits repeated wrong current passwords and audits failures", async () => {
+  const user = await createUser("CASHIER");
+  const server = await startServer({
+    auth: { passwordChangeRateLimit: { perIp: 100, perUsername: 2 } },
+  });
+
+  try {
+    const auth = await webLogin(server, user);
+    const first = await changePassword(
+      server,
+      auth,
+      "wrong-current-1",
+      "new-password-456",
+    );
+    assert.equal(errorCode(first.body), "VALIDATION_FAILED");
+    const second = await changePassword(
+      server,
+      auth,
+      "wrong-current-2",
+      "new-password-456",
+    );
+    assert.equal(errorCode(second.body), "VALIDATION_FAILED");
+    const blocked = await changePassword(
+      server,
+      auth,
+      user.password,
+      "new-password-456",
+    );
+    assert.equal(errorCode(blocked.body), "RATE_LIMITED");
+
+    const audit = await testSql`
+      select metadata from audit_events
+      where actor_user_id = ${user.id} and event_type = 'AUTH_LOGIN_FAILED'
+      order by created_at desc`;
+    const reasons = audit.map((row) => {
+      const metadata = row.metadata as string | { reason?: string };
+      return (typeof metadata === "string" ? JSON.parse(metadata) : metadata)
+        .reason;
+    });
+    assert.ok(reasons.includes("CURRENT_PASSWORD_MISMATCH"));
+    assert.ok(reasons.includes("RATE_LIMITED"));
+  } finally {
+    await server.close();
+  }
+});
+
 test("changePassword rotates the hash, keeps the current session, and revokes other auth state", async () => {
   const user = await createUser("ADMIN");
   const server = await startServer();
@@ -288,6 +334,10 @@ test("changePassword rotates the hash, keeps the current session, and revokes ot
         ${offlineJti}, ${device.id}, ${user.id}, 1, ARRAY['stock:read'],
         now() + interval '1 hour', now() + interval '2 hours'
       )`;
+    await testSql`
+      update users
+      set password_changed_at = now() - interval '1 day'
+      where id = ${user.id}`;
     const [beforeRow] = await testSql`
       select credential_version, password_hash, password_changed_at
       from users where id = ${user.id}`;
@@ -323,7 +373,7 @@ test("changePassword rotates the hash, keeps the current session, and revokes ot
     assert.equal(afterRow.credential_version, beforeRow.credential_version + 1);
     assert.notEqual(afterRow.password_hash, beforeRow.password_hash);
     assert.ok(
-      new Date(afterRow.password_changed_at).getTime() >=
+      new Date(afterRow.password_changed_at).getTime() >
         new Date(beforeRow.password_changed_at).getTime(),
     );
 
