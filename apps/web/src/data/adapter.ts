@@ -1,8 +1,6 @@
 import {
-  decimalToScaled,
   moneyToNumber,
   moneyToScaled,
-  percentToNumber,
   quantityCompare,
   quantityToNumber,
   quantityToScaled,
@@ -703,18 +701,27 @@ export function mapReceiptSettings(
   };
 }
 
-function hppPercentFromMargin(margin: string | null): number | null {
-  if (margin === null) return null;
-
-  return scaledToNumber(
-    scaledSubtract(decimalToScaled("100", 4), decimalToScaled(margin, 4)),
-    4,
-  );
+function dashboardPercentages(node: {
+  cogsTotal: string | null;
+  grossProfit: string | null;
+}): { marginPercent: number | null; hppPercent: number | null } {
+  if (node.cogsTotal === null || node.grossProfit === null) {
+    return { marginPercent: null, hppPercent: null };
+  }
+  const cogs = moneyToScaled(node.cogsTotal);
+  const grossProfit = moneyToScaled(node.grossProfit);
+  const netSales = cogs + grossProfit;
+  if (netSales <= 0n) return { marginPercent: null, hppPercent: null };
+  return {
+    marginPercent: scaledPercentage(grossProfit, netSales),
+    hppPercent: scaledPercentage(cogs, netSales),
+  };
 }
 
 export function mapDashboardSummary(
   node: WebDashboardSummaryQuery["dashboardSummary"],
 ): DashboardData {
+  const percentages = dashboardPercentages(node);
   return {
     asOf: node.asOf,
     salesTotal: moneyToNumber(node.salesTotal),
@@ -726,9 +733,8 @@ export function mapDashboardSummary(
     cogsTotal: node.cogsTotal === null ? null : moneyToNumber(node.cogsTotal),
     grossProfit:
       node.grossProfit === null ? null : moneyToNumber(node.grossProfit),
-    marginPercent:
-      node.marginPercent === null ? null : percentToNumber(node.marginPercent),
-    hppPercent: hppPercentFromMargin(node.marginPercent),
+    marginPercent: percentages.marginPercent,
+    hppPercent: percentages.hppPercent,
     lowStock: node.lowStock.map((balance) => ({
       productId: balance.productId,
       productName: balance.product.name,

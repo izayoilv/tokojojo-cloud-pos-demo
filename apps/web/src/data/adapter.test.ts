@@ -834,22 +834,98 @@ describe("dashboard and report adapters", () => {
     expect(recent.totalRefund).toBe(7500);
   });
 
-  it("derives HPP from the same server margin string", () => {
+  it("computes dashboard HPP and margin from net sales after returns", () => {
     const dashboard = mapDashboardSummary({
       asOf: "2026-12-08T01:00:00Z",
-      salesTotal: "22500.00",
-      cogsTotal: "12000.00",
-      grossProfit: "10500.00",
-      marginPercent: "46.6700",
+      salesTotal: "100.00",
+      cogsTotal: "10.00",
+      grossProfit: "70.00",
+      marginPercent: "70.0000",
       salesSeries: [],
       stockStatus: { ok: 0, low: 0, out: 0 },
       lowStock: [],
       recentSales: [],
     } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
 
-    expect(dashboard.marginPercent).toBe(46.67);
-    expect(dashboard.hppPercent).toBe(53.33);
+    expect(dashboard.marginPercent).toBe(87.5);
+    expect(dashboard.hppPercent).toBe(12.5);
     expect(dashboard.marginPercent! + dashboard.hppPercent!).toBe(100);
+  });
+
+  it("computes dashboard HPP and margin without returns", () => {
+    const dashboard = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "100.00",
+      cogsTotal: "10.00",
+      grossProfit: "90.00",
+      marginPercent: "90.0000",
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 0, out: 0 },
+      lowStock: [],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+
+    expect(dashboard.marginPercent).toBe(90);
+    expect(dashboard.hppPercent).toBe(10);
+    expect(dashboard.marginPercent! + dashboard.hppPercent!).toBe(100);
+  });
+
+  it("returns null dashboard percentages when net sales is zero", () => {
+    const fullReturn = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "100.00",
+      cogsTotal: "10.00",
+      grossProfit: "-10.00",
+      marginPercent: "0.0000",
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 0, out: 0 },
+      lowStock: [],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+    expect(fullReturn.marginPercent).toBeNull();
+    expect(fullReturn.hppPercent).toBeNull();
+
+    const noSales = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "0.00",
+      cogsTotal: "0.00",
+      grossProfit: "0.00",
+      marginPercent: "0.0000",
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 0, out: 0 },
+      lowStock: [],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+    expect(noSales.marginPercent).toBeNull();
+    expect(noSales.hppPercent).toBeNull();
+  });
+
+  it("matches the P&L report margin when returns exist", () => {
+    const dashboard = mapDashboardSummary({
+      asOf: "2026-12-08T01:00:00Z",
+      salesTotal: "100.00",
+      cogsTotal: "10.00",
+      grossProfit: "70.00",
+      marginPercent: "70.0000",
+      salesSeries: [],
+      stockStatus: { ok: 0, low: 0, out: 0 },
+      lowStock: [],
+      recentSales: [],
+    } as unknown as WebDashboardSummaryQuery["dashboardSummary"]);
+    const report = mapSalesReport({
+      generatedAt: "2026-12-08T01:00:00Z",
+      salesTotal: "100.00",
+      cogsTotal: "10.00",
+      grossProfitTotal: "70.00",
+      discountTotal: "0.00",
+      returnsTotal: "20.00",
+      saleCount: 1,
+      rows: [],
+    } as unknown as WebSalesReportQuery["salesReport"]);
+
+    expect(report.marginPercent).toBe(87.5);
+    expect(dashboard.marginPercent).toBe(report.marginPercent);
+    expect(dashboard.hppPercent! + dashboard.marginPercent!).toBe(100);
   });
 
   it("computes report margin from net sales after returns", () => {

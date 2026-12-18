@@ -194,7 +194,7 @@ describe("dashboard section isolation", () => {
     }
   });
 
-  it("shows HPP from the same server margin value", async () => {
+  it("shows HPP percentage from net sales", async () => {
     mocks.role = "OWNER";
     mocks.summary.mockResolvedValue(
       summary({
@@ -212,7 +212,7 @@ describe("dashboard section isolation", () => {
     await wait(200);
 
     expect(root.textContent).toContain("Margin 46,7%");
-    expect(root.textContent).toContain("53,3% dari penjualan");
+    expect(root.textContent).toContain("53,3% dari penjualan neto");
   });
 
   it("labels CASHIER dashboard sales metrics as own-shift", async () => {
@@ -317,5 +317,27 @@ describe("dashboard section isolation", () => {
 
     expect(root.textContent).toContain("Penjualan − Retur − HPP");
     expect(root.textContent).not.toContain("Penjualan − HPP");
+  });
+  it("shows a safe message when there is no net sales", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        cogsTotal: 12000,
+        grossProfit: -12000,
+        marginPercent: null,
+        hppPercent: null,
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    expect(root.textContent).toContain("Belum ada penjualan neto");
+    expect(root.textContent).toContain("Margin —");
+    expect(root.textContent).not.toContain("NaN");
+    expect(root.textContent).not.toContain("Infinity");
   });
 });

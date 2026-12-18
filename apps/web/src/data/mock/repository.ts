@@ -14,7 +14,6 @@ import {
   stockStatus,
 } from "../../lib/calc";
 import {
-  decimalToScaled,
   moneyToScaled,
   quantityCompare,
   quantityToNumber,
@@ -1534,11 +1533,14 @@ const mockRepository = {
       })),
       cogsTotal: kpis.cogs,
       grossProfit: kpis.grossProfit,
-      marginPercent: kpis.margin,
-      hppPercent: scaledToNumber(
-        decimalToScaled("100", 4) - decimalToScaled(String(kpis.margin), 4),
-        4,
-      ),
+      marginPercent: kpis.revenue > 0 ? kpis.margin : null,
+      hppPercent:
+        kpis.revenue > 0
+          ? scaledPercentage(
+              moneyToScaled(String(kpis.cogs ?? 0)),
+              moneyToScaled(String(kpis.revenue)),
+            )
+          : null,
       lowStock: clone(lowStock),
       stockStatus: {
         aman: stockBalances.filter((balance) => balance.status === "AMAN")

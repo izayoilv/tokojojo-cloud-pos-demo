@@ -43,12 +43,7 @@ import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
 import type { LocationCode, Sale } from "../../data/types";
 import { type DateRange, saleTotals } from "../../lib/calc";
-import {
-  moneyCompare,
-  moneySubtract,
-  moneySum,
-  percentCompare,
-} from "../../lib/decimal";
+import { moneySubtract, moneySum, percentCompare } from "../../lib/decimal";
 import {
   formatCompactRupiah,
   formatDate,
@@ -322,12 +317,13 @@ export function DashboardPage() {
                         : formatCompactRupiah(data()!.cogsTotal!)
                     }
                     foot={
-                      data()?.hppPercent === null ||
-                      data()?.hppPercent === undefined
+                      data()?.cogsTotal === null ||
+                      data()?.cogsTotal === undefined
                         ? "Tidak tersedia"
-                        : moneyCompare(data()!.salesTotal, 0) === 0
-                          ? "Belum ada penjualan"
-                          : `${formatPercent(data()!.hppPercent!)} dari penjualan`
+                        : data()?.hppPercent === null ||
+                            data()?.hppPercent === undefined
+                          ? "Belum ada penjualan neto"
+                          : `${formatPercent(data()!.hppPercent!)} dari penjualan neto`
                     }
                   />
                   <KpiCard
