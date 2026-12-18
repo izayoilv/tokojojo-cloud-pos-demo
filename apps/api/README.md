@@ -122,12 +122,13 @@ database check passes, and HTTP 503 with
 `{ "status": "unavailable", "time", "version" }` when it fails or times out.
 
 The production edge is in [`../../infra/`](../../infra/README.md). Caddy serves
-the web build and proxies `/graphql` on the dashboard host, preserving the
-browser-facing `Host` and overwriting `CF-Connecting-IP` and `X-Forwarded-For`
-before forwarding to the API. Set `TRUSTED_PROXIES` to Caddy's private
-app-network CIDR (IPv4) and keep `CORS_ORIGINS` empty. Native clients use the
-separate API host with PASETO bearer tokens and device signatures, not the web
-cookies.
+the web build and proxies `/graphql` plus the native `/auth/nonce` endpoint on
+the dashboard host, preserving the browser-facing `Host` and overwriting
+`CF-Connecting-IP` and `X-Forwarded-For` before forwarding to the API. Set
+`TRUSTED_PROXIES` to Caddy's private app-network CIDR (IPv4) and keep
+`CORS_ORIGINS` empty. Native clients use the same dashboard origin for
+`/graphql` and `/auth/nonce` with PASETO bearer tokens and device signatures,
+not the web cookies.
 
 | Command                                     | Purpose                                       |
 | ------------------------------------------- | --------------------------------------------- |

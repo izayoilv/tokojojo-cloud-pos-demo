@@ -26,8 +26,9 @@ infrastructure, and CI. They belong to their own apps and PRs.
 | UI           | Kobalte + Tailwind CSS 4                   |
 | Auth         | HttpOnly cookie + CSRF token               |
 
-No SSR. In production, Caddy serves the static build and proxies `/graphql` on
-the same origin; see [`../../infra/README.md`](../../infra/README.md).
+No SSR. In production, Caddy serves the static build and proxies `/graphql`
+(and `/auth/nonce` for native clients) on the same origin; see
+[`../../infra/README.md`](../../infra/README.md).
 
 ## Commands
 
@@ -103,8 +104,9 @@ into `X-CSRF-Token`. The API provides these tools only outside production.
 The prerequisite merge order (#58, #61, #62, #80) is complete on `main`. The
 CSRF cookie is host-only, so the dashboard and `/graphql` must share a host.
 PR #62 provides the production same-origin topology: Caddy serves the web build
-and proxies `/graphql` from the dashboard origin to the API on a private network
-(`infra/Caddyfile`, `infra/README.md`, `infra/compose.prod.example.yaml`). The
+and proxies `/graphql` and `/auth/nonce` from the dashboard origin to the API on
+a private network (`infra/Caddyfile`, `infra/README.md`,
+`infra/compose.prod.example.yaml`). The
 browser calls `/graphql` on its own origin, and Caddy preserves the
 browser-facing `Host` so the API's same-origin check compares the `Origin` host
 with the request `Host`. Host-only session and CSRF cookies stay on that
