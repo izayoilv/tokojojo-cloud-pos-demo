@@ -387,6 +387,42 @@ const mockRepository = {
     }
     const index = localProducts.findIndex((item) => item.id === product.id);
     const isNew = index === -1;
+    if (!isNew) {
+      const existing = localProducts[index]!;
+      const existingUnits = productUnits(existing);
+      const existingIds = new Set(existingUnits.map((unit) => unit.id));
+      const nextUnits = product.units ?? [];
+      for (const unit of nextUnits) {
+        if (!unit.id.trim() || unit.id.startsWith("PU-NEW-")) continue;
+        if (!existingIds.has(unit.id)) {
+          throw new Error("Unit produk tidak ditemukan.");
+        }
+      }
+      const suppliedIds = new Set(nextUnits.map((unit) => unit.id));
+      const omittedIds = existingUnits
+        .map((unit) => unit.id)
+        .filter((id) => !suppliedIds.has(id));
+      const referenced = omittedIds.some(
+        (id) =>
+          localTransfers.some((transfer) =>
+            (transfer.items ?? []).some(
+              (item) =>
+                item.productId === existing.id && item.productUnitId === id,
+            ),
+          ) ||
+          localSales.some((sale) =>
+            sale.items.some(
+              (item) =>
+                item.productId === existing.id && item.productUnitId === id,
+            ),
+          ),
+      );
+      if (referenced) {
+        throw new Error(
+          "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+        );
+      }
+    }
     const usedUnitIds = new Set(
       localProducts
         .filter((item) => item.id !== product.id)

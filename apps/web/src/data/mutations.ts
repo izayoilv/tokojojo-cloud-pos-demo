@@ -291,21 +291,29 @@ export function mapMutationError(error: unknown): Error {
         return new AppError(
           "CONFLICT",
           "Data sudah berubah. Muat ulang lalu coba lagi.",
+          undefined,
+          error.detail,
         );
       case "NOT_FOUND":
         return new AppError(
           "NOT_FOUND",
           "Data tidak ditemukan. Data terbaru akan dimuat ulang.",
+          undefined,
+          error.detail,
         );
       case "PENDING_APPROVAL":
         return new AppError(
           "PENDING_APPROVAL",
           APP_ERROR_MESSAGES.PENDING_APPROVAL,
+          undefined,
+          error.detail,
         );
       case "RATE_LIMITED":
         return new AppError(
           "RATE_LIMITED",
           "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
+          undefined,
+          error.detail,
         );
       case "UNKNOWN":
         return new MutationOutcomeUnknown();

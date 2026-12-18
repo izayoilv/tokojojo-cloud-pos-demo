@@ -656,6 +656,16 @@ export async function updateProduct(
       throw conflict("Nama unit atau barcode sudah dipakai.");
     }
     if (isForeignKeyViolation(error)) {
+      const constraint =
+        (error as { constraint_name?: string; constraint?: string })
+          .constraint_name ??
+        (error as { constraint?: string }).constraint ??
+        "";
+      if (constraint.includes("product_unit")) {
+        throw conflict(
+          "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+        );
+      }
       throw notFound("Kategori tidak ditemukan.");
     }
     throw error;

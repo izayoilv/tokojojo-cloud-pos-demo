@@ -13,6 +13,7 @@ import { Plus, Trash2 } from "lucide-solid";
 import { createEffect, createSignal, For, Show } from "solid-js";
 
 import { isMockDataSource } from "../../app/dataSource";
+import { errorMessage } from "../../data/graphql/errors";
 import {
   isUnknownOutcome,
   partialSaveCreated,
@@ -341,10 +342,7 @@ export function ProductFormModal(props: {
         if (reloaded) setRequiresUnitReload(false);
       }
       if (isUnknownOutcome(caught) || savedId) props.onSaved();
-      toast.notify(
-        caught instanceof Error ? caught.message : "Produk gagal disimpan.",
-        "danger",
-      );
+      toast.notify(errorMessage(caught, "Produk gagal disimpan."), "danger");
     } finally {
       setSaving(false);
     }
@@ -550,57 +548,81 @@ export function ProductFormModal(props: {
             <For each={productUnits()}>
               {(unit, index) => (
                 <div class="grid grid-cols-1 gap-2 rounded-[6px] bg-subtle p-2 sm:grid-cols-[1.2fr_80px_110px_1.3fr_44px] sm:items-center">
-                  <Input
-                    aria-label="Nama satuan"
-                    value={unit.name}
-                    disabled={readOnly || unitEditorLocked()}
-                    onInput={(event) =>
-                      updateUnit(index(), "name", event.currentTarget.value)
-                    }
-                  />
-                  <Input
-                    aria-label="Konversi"
-                    type="number"
-                    value={unit.conversionQty}
-                    disabled={readOnly || unitEditorLocked()}
-                    onInput={(event) =>
-                      updateUnit(
-                        index(),
-                        "conversionQty",
-                        quantityToNumber(event.currentTarget.value),
-                      )
-                    }
-                  />
-                  <Input
-                    aria-label="Harga jual satuan"
-                    type="number"
-                    value={
-                      isBaseUnit(unit)
-                        ? decimalToNumber(form().price, 2)
-                        : unit.sellingPrice
-                    }
-                    disabled={
-                      readOnly || unitEditorLocked() || isBaseUnit(unit)
-                    }
-                    onInput={(event) =>
-                      updateUnit(
-                        index(),
-                        "sellingPrice",
-                        decimalToNumber(event.currentTarget.value, 2),
-                      )
-                    }
-                  />
-                  <Input
-                    aria-label="Barcode satuan"
-                    class="font-mono"
-                    value={isBaseUnit(unit) ? form().barcode : unit.barcode}
-                    disabled={
-                      readOnly || unitEditorLocked() || isBaseUnit(unit)
-                    }
-                    onInput={(event) =>
-                      updateUnit(index(), "barcode", event.currentTarget.value)
-                    }
-                  />
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs font-semibold text-ink-secondary sm:hidden">
+                      Nama satuan
+                    </span>
+                    <Input
+                      aria-label="Nama satuan"
+                      value={unit.name}
+                      disabled={readOnly || unitEditorLocked()}
+                      onInput={(event) =>
+                        updateUnit(index(), "name", event.currentTarget.value)
+                      }
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs font-semibold text-ink-secondary sm:hidden">
+                      Konversi
+                    </span>
+                    <Input
+                      aria-label="Konversi"
+                      type="number"
+                      value={unit.conversionQty}
+                      disabled={readOnly || unitEditorLocked()}
+                      onInput={(event) =>
+                        updateUnit(
+                          index(),
+                          "conversionQty",
+                          quantityToNumber(event.currentTarget.value),
+                        )
+                      }
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs font-semibold text-ink-secondary sm:hidden">
+                      Harga jual
+                    </span>
+                    <Input
+                      aria-label="Harga jual satuan"
+                      type="number"
+                      value={
+                        isBaseUnit(unit)
+                          ? decimalToNumber(form().price, 2)
+                          : unit.sellingPrice
+                      }
+                      disabled={
+                        readOnly || unitEditorLocked() || isBaseUnit(unit)
+                      }
+                      onInput={(event) =>
+                        updateUnit(
+                          index(),
+                          "sellingPrice",
+                          decimalToNumber(event.currentTarget.value, 2),
+                        )
+                      }
+                    />
+                  </label>
+                  <label class="flex flex-col gap-1">
+                    <span class="text-xs font-semibold text-ink-secondary sm:hidden">
+                      Barcode
+                    </span>
+                    <Input
+                      aria-label="Barcode satuan"
+                      class="font-mono"
+                      value={isBaseUnit(unit) ? form().barcode : unit.barcode}
+                      disabled={
+                        readOnly || unitEditorLocked() || isBaseUnit(unit)
+                      }
+                      onInput={(event) =>
+                        updateUnit(
+                          index(),
+                          "barcode",
+                          event.currentTarget.value,
+                        )
+                      }
+                    />
+                  </label>
                   <Show when={!readOnly}>
                     <Button
                       size="sm"

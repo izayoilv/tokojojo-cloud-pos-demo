@@ -77,6 +77,22 @@ describe("GraphQL error mapping", () => {
     },
   );
 
+  it("keeps the localized message and records the server detail", async () => {
+    stub = stubFetch(() =>
+      graphqlFailure(
+        "CONFLICT",
+        "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+      ),
+    );
+
+    await expect(requestMe()).rejects.toMatchObject({
+      name: "AppError",
+      code: "CONFLICT",
+      message: "Data sudah berubah.",
+      detail: "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+    });
+  });
+
   it("maps every documented API error code without collapsing to unknown", async () => {
     const documented = [
       "UNAUTHENTICATED",

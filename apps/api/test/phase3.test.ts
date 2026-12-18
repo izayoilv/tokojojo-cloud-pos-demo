@@ -613,6 +613,22 @@ test("updateProduct replaces the complete unit set and protects referenced units
     ]);
     assert.equal(errorCode(twoBases.body), "VALIDATION_FAILED");
 
+    const duplicateIds = await update(product.id, [
+      {
+        productUnitId: pcs.id,
+        unitName: "pcs",
+        conversionQty: "1",
+        sellingPrice: "1200",
+      },
+      {
+        productUnitId: pcs.id,
+        unitName: "pcs-2",
+        conversionQty: "2",
+        sellingPrice: "2400",
+      },
+    ]);
+    assert.equal(errorCode(duplicateIds.body), "VALIDATION_FAILED");
+
     const other = await createProduct(auth, server);
     const foreign = await update(product.id, [
       {

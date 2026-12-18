@@ -580,4 +580,46 @@ describe("unit editor defaults and guards", () => {
     );
     expect(document.body.textContent).toContain("Edit Produk");
   });
+
+  it("saves updated fields for an existing non-base unit", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith([baseUnit, extraUnit]);
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockImplementation(async (product: Product) => product);
+    renderModal(existing);
+    await wait(20);
+
+    const names = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Nama satuan"]',
+    );
+    names[1]!.value = "Lusin";
+    names[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    const prices = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Harga jual satuan"]',
+    );
+    prices[1]!.value = "175000";
+    prices[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    const barcodes = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Barcode satuan"]',
+    );
+    barcodes[1]!.value = "8999000009";
+    barcodes[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await wait(60);
+
+    const saved = mocks.saveProduct.mock.calls[0]?.[0] as Product;
+    expect(saved.units?.[1]).toMatchObject({
+      id: "unit-dus",
+      name: "Lusin",
+      conversionQty: 12,
+      sellingPrice: 175000,
+      barcode: "8999000009",
+      isBase: false,
+    });
+  });
 });

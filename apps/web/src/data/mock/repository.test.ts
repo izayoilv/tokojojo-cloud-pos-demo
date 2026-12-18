@@ -56,22 +56,95 @@ describe("mock dashboard stock balances", () => {
     );
   });
 
-  it("removes omitted units when updating a product", async () => {
+  it("removes an unreferenced omitted unit when updating a product", async () => {
     const repo = await freshMockRepository();
-    const target = (await repo.listProducts()).find(
-      (product) => (product.units?.length ?? 0) > 1,
+    const [products, transfers, sales] = await Promise.all([
+      repo.listProducts(),
+      repo.listTransfers(),
+      repo.listSales(),
+    ]);
+    const referenced = new Set(
+      [
+        ...transfers.flatMap((transfer) =>
+          (transfer.items ?? []).map((item) => item.productUnitId),
+        ),
+        ...sales.flatMap((sale) =>
+          sale.items.map((item) => item.productUnitId),
+        ),
+      ].filter((id): id is string => Boolean(id)),
     );
+    const target = products.find((product) => {
+      const units = product.units ?? [];
+      return (
+        units.some(
+          (unit) => unit.conversionQty === 1 && !referenced.has(unit.id),
+        ) &&
+        units.some(
+          (unit) => unit.conversionQty !== 1 && !referenced.has(unit.id),
+        )
+      );
+    });
     expect(target).toBeDefined();
-    const base = target!.units!.find((unit) => unit.conversionQty === 1)!;
+    const removable = target!.units!.find(
+      (unit) => unit.conversionQty !== 1 && !referenced.has(unit.id),
+    )!;
 
-    const saved = await repo.saveProduct({ ...target!, units: [base] });
+    const saved = await repo.saveProduct({
+      ...target!,
+      units: target!.units!.filter((unit) => unit.id !== removable.id),
+    });
 
-    expect(saved.units).toHaveLength(1);
-    expect(saved.units?.[0]?.id).toBe(base.id);
+    expect(saved.units).toHaveLength(target!.units!.length - 1);
+    expect(saved.units?.some((unit) => unit.id === removable.id)).toBe(false);
     const reloaded = (await repo.listProducts()).find(
       (product) => product.id === target!.id,
     );
-    expect(reloaded?.units).toHaveLength(1);
+    expect(reloaded?.units?.some((unit) => unit.id === removable.id)).toBe(
+      false,
+    );
+  });
+
+  it("rejects removing a referenced unit in mock mode", async () => {
+    const repo = await freshMockRepository();
+    const [products, transfers, sales] = await Promise.all([
+      repo.listProducts(),
+      repo.listTransfers(),
+      repo.listSales(),
+    ]);
+    const referenced = new Set(
+      [
+        ...transfers.flatMap((transfer) =>
+          (transfer.items ?? []).map((item) => item.productUnitId),
+        ),
+        ...sales.flatMap((sale) =>
+          sale.items.map((item) => item.productUnitId),
+        ),
+      ].filter((id): id is string => Boolean(id)),
+    );
+    const target = products.find((product) => {
+      const units = product.units ?? [];
+      return (
+        units.some((unit) => referenced.has(unit.id)) &&
+        units.some(
+          (unit) => unit.conversionQty === 1 && !referenced.has(unit.id),
+        )
+      );
+    });
+    expect(target).toBeDefined();
+    const removable = target!.units!.find((unit) => referenced.has(unit.id))!;
+
+    await expect(
+      repo.saveProduct({
+        ...target!,
+        units: target!.units!.filter((unit) => unit.id !== removable.id),
+      }),
+    ).rejects.toThrow("Unit produk sudah dipakai transaksi");
+    const reloaded = (await repo.listProducts()).find(
+      (product) => product.id === target!.id,
+    );
+    expect(reloaded?.units?.some((unit) => unit.id === removable.id)).toBe(
+      true,
+    );
   });
 
   it("rejects saving a product with an unknown category", async () => {

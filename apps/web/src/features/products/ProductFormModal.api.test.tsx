@@ -3,6 +3,7 @@ import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Product } from "../../data/types";
 import {
   graphqlData,
   graphqlFailure,
@@ -446,5 +447,93 @@ describe("product partial save retry through the real adapter", () => {
             ),
         ),
     ).toBe(true);
+  });
+});
+
+describe("unit conflict error messages", () => {
+  it("surfaces the server conflict message from the real GraphQL path", async () => {
+    const existingProduct = {
+      id: productId,
+      sku: "SKU-BARU",
+      barcode: "8999000001",
+      name: "Beras Baru",
+      category: "Sembako",
+      brand: "",
+      unit: "Pcs",
+      cost: null,
+      price: 15000,
+      warehouseStock: 0,
+      storeStock: 0,
+      minStock: 20,
+      minStoreStock: 8,
+      color: "#0F766E",
+      units: [
+        {
+          id: unitId,
+          name: "Pcs",
+          conversionQty: 1,
+          sellingPrice: 15000,
+          barcode: "8999000001",
+          isBase: true,
+        },
+      ],
+      active: true,
+    } satisfies Product;
+    const { ProductFormModal } = await import("./ProductFormModal");
+    stub = stubFetch((request: StubRequest) => {
+      switch (operation(request)) {
+        case "WebCategories":
+          return graphqlData({
+            categories: [{ id: "cat-1", name: "Sembako" }],
+          });
+        case "WebProducts":
+          return graphqlData({
+            products: { pageInfo: emptyPage, items: [productNode] },
+          });
+        case "WebStockBalances":
+          return graphqlData({
+            stockBalances: { pageInfo: emptyPage, items: [] },
+          });
+        case "WebUpdateProduct":
+          return graphqlFailure(
+            "CONFLICT",
+            "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+          );
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const onClose = vi.fn();
+    dispose = render(
+      () => (
+        <ToastProvider>
+          <ProductFormModal
+            product={existingProduct}
+            categories={["Sembako"]}
+            canEdit
+            canViewCost
+            onClose={onClose}
+            onSaved={() => undefined}
+          />
+        </ToastProvider>
+      ),
+      root,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+      ),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Edit Produk");
   });
 });

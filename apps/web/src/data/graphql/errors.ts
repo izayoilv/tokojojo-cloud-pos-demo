@@ -66,15 +66,24 @@ export const REQUEST_REJECTED_MESSAGE = "Permintaan ditolak oleh server.";
 
 export class AppError extends Error {
   readonly name = "AppError";
+  readonly detail?: string;
 
   constructor(
     readonly code: AppErrorCode,
     message = APP_ERROR_MESSAGES[code],
     readonly status?: number,
+    detail?: string,
   ) {
     super(message);
+    this.detail = detail?.trim() || undefined;
     Object.setPrototypeOf(this, AppError.prototype);
   }
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof AppError && error.detail) return error.detail;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
 }
 
 export class RequestRejected extends Error {

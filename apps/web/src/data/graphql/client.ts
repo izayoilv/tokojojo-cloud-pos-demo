@@ -96,14 +96,16 @@ export function setSessionExpiredHandler(
   };
 }
 
-function mapErrorCode(code: unknown): AppError {
-  if (typeof code !== "string") return new AppError("UNKNOWN");
-
-  if (API_ERROR_CODE_SET.has(code)) {
-    return new AppError(code as AppErrorCode);
+function mapErrorCode(code: unknown, detail?: string): AppError {
+  if (typeof code !== "string") {
+    return new AppError("UNKNOWN", undefined, undefined, detail);
   }
 
-  return new AppError("UNKNOWN");
+  if (API_ERROR_CODE_SET.has(code)) {
+    return new AppError(code as AppErrorCode, undefined, undefined, detail);
+  }
+
+  return new AppError("UNKNOWN", undefined, undefined, detail);
 }
 
 type SendOptions = {
@@ -153,7 +155,7 @@ async function mapRequestError(
     }
 
     if (first) {
-      const mapped = mapErrorCode(first.extensions?.code);
+      const mapped = mapErrorCode(first.extensions?.code, first.message);
 
       if (
         kind === "mutation" &&
