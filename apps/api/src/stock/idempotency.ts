@@ -140,14 +140,34 @@ export async function runStockRequest(
   });
 }
 
+export const STOCK_REQUEST_PURGE_BATCH_SIZE = 5000;
+const LEDGER_PURGE_PAUSE_MS = 25;
+
 export async function purgeExpiredStockRequests(
   retentionDays = 90,
+  batchSize = STOCK_REQUEST_PURGE_BATCH_SIZE,
 ): Promise<number> {
   const days = Math.max(1, Math.trunc(retentionDays));
+  const limit = Math.max(1, Math.trunc(batchSize));
   const client = await getSqlClient();
-  const deleted = await client`
-    delete from stock_request_ledger
-    where created_at < now() - make_interval(days => ${days})
-    returning id`;
-  return deleted.length;
+  let total = 0;
+  while (true) {
+    const deleted = await client`
+      with expired as (
+        select id
+        from stock_request_ledger
+        where created_at < now() - make_interval(days => ${days})
+        order by created_at, id
+        limit ${limit}
+      )
+      delete from stock_request_ledger
+      where id in (select id from expired)
+      returning id`;
+    total += deleted.length;
+    if (deleted.length < limit) break;
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, LEDGER_PURGE_PAUSE_MS),
+    );
+  }
+  return total;
 }

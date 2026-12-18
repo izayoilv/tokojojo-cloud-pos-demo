@@ -9,7 +9,11 @@ import {
 } from "../src/auth/cleanup.ts";
 import type { DbClient } from "../src/db/query.ts";
 import type { RequestContext } from "../src/graphql/context.ts";
-import { runWriteRequest } from "../src/idempotency/write-requests.ts";
+import {
+  purgeExpiredWriteRequests,
+  runWriteRequest,
+} from "../src/idempotency/write-requests.ts";
+import { purgeExpiredStockRequests } from "../src/stock/idempotency.ts";
 import { testSql } from "./db.ts";
 
 const sharedSql = await import("../src/db/client.ts").then(
@@ -440,4 +444,129 @@ test("scheduled cleanup job stops on shutdown", async () => {
 
   assert.ok(stoppedAt >= 1);
   assert.equal(runs, stoppedAt);
+});
+
+test("ledger purges delete expired rows across bounded batches and keep fresh rows", async () => {
+  const suffix = randomUUID().replaceAll("-", "");
+  await testSql`
+    delete from stock_request_ledger
+    where created_at < now() - interval '90 days'`;
+  await testSql`
+    delete from write_request_ledger
+    where created_at < now() - interval '90 days'`;
+  const [user] = await testSql`
+    insert into users (name, username, password_hash, role)
+    values (
+      ${`Batch purge ${suffix}`}, ${`batch-purge-${suffix}`}, 'x', 'OWNER'
+    )
+    returning id`;
+  const oldStockIds = Array.from({ length: 5 }, () => randomUUID());
+  const freshStockId = randomUUID();
+  const oldWriteIds = Array.from({ length: 5 }, () => randomUUID());
+  const freshWriteId = randomUUID();
+  for (const clientRequestId of oldStockIds) {
+    await testSql`
+      insert into stock_request_ledger (
+        actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+      )
+      values (
+        ${user.id}, 'receiveStock', ${clientRequestId}, ${"a".repeat(64)},
+        now() - interval '91 days'
+      )`;
+  }
+  await testSql`
+    insert into stock_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint
+    )
+    values (
+      ${user.id}, 'receiveStock', ${freshStockId}, ${"b".repeat(64)}
+    )`;
+  for (const clientRequestId of oldWriteIds) {
+    await testSql`
+      insert into write_request_ledger (
+        actor_user_id, operation, client_request_id, payload_fingerprint, created_at
+      )
+      values (
+        ${user.id}, 'createCashFlow', ${clientRequestId}, ${"c".repeat(64)},
+        now() - interval '91 days'
+      )`;
+  }
+  await testSql`
+    insert into write_request_ledger (
+      actor_user_id, operation, client_request_id, payload_fingerprint
+    )
+    values (
+      ${user.id}, 'createCashFlow', ${freshWriteId}, ${"d".repeat(64)}
+    )`;
+
+  const stockSequence = `stock_purge_stmt_${suffix}`;
+  const writeSequence = `write_purge_stmt_${suffix}`;
+  const stockFunction = `stock_purge_fn_${suffix}`;
+  const writeFunction = `write_purge_fn_${suffix}`;
+  const stockTrigger = `stock_purge_trigger_${suffix}`;
+  const writeTrigger = `write_purge_trigger_${suffix}`;
+  await testSql.unsafe(`create sequence ${stockSequence}`);
+  await testSql.unsafe(`create sequence ${writeSequence}`);
+  await testSql.unsafe(
+    `create function ${stockFunction}() returns trigger language plpgsql as $$
+      begin perform nextval('${stockSequence}'); return null; end $$`,
+  );
+  await testSql.unsafe(
+    `create function ${writeFunction}() returns trigger language plpgsql as $$
+      begin perform nextval('${writeSequence}'); return null; end $$`,
+  );
+  await testSql.unsafe(
+    `create trigger ${stockTrigger} after delete on stock_request_ledger
+      for each statement execute function ${stockFunction}()`,
+  );
+  await testSql.unsafe(
+    `create trigger ${writeTrigger} after delete on write_request_ledger
+      for each statement execute function ${writeFunction}()`,
+  );
+  try {
+    await testSql.unsafe(`select setval('${stockSequence}', 1, false)`);
+    assert.equal(await purgeExpiredStockRequests(90, 2), 5);
+    const [stockStatements] = await testSql.unsafe(
+      `select last_value::int as value from ${stockSequence}`,
+    );
+    assert.equal(stockStatements.value, 3);
+    assert.equal(await purgeExpiredStockRequests(90, 2), 0);
+    const remainingStock = (await testSql`
+      select client_request_id from stock_request_ledger
+      where actor_user_id = ${user.id}`) as Array<{
+      client_request_id: string;
+    }>;
+    assert.deepEqual(
+      remainingStock.map((row) => row.client_request_id),
+      [freshStockId],
+    );
+
+    await testSql.unsafe(`select setval('${writeSequence}', 1, false)`);
+    assert.equal(await purgeExpiredWriteRequests(90, 2), 5);
+    const [writeStatements] = await testSql.unsafe(
+      `select last_value::int as value from ${writeSequence}`,
+    );
+    assert.equal(writeStatements.value, 3);
+    assert.equal(await purgeExpiredWriteRequests(90, 2), 0);
+    const remainingWrite = (await testSql`
+      select client_request_id from write_request_ledger
+      where actor_user_id = ${user.id}`) as Array<{
+      client_request_id: string;
+    }>;
+    assert.deepEqual(
+      remainingWrite.map((row) => row.client_request_id),
+      [freshWriteId],
+    );
+  } finally {
+    await testSql.unsafe(
+      `drop trigger if exists ${stockTrigger} on stock_request_ledger`,
+    );
+    await testSql.unsafe(
+      `drop trigger if exists ${writeTrigger} on write_request_ledger`,
+    );
+    await testSql.unsafe(`drop function if exists ${stockFunction}()`);
+    await testSql.unsafe(`drop function if exists ${writeFunction}()`);
+    await testSql.unsafe(`drop sequence if exists ${stockSequence}`);
+    await testSql.unsafe(`drop sequence if exists ${writeSequence}`);
+  }
 });
