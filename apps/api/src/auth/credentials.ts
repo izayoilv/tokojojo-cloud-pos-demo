@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 import type { RequestContext } from "../graphql/context.ts";
 import { apiError, validationFailed } from "../graphql/errors.ts";
 import {
@@ -17,6 +19,32 @@ import type { AuthServices } from "./services.ts";
 export const INVALID_CREDENTIALS_MESSAGE = "Username atau password salah.";
 
 const dummyHashes = new Map<number, Promise<string>>();
+const LOGIN_FAILURE_USERNAME_HASH_LENGTH = 16;
+
+/**
+ * Unknown-username audit metadata uses a truncated keyed HMAC so low-entropy
+ * usernames cannot be brute-forced from the ledger; without a configured key
+ * only the literal "unknown" marker is stored.
+ */
+export function loginFailureUsernameHash(
+  username: string,
+  key: string | null,
+): string {
+  if (!key) return "unknown";
+  const normalized = username.trim().toLocaleLowerCase("en-US");
+  return createHmac("sha256", key)
+    .update(normalized, "utf8")
+    .digest("hex")
+    .slice(0, LOGIN_FAILURE_USERNAME_HASH_LENGTH);
+}
+
+function loginFailureUsernameKey(context: RequestContext): string | null {
+  try {
+    return getPepper(context.auth.peppers, context.auth.peppers.currentVersion);
+  } catch {
+    return null;
+  }
+}
 
 export interface VerifiedCredentials {
   user: UserRow;
@@ -49,10 +77,19 @@ export async function writeLoginFailureAudit(
 ): Promise<void> {
   try {
     const sql = await getSqlClient();
+    const auditMetadata: Record<string, unknown> = { ...metadata, reason };
+    if (user) {
+      auditMetadata.userId = user.id;
+    } else {
+      auditMetadata.usernameHash = loginFailureUsernameHash(
+        username,
+        loginFailureUsernameKey(context),
+      );
+    }
     await insertAuditEvent(sql, {
       eventType: "AUTH_LOGIN_FAILED",
       actorUserId: user?.id ?? null,
-      metadata: { ...metadata, username, reason },
+      metadata: auditMetadata,
     });
   } catch (error) {
     // Do not leak credentials or database details; the auth response stands.

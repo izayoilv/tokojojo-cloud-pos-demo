@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import { GraphQLError } from "graphql";
 
 import { createApp, type CreateAppOptions } from "../src/app.ts";
+import { writeLoginFailureAudit } from "../src/auth/credentials.ts";
 import { authorizeOperation } from "../src/auth/operation-guard.ts";
 import {
   getPepper,
@@ -294,16 +295,75 @@ test("bad credentials stay generic and missing platform is rejected", async () =
       badPassword.body.errors?.[0]?.message,
     );
 
-    const failures = await testSql`
+    const [failure] = await testSql`
       select metadata
       from audit_events
-      where event_type = 'AUTH_LOGIN_FAILED'
-        and metadata->>'username' = ${user.username}`;
-    assert.ok(failures.length >= 1);
-    assert.equal(failures.at(-1)?.metadata.reason, "INVALID_CREDENTIALS");
+      where actor_user_id = ${user.id}
+        and event_type = 'AUTH_LOGIN_FAILED'
+      order by created_at desc
+      limit 1`;
+    assert.ok(failure);
+    const metadata = failure.metadata as Record<string, unknown>;
+    assert.equal(metadata.reason, "INVALID_CREDENTIALS");
+    assert.equal(metadata.userId, user.id);
+    assert.equal("username" in metadata, false);
+    assert.ok(!JSON.stringify(metadata).includes(user.username));
   } finally {
     await server.close();
   }
+});
+
+test("login failure audit hashes unknown usernames and correlates repeated attempts", async () => {
+  const server = await startServer();
+  const missing = `missing-${randomSuffix()}`;
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await login(server, missing, "wrong-password");
+      assert.equal(errorCode(response.body), "UNAUTHENTICATED");
+    }
+    const rows = await testSql`
+      select metadata
+      from audit_events
+      where event_type = 'AUTH_LOGIN_FAILED'
+        and metadata->>'reason' = 'UNKNOWN_USER'
+      order by created_at desc
+      limit 2`;
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      const metadata = row.metadata as Record<string, unknown>;
+      assert.equal("username" in metadata, false);
+      assert.equal("userId" in metadata, false);
+      assert.ok(!JSON.stringify(metadata).includes(missing));
+      assert.match(String(metadata.usernameHash), /^[0-9a-f]{16}$/);
+    }
+    assert.equal(
+      rows[0]?.metadata.usernameHash,
+      rows[1]?.metadata.usernameHash,
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("login failure audit uses an unknown marker when no HMAC key is available", async () => {
+  const username = `ghost-${randomSuffix()}`;
+  const context = {
+    auth: {
+      peppers: { currentVersion: 1, peppers: new Map() },
+    },
+  } as unknown as Parameters<typeof writeLoginFailureAudit>[0];
+  await writeLoginFailureAudit(context, null, username, "UNKNOWN_USER");
+  const [row] = await testSql`
+    select metadata
+    from audit_events
+    where event_type = 'AUTH_LOGIN_FAILED'
+    order by created_at desc
+    limit 1`;
+  assert.ok(row);
+  const metadata = row.metadata as Record<string, unknown>;
+  assert.equal(metadata.usernameHash, "unknown");
+  assert.equal("username" in metadata, false);
+  assert.ok(!JSON.stringify(metadata).includes(username));
 });
 
 test("disabled users get USER_DISABLED after a valid password", async () => {

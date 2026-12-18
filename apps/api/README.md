@@ -732,7 +732,13 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   `ROLE_CHANGED`.
 - `auditEvents` requires `audit:read` and supports event, actor, device, entity,
   and date filters plus pagination/sort. `metadata` is JSON text and never contains
-  password, token, nonce, or signature material.
+  password, token, nonce, or signature material. `AUTH_LOGIN_FAILED` metadata
+  never stores the raw username: failures for a found account store `userId`
+  alongside `reason` (and any platform/device fields), while unknown usernames
+  store a truncated 16-hex HMAC-SHA256 `usernameHash` keyed with the current
+  password pepper (normalized by trimming and lowercasing), or the literal
+  `"unknown"` marker when no key is available, so repeated attempts remain
+  correlatable without exposing the input.
 - Audit rows carry `retention_until = created_at + 180 days`. The server runs an
   audit retention job daily and exports `purgeExpiredAuditEvents()` for tests.
 - The auth cleanup job runs daily. It removes used/expired nonces (1h retention),
