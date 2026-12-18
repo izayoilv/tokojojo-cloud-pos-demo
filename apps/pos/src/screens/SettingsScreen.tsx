@@ -452,7 +452,7 @@ export function SettingsScreen() {
             description="Versi dan batasan build."
           >
             <div class="space-y-1 text-sm text-ink-secondary">
-              <p class="font-bold text-ink">TokoJoJo POS · v0.1.0</p>
+              <p class="font-bold text-ink">TokoJoJo POS · v0.1.0-beta.1</p>
               <p>Tauri 2.13 · SolidJS · Vite · Tailwind CSS</p>
               <p>
                 Design system Pandan/Kunyit · Plus Jakarta Sans + IBM Plex Mono.

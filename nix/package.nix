@@ -22,7 +22,7 @@
 
 let
   pname = "tokojojo-pos";
-  version = "0.1.0";
+  version = "0.1.0-beta.1";
 
   pnpmDeps = fetchPnpmDeps {
     inherit pname version pnpm;

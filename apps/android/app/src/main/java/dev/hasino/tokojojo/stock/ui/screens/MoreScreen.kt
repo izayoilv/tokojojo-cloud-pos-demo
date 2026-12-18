@@ -210,13 +210,13 @@ fun MoreScreen(
                 Text("Koneksi", color = colors.ink, fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text("Terakhir sinkron ${state.lastSync}.", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
                 ConnectionChip(connection = state.connection, onClick = onRefresh)
-                Text("Versi 0.1.0 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
+                Text("Versi 0.1.0-beta.1 · TokoJoJo Stock", color = colors.inkMuted, fontFamily = PlusJakarta, fontSize = 14.sp)
             }
         }
 
         SoftDangerButton(text = "Keluar", onClick = onLogout, icon = TokoIcons.Rounded.Logout)
         Text(
-            text = "TokoJoJo Stock · v0.1.0",
+            text = "TokoJoJo Stock · v0.1.0-beta.1",
             color = colors.inkMuted,
             fontFamily = PlusJakarta,
             fontSize = 14.sp,
