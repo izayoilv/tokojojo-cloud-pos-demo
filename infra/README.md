@@ -315,7 +315,7 @@ does not enter shell history. Use the same password for the keystore and key,
 or set them separately as prompted. On macOS use
 `base64 -i release.jks | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64 -R ...`.
 
-## 7. Daily backup and restore
+## 7. Daily backup, restore, and demo reset
 
 The backup script and unit files are already installed under `/opt/tokojojo/`
 from section 3. As the `deploy` user, install the units into the user systemd
@@ -338,6 +338,17 @@ The timer runs daily at `02:30` UTC with `Persistent=true`. To run it manually:
 prints secrets. For a cron alternative, run
 `/opt/tokojojo/backup-postgres.sh` as `deploy` at `30 2 * * *`.
 
+Take a backup before resetting the demo or before the demo starts, and copy
+the latest dump off-host:
+
+```bash
+cd /opt/tokojojo
+systemctl --user start tokojojo-backup.service
+# Or run the script directly:
+/opt/tokojojo/backup-postgres.sh
+ls -lh /var/backups/tokojojo/
+```
+
 Restore procedure (stop API first so no writes occur during restore):
 
 ```bash
@@ -352,6 +363,68 @@ podman-compose --env-file .env -f compose.yaml up -d api
 For stronger durability, snapshot the EBS volume and copy dumps off-host (S3
 or another server) — off-host backup is a follow-up production need, not built
 in here.
+
+### Reset data demo
+
+Reset is destructive and only for the disposable demo database. It stops the
+API, drops the whole database (sales, returns, devices, sessions, custom users,
+products, categories, customers, and ledger rows), recreates it empty, runs
+migrations, and seeds fresh demo data. Back up first if any existing data must
+be kept.
+
+```bash
+cd /opt/tokojojo
+podman-compose --env-file .env -f compose.yaml stop api
+podman-compose --env-file .env -f compose.yaml exec -T postgres \
+  psql -U tokojojo -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS tokojojo WITH (FORCE);' \
+  -c 'CREATE DATABASE tokojojo OWNER tokojojo;'
+podman-compose --env-file .env -f compose.yaml run --rm api \
+  ./node_modules/.bin/drizzle-kit migrate
+podman-compose --env-file .env -f compose.yaml run --rm -e SEED_ALLOW=1 api \
+  node --import tsx src/db/seed.ts
+podman-compose --env-file .env -f compose.yaml up -d
+```
+
+Verify the reset with the freshly seeded `owner` / `tokojojo_dev` account,
+product count `6`, and non-zero stock value:
+
+```bash
+BASE_URL=https://tokojojo-demo.hasino.dev
+rm -f /tmp/tokojojo-reset.cookies
+curl -fsS -c /tmp/tokojojo-reset.cookies \
+  -H 'Content-Type: application/json' \
+  -H 'X-Client-Platform: WEB' \
+  --data '{"query":"mutation { login(input: { username: \"owner\", password: \"tokojojo_dev\" }) { user { username role } } }"}' \
+  "$BASE_URL/graphql"
+CSRF="$(awk '$6 == "__Host-tokojojo_csrf" { print $7 }' /tmp/tokojojo-reset.cookies)"
+curl -fsS -b /tmp/tokojojo-reset.cookies \
+  -H 'Content-Type: application/json' \
+  -H "X-CSRF-Token: $CSRF" \
+  --data '{"query":"{ products(page: { page: 1, pageSize: 100 }) { pageInfo { total } } stockSummary { totalValue } }"}' \
+  "$BASE_URL/graphql"
+curl -fsS -b /tmp/tokojojo-reset.cookies \
+  -H 'Content-Type: application/json' \
+  -H "X-CSRF-Token: $CSRF" \
+  --data '{"query":"mutation { logout }"}' "$BASE_URL/graphql" >/dev/null
+rm -f /tmp/tokojojo-reset.cookies
+```
+
+Expected result: login returns `owner` / `OWNER`, `products.pageInfo.total` is
+`6`, and `stockSummary.totalValue` is `12612800` (non-zero; fresh seed has
+opening stock valued at each product's `avg_cost`). Rotate the seeded accounts
+again before sharing the URL (section 5). A fresh seed has no sales, so Dashboard
+and sales-report HPP/margin remain zero until a sale exists.
+
+Rerunning the seed command is **not** a reset. The seed only upserts fixed seed
+rows and leaves existing transactions, devices, customers, and extra
+products/categories intact. It also overwrites the seeded `owner`, `admin`,
+`kasir`, and `gudang` password hashes back to `tokojojo_dev` and reactivates
+them, so do not run it in the middle of a demo. Seed product `avg_cost` values
+are written on insert; `ON CONFLICT (id) DO UPDATE` intentionally does not
+update `avg_cost`, so a database seeded before these cost values existed keeps
+its old values until it is reset or a purchase updates the product average
+cost.
 
 ## 8. Updates and rollback
 

@@ -104,12 +104,16 @@ type SeedUnit = {
   barcode: string;
 };
 
+// Base-unit costs are representative (~79-81% of base-unit selling price,
+// leaving ~19-21% gross margin) so demo stock value, COGS, and margin are
+// realistic on a freshly seeded database.
 type SeedProduct = {
   id: string;
   sku: string;
   name: string;
   categoryId: string;
   baseUnit: string;
+  avgCost: number;
   units: SeedUnit[];
   thresholds: { WAREHOUSE: number; STORE: number };
   opening: { WAREHOUSE: number; STORE: number };
@@ -131,6 +135,7 @@ const seedProducts: SeedProduct[] = [
     name: "Beras Premium 5 kg",
     categoryId: SEED_CATEGORY_IDS[0],
     baseUnit: "pcs",
+    avgCost: 55_000,
     units: [
       {
         id: fixedUuid(401),
@@ -156,6 +161,7 @@ const seedProducts: SeedProduct[] = [
     name: "Minyak Goreng 1 L",
     categoryId: SEED_CATEGORY_IDS[0],
     baseUnit: "pcs",
+    avgCost: 15_000,
     units: [
       {
         id: fixedUuid(403),
@@ -174,6 +180,7 @@ const seedProducts: SeedProduct[] = [
     name: "Gula Pasir 1 kg",
     categoryId: SEED_CATEGORY_IDS[0],
     baseUnit: "pcs",
+    avgCost: 13_000,
     units: [
       {
         id: fixedUuid(404),
@@ -192,6 +199,7 @@ const seedProducts: SeedProduct[] = [
     name: "Kopi Bubuk Sachet",
     categoryId: SEED_CATEGORY_IDS[1],
     baseUnit: "pcs",
+    avgCost: 2_000,
     units: [
       {
         id: fixedUuid(405),
@@ -210,6 +218,7 @@ const seedProducts: SeedProduct[] = [
     name: "Air Mineral 600 ml",
     categoryId: SEED_CATEGORY_IDS[1],
     baseUnit: "pcs",
+    avgCost: 3_200,
     units: [
       {
         id: fixedUuid(406),
@@ -235,6 +244,7 @@ const seedProducts: SeedProduct[] = [
     name: "Sabun Mandi Batang",
     categoryId: SEED_CATEGORY_IDS[2],
     baseUnit: "pcs",
+    avgCost: 3_600,
     units: [
       {
         id: fixedUuid(408),
@@ -341,7 +351,7 @@ export async function seedDatabase(client: postgres.Sql = sql): Promise<void> {
         )
         values (
           ${product.id}, ${product.sku}, ${product.name},
-          ${product.categoryId}, ${product.baseUnit}, 0, true
+          ${product.categoryId}, ${product.baseUnit}, ${product.avgCost}, true
         )
         on conflict (id) do update set
           sku = excluded.sku,

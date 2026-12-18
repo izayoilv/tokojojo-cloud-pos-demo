@@ -178,13 +178,20 @@ The seed creates one store's development data:
 
 - four staff accounts: `owner`, `admin`, `kasir`, `gudang`
 - the development password `tokojojo_dev`, hashed with Argon2id
-- three categories, six products with units and per-location thresholds
+- three categories, six products with units, per-location thresholds, and
+  representative base-unit `avg_cost` values (about 79-81% of each base-unit
+  selling price, for non-zero stock value and ~19-21% sales margin)
 - three suppliers
 - opening stock at `WAREHOUSE` and `STORE` via `ADJUSTMENT` movements
 
 It uses fixed UUIDs and upserts, so running it twice does not duplicate rows.
 Seeding is refused when `APP_ENV=production` (with `NODE_ENV` as a fallback)
-unless `SEED_ALLOW=1` is set.
+unless `SEED_ALLOW=1` is set. The product upsert does not update `avg_cost` on
+existing rows, so a database seeded before the cost values were added keeps
+its existing costs until it is reset or a purchase updates the average cost.
+Rerunning the seed is not a reset: it leaves transactions and non-seed rows
+intact and resets the four seeded users' passwords back to the default seed
+password; do not run it in the middle of a demo.
 
 ### Fresh database
 

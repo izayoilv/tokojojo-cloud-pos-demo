@@ -126,6 +126,37 @@ test("seed is idempotent and creates the development store data", async () => {
   }
 });
 
+test("seed assigns representative base-unit costs with demo margin", async () => {
+  await seedDatabase(testSql);
+
+  const rows = await testSql`
+    select p.sku, p.avg_cost, u.selling_price
+    from products p
+    join product_units u on u.product_id = p.id and u.conversion_qty = 1
+    where p.id = any(${SEED_PRODUCT_IDS}::uuid[])
+    order by p.sku`;
+  const expectedCosts: Record<string, number> = {
+    "AM-600": 3_200,
+    "BR-5KG": 55_000,
+    "GP-1KG": 13_000,
+    "KP-SACHET": 2_000,
+    "MG-1L": 15_000,
+    "SM-BATANG": 3_600,
+  };
+  assert.equal(rows.length, SEED_PRODUCT_IDS.length);
+  for (const row of rows) {
+    const sku = String(row.sku);
+    const cost = Number(row.avg_cost);
+    const price = Number(row.selling_price);
+    assert.equal(cost, expectedCosts[sku], `${sku} avg_cost`);
+    const margin = (price - cost) / price;
+    assert.ok(
+      margin >= 0.15 && margin <= 0.3,
+      `${sku} margin ${margin} should be between 15% and 30%`,
+    );
+  }
+});
+
 test("seed hashes the four staff passwords with Argon2id and the current pepper", async () => {
   await seedDatabase(testSql);
 
