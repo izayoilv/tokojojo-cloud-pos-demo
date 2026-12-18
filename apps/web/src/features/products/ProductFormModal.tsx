@@ -187,6 +187,68 @@ export function ProductFormModal(props: {
           : unit,
       ),
     );
+    setErrors((current) => ({ ...current, units: "" }));
+  };
+
+  const buildAddedUnit = (current: ProductUnit[]): ProductUnit => {
+    const hasBase = current.some((unit) => isBaseUnit(unit));
+    const usedNames = new Set(
+      current.map((unit) => unit.name.trim().toLowerCase()),
+    );
+    let nameIndex = current.length + 1;
+    let name = `Satuan ${nameIndex}`;
+    while (usedNames.has(name.toLowerCase())) {
+      nameIndex += 1;
+      name = `Satuan ${nameIndex}`;
+    }
+    const usedConversions = new Set(current.map((unit) => unit.conversionQty));
+    let conversionQty = hasBase ? 2 : 1;
+    while (hasBase && usedConversions.has(conversionQty)) {
+      conversionQty += 1;
+    }
+    return {
+      id: `PU-NEW-${Date.now()}-${unitSequence++}`,
+      name,
+      conversionQty,
+      sellingPrice: decimalToNumber(form().price, 2) * conversionQty,
+      barcode: "",
+      isBase: !hasBase,
+    };
+  };
+
+  const addUnit = () => {
+    if (unitEditorLocked() || !props.canEdit) return;
+    setProductUnits((current) => [...current, buildAddedUnit(current)]);
+    setErrors((current) => ({ ...current, units: "" }));
+  };
+
+  const removeUnit = (index: number) => {
+    if (unitEditorLocked() || !props.canEdit) return;
+    const current = productUnits();
+    const unit = current[index];
+    if (!unit) return;
+    if (current.length <= 1) {
+      setErrors((previous) => ({
+        ...previous,
+        units: "Minimal harus ada satu satuan.",
+      }));
+      return;
+    }
+    if (
+      isBaseUnit(unit) &&
+      !current.some(
+        (other, otherIndex) => otherIndex !== index && isBaseUnit(other),
+      )
+    ) {
+      setErrors((previous) => ({
+        ...previous,
+        units:
+          "Satuan dasar tidak dapat dihapus tanpa pengganti. Ubah konversi satuan lain menjadi 1 terlebih dahulu.",
+      }));
+      return;
+    }
+    setProductUnits(current.filter((_, unitIndex) => unitIndex !== index));
+    setErrors((previous) => ({ ...previous, units: "" }));
   };
 
   const save = async () => {
@@ -449,27 +511,13 @@ export function ProductFormModal(props: {
             <div>
               <h3 class="text-sm font-bold text-ink">Satuan</h3>
               <p class="text-xs text-ink-muted">
-                Satuan dasar konversi 1. Barcode unik per satuan.
+                Satuan dasar (konversi 1) memakai Harga jual dasar dan Barcode
+                utama di atas. Satuan tambahan memakai harga dan barcode
+                sendiri.
               </p>
             </div>
             <Show when={!readOnly}>
-              <Button
-                size="sm"
-                disabled={unitEditorLocked()}
-                onClick={() =>
-                  setProductUnits((current) => [
-                    ...current,
-                    {
-                      id: `PU-NEW-${Date.now()}-${unitSequence++}`,
-                      name: "Pcs",
-                      conversionQty: 1,
-                      sellingPrice: decimalToNumber(form().price, 2),
-                      barcode: "",
-                      isBase: true,
-                    },
-                  ])
-                }
-              >
+              <Button size="sm" disabled={unitEditorLocked()} onClick={addUnit}>
                 <Plus size={14} /> Tambah satuan
               </Button>
             </Show>
@@ -492,6 +540,13 @@ export function ProductFormModal(props: {
             </div>
           </Show>
           <div class="space-y-2 p-3">
+            <div class="hidden gap-2 px-2 text-xs font-semibold text-ink-secondary sm:grid sm:grid-cols-[1.2fr_80px_110px_1.3fr_44px]">
+              <span>Nama satuan</span>
+              <span>Konversi</span>
+              <span>Harga jual</span>
+              <span>Barcode</span>
+              <span />
+            </div>
             <For each={productUnits()}>
               {(unit, index) => (
                 <div class="grid grid-cols-1 gap-2 rounded-[6px] bg-subtle p-2 sm:grid-cols-[1.2fr_80px_110px_1.3fr_44px] sm:items-center">
@@ -552,11 +607,7 @@ export function ProductFormModal(props: {
                       variant="ghost"
                       aria-label="Hapus satuan"
                       disabled={unitEditorLocked()}
-                      onClick={() =>
-                        setProductUnits((current) =>
-                          current.filter((_, i) => i !== index()),
-                        )
-                      }
+                      onClick={() => removeUnit(index())}
                     >
                       <Trash2 size={15} />
                     </Button>

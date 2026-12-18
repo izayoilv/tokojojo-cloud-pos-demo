@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { ToastProvider } from "@tokojojo/ui";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../data/graphql/errors";
 import { PartialSaveError } from "../../data/mutations";
-import type { Product } from "../../data/types";
+import type { Product, ProductUnit } from "../../data/types";
 
 const mocks = vi.hoisted(() => ({
   listProducts: vi.fn(async (): Promise<Product[]> => []),
@@ -347,5 +347,237 @@ describe("editing an existing product", () => {
       'input[aria-label="Nama satuan"]',
     );
     expect(unitName?.disabled).toBe(false);
+  });
+});
+
+describe("unit editor defaults and guards", () => {
+  beforeEach(() => {
+    mocks.listProducts.mockReset();
+    mocks.saveProduct.mockReset();
+  });
+
+  const baseUnit: ProductUnit = {
+    id: "unit-base",
+    name: "Pcs",
+    conversionQty: 1,
+    sellingPrice: 15000,
+    barcode: "8999000001",
+    isBase: true,
+  };
+  const extraUnit: ProductUnit = {
+    id: "unit-dus",
+    name: "Dus",
+    conversionQty: 12,
+    sellingPrice: 180000,
+    barcode: "8999000002",
+    isBase: false,
+  };
+
+  const productWith = (units: ProductUnit[] = [baseUnit]): Product => ({
+    id: "prd-edit",
+    sku: "SKU-LAMA",
+    barcode: "8999000001",
+    name: "Beras Lama",
+    category: "Sembako",
+    brand: "",
+    unit: "Pcs",
+    cost: null,
+    price: 15000,
+    warehouseStock: 0,
+    storeStock: 0,
+    minStock: 20,
+    minStoreStock: 8,
+    color: "#0F766E",
+    units,
+    active: true,
+  });
+
+  const renderModal = (product: Product) => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(
+      () => (
+        <ToastProvider>
+          <ProductFormModal
+            product={product}
+            categories={["Sembako"]}
+            canEdit
+            canViewCost
+            onClose={() => undefined}
+            onSaved={() => undefined}
+          />
+        </ToastProvider>
+      ),
+      root,
+    );
+  };
+
+  it("adds a non-base unit with unique defaults, visible labels, and guidance", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith();
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockImplementation(async (product: Product) => product);
+    renderModal(existing);
+    await wait(20);
+
+    expect(document.body.textContent).toContain(
+      "memakai Harga jual dasar dan Barcode utama",
+    );
+    for (const label of ["Nama satuan", "Konversi", "Harga jual", "Barcode"]) {
+      expect(document.body.textContent).toContain(label);
+    }
+
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tambah satuan",
+      )!,
+    );
+    await wait(20);
+
+    const names = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Nama satuan"]',
+    );
+    const conversions = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Konversi"]',
+    );
+    const prices = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Harga jual satuan"]',
+    );
+    const barcodes = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Barcode satuan"]',
+    );
+    expect(names).toHaveLength(2);
+    expect(names[0]!.value).toBe("Pcs");
+    expect(names[1]!.value).not.toBe("Pcs");
+    expect(conversions[0]!.value).toBe("1");
+    expect(conversions[1]!.value).toBe("2");
+    expect(prices[0]!.disabled).toBe(true);
+    expect(prices[0]!.value).toBe("15000");
+    expect(prices[1]!.disabled).toBe(false);
+    expect(prices[1]!.value).toBe("30000");
+    expect(barcodes[0]!.disabled).toBe(true);
+    expect(barcodes[0]!.value).toBe("8999000001");
+    expect(barcodes[1]!.disabled).toBe(false);
+    expect(barcodes[1]!.value).toBe("");
+
+    names[1]!.value = "Dus";
+    names[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    const updatedBarcodes = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Barcode satuan"]',
+    );
+    updatedBarcodes[1]!.value = "8999000002";
+    updatedBarcodes[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await wait(60);
+
+    expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
+    const saved = mocks.saveProduct.mock.calls[0]?.[0] as Product;
+    expect(saved.units).toHaveLength(2);
+    expect(saved.units?.[0]?.isBase).toBe(true);
+    expect(saved.units?.[1]).toMatchObject({
+      name: "Dus",
+      conversionQty: 2,
+      sellingPrice: 30000,
+      barcode: "8999000002",
+      isBase: false,
+    });
+  });
+
+  it("blocks deleting the only base unit until another unit becomes conversion 1", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith([baseUnit, extraUnit]);
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockImplementation(async (product: Product) => product);
+    renderModal(existing);
+    await wait(20);
+
+    const deleteUnit = (index: number) => {
+      const buttons = document.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Hapus satuan"]',
+      );
+      click(buttons[index]!);
+    };
+
+    deleteUnit(0);
+    await wait(20);
+    expect(
+      document.querySelectorAll('input[aria-label="Nama satuan"]'),
+    ).toHaveLength(2);
+    expect(document.body.textContent).toContain(
+      "Satuan dasar tidak dapat dihapus tanpa pengganti",
+    );
+
+    const conversions = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Konversi"]',
+    );
+    conversions[1]!.value = "1";
+    conversions[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(20);
+    deleteUnit(0);
+    await wait(20);
+
+    const remaining = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Nama satuan"]',
+    );
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.value).toBe("Dus");
+    expect(document.body.textContent).not.toContain(
+      "Satuan dasar tidak dapat dihapus",
+    );
+  });
+
+  it("omits a deleted non-base unit from the saved payload", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith([baseUnit, extraUnit]);
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockImplementation(async (product: Product) => product);
+    renderModal(existing);
+    await wait(20);
+
+    click(
+      document.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Hapus satuan"]',
+      )[1]!,
+    );
+    await wait(20);
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await wait(60);
+
+    expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
+    const saved = mocks.saveProduct.mock.calls[0]?.[0] as Product;
+    expect(saved.units?.map((entry) => entry.id)).toEqual(["unit-base"]);
+  });
+
+  it("keeps an API unit conflict message visible without closing", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith();
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockRejectedValueOnce(
+      new Error("Unit produk sudah dipakai transaksi dan tidak dapat dihapus."),
+    );
+    renderModal(existing);
+    await wait(20);
+
+    click(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Simpan perubahan",
+      )!,
+    );
+    await wait(60);
+
+    expect(mocks.saveProduct).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain(
+      "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+    );
+    expect(document.body.textContent).toContain("Edit Produk");
   });
 });

@@ -655,6 +655,16 @@ treated as a new request. Clients must generate one ID per logical command and
 persist it with the draft until the outcome is known; the ledger row is written
 inside the domain transaction, so a failed write leaves no key behind.
 
+### Product unit updates
+
+`updateProduct` treats a supplied `units` list as the complete replacement set.
+Every supplied `productUnitId` must exist on that product; invalid or foreign IDs
+return `NOT_FOUND`. Units omitted from the list are deleted when unreferenced. If
+an omitted unit is referenced by `purchase_items`, `sale_items`, or
+`stock_transfer_items`, the update returns `CONFLICT` and the transaction rolls
+back all product, unit, and threshold changes. The list must contain exactly one
+base unit with `conversionQty = 1`, and duplicate unit IDs are rejected.
+
 ### Purchase and receive unit cost
 
 Purchase and receive lines (`CreatePurchaseInput`/`PurchaseItemInput` and

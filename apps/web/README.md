@@ -142,6 +142,16 @@ VITE_DATA_SOURCE=mock pnpm --filter @tokojojo/web dev
 The mock remains until #42 is resolved. Removing it is a separate decision and
 is not part of this slice.
 
+## Product unit editing
+
+Product forms edit units as a complete list. The base unit (`conversionQty = 1`)
+mirrors the top-level base price and barcode, while added units are non-base by
+default with an editable conversion, price, and barcode. Deleting a unit omits
+it from the saved payload; the API removes unreferenced omissions and returns a
+conflict that the form surfaces when a unit is already referenced by transactions.
+The form blocks deleting the only base unit until another unit is explicitly set
+to conversion 1.
+
 ## Store settings
 
 The Settings Stok tab edits `lowStockGuidance`, the optional guidance text

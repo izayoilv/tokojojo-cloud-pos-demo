@@ -546,6 +546,191 @@ test("catalog CRUD enforces the base-unit rule and allow-listed sorting", async 
   }
 });
 
+test("updateProduct replaces the complete unit set and protects referenced units", async () => {
+  const user = await createUser("OWNER");
+  const server = await startServer();
+
+  try {
+    const auth = await webLogin(server, user);
+    const product = await createProduct(auth, server);
+    const pcs = unit(product, "pcs");
+    const dus = unit(product, "dus");
+    const update = (
+      id: string,
+      units: Array<Record<string, unknown>>,
+      extra: Record<string, unknown> = {},
+    ) =>
+      graphql(
+        server,
+        `
+          mutation ($id: ID!, $input: UpdateProductInput!) {
+            updateProduct(id: $id, input: $input) {
+              id
+              name
+              units {
+                id
+                unitName
+                conversionQty
+              }
+            }
+          }
+        `,
+        {
+          variables: { id, input: { units, ...extra } },
+          headers: auth.headers,
+        },
+      );
+
+    const missingBase = await update(product.id, [
+      {
+        productUnitId: pcs.id,
+        unitName: "pcs",
+        conversionQty: "12",
+        sellingPrice: "1200",
+      },
+      {
+        productUnitId: dus.id,
+        unitName: "dus",
+        conversionQty: "6",
+        sellingPrice: "2400",
+      },
+    ]);
+    assert.equal(errorCode(missingBase.body), "VALIDATION_FAILED");
+
+    const twoBases = await update(product.id, [
+      {
+        productUnitId: pcs.id,
+        unitName: "pcs",
+        conversionQty: "1",
+        sellingPrice: "1200",
+      },
+      {
+        productUnitId: dus.id,
+        unitName: "dus",
+        conversionQty: "1",
+        sellingPrice: "1200",
+      },
+    ]);
+    assert.equal(errorCode(twoBases.body), "VALIDATION_FAILED");
+
+    const other = await createProduct(auth, server);
+    const foreign = await update(product.id, [
+      {
+        productUnitId: unit(other, "pcs").id,
+        unitName: "pcs",
+        conversionQty: "1",
+        sellingPrice: "1000",
+      },
+    ]);
+    assert.equal(errorCode(foreign.body), "NOT_FOUND");
+    const invalid = await update(product.id, [
+      {
+        productUnitId: "not-a-uuid",
+        unitName: "pcs",
+        conversionQty: "1",
+        sellingPrice: "1000",
+      },
+    ]);
+    assert.equal(errorCode(invalid.body), "NOT_FOUND");
+
+    const removed = await update(product.id, [
+      {
+        productUnitId: pcs.id,
+        unitName: "pcs",
+        conversionQty: "1",
+        sellingPrice: "1200",
+      },
+    ]);
+    assert.equal(removed.body.errors, undefined, JSON.stringify(removed.body));
+    const removedProduct = removed.body.data?.updateProduct as {
+      units: Array<{ id: string; unitName: string }>;
+    };
+    assert.deepEqual(
+      removedProduct.units.map((entry) => entry.unitName),
+      ["pcs"],
+    );
+    assert.equal(removedProduct.units[0]?.id, pcs.id);
+
+    const protectedProduct = await createProduct(auth, server);
+    const protectedPcs = unit(protectedProduct, "pcs");
+    const protectedDus = unit(protectedProduct, "dus");
+    const supplier = await createSupplier(auth, server);
+    const purchase = await graphql(
+      server,
+      `
+        mutation ($input: CreatePurchaseInput!) {
+          createPurchase(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        variables: {
+          input: {
+            supplierId: supplier.id,
+            supplierInvoiceNo: `INV-${randomSuffix()}`,
+            dueDate: "2026-12-31",
+            items: [
+              {
+                productId: protectedProduct.id,
+                productUnitId: protectedDus.id,
+                qty: "1",
+                unitCost: "12000",
+              },
+            ],
+          },
+        },
+        headers: auth.headers,
+      },
+    );
+    assert.equal(
+      purchase.body.errors,
+      undefined,
+      JSON.stringify(purchase.body),
+    );
+
+    const blocked = await update(
+      protectedProduct.id,
+      [
+        {
+          productUnitId: protectedPcs.id,
+          unitName: "pcs",
+          conversionQty: "1",
+          sellingPrice: "1200",
+        },
+      ],
+      { name: "Name must roll back" },
+    );
+    assert.equal(errorCode(blocked.body), "CONFLICT");
+    assert.match(blocked.body.errors?.[0]?.message ?? "", /dipakai transaksi/);
+
+    const after = await graphql(
+      server,
+      `
+        query ($id: ID!) {
+          product(id: $id) {
+            name
+            units {
+              id
+            }
+          }
+        }
+      `,
+      { variables: { id: protectedProduct.id }, headers: auth.headers },
+    );
+    assert.equal(after.body.errors, undefined, JSON.stringify(after.body));
+    const view = after.body.data?.product as {
+      name: string;
+      units: Array<{ id: string }>;
+    };
+    assert.equal(view.name, protectedProduct.name);
+    assert.equal(view.units.length, 2);
+    assert.ok(view.units.some((entry) => entry.id === protectedDus.id));
+  } finally {
+    await server.close();
+  }
+});
+
 test("receive creates qty_base, purchase, movements, and negative stock flags", async () => {
   const user = await createUser("OWNER");
   const server = await startServer();

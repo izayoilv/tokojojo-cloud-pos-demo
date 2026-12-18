@@ -56,6 +56,24 @@ describe("mock dashboard stock balances", () => {
     );
   });
 
+  it("removes omitted units when updating a product", async () => {
+    const repo = await freshMockRepository();
+    const target = (await repo.listProducts()).find(
+      (product) => (product.units?.length ?? 0) > 1,
+    );
+    expect(target).toBeDefined();
+    const base = target!.units!.find((unit) => unit.conversionQty === 1)!;
+
+    const saved = await repo.saveProduct({ ...target!, units: [base] });
+
+    expect(saved.units).toHaveLength(1);
+    expect(saved.units?.[0]?.id).toBe(base.id);
+    const reloaded = (await repo.listProducts()).find(
+      (product) => product.id === target!.id,
+    );
+    expect(reloaded?.units).toHaveLength(1);
+  });
+
   it("rejects saving a product with an unknown category", async () => {
     const repo = await freshMockRepository();
     const [first] = await repo.listProducts();

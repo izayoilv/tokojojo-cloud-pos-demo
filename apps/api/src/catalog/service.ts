@@ -354,6 +354,9 @@ export async function loadProductsByIds(
   return result;
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function assertNonBlank(value: string, label: string): string {
   const trimmed = value.trim();
   if (!trimmed) throw validationFailed(`${label} wajib diisi.`);
@@ -538,30 +541,17 @@ export async function updateProduct(
   }
 
   if (input.units) {
+    if (input.units.length === 0) throw validationFailed("Unit wajib diisi.");
     assertUnitInputs(input.units);
-    const currentUnits = (await client`
-      select id, conversion_qty from product_units where product_id = ${id}`) as Array<{
-      id: string;
-      conversion_qty: string;
-    }>;
-    const conversions = new Map<string, number>(
-      currentUnits.map((unit) => [unit.id, Number(unit.conversion_qty)]),
-    );
-    const added: number[] = [];
-    for (const unit of input.units) {
-      if (unit.productUnitId) {
-        conversions.set(unit.productUnitId, Number(unit.conversionQty));
-      } else {
-        added.push(Number(unit.conversionQty));
-      }
+    assertBaseUnitCount(input.units);
+    const suppliedIds = input.units
+      .map((unit) => unit.productUnitId)
+      .filter((unitId): unitId is string => Boolean(unitId));
+    if (new Set(suppliedIds).size !== suppliedIds.length) {
+      throw validationFailed("Unit produk tidak boleh duplikat.");
     }
-    const baseCount = [...conversions.values(), ...added].filter(
-      (conversion) => Math.abs(conversion - 1) < 0.0005,
-    ).length;
-    if (baseCount !== 1) {
-      throw validationFailed(
-        "Produk harus memiliki tepat satu unit dasar dengan conversionQty = 1.",
-      );
+    if (suppliedIds.some((unitId) => !UUID_PATTERN.test(unitId))) {
+      throw notFound("Unit produk tidak ditemukan.");
     }
   }
   assertThresholds(input.thresholds);
@@ -578,6 +568,51 @@ export async function updateProduct(
         where id = ${id}`;
 
       if (input.units) {
+        const currentUnits = (await transaction`
+          select id from product_units
+          where product_id = ${id}
+          for update`) as Array<{ id: string }>;
+        const currentIds = new Set(currentUnits.map((unit) => unit.id));
+        for (const unit of input.units) {
+          if (unit.productUnitId && !currentIds.has(unit.productUnitId)) {
+            throw notFound("Unit produk tidak ditemukan.");
+          }
+        }
+        const suppliedIds = new Set(
+          input.units
+            .map((unit) => unit.productUnitId)
+            .filter((unitId): unitId is string => Boolean(unitId)),
+        );
+        const omittedIds = currentUnits
+          .map((unit) => unit.id)
+          .filter((unitId) => !suppliedIds.has(unitId));
+        for (const unitId of omittedIds) {
+          const [usage] = await transaction`
+            select (
+              exists(
+                select 1 from purchase_items
+                where product_id = ${id} and product_unit_id = ${unitId}
+              )
+              or exists(
+                select 1 from sale_items
+                where product_id = ${id} and product_unit_id = ${unitId}
+              )
+              or exists(
+                select 1 from stock_transfer_items
+                where product_id = ${id} and product_unit_id = ${unitId}
+              )
+            ) as used`;
+          if (usage?.used) {
+            throw conflict(
+              "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
+            );
+          }
+        }
+        for (const unitId of omittedIds) {
+          await transaction`
+            delete from product_units
+            where id = ${unitId} and product_id = ${id}`;
+        }
         for (const unit of input.units) {
           if (unit.productUnitId) {
             const updated = await transaction`
