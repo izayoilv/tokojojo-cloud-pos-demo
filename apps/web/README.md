@@ -428,13 +428,19 @@ derives a display value. They are never invented as zero or sent as fake input:
 
 - supplier code, contact person, and payment terms (not exposed by the Supplier
   API or UI; the old blank columns were removed)
-- user email and phone
-- product brand and color
+- user email and phone (fields are hidden in API mode; mock-only)
+- product brand and color (brand field is hidden in API mode; color is mock-only)
 - receivable due date
 - session current flag and device name
-- store receipt size and low-stock percent
+- store receipt size and the removed non-persisted low-stock percent placeholder
 - human movement document numbers (movements show a neutral reference)
 - `SaleItem` unit cost
+
+## Report grouping
+
+Sales reports group by `DAY`, `PRODUCT`, or `CASHIER` only. Report titles,
+descriptions, and columns match those groupings; category and payment-method
+grouping are deferred rather than implied by the UI labels.
 
 ## Money and quantities
 

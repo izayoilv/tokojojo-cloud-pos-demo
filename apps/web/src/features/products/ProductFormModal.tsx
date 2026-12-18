@@ -6,7 +6,6 @@ import {
   Modal,
   Select,
   Switch,
-  Textarea,
   useToast,
 } from "@tokojojo/ui";
 import { Plus, Trash2 } from "lucide-solid";
@@ -453,30 +452,21 @@ export function ProductFormModal(props: {
               onInput={(event) => update("barcode", event.currentTarget.value)}
             />
           </Field>
-          <Field
-            label="Merek"
-            hint={
-              mockMode ? undefined : "Merek tidak disimpan oleh server API."
-            }
-          >
-            <Input
-              value={form().brand}
-              disabled={readOnly || !mockMode}
-              onInput={(event) => update("brand", event.currentTarget.value)}
-            />
-          </Field>
-          <Show when={props.canViewCost}>
-            <Field
-              label="HPP dasar"
-              error={errors().cost}
-              hint={
-                mockMode ? undefined : "HPP dihitung server dari pembelian."
-              }
-            >
+          <Show when={mockMode}>
+            <Field label="Merek">
+              <Input
+                value={form().brand}
+                disabled={readOnly}
+                onInput={(event) => update("brand", event.currentTarget.value)}
+              />
+            </Field>
+          </Show>
+          <Show when={props.canViewCost && mockMode}>
+            <Field label="HPP dasar" error={errors().cost}>
               <Input
                 type="number"
                 value={form().cost}
-                disabled={readOnly || !mockMode}
+                disabled={readOnly}
                 onInput={(event) => update("cost", event.currentTarget.value)}
               />
             </Field>
@@ -673,12 +663,6 @@ export function ProductFormModal(props: {
               penjualan.
             </span>
           </div>
-          <Field
-            label="Catatan internal"
-            hint={mockMode ? undefined : "Catatan tidak disimpan server API."}
-          >
-            <Textarea placeholder="Opsional" disabled />
-          </Field>
         </Show>
       </div>
     </Modal>

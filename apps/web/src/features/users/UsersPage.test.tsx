@@ -324,6 +324,28 @@ describe("temporary password", () => {
   });
 });
 
+describe("unsupported contact placeholders", () => {
+  it("hides email and phone fields in API mode", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const { root } = mount();
+    await wait(80);
+
+    const edit = [...root.querySelectorAll("button")].find(
+      (button) =>
+        button.textContent?.trim() === "Edit" &&
+        !button.hasAttribute("disabled"),
+    );
+    expect(edit).toBeDefined();
+    click(edit!);
+    await wait(40);
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).not.toContain("Email");
+    expect(dialog!.textContent).not.toContain("Telepon");
+  });
+});
+
 describe("user create retry", () => {
   it("retains the created user id in API mode and switches to locked edit mode", async () => {
     vi.stubEnv("VITE_DATA_SOURCE", "api");

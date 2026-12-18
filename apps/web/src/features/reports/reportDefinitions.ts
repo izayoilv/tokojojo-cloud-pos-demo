@@ -27,15 +27,15 @@ export const reportDefinitions: ReportDefinition[] = [
     usesRange: true,
   },
   {
-    title: "Penjualan per Produk / Kategori",
+    title: "Penjualan per Produk",
     description: "Produk terlaris dan kontribusi margin.",
     category: "PENJUALAN",
     kind: "PRODUCTS",
     usesRange: true,
   },
   {
-    title: "Penjualan per Kasir / Metode",
-    description: "Kinerja kasir dan metode pembayaran.",
+    title: "Penjualan per Kasir",
+    description: "Kinerja kasir dan kontribusi penjualan.",
     category: "PENJUALAN",
     kind: "CASHIER",
     usesRange: true,

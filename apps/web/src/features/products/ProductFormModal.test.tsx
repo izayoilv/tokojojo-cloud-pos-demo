@@ -581,6 +581,17 @@ describe("unit editor defaults and guards", () => {
     expect(document.body.textContent).toContain("Edit Produk");
   });
 
+  it("hides unsupported API placeholder fields", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith();
+    renderModal(existing);
+    await wait(20);
+
+    expect(document.body.textContent).not.toContain("Merek");
+    expect(document.body.textContent).not.toContain("HPP dasar");
+    expect(document.body.textContent).not.toContain("Catatan internal");
+  });
+
   it("saves updated fields for an existing non-base unit", async () => {
     vi.stubEnv("VITE_DATA_SOURCE", "api");
     const existing = productWith([baseUnit, extraUnit]);

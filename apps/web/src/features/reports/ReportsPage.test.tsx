@@ -62,6 +62,78 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe("report labels", () => {
+  it("matches product and cashier report titles to actual grouping", async () => {
+    mocks.role = "OWNER";
+    mocks.getSalesReport.mockResolvedValue({
+      generatedAt: "2026-12-08T01:00:00Z",
+      salesTotal: 0,
+      cogsTotal: 0,
+      grossProfitTotal: 0,
+      discountTotal: 0,
+      returnsTotal: 0,
+      saleCount: 1,
+      marginPercent: null,
+      rows: [
+        {
+          groupKey: "Dewi",
+          groupLabel: "Dewi",
+          qtyBase: 1,
+          saleCount: 1,
+          sales: 10000,
+          cogs: 5000,
+          grossProfit: 5000,
+          discount: 0,
+          returns: 0,
+        },
+      ],
+    });
+    mocks.getSettings.mockResolvedValue({
+      name: "Toko",
+      tagline: "",
+      address: "",
+      city: "",
+      phone: "",
+      taxId: "",
+      receiptSize: "",
+      showPrice: true,
+      defaultLocation: "WH-BACK",
+      lowStockGuidance: "",
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    dispose = render(
+      () => (
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <ReportsPage />
+          </ToastProvider>
+        </QueryClientProvider>
+      ),
+      root,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(root.textContent).toContain("Penjualan per Produk");
+    expect(root.textContent).not.toContain("Penjualan per Produk / Kategori");
+    expect(root.textContent).toContain("Penjualan per Kasir");
+    expect(root.textContent).not.toContain("Penjualan per Kasir / Metode");
+
+    const cashierButton = [...root.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Penjualan per Kasir"),
+    );
+    cashierButton!.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(root.querySelector("thead")?.textContent).toContain("Kasir");
+    expect(root.querySelector("thead")?.textContent).not.toContain("Metode");
+  });
+});
+
 describe("reports role gate", () => {
   it("maps a CASHIER to the 403 state without firing report queries", () => {
     const root = document.createElement("div");

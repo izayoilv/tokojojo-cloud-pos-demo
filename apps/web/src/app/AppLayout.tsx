@@ -40,6 +40,14 @@ const toneDot: Record<NotificationTone, string> = {
   info: "bg-info",
 };
 
+export function accountSubtitle(
+  roleLabel: string,
+  email: string | undefined,
+): string {
+  const trimmed = email?.trim();
+  return trimmed ? `${roleLabel} · ${trimmed}` : roleLabel;
+}
+
 export function AppLayout(props: { children?: JSX.Element }) {
   const auth = useAuth();
   const toast = useToast();
@@ -353,7 +361,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
                       {user()?.name}
                     </div>
                     <div class="mt-0.5 truncate text-xs text-ink-muted">
-                      {roleInfo().label} · {user()?.email}
+                      {accountSubtitle(roleInfo().label, user()?.email)}
                     </div>
                   </div>
                   <div class="space-y-3 border-b border-line px-4 py-3">

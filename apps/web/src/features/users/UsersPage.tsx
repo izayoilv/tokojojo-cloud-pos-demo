@@ -492,37 +492,31 @@ export function UsersPage() {
                     </For>
                   </Select>
                 </Field>
-                <Field
-                  label="Email"
-                  hint={mockMode ? undefined : "Email tidak disimpan server."}
-                >
-                  <Input
-                    type="email"
-                    value={form().email}
-                    disabled={!mockMode}
-                    onInput={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        email: event.currentTarget.value,
-                      }))
-                    }
-                  />
-                </Field>
-                <Field
-                  label="Telepon"
-                  hint={mockMode ? undefined : "Telepon tidak disimpan server."}
-                >
-                  <Input
-                    value={form().phone}
-                    disabled={!mockMode}
-                    onInput={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        phone: event.currentTarget.value,
-                      }))
-                    }
-                  />
-                </Field>
+                <Show when={mockMode}>
+                  <Field label="Email">
+                    <Input
+                      type="email"
+                      value={form().email}
+                      onInput={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          email: event.currentTarget.value,
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field label="Telepon">
+                    <Input
+                      value={form().phone}
+                      onInput={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          phone: event.currentTarget.value,
+                        }))
+                      }
+                    />
+                  </Field>
+                </Show>
               </div>
               <Show when={!isEditMode() && !mockMode}>
                 <Field label="Password awal" required>
