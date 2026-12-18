@@ -82,8 +82,8 @@ SSH key and assign a public IPv4.
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  podman catatonit netavark dbus-user-session passt uidmap \
-  python3 python3-venv python3-pip openssl ca-certificates
+  podman catatonit netavark aardvark-dns nftables dbus-user-session passt \
+  uidmap python3 python3-venv python3-pip openssl ca-certificates
 
 sudo useradd --create-home --shell /bin/bash --user-group deploy
 sudo loginctl enable-linger deploy
