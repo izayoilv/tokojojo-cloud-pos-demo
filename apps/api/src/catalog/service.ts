@@ -661,7 +661,7 @@ export async function updateProduct(
           .constraint_name ??
         (error as { constraint?: string }).constraint ??
         "";
-      if (constraint.includes("product_unit")) {
+      if (constraint.endsWith("_product_unit_fk")) {
         throw conflict(
           "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
         );

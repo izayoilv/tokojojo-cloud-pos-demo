@@ -402,21 +402,36 @@ const mockRepository = {
       const omittedIds = existingUnits
         .map((unit) => unit.id)
         .filter((id) => !suppliedIds.has(id));
-      const referenced = omittedIds.some(
-        (id) =>
+      const unitReferenced = (id: string) => {
+        const unit = existingUnits.find((entry) => entry.id === id);
+        return (
           localTransfers.some((transfer) =>
             (transfer.items ?? []).some(
               (item) =>
-                item.productId === existing.id && item.productUnitId === id,
+                item.productId === existing.id &&
+                (item.productUnitId === id ||
+                  (!item.productUnitId && item.unit === unit?.name)),
             ),
           ) ||
           localSales.some((sale) =>
             sale.items.some(
               (item) =>
-                item.productId === existing.id && item.productUnitId === id,
+                item.productId === existing.id &&
+                (item.productUnitId === id ||
+                  (!item.productUnitId && item.unit === unit?.name)),
             ),
-          ),
-      );
+          ) ||
+          localPurchases.some((purchase) =>
+            (purchase.items ?? []).some(
+              (item) =>
+                item.productId === existing.id &&
+                (item.productUnitId === id ||
+                  (!item.productUnitId && item.unitName === unit?.name)),
+            ),
+          )
+        );
+      };
+      const referenced = omittedIds.some(unitReferenced);
       if (referenced) {
         throw new Error(
           "Unit produk sudah dipakai transaksi dan tidak dapat dihapus.",
