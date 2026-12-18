@@ -5,17 +5,21 @@ import { fileURLToPath } from "node:url";
 const caddyPath = join(dirname(fileURLToPath(import.meta.url)), "Caddyfile");
 const source = readFileSync(caddyPath, "utf8");
 const proxyTarget = "{$API_UPSTREAM:api:3000}";
+const proxyRoutes = ["/graphql*", "/auth/nonce"];
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function handleBlockIndex(matcher) {
+  return source.search(
+    new RegExp(`^[\\t ]*handle\\s+${escapeRegex(matcher)}\\s*\\{`, "m"),
+  );
+}
 
 function extractHandleBlock(matcher) {
-  const escaped = matcher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const opener = new RegExp(
-    `^[\\t ]*handle\\s+${escaped}\\s*\\{`,
-    "m",
-  );
-  const match = opener.exec(source);
-  if (!match) return null;
+  const matchIndex = handleBlockIndex(matcher);
+  if (matchIndex === -1) return null;
 
-  const openIndex = source.indexOf("{", match.index);
+  const openIndex = source.indexOf("{", matchIndex);
   let depth = 0;
   for (let index = openIndex; index < source.length; index += 1) {
     if (source[index] === "{") depth += 1;
@@ -29,7 +33,7 @@ function extractHandleBlock(matcher) {
 
 let failed = false;
 
-for (const route of ["/graphql*", "/auth/nonce"]) {
+for (const route of proxyRoutes) {
   const block = extractHandleBlock(route);
   if (!block) {
     console.error(`Caddyfile is missing a handle block for ${route}.`);
@@ -44,17 +48,20 @@ for (const route of ["/graphql*", "/auth/nonce"]) {
   }
 }
 
-const nonceIndex = source.search(/^[\t ]*handle\s+\/auth\/nonce\s*\{/m);
 const fallbackIndex = source.search(/^[\t ]*handle\s*\{/m);
-if (
-  nonceIndex === -1 ||
-  fallbackIndex === -1 ||
-  nonceIndex > fallbackIndex
-) {
-  console.error(
-    "Caddyfile must define handle /auth/nonce before the SPA fallback handle block.",
-  );
+if (fallbackIndex === -1) {
+  console.error("Caddyfile is missing the SPA fallback handle block.");
   failed = true;
+} else {
+  for (const route of proxyRoutes) {
+    const routeIndex = handleBlockIndex(route);
+    if (routeIndex === -1 || routeIndex > fallbackIndex) {
+      console.error(
+        `Caddyfile must define handle ${route} before the SPA fallback handle block.`,
+      );
+      failed = true;
+    }
+  }
 }
 
 if (failed) process.exit(1);

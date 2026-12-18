@@ -71,15 +71,15 @@
 		-Server
 	}
 
-	# Hashed Vite assets are immutable; everything else (HTML, GraphQL, health)
-	# must not be cached. The matchers are mutually exclusive.
+	# Hashed Vite assets are immutable; SPA HTML, GraphQL, and health use
+	# no-cache. The native nonce route keeps the API's no-store header.
 	@assets path /assets/*
 	header @assets {
 		defer
 		Cache-Control "public, max-age=31536000, immutable"
 	}
 
-	@notAssets not path /assets/*
+	@notAssets not path /assets/* /auth/nonce
 	header @notAssets {
 		defer
 		Cache-Control "no-cache"
