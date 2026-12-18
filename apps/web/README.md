@@ -168,8 +168,10 @@ remains listed with its Edit and Ajukan actions, and keyed create retries keep
 the same clientRequestId so a retry replays the existing draft rather than
 creating a duplicate. Explicitly updating or submitting that draft releases the
 failed-create keyed intent so a later create with the same payload starts a new
-opname. Submit failures refresh the opname list and keep conflicts/errors visible
-on the draft row.
+opname; failed explicit recovery attempts and approval/rejection also release
+it so a stale key cannot replay an old opname. Submit failures refresh the
+opname list, keep the draft row actionable, and report conflict/error messages
+in the UI.
 
 ## List pagination limit
 

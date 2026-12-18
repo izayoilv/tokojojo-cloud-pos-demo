@@ -1290,16 +1290,19 @@ export function createApiRepository(): Repository {
             sort: { field: "createdAt", direction: "DESC" },
           }),
       ];
-      const data = await runMutationWithRefresh(
-        () =>
-          requestGraphQL<WebUpdateOpnameMutation>(WebUpdateOpnameDocument, {
-            id,
-            input,
-          }),
-        refresh,
-      );
-      releaseKeyedIntentForResult("createOpname", id);
-      return mapOpname(data.updateOpname);
+      try {
+        const data = await runMutationWithRefresh(
+          () =>
+            requestGraphQL<WebUpdateOpnameMutation>(WebUpdateOpnameDocument, {
+              id,
+              input,
+            }),
+          refresh,
+        );
+        return mapOpname(data.updateOpname);
+      } finally {
+        releaseKeyedIntentForResult("createOpname", id);
+      }
     },
 
     async submitOpname(id: string): Promise<Opname> {
@@ -1310,35 +1313,42 @@ export function createApiRepository(): Repository {
             sort: { field: "createdAt", direction: "DESC" },
           }),
       ];
-      const data = await runMutationWithRefresh(
-        () =>
-          requestGraphQL<WebSubmitOpnameMutation>(WebSubmitOpnameDocument, {
-            id,
-          }),
-        refresh,
-      );
-      releaseKeyedIntentForResult("createOpname", id);
-      return mapOpname(data.submitOpname);
+      try {
+        const data = await runMutationWithRefresh(
+          () =>
+            requestGraphQL<WebSubmitOpnameMutation>(WebSubmitOpnameDocument, {
+              id,
+            }),
+          refresh,
+        );
+        return mapOpname(data.submitOpname);
+      } finally {
+        releaseKeyedIntentForResult("createOpname", id);
+      }
     },
 
     async setOpnameStatus(id, status): Promise<void> {
-      if (status === "APPROVED") {
-        await runMutation(() =>
-          requestGraphQL<WebApproveOpnameMutation>(WebApproveOpnameDocument, {
-            id,
-          }),
-        );
-        return;
+      try {
+        if (status === "APPROVED") {
+          await runMutation(() =>
+            requestGraphQL<WebApproveOpnameMutation>(WebApproveOpnameDocument, {
+              id,
+            }),
+          );
+          return;
+        }
+        if (status === "REJECTED") {
+          await runMutation(() =>
+            requestGraphQL<WebRejectOpnameMutation>(WebRejectOpnameDocument, {
+              id,
+            }),
+          );
+          return;
+        }
+        throw new Error("Status opname hanya dapat disetujui atau ditolak.");
+      } finally {
+        releaseKeyedIntentForResult("createOpname", id);
       }
-      if (status === "REJECTED") {
-        await runMutation(() =>
-          requestGraphQL<WebRejectOpnameMutation>(WebRejectOpnameDocument, {
-            id,
-          }),
-        );
-        return;
-      }
-      throw new Error("Status opname hanya dapat disetujui atau ditolak.");
     },
 
     async createCashFlow(input): Promise<CashFlow> {

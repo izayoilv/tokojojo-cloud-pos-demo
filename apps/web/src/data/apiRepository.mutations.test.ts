@@ -681,6 +681,138 @@ describe("keyed stock writes", () => {
     expect(createKeys).toHaveLength(2);
     expect(createKeys[1]).not.toBe(createKeys[0]);
   });
+
+  it("releases the failed-create intent when explicit recovery fails", async () => {
+    const createKeys: string[] = [];
+    const drafts = new Map<
+      string,
+      Omit<typeof opnameNode, "submittedAt"> & { submittedAt: string | null }
+    >();
+    let submitAttempts = 0;
+
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateOpname": {
+          const input = request.body?.variables?.input as {
+            clientRequestId: string;
+          };
+          createKeys.push(input.clientRequestId);
+          let draft = drafts.get(input.clientRequestId);
+          if (!draft) {
+            const created = {
+              ...opnameNode,
+              id: `opn-${drafts.size + 1}`,
+              submittedAt: null,
+            };
+            drafts.set(input.clientRequestId, created);
+            draft = created;
+          }
+          return graphqlData({ createOpname: draft });
+        }
+        case "WebSubmitOpname": {
+          submitAttempts += 1;
+          if (submitAttempts <= 2) {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          const id = request.body?.variables?.id as string;
+          return graphqlData({
+            submitOpname: {
+              ...opnameNode,
+              id,
+              status: "PENDING",
+              submittedAt: "2026-12-08T01:00:00Z",
+            },
+          });
+        }
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+    const input = {
+      location: "STORE-FRONT" as const,
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    };
+
+    await expect(api.createOpname(input)).rejects.toThrow("draf");
+    await expect(api.submitOpname("opn-1")).rejects.toBeInstanceOf(
+      MutationOutcomeUnknown,
+    );
+
+    const fresh = await api.createOpname(input);
+    expect(fresh.id).toBe("opn-2");
+    expect(createKeys).toHaveLength(2);
+    expect(createKeys[1]).not.toBe(createKeys[0]);
+  });
+
+  it("releases the failed-create intent when the recovered opname is approved or rejected", async () => {
+    const createKeys: string[] = [];
+    const drafts = new Map<
+      string,
+      Omit<typeof opnameNode, "submittedAt"> & { submittedAt: string | null }
+    >();
+    let submitAttempts = 0;
+
+    stub = stubFetch((request) => {
+      switch (operation(request)) {
+        case "WebCreateOpname": {
+          const input = request.body?.variables?.input as {
+            clientRequestId: string;
+          };
+          createKeys.push(input.clientRequestId);
+          let draft = drafts.get(input.clientRequestId);
+          if (!draft) {
+            const created = {
+              ...opnameNode,
+              id: `opn-${drafts.size + 1}`,
+              submittedAt: null,
+            };
+            drafts.set(input.clientRequestId, created);
+            draft = created;
+          }
+          return graphqlData({ createOpname: draft });
+        }
+        case "WebSubmitOpname": {
+          submitAttempts += 1;
+          if (submitAttempts === 1) {
+            return jsonResponse({ message: "boom" }, 503);
+          }
+          const id = request.body?.variables?.id as string;
+          return graphqlData({
+            submitOpname: {
+              ...opnameNode,
+              id,
+              status: "PENDING",
+              submittedAt: "2026-12-08T01:00:00Z",
+            },
+          });
+        }
+        case "WebApproveOpname":
+          return graphqlData({
+            approveOpname: {
+              ...opnameNode,
+              id: "opn-1",
+              status: "APPROVED",
+            },
+          });
+        default:
+          throw new Error(`unexpected ${operation(request)}`);
+      }
+    });
+    const api = repository();
+    const input = {
+      location: "STORE-FRONT" as const,
+      items: [{ productId: "prd-1", physicalQty: 1 }],
+    };
+
+    await expect(api.createOpname(input)).rejects.toThrow("draf");
+    await api.setOpnameStatus("opn-1", "APPROVED");
+
+    const fresh = await api.createOpname(input);
+    expect(fresh.id).toBe("opn-2");
+    expect(createKeys).toHaveLength(2);
+    expect(createKeys[1]).not.toBe(createKeys[0]);
+  });
 });
 
 describe("other web mutations", () => {
