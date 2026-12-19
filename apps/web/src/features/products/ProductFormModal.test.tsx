@@ -488,6 +488,40 @@ describe("unit editor defaults and guards", () => {
     });
   });
 
+  it("keeps focus in a unit row while typing", async () => {
+    vi.stubEnv("VITE_DATA_SOURCE", "api");
+    const existing = productWith([baseUnit, extraUnit]);
+    mocks.listProducts.mockResolvedValue([existing]);
+    mocks.saveProduct.mockImplementation(async (product: Product) => product);
+    renderModal(existing);
+    await wait(20);
+
+    const names = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Nama satuan"]',
+    );
+    const name = names[1]!;
+    name.focus();
+    name.value = "D";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(name);
+    name.value = "Dus";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(name);
+
+    const conversions = document.querySelectorAll<HTMLInputElement>(
+      'input[aria-label="Konversi"]',
+    );
+    const conversion = conversions[1]!;
+    conversion.focus();
+    conversion.value = "24";
+    conversion.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(conversion);
+    expect(conversion.value).toBe("24");
+  });
+
   it("blocks deleting the only base unit until another unit becomes conversion 1", async () => {
     vi.stubEnv("VITE_DATA_SOURCE", "api");
     const existing = productWith([baseUnit, extraUnit]);

@@ -210,6 +210,93 @@ describe("opname draft recovery", () => {
     expect(root.textContent).toContain("Setujui");
   });
 
+  it("keeps focus in the physical quantity field while typing", async () => {
+    mocks.listOpnames.mockResolvedValue([draftOpname()]);
+    const root = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Edit")!);
+    await wait(50);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const physical = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah fisik"]',
+    )!;
+    physical.focus();
+    physical.value = "2";
+    physical.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(physical);
+    physical.value = "23";
+    physical.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(physical);
+    expect(physical.value).toBe("23");
+  });
+
+  it("keeps the remaining row in sync after adding and removing opname rows", async () => {
+    const second: Product = {
+      ...product,
+      id: "prd-2",
+      sku: "SKU-2",
+      barcode: "899-2",
+      name: "Gula",
+      storeStock: 7,
+      units: [
+        {
+          ...product.units![0]!,
+          id: "unit-2",
+          barcode: "899-2",
+        },
+      ],
+    };
+    mocks.listProducts.mockResolvedValue([product, second]);
+    mocks.listOpnames.mockResolvedValue([]);
+    const root = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Buat Opname")!);
+    await wait(50);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    let productSelects = [
+      ...dialog.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk opname"]',
+      ),
+    ];
+    productSelects[0]!.value = "prd-1";
+    productSelects[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(20);
+    click(buttonByText(dialog, "Tambah produk")!);
+    await wait(20);
+    productSelects = [
+      ...dialog.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk opname"]',
+      ),
+    ];
+    expect(productSelects).toHaveLength(2);
+    productSelects[1]!.value = "prd-2";
+    productSelects[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(20);
+
+    click(
+      dialog.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Hapus produk opname"]',
+      )[0]!,
+    );
+    await wait(20);
+    productSelects = [
+      ...dialog.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk opname"]',
+      ),
+    ];
+    expect(productSelects).toHaveLength(1);
+    expect(productSelects[0]!.value).toBe("prd-2");
+    expect(
+      dialog.querySelector<HTMLInputElement>('input[aria-label="Jumlah fisik"]')
+        ?.value,
+    ).toBe("7");
+    expect(dialog.textContent).toContain("Stok sistem: 7");
+  });
+
   it("keeps a draft row recoverable when submission fails", async () => {
     mocks.listOpnames.mockResolvedValue([draftOpname()]);
     mocks.submitOpname.mockRejectedValueOnce(new Error("Server sibuk."));

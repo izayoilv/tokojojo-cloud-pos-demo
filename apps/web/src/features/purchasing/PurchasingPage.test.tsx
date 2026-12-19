@@ -253,6 +253,100 @@ describe("purchase cost prefill", () => {
   });
 });
 
+describe("purchase line input focus", () => {
+  it("keeps focus in quantity and unit cost while typing", async () => {
+    mocks.listProducts.mockResolvedValue([product(12000)]);
+    mount();
+    const dialog = await openPurchaseForm();
+    fillHeader(dialog!);
+    const selects = dialog!.querySelectorAll<HTMLSelectElement>("select");
+    select(selects[1]!, "prd-1");
+    await wait(30);
+
+    const quantity = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah"]',
+    )!;
+    quantity.focus();
+    input(quantity, "2");
+    expect(document.activeElement).toBe(quantity);
+    input(quantity, "3");
+    expect(document.activeElement).toBe(quantity);
+    expect(quantity.value).toBe("3");
+
+    const cost = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Harga satuan"]',
+    )!;
+    cost.focus();
+    input(cost, "1");
+    expect(document.activeElement).toBe(cost);
+    input(cost, "12000");
+    expect(document.activeElement).toBe(cost);
+    expect(cost.value).toBe("12000");
+  });
+
+  it("keeps the remaining line in sync after adding and removing rows", async () => {
+    const second = {
+      ...product(2000),
+      id: "prd-2",
+      sku: "SKU-2",
+      barcode: "899-2",
+      name: "Gula",
+      units: [
+        {
+          ...product(2000).units[0]!,
+          id: "unit-2",
+          barcode: "899-2",
+        },
+      ],
+    };
+    mocks.listProducts.mockResolvedValue([product(12000), second]);
+    mount();
+    const dialog = await openPurchaseForm();
+    fillHeader(dialog!);
+
+    let productSelects = [
+      ...dialog!.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk"]',
+      ),
+    ];
+    select(productSelects[0]!, "prd-1");
+    await wait(20);
+    click(
+      [...dialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tambah barang",
+      )!,
+    );
+    await wait(20);
+    productSelects = [
+      ...dialog!.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk"]',
+      ),
+    ];
+    expect(productSelects).toHaveLength(2);
+    select(productSelects[1]!, "prd-2");
+    await wait(20);
+
+    click(
+      dialog!.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Hapus barang"]',
+      )[0]!,
+    );
+    await wait(20);
+    productSelects = [
+      ...dialog!.querySelectorAll<HTMLSelectElement>(
+        'select[aria-label="Produk"]',
+      ),
+    ];
+    expect(productSelects).toHaveLength(1);
+    expect(productSelects[0]!.value).toBe("prd-2");
+    expect(
+      dialog!.querySelector<HTMLInputElement>(
+        'input[aria-label="Harga satuan"]',
+      )?.value,
+    ).toBe("2000");
+  });
+});
+
 describe("supplier create retry", () => {
   it("retains the created supplier id when set-active fails", async () => {
     mocks.saveSupplier
