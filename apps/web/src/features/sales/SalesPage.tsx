@@ -191,6 +191,16 @@ export function SalesPage() {
     queryFn: () => repository.listShifts(),
     enabled: canReadShifts(),
   }));
+  createEffect(() => {
+    if (currentShiftQuery.data) setOpenShiftError("");
+  });
+  createEffect(() => {
+    if (!currentShiftQuery.isPending && !currentShiftQuery.data) {
+      setCloseShiftOpen(false);
+      setCloseShiftActual("");
+      setCloseShiftError("");
+    }
+  });
 
   const sales = createMemo(() => {
     const needle = search().trim().toLowerCase();
@@ -251,6 +261,7 @@ export function SalesPage() {
   };
 
   const openCloseShift = () => {
+    setOpenShiftError("");
     setCloseShiftActual("");
     setCloseShiftError("");
     setCloseShiftOpen(true);
@@ -269,6 +280,8 @@ export function SalesPage() {
     try {
       const closed = await repository.closeShift(shift.id, parsed.value);
       setCloseShiftOpen(false);
+      setCloseShiftActual("");
+      setCloseShiftError("");
       await invalidateShifts("closeShift");
       const expected =
         closed.expectedCash === null
@@ -283,11 +296,18 @@ export function SalesPage() {
     } catch (caught) {
       if (
         isUnknownOutcome(caught) ||
-        (caught instanceof AppError && caught.code === "SHIFT_CLOSED")
+        (caught instanceof AppError &&
+          (caught.code === "SHIFT_CLOSED" ||
+            caught.code === "SHIFT_NOT_FOUND" ||
+            caught.code === "INVALID_SHIFT"))
       ) {
         await invalidateShifts("closeShift");
-        setCloseShiftError(
+        setCloseShiftOpen(false);
+        setCloseShiftActual("");
+        setCloseShiftError("");
+        toast.notify(
           `${errorMessage(caught, "Shift gagal ditutup.")} Status shift dimuat ulang.`,
+          "warning",
         );
       } else {
         setCloseShiftError(errorMessage(caught, "Shift gagal ditutup."));
@@ -556,16 +576,29 @@ export function SalesPage() {
                         <div class="text-xs text-ink-muted">
                           Dibuka {formatDateTime(shift().openedAt)} · kas awal{" "}
                           {formatRupiah(shift().openingCash)}
+                          <Show when={shift().source === "OFFLINE"}>
+                            {" "}
+                            · shift offline
+                          </Show>
                         </div>
                       </div>
                       <Show when={canWriteShifts()}>
-                        <Button
-                          size="sm"
-                          variant="soft-danger"
-                          onClick={openCloseShift}
+                        <Show
+                          when={shift().source === "ONLINE"}
+                          fallback={
+                            <p class="max-w-64 text-xs text-ink-muted">
+                              Shift offline harus ditutup dari perangkat POS.
+                            </p>
+                          }
                         >
-                          Tutup shift
-                        </Button>
+                          <Button
+                            size="sm"
+                            variant="soft-danger"
+                            onClick={openCloseShift}
+                          >
+                            Tutup shift
+                          </Button>
+                        </Show>
                       </Show>
                     </div>
                   )}

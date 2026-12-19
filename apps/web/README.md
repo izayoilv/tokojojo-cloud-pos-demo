@@ -396,12 +396,16 @@ in `src/data/mutations.ts`:
   decides what to do.
 - The Sales page shows the signed-in user's open shift and recent shift
   history. OWNER/ADMIN/CASHIER users can open a shift with integer opening cash
-  and close it with integer actual cash; CASHIER history is scoped to their own
-  shifts by the API. Opening a shift that already exists refreshes the state
-  instead of creating a second open shift. A cash return without an open shift
-  returns `SHIFT_NOT_FOUND` and the return form directs the user to open a shift
-  or choose a non-cash refund method. In the development mock, cash refunds use
-  the same open-shift rule.
+  and close online shifts with integer actual cash; CASHIER history is scoped to
+  their own shifts by the API. OFFLINE shifts are shown as read-only with
+  guidance to close them from the POS device. Opening a shift that already
+  exists refreshes the state instead of creating a second open shift. A cash
+  return without an open shift returns `SHIFT_NOT_FOUND` and the return form
+  directs the user to open a shift or choose a non-cash refund method. Closing
+  an already-closed, missing, or invalid shift refreshes the shift state and
+  resets the close dialog. In the development mock, cash refunds use the same
+  open-shift rule and closing computes expected cash from opening cash, cash
+  sales, cash refunds, and manual cash flows during the shift.
 - Network and 5xx mutation failures are reported as unknown outcomes. A
   `CONFLICT`/`NOT_FOUND` is a definite failure and asks for a reload.
 

@@ -332,17 +332,28 @@ describe("mock dashboard stock balances", () => {
     expect((await repo.listShifts()).map((shift) => shift.id)).toContain(
       opened.id,
     );
+    await repo.createCashFlow({
+      time: new Date().toISOString(),
+      type: "IN",
+      category: "Tambahan kas",
+      method: "TUNAI",
+      amount: 25000,
+      reference: "TEST-SHIFT",
+    });
 
-    const closed = await repo.closeShift(opened.id, 140000);
+    const closed = await repo.closeShift(opened.id, 175000);
     expect(closed).toMatchObject({
       status: "CLOSED",
-      expectedCash: 150000,
-      actualCash: 140000,
+      expectedCash: 175000,
+      actualCash: 175000,
     });
     expect(await repo.currentShift()).toBeNull();
-    await expect(repo.closeShift(opened.id, 140000)).rejects.toMatchObject({
+    await expect(repo.closeShift(opened.id, 175000)).rejects.toMatchObject({
       code: "SHIFT_CLOSED",
     });
+    const ownerShifts = await repo.listShifts();
+    const timestamps = ownerShifts.map((shift) => Date.parse(shift.openedAt));
+    expect(timestamps).toEqual([...timestamps].sort((a, b) => b - a));
 
     await repo.login("kasir", "tokojojo123");
     const cashierShifts = await repo.listShifts();
@@ -350,9 +361,46 @@ describe("mock dashboard stock balances", () => {
     expect(cashierShifts.every((shift) => shift.userId === "USR-03")).toBe(
       true,
     );
+    await repo.login("gudang", "tokojojo123");
+    await expect(repo.currentShift()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(repo.listShifts()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
-  it("requires an open shift for cash refunds", async () => {
+  it("runs return validation before the cash-shift guard and allows non-cash refunds without a shift", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    const sales = await repo.listSales();
+    const sale = sales.find(
+      (entry) =>
+        entry.status === "COMPLETED" &&
+        entry.method === "TUNAI" &&
+        entry.items.some((item) => item.quantity > item.returned),
+    )!;
+    const item = sale.items.find((entry) => entry.quantity > entry.returned)!;
+
+    await expect(
+      repo.createSaleReturn({
+        saleId: sale.id,
+        items: [{ saleItemId: item.id, qty: String(item.quantity + 1) }],
+        reason: "Rusak",
+        refundMethod: "TUNAI",
+      }),
+    ).rejects.toThrow("melebihi jumlah yang tersisa");
+
+    const result = await repo.createSaleReturn({
+      saleId: sale.id,
+      items: [{ saleItemId: item.id, qty: "1" }],
+      reason: "Rusak",
+      refundMethod: "QRIS",
+    });
+    expect(result.refundMethod).toBe("QRIS");
+  });
+
+  it("requires an open shift for cash refunds and subtracts refunds from expected cash", async () => {
     const repo = await freshMockRepository();
     await repo.login("owner", "tokojojo123");
     const sales = await repo.listSales();
@@ -373,8 +421,10 @@ describe("mock dashboard stock balances", () => {
     await expect(repo.createSaleReturn(request)).rejects.toMatchObject({
       code: "SHIFT_NOT_FOUND",
     });
-    await repo.openShift(100000);
+    const opened = await repo.openShift(100000);
     const result = await repo.createSaleReturn(request);
     expect(result.cashRefund).toBeGreaterThan(0);
+    const closed = await repo.closeShift(opened.id, 100000 - result.cashRefund);
+    expect(closed.expectedCash).toBe(100000 - result.cashRefund);
   });
 });

@@ -199,18 +199,11 @@ function syncSupplierPayable(supplierName: string): void {
   ];
 }
 
-async function applySaleReturn(
-  id: string,
+function prepareSaleReturn(
+  sale: Sale,
   returns: Array<{ productId: string; quantity: number }>,
   reason: string,
-): Promise<Sale> {
-  await delay();
-  const sale = localSales.find((item) => item.id === id);
-
-  if (!sale) {
-    throw new Error("Transaksi tidak ditemukan.");
-  }
-
+) {
   if (sale.status === "VOIDED" || sale.status === "RETURNED") {
     throw new Error("Transaksi ini tidak dapat diretur.");
   }
@@ -255,6 +248,22 @@ async function applySaleReturn(
 
     return { ...item, returned: item.returned + request.quantity };
   });
+  return { refund, nextItems };
+}
+
+async function applySaleReturn(
+  id: string,
+  returns: Array<{ productId: string; quantity: number }>,
+  reason: string,
+): Promise<Sale> {
+  await delay();
+  const sale = localSales.find((item) => item.id === id);
+
+  if (!sale) {
+    throw new Error("Transaksi tidak ditemukan.");
+  }
+
+  const { refund, nextItems } = prepareSaleReturn(sale, returns, reason);
   const fullyReturned = nextItems.every(
     (item) => item.returned >= item.quantity,
   );
@@ -644,14 +653,13 @@ const mockRepository = {
       if (!item) throw new Error("Item retur tidak ada pada transaksi ini.");
       return {
         productId: item.productId,
-        item,
         quantity: quantityToNumber(line.qty),
       };
     });
-    const previewRefund = lines.reduce(
-      (sum, line) =>
-        sum + line.quantity * (line.item.price - line.item.discount),
-      0,
+    const { refund: previewRefund } = prepareSaleReturn(
+      sale,
+      lines,
+      input.reason,
     );
     const chosenRefund =
       input.refundMethod ??
@@ -1620,6 +1628,9 @@ const mockRepository = {
     if (!activeUserId) {
       throw new Error("Operasi ini memerlukan sesi web.");
     }
+    const activeUser = localUsers.find((item) => item.id === activeMockUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    if (activeUser.role === "WAREHOUSE") throw new AppError("FORBIDDEN");
     const current = localShifts.find(
       (shift) => shift.userId === activeUserId && shift.status === "OPEN",
     );
@@ -1633,12 +1644,15 @@ const mockRepository = {
     }
     const activeUser = localUsers.find((item) => item.id === activeUserId);
     if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
-    const restricted =
-      activeUser.role === "CASHIER" || activeUser.role === "WAREHOUSE";
+    if (activeUser.role === "WAREHOUSE") throw new AppError("FORBIDDEN");
+    const restricted = activeUser.role === "CASHIER";
     return clone(
       localShifts
         .filter((shift) => !restricted || shift.userId === activeUser.id)
-        .sort((left, right) => right.openedAt.localeCompare(left.openedAt)),
+        .sort(
+          (left, right) =>
+            Date.parse(right.openedAt) - Date.parse(left.openedAt),
+        ),
     );
   },
 
@@ -1696,11 +1710,43 @@ const mockRepository = {
     if (!Number.isInteger(actualCash) || actualCash < 0) {
       throw new Error("Kas aktual harus rupiah bulat non-negatif.");
     }
+    const openedAt = Date.parse(shift.openedAt);
+    const occurredDuringShift = (time: string) => Date.parse(time) >= openedAt;
+    const cashSales = localSales
+      .filter(
+        (sale) =>
+          sale.method === "TUNAI" &&
+          sale.status !== "VOIDED" &&
+          occurredDuringShift(sale.time),
+      )
+      .reduce((sum, sale) => sum + (sale.paid ?? 0), 0);
+    const cashRefunds = localCashFlows
+      .filter(
+        (flow) =>
+          (flow.category === "Retur penjualan" ||
+            flow.category === "Void penjualan") &&
+          flow.method === "TUNAI" &&
+          occurredDuringShift(flow.time),
+      )
+      .reduce((sum, flow) => sum + flow.amount, 0);
+    const manualCash = localCashFlows
+      .filter(
+        (flow) =>
+          flow.source === "MANUAL" &&
+          flow.method === "TUNAI" &&
+          occurredDuringShift(flow.time),
+      )
+      .reduce(
+        (sum, flow) => sum + (flow.type === "IN" ? flow.amount : -flow.amount),
+        0,
+      );
+    const expectedCash =
+      shift.openingCash + cashSales - cashRefunds + manualCash;
     const closed: Shift = {
       ...shift,
       status: "CLOSED",
       closedAt: new Date().toISOString(),
-      expectedCash: shift.openingCash,
+      expectedCash,
       actualCash,
     };
     localShifts = localShifts.map((item) =>

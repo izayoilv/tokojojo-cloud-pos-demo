@@ -735,7 +735,7 @@ describe("repository sales", () => {
   });
 
   it("rejects a return above the remaining quantity", async () => {
-    await ensureOpenShift();
+    await repository.login("owner", "tokojojo123");
     const sale = (await repository.listSales()).find(
       (item) => item.status === "COMPLETED",
     )!;
