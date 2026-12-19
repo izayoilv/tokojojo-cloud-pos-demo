@@ -1,0 +1,48 @@
+fragment WebShiftFields on CashierShift {
+  id
+  userId
+  status
+  source
+  openedAt
+  closedAt
+  openingCash
+  expectedCash
+  actualCash
+  user {
+    id
+    name
+    role
+  }
+}
+
+query WebCurrentShift {
+  currentShift {
+    ...WebShiftFields
+  }
+}
+
+query WebShifts($page: PageInput, $sort: SortInput) {
+  shifts(page: $page, sort: $sort) {
+    pageInfo {
+      page
+      pageSize
+      total
+      totalPages
+    }
+    items {
+      ...WebShiftFields
+    }
+  }
+}
+
+mutation WebOpenShift($input: OpenShiftInput!) {
+  openShift(input: $input) {
+    ...WebShiftFields
+  }
+}
+
+mutation WebCloseShift($input: CloseShiftInput!) {
+  closeShift(input: $input) {
+    ...WebShiftFields
+  }
+}

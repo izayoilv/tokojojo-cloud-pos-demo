@@ -27,6 +27,7 @@ import type {
   WebSalesQuery,
   WebSalesReportQuery,
   WebSessionsQuery,
+  WebShiftFieldsFragment,
   WebStockBalancesQuery,
   WebStockMovementsQuery,
   WebStoreSettingsQuery,
@@ -56,6 +57,7 @@ import type {
   SalesReportData,
   SalesReportRow,
   SaleStatus,
+  Shift,
   StockMovement,
   StockStatus,
   StoreSettings,
@@ -672,6 +674,23 @@ export function mapSession(
     created: node.createdAt,
     lastSeen: node.lastSeenAt ?? node.createdAt,
     current: null,
+  };
+}
+
+export function mapShift(node: WebShiftFieldsFragment): Shift {
+  return {
+    id: node.id,
+    userId: node.userId,
+    userName: node.user.name,
+    status: node.status === "OPEN" ? "OPEN" : "CLOSED",
+    source: node.source === "OFFLINE" ? "OFFLINE" : "ONLINE",
+    openedAt: node.openedAt,
+    closedAt: node.closedAt,
+    openingCash: moneyToNumber(node.openingCash),
+    expectedCash:
+      node.expectedCash === null ? null : moneyToNumber(node.expectedCash),
+    actualCash:
+      node.actualCash === null ? null : moneyToNumber(node.actualCash),
   };
 }
 

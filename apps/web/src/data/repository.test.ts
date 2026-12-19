@@ -686,7 +686,15 @@ describe("repository opnames", () => {
 });
 
 describe("repository sales", () => {
+  const ensureOpenShift = async () => {
+    await repository.login("owner", "tokojojo123");
+    if (!(await repository.currentShift())) {
+      await repository.openShift(200000);
+    }
+  };
+
   it("records a partial return and its refund", async () => {
+    await ensureOpenShift();
     const sale = (await repository.listSales()).find(
       (item) => item.status === "COMPLETED",
     )!;
@@ -727,6 +735,7 @@ describe("repository sales", () => {
   });
 
   it("rejects a return above the remaining quantity", async () => {
+    await repository.login("owner", "tokojojo123");
     const sale = (await repository.listSales()).find(
       (item) => item.status === "COMPLETED",
     )!;

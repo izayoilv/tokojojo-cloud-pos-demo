@@ -23,6 +23,7 @@ import {
   scaledPercentage,
   scaledToNumber,
 } from "../../lib/decimal";
+import { AppError } from "../graphql/errors";
 import type {
   AuditEvent,
   CashFlow,
@@ -45,6 +46,7 @@ import type {
   SaleItem,
   SalesReportData,
   SalesReportGroup,
+  Shift,
   StockMovement,
   StoreSettings,
   Supplier,
@@ -64,6 +66,7 @@ import {
   purchases,
   receiptSettings,
   receivables,
+  shifts,
   stockMovements,
   suppliers,
   webSessions,
@@ -111,6 +114,8 @@ let localTransfers = clone(transfers);
 let localCashFlows = clone(cashFlows);
 let localDevices = clone(devices);
 let localSessions = clone(webSessions);
+let localShifts = clone(shifts);
+const localCashFlowShifts = new Map<string, string>();
 let localOpnames = clone(opnames);
 let localUsers = clone(users);
 let activeUserId: string | null = null;
@@ -132,6 +137,15 @@ const nextId = (prefix: string, values: Array<{ id: string }>) => {
 
   return `${prefix}-${String(highest + 1).padStart(3, "0")}`;
 };
+
+function activeOpenShift(): Shift | null {
+  if (!activeUserId) return null;
+  return (
+    localShifts.find(
+      (shift) => shift.userId === activeUserId && shift.status === "OPEN",
+    ) ?? null
+  );
+}
 
 function resolveOpnameItems(
   location: LocationCode,
@@ -195,18 +209,11 @@ function syncSupplierPayable(supplierName: string): void {
   ];
 }
 
-async function applySaleReturn(
-  id: string,
+function prepareSaleReturn(
+  sale: Sale,
   returns: Array<{ productId: string; quantity: number }>,
   reason: string,
-): Promise<Sale> {
-  await delay();
-  const sale = localSales.find((item) => item.id === id);
-
-  if (!sale) {
-    throw new Error("Transaksi tidak ditemukan.");
-  }
-
+) {
   if (sale.status === "VOIDED" || sale.status === "RETURNED") {
     throw new Error("Transaksi ini tidak dapat diretur.");
   }
@@ -251,6 +258,24 @@ async function applySaleReturn(
 
     return { ...item, returned: item.returned + request.quantity };
   });
+  return { refund, nextItems };
+}
+
+async function applySaleReturn(
+  id: string,
+  returns: Array<{ productId: string; quantity: number }>,
+  reason: string,
+  refundMethod: PaymentMethod | null,
+  shiftId: string | null,
+): Promise<Sale> {
+  await delay();
+  const sale = localSales.find((item) => item.id === id);
+
+  if (!sale) {
+    throw new Error("Transaksi tidak ditemukan.");
+  }
+
+  const { refund, nextItems } = prepareSaleReturn(sale, returns, reason);
   const fullyReturned = nextItems.every(
     (item) => item.returned >= item.quantity,
   );
@@ -295,21 +320,20 @@ async function applySaleReturn(
         (item ? saleItemBaseQty(item, request.quantity) : request.quantity),
     };
   });
-  if (refund > 0 && recordsCashRefund(sale.method)) {
-    localCashFlows = [
-      {
-        id: nextId("CF", localCashFlows),
-        time: now,
-        type: "OUT",
-        category: "Retur penjualan",
-        method: sale.method,
-        amount: refund,
-        reference: sale.number,
-        source: "AUTO",
-        createdBy: "Ko Jojo Halim",
-      },
-      ...localCashFlows,
-    ];
+  if (refund > 0 && refundMethod && recordsCashRefund(refundMethod)) {
+    const flow: CashFlow = {
+      id: nextId("CF", localCashFlows),
+      time: now,
+      type: "OUT",
+      category: "Retur penjualan",
+      method: refundMethod,
+      amount: refund,
+      reference: sale.number,
+      source: "AUTO",
+      createdBy: "Ko Jojo Halim",
+    };
+    if (shiftId) localCashFlowShifts.set(flow.id, shiftId);
+    localCashFlows = [flow, ...localCashFlows];
   }
   localSales = localSales.map((item) => (item.id === id ? updated : item));
 
@@ -596,20 +620,20 @@ const mockRepository = {
     });
 
     if (refund > 0 && recordsCashRefund(sale.method)) {
-      localCashFlows = [
-        {
-          id: nextId("CF", localCashFlows),
-          time: now,
-          type: "OUT",
-          category: "Void penjualan",
-          method: sale.method,
-          amount: refund,
-          reference: sale.number,
-          source: "AUTO",
-          createdBy: "Ko Jojo Halim",
-        },
-        ...localCashFlows,
-      ];
+      const openShift = activeOpenShift();
+      const flow: CashFlow = {
+        id: nextId("CF", localCashFlows),
+        time: now,
+        type: "OUT",
+        category: "Void penjualan",
+        method: sale.method,
+        amount: refund,
+        reference: sale.number,
+        source: "AUTO",
+        createdBy: "Ko Jojo Halim",
+      };
+      if (openShift) localCashFlowShifts.set(flow.id, openShift.id);
+      localCashFlows = [flow, ...localCashFlows];
     }
 
     return clone(updated);
@@ -643,7 +667,36 @@ const mockRepository = {
         quantity: quantityToNumber(line.qty),
       };
     });
-    const updated = await applySaleReturn(input.saleId, lines, input.reason);
+    const { refund: previewRefund } = prepareSaleReturn(
+      sale,
+      lines,
+      input.reason,
+    );
+    const chosenRefund =
+      input.refundMethod ??
+      (recordsCashRefund(sale.method) ? sale.method : null);
+    let shiftId: string | null = null;
+    if (
+      previewRefund > 0 &&
+      chosenRefund === "TUNAI" &&
+      recordsCashRefund(sale.method)
+    ) {
+      const activeUser = localUsers.find((item) => item.id === activeUserId);
+      if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+      const openShift = activeOpenShift();
+      if (!openShift) throw new AppError("SHIFT_NOT_FOUND");
+      shiftId = openShift.id;
+    }
+    const effectiveRefundMethod = recordsCashRefund(sale.method)
+      ? chosenRefund
+      : null;
+    const updated = await applySaleReturn(
+      input.saleId,
+      lines,
+      input.reason,
+      effectiveRefundMethod,
+      shiftId,
+    );
     const totalRefundScaled = input.items.reduce((sum, line) => {
       const item = updated.items.find((entry) => entry.id === line.saleItemId);
       if (!item) return sum;
@@ -1556,6 +1609,8 @@ const mockRepository = {
       source: "MANUAL",
       createdBy: "Ko Jojo Halim",
     };
+    const openShift = activeOpenShift();
+    if (openShift) localCashFlowShifts.set(flow.id, openShift.id);
     localCashFlows = [flow, ...localCashFlows];
     return clone(flow);
   },
@@ -1590,6 +1645,146 @@ const mockRepository = {
   async listSessions(): Promise<WebSession[]> {
     await delay();
     return clone(localSessions);
+  },
+
+  async currentShift(): Promise<Shift | null> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    if (activeUser.role === "WAREHOUSE") throw new AppError("FORBIDDEN");
+    const current = localShifts.find(
+      (shift) => shift.userId === activeUserId && shift.status === "OPEN",
+    );
+    return current ? clone(current) : null;
+  },
+
+  async listShifts(): Promise<Shift[]> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    if (activeUser.role === "WAREHOUSE") throw new AppError("FORBIDDEN");
+    const restricted = activeUser.role === "CASHIER";
+    return clone(
+      localShifts
+        .filter((shift) => !restricted || shift.userId === activeUser.id)
+        .sort(
+          (left, right) =>
+            Date.parse(right.openedAt) - Date.parse(left.openedAt),
+        ),
+    );
+  },
+
+  async openShift(openingCash: number): Promise<Shift> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    if (activeUser.role === "WAREHOUSE") {
+      throw new AppError("FORBIDDEN");
+    }
+    if (!Number.isInteger(openingCash) || openingCash < 0) {
+      throw new Error("Kas awal harus rupiah bulat non-negatif.");
+    }
+    const existing = localShifts.find(
+      (shift) => shift.userId === activeUser.id && shift.status === "OPEN",
+    );
+    if (existing) {
+      throw new AppError("CONFLICT", "Pengguna sudah memiliki shift terbuka.");
+    }
+    const created: Shift = {
+      id: nextId("SHF", localShifts),
+      userId: activeUser.id,
+      userName: activeUser.name,
+      status: "OPEN",
+      source: "ONLINE",
+      openedAt: new Date().toISOString(),
+      closedAt: null,
+      openingCash,
+      expectedCash: null,
+      actualCash: null,
+    };
+    localShifts = [...localShifts, created];
+    return clone(created);
+  },
+
+  async closeShift(shiftId: string, actualCash: number): Promise<Shift> {
+    await delay();
+    if (!activeUserId) {
+      throw new Error("Operasi ini memerlukan sesi web.");
+    }
+    const activeUser = localUsers.find((item) => item.id === activeUserId);
+    if (!activeUser) throw new Error("Operasi ini memerlukan sesi web.");
+    const shift = localShifts.find((item) => item.id === shiftId);
+    if (!shift) throw new AppError("SHIFT_NOT_FOUND");
+    if (shift.status === "CLOSED") throw new AppError("SHIFT_CLOSED");
+    if (shift.userId !== activeUser.id) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Hanya pemilik shift yang dapat menutup shift.",
+      );
+    }
+    if (!Number.isInteger(actualCash) || actualCash < 0) {
+      throw new Error("Kas aktual harus rupiah bulat non-negatif.");
+    }
+    const openedAt = Date.parse(shift.openedAt);
+    const occurredDuringShift = (time: string) => Date.parse(time) >= openedAt;
+    const belongsToShift = (flow: CashFlow) => {
+      const assigned = localCashFlowShifts.get(flow.id);
+      if (assigned) return assigned === shift.id;
+      return (
+        occurredDuringShift(flow.time) && flow.createdBy === shift.userName
+      );
+    };
+    const cashSales = localSales
+      .filter(
+        (sale) =>
+          sale.method === "TUNAI" &&
+          sale.status !== "VOIDED" &&
+          sale.cashier === shift.userName &&
+          occurredDuringShift(sale.time),
+      )
+      .reduce((sum, sale) => sum + (sale.paid ?? 0), 0);
+    const cashRefunds = localCashFlows
+      .filter(
+        (flow) =>
+          (flow.category === "Retur penjualan" ||
+            flow.category === "Void penjualan") &&
+          flow.method === "TUNAI" &&
+          belongsToShift(flow),
+      )
+      .reduce((sum, flow) => sum + flow.amount, 0);
+    const manualCash = localCashFlows
+      .filter(
+        (flow) =>
+          flow.source === "MANUAL" &&
+          flow.method === "TUNAI" &&
+          belongsToShift(flow),
+      )
+      .reduce(
+        (sum, flow) => sum + (flow.type === "IN" ? flow.amount : -flow.amount),
+        0,
+      );
+    const expectedCash =
+      shift.openingCash + cashSales - cashRefunds + manualCash;
+    const closed: Shift = {
+      ...shift,
+      status: "CLOSED",
+      closedAt: new Date().toISOString(),
+      expectedCash,
+      actualCash,
+    };
+    localShifts = localShifts.map((item) =>
+      item.id === shiftId ? closed : item,
+    );
+    return clone(closed);
   },
 
   async revokeSession(id: string): Promise<void> {

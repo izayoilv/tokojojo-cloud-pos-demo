@@ -307,6 +307,7 @@ codes:
 | `VALIDATION_FAILED` | show the form/validation message                                         |
 | `NOT_FOUND`         | show "data not found"; mutations ask the user to reload                  |
 | `CONFLICT`          | show "data changed"; reload before another attempt                       |
+| `SHIFT_NOT_FOUND`   | show open-shift or non-cash refund guidance; refresh shift state         |
 | `PENDING_APPROVAL`  | show the pending-approval message                                        |
 | unknown code        | treat a mutation as an unknown outcome; reload affected lists            |
 
@@ -341,6 +342,7 @@ in `src/data/mutations.ts`:
 | supplier create/update/active              | suppliers, supplier detail, payables                                                                                                                     |
 | purchase create/cancel/payment             | purchases, purchase detail, payables, suppliers, products, stock balances/movements/summary/low-stock, cash flows, dashboard, finance/inventory reports  |
 | sale void/return                           | sales, sale detail, receivables, customers, products, stock balances/movements/summary/low-stock, cash flows, dashboard, sales/finance/inventory reports |
+| shift open/close                           | shifts, current shift, audit events                                                                                                                      |
 | transfer create/complete/cancel            | transfers, products, low-stock, stock balances/movements/summary, dashboard, inventory report                                                            |
 | opname create/submit/approve/reject/update | opnames, products, low-stock, stock balances/movements/summary, dashboard, inventory report                                                              |
 | cash-flow create                           | cash flows, finance report, dashboard                                                                                                                    |
@@ -392,6 +394,18 @@ in `src/data/mutations.ts`:
 - Other writes (settings/device/session and sale void) have no key. They never
   auto-retry; an unknown outcome refreshes the owning lists before the user
   decides what to do.
+- The Sales page shows the signed-in user's open shift and recent shift
+  history. OWNER/ADMIN/CASHIER users can open a shift with integer opening cash
+  and close online shifts with integer actual cash; CASHIER history is scoped to
+  their own shifts by the API. OFFLINE shifts are shown as read-only with
+  guidance to close them from the POS device. Opening a shift that already
+  exists refreshes the state instead of creating a second open shift. A cash
+  return without an open shift returns `SHIFT_NOT_FOUND` and the return form
+  directs the user to open a shift or choose a non-cash refund method. Closing
+  an already-closed, missing, or invalid shift refreshes the shift state and
+  resets the close dialog. In the development mock, cash refunds use the same
+  open-shift rule and closing computes expected cash from opening cash, cash
+  sales, cash refunds, and manual cash flows during the shift.
 - Network and 5xx mutation failures are reported as unknown outcomes. A
   `CONFLICT`/`NOT_FOUND` is a definite failure and asks for a reload.
 

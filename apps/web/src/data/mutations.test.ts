@@ -55,6 +55,7 @@ const groups = {
     "financeReport",
     "inventoryReport",
   ],
+  shift: ["shifts", "currentShift", "audit"],
   transfer: [
     "transfers",
     "products",
@@ -99,6 +100,8 @@ const expected: Record<MutationName, readonly string[]> = {
   addPurchasePayment: groups.purchase,
   voidSale: groups.sale,
   createSaleReturn: groups.sale,
+  openShift: groups.shift,
+  closeShift: groups.shift,
   createTransfer: groups.transfer,
   completeTransfer: groups.transfer,
   cancelTransfer: groups.transfer,
@@ -129,7 +132,7 @@ function names(mutation: MutationName): string[] {
 describe("central invalidation map", () => {
   it("covers every mutation exactly once", () => {
     const mutations = Object.keys(expected) as MutationName[];
-    expect(mutations).toHaveLength(35);
+    expect(mutations).toHaveLength(37);
     for (const mutation of mutations) {
       expect(names(mutation)).toEqual(expected[mutation]);
     }

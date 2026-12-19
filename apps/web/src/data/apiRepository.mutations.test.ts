@@ -63,6 +63,19 @@ const customerNode = {
   outstandingReceivable: "0.00",
 };
 
+const shiftNode = {
+  id: "shift-1",
+  userId: "user-1",
+  status: "OPEN",
+  source: "ONLINE",
+  openedAt: "2026-12-08T01:00:00Z",
+  closedAt: null,
+  openingCash: "150000.00",
+  expectedCash: null,
+  actualCash: null,
+  user: { id: "user-1", name: "Owner", role: "OWNER" },
+};
+
 const saleReturnNode = {
   id: "ret-1",
   returnNo: "RET-1",
@@ -1345,6 +1358,56 @@ describe("other web mutations", () => {
       footerText: "Terima kasih",
     });
     expect(receiptInput).not.toHaveProperty("receiptSize");
+  });
+});
+
+describe("shifts", () => {
+  it("opens and closes a shift with decimal-string cash amounts", async () => {
+    stub = stubFetch((request) =>
+      operation(request) === "WebOpenShift"
+        ? graphqlData({ openShift: shiftNode })
+        : operation(request) === "WebCloseShift"
+          ? graphqlData({
+              closeShift: {
+                ...shiftNode,
+                status: "CLOSED",
+                closedAt: "2026-12-08T09:00:00Z",
+                expectedCash: "200000.00",
+                actualCash: "190000.00",
+              },
+            })
+          : (() => {
+              throw new Error(`unexpected ${operation(request)}`);
+            })(),
+    );
+    const repository = createApiRepository();
+
+    const opened = await repository.openShift(150000);
+    expect(opened).toMatchObject({
+      id: "shift-1",
+      status: "OPEN",
+      openingCash: 150000,
+    });
+    const openInput = stub.calls[0]?.body?.variables?.input as Record<
+      string,
+      unknown
+    >;
+    expect(openInput).toEqual({ openingCash: "150000.00" });
+
+    const closed = await repository.closeShift("shift-1", 190000);
+    expect(closed).toMatchObject({
+      status: "CLOSED",
+      expectedCash: 200000,
+      actualCash: 190000,
+    });
+    const closeInput = stub.calls[1]?.body?.variables?.input as Record<
+      string,
+      unknown
+    >;
+    expect(closeInput).toEqual({
+      shiftId: "shift-1",
+      actualCash: "190000.00",
+    });
   });
 });
 

@@ -35,6 +35,26 @@ const mocks = vi.hoisted(() => ({
     cashReceived: number;
     paidAt: string;
   }>,
+  currentShiftState: null as {
+    id: string;
+    userId: string;
+    userName: string;
+    status: "OPEN" | "CLOSED";
+    source: "ONLINE" | "OFFLINE";
+    openedAt: string;
+    closedAt: string | null;
+    openingCash: number;
+    expectedCash: number | null;
+    actualCash: number | null;
+  } | null,
+  listShifts: vi.fn<() => Promise<unknown[]>>(async () => []),
+  role: "OWNER" as "OWNER" | "ADMIN" | "CASHIER" | "WAREHOUSE",
+  openShift: vi.fn<(...arguments_: [number]) => Promise<unknown>>(
+    async () => undefined,
+  ),
+  closeShift: vi.fn<(...arguments_: [string, number]) => Promise<unknown>>(
+    async () => undefined,
+  ),
 }));
 
 vi.mock("../../app/auth", () => ({
@@ -43,7 +63,7 @@ vi.mock("../../app/auth", () => ({
       id: "usr-owner",
       name: "Owner",
       username: "owner",
-      role: "OWNER",
+      role: mocks.role,
       email: "",
       phone: "",
       active: true,
@@ -114,9 +134,15 @@ vi.mock("../../data/repository", () => ({
     voidSale: async () => {
       throw new Error("tidak dipakai");
     },
+    currentShift: async () => mocks.currentShiftState,
+    listShifts: () => mocks.listShifts(),
+    openShift: (openingCash: number) => mocks.openShift(openingCash),
+    closeShift: (shiftId: string, actualCash: number) =>
+      mocks.closeShift(shiftId, actualCash),
   },
 }));
 
+import { AppError } from "../../data/graphql/errors";
 import {
   MutationOutcomeUnknown,
   resetKeyedIntents,
@@ -194,6 +220,56 @@ async function fillAndSubmitReturn(
 
 beforeEach(() => {
   mocks.listSales.mockImplementation(async () => [saleData()]);
+  mocks.role = "OWNER";
+  mocks.currentShiftState = null;
+  mocks.openShift.mockImplementation(async (openingCash: number) => {
+    const opened = {
+      id: "shift-open-1",
+      userId: "usr-owner",
+      userName: "Owner",
+      status: "OPEN" as const,
+      source: "ONLINE" as const,
+      openedAt: "2026-12-08T01:00:00Z",
+      closedAt: null,
+      openingCash,
+      expectedCash: null,
+      actualCash: null,
+    };
+    mocks.currentShiftState = opened;
+    return opened;
+  });
+  mocks.closeShift.mockImplementation(
+    async (shiftId: string, actualCash: number) => {
+      const closed = {
+        id: shiftId,
+        userId: "usr-owner",
+        userName: "Owner",
+        status: "CLOSED" as const,
+        source: "ONLINE" as const,
+        openedAt: "2026-12-08T01:00:00Z",
+        closedAt: "2026-12-08T09:00:00Z",
+        openingCash: 150000,
+        expectedCash: 200000,
+        actualCash,
+      };
+      mocks.currentShiftState = null;
+      return closed;
+    },
+  );
+  mocks.listShifts.mockImplementation(async () => [
+    {
+      id: "shift-history-1",
+      userId: "usr-owner",
+      userName: "Owner",
+      status: "CLOSED",
+      source: "ONLINE",
+      openedAt: "2026-12-07T01:00:00Z",
+      closedAt: "2026-12-07T09:00:00Z",
+      openingCash: 100000,
+      expectedCash: 150000,
+      actualCash: 150000,
+    },
+  ]);
 });
 
 afterEach(() => {
@@ -204,6 +280,8 @@ afterEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   mocks.payments = [];
+  mocks.currentShiftState = null;
+  mocks.role = "OWNER";
 });
 
 describe("sale return form", () => {
@@ -514,5 +592,256 @@ describe("sale return form", () => {
 
     expect(document.body.textContent).toContain("refund Rp 10.000");
     expect(document.body.textContent).not.toContain("total bersih");
+  });
+
+  it("guides cash refunds to open a shift or choose a non-cash method", async () => {
+    mocks.payments = [
+      {
+        id: "pay-1",
+        method: "TUNAI",
+        amount: 30000,
+        cashReceived: 30000,
+        paidAt: "2026-12-08T01:00:00Z",
+      },
+    ];
+    mocks.createSaleReturn.mockRejectedValueOnce(
+      new AppError("SHIFT_NOT_FOUND"),
+    );
+    const root = mount();
+    const dialog = await openReturnForm(root);
+    await fillAndSubmitReturn(dialog!, "1");
+
+    expect(dialog!.textContent).toContain("panel Shift kasir");
+    expect(dialog!.textContent).toContain("non-tunai");
+  });
+});
+
+describe("shift controls", () => {
+  it("opens and closes the current user's shift with integer cash", async () => {
+    const root = mount();
+    await wait(80);
+    expect(root.textContent).toContain("Belum ada shift terbuka");
+
+    const cash = root.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas awal shift"]',
+    )!;
+    cash.value = "1.5";
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Buka shift",
+      )!,
+    );
+    await wait(30);
+    expect(mocks.openShift).not.toHaveBeenCalled();
+    expect(root.textContent).toContain("nominal rupiah bulat");
+
+    cash.value = "150000";
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Buka shift",
+      )!,
+    );
+    await wait(120);
+    expect(mocks.openShift).toHaveBeenCalledWith(150000);
+    expect(root.textContent).toContain("Tutup shift");
+
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(40);
+    const dialog = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((entry) => entry.textContent?.includes("Tutup shift"));
+    expect(dialog).toBeDefined();
+    const actual = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas aktual shift"]',
+    )!;
+    actual.value = "140000";
+    actual.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...dialog!.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(120);
+
+    expect(mocks.closeShift).toHaveBeenCalledWith("shift-open-1", 140000);
+    expect(root.textContent).toContain("Belum ada shift terbuka");
+    expect(document.body.textContent).toContain("kas aktual Rp 140.000");
+  });
+
+  it("refreshes current shift when opening conflicts with an existing shift", async () => {
+    mocks.openShift.mockImplementationOnce(async () => {
+      mocks.currentShiftState = {
+        id: "shift-existing-1",
+        userId: "usr-owner",
+        userName: "Owner",
+        status: "OPEN",
+        source: "ONLINE",
+        openedAt: "2026-12-08T01:00:00Z",
+        closedAt: null,
+        openingCash: 100000,
+        expectedCash: null,
+        actualCash: null,
+      };
+      throw new AppError("CONFLICT");
+    });
+    const root = mount();
+    await wait(80);
+    const cash = root.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas awal shift"]',
+    )!;
+    cash.value = "100000";
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Buka shift",
+      )!,
+    );
+    await wait(120);
+
+    expect(mocks.openShift).toHaveBeenCalledWith(100000);
+    expect(document.body.textContent).toContain(
+      "Anda sudah memiliki shift terbuka",
+    );
+    expect(root.textContent).toContain("Tutup shift");
+    expect(root.textContent).toContain("Owner");
+
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(40);
+    const dialog = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((entry) => entry.textContent?.includes("Tutup shift"))!;
+    const actual = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas aktual shift"]',
+    )!;
+    actual.value = "140000";
+    actual.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(120);
+
+    expect(root.textContent).toContain("Belum ada shift terbuka");
+    expect(
+      [...root.querySelectorAll('[role="alert"]')].some((entry) =>
+        entry.textContent?.includes("Anda sudah memiliki shift terbuka"),
+      ),
+    ).toBe(false);
+  });
+
+  it("hides close controls for an offline shift and points to the POS device", async () => {
+    mocks.currentShiftState = {
+      id: "shift-offline-1",
+      userId: "usr-owner",
+      userName: "Owner",
+      status: "OPEN",
+      source: "OFFLINE",
+      openedAt: "2026-12-08T01:00:00Z",
+      closedAt: null,
+      openingCash: 100000,
+      expectedCash: null,
+      actualCash: null,
+    };
+    const root = mount();
+    await wait(80);
+
+    expect(root.textContent).toContain(
+      "Shift offline harus ditutup dari perangkat POS.",
+    );
+    expect(
+      [...root.querySelectorAll("button")].some(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      ),
+    ).toBe(false);
+  });
+
+  it("resets the close dialog after SHIFT_CLOSED and does not reuse stale cash", async () => {
+    mocks.currentShiftState = {
+      id: "shift-open-1",
+      userId: "usr-owner",
+      userName: "Owner",
+      status: "OPEN",
+      source: "ONLINE",
+      openedAt: "2026-12-08T01:00:00Z",
+      closedAt: null,
+      openingCash: 150000,
+      expectedCash: null,
+      actualCash: null,
+    };
+    mocks.closeShift.mockImplementationOnce(async () => {
+      mocks.currentShiftState = null;
+      throw new AppError("SHIFT_CLOSED");
+    });
+    const root = mount();
+    await wait(80);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(40);
+    const dialog = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((entry) => entry.textContent?.includes("Tutup shift"))!;
+    const actual = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas aktual shift"]',
+    )!;
+    actual.value = "140000";
+    actual.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(120);
+
+    expect(root.textContent).toContain("Belum ada shift terbuka");
+    expect(document.body.textContent).toContain("Status shift dimuat ulang.");
+
+    const cash = root.querySelector<HTMLInputElement>(
+      'input[aria-label="Kas awal shift"]',
+    )!;
+    cash.value = "150000";
+    cash.dispatchEvent(new Event("input", { bubbles: true }));
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Buka shift",
+      )!,
+    );
+    await wait(120);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Tutup shift",
+      )!,
+    );
+    await wait(40);
+    const reopened = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((entry) => entry.textContent?.includes("Tutup shift"))!;
+    expect(
+      reopened.querySelector<HTMLInputElement>(
+        'input[aria-label="Kas aktual shift"]',
+      )?.value,
+    ).toBe("");
+  });
+
+  it("hides the shift panel for roles without shift access", async () => {
+    mocks.role = "WAREHOUSE";
+    const root = mount();
+    await wait(80);
+
+    expect(root.textContent).not.toContain("Shift kasir");
+    expect(mocks.listShifts).not.toHaveBeenCalled();
   });
 });

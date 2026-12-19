@@ -40,6 +40,8 @@ export type MutationName =
   | "addPurchasePayment"
   | "voidSale"
   | "createSaleReturn"
+  | "openShift"
+  | "closeShift"
   | "createTransfer"
   | "completeTransfer"
   | "cancelTransfer"
@@ -116,6 +118,11 @@ const saleKeys: KeyFactory[] = [
   (userId) => queryKeys.financeReportAll(userId),
   (userId) => queryKeys.inventoryReportAll(userId),
 ];
+const shiftKeys: KeyFactory[] = [
+  (userId) => queryKeys.shifts(userId),
+  (userId) => queryKeys.currentShift(userId),
+  (userId) => queryKeys.auditEvents(userId),
+];
 const transferKeys: KeyFactory[] = [
   (userId) => queryKeys.transfers(userId),
   (userId) => queryKeys.products(userId),
@@ -181,6 +188,8 @@ export const MUTATION_INVALIDATIONS: Record<MutationName, KeyFactory[]> = {
   addPurchasePayment: purchaseKeys,
   voidSale: saleKeys,
   createSaleReturn: saleKeys,
+  openShift: shiftKeys,
+  closeShift: shiftKeys,
   createTransfer: transferKeys,
   completeTransfer: transferKeys,
   cancelTransfer: transferKeys,
