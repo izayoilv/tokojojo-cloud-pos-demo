@@ -22,7 +22,14 @@ import {
   useToast,
 } from "@tokojojo/ui";
 import { Plus, Trash2 } from "lucide-solid";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Index,
+  Show,
+} from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
@@ -836,18 +843,18 @@ export function PurchasingPage() {
                     <Plus size={13} /> Tambah barang
                   </Button>
                 </div>
-                <For each={purchaseDraft().items}>
+                <Index each={purchaseDraft().items}>
                   {(item, index) => (
                     <div class="grid grid-cols-1 gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1.5fr_105px_75px_115px_44px]">
                       <Select
                         aria-label="Produk"
-                        value={item.productId}
+                        value={item().productId}
                         onChange={(event) => {
                           const product = (productsQuery.data ?? []).find(
                             (entry) => entry.id === event.currentTarget.value,
                           );
                           const unit = product ? baseUnit(product) : null;
-                          updateLine(index(), {
+                          updateLine(index, {
                             productId: event.currentTarget.value,
                             productName: product?.name ?? "",
                             productUnitId: unit?.id ?? "",
@@ -865,18 +872,18 @@ export function PurchasingPage() {
                       </Select>
                       <Select
                         aria-label="Satuan"
-                        value={item.productUnitId ?? ""}
-                        disabled={!item.productId}
+                        value={item().productUnitId ?? ""}
+                        disabled={!item().productId}
                         onChange={(event) => {
                           const product = (productsQuery.data ?? []).find(
-                            (entry) => entry.id === item.productId,
+                            (entry) => entry.id === item().productId,
                           );
                           if (!product) return;
                           const unit = unitById(
                             product,
                             event.currentTarget.value,
                           );
-                          updateLine(index(), {
+                          updateLine(index, {
                             productUnitId: unit.id,
                             unitName: unit.name,
                             ...costPrefill(product, unit.conversionQty),
@@ -887,11 +894,12 @@ export function PurchasingPage() {
                         <For
                           each={
                             (productsQuery.data ?? []).find(
-                              (product) => product.id === item.productId,
+                              (product) => product.id === item().productId,
                             )
                               ? productUnits(
                                   (productsQuery.data ?? []).find(
-                                    (product) => product.id === item.productId,
+                                    (product) =>
+                                      product.id === item().productId,
                                   )!,
                                 )
                               : []
@@ -906,9 +914,9 @@ export function PurchasingPage() {
                         aria-label="Jumlah"
                         type="number"
                         min="1"
-                        value={item.quantity}
+                        value={item().quantity}
                         onInput={(event) =>
-                          updateLine(index(), {
+                          updateLine(index, {
                             quantity: quantityToNumber(
                               event.currentTarget.value,
                             ),
@@ -920,13 +928,13 @@ export function PurchasingPage() {
                         type="number"
                         min="0"
                         value={
-                          item.unitCostText ??
-                          (item.unitCost === 0 ? "" : String(item.unitCost))
+                          item().unitCostText ??
+                          (item().unitCost === 0 ? "" : String(item().unitCost))
                         }
                         placeholder="Harga satuan"
                         onInput={(event) => {
                           const raw = event.currentTarget.value;
-                          updateLine(index(), {
+                          updateLine(index, {
                             unitCostText: raw,
                             unitCost:
                               raw.trim() === "" ? 0 : decimalToNumber(raw, 2),
@@ -938,13 +946,13 @@ export function PurchasingPage() {
                         variant="ghost"
                         aria-label="Hapus barang"
                         disabled={purchaseDraft().items.length === 1}
-                        onClick={() => removeLine(index())}
+                        onClick={() => removeLine(index)}
                       >
                         <Trash2 size={14} />
                       </Button>
                     </div>
                   )}
-                </For>
+                </Index>
               </div>
               <div class="flex items-center justify-between border-t border-line pt-3 text-sm">
                 <span class="text-ink-muted">Total pembelian</span>

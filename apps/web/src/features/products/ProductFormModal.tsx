@@ -9,7 +9,7 @@ import {
   useToast,
 } from "@tokojojo/ui";
 import { Plus, Trash2 } from "lucide-solid";
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Index, Show } from "solid-js";
 
 import { isMockDataSource } from "../../app/dataSource";
 import { errorMessage } from "../../data/graphql/errors";
@@ -535,7 +535,7 @@ export function ProductFormModal(props: {
               <span>Barcode</span>
               <span />
             </div>
-            <For each={productUnits()}>
+            <Index each={productUnits()}>
               {(unit, index) => (
                 <div class="grid grid-cols-1 gap-2 rounded-[6px] bg-subtle p-2 sm:grid-cols-[1.2fr_80px_110px_1.3fr_44px] sm:items-center">
                   <label class="flex flex-col gap-1">
@@ -544,10 +544,10 @@ export function ProductFormModal(props: {
                     </span>
                     <Input
                       aria-label="Nama satuan"
-                      value={unit.name}
+                      value={unit().name}
                       disabled={readOnly || unitEditorLocked()}
                       onInput={(event) =>
-                        updateUnit(index(), "name", event.currentTarget.value)
+                        updateUnit(index, "name", event.currentTarget.value)
                       }
                     />
                   </label>
@@ -558,11 +558,11 @@ export function ProductFormModal(props: {
                     <Input
                       aria-label="Konversi"
                       type="number"
-                      value={unit.conversionQty}
+                      value={unit().conversionQty}
                       disabled={readOnly || unitEditorLocked()}
                       onInput={(event) =>
                         updateUnit(
-                          index(),
+                          index,
                           "conversionQty",
                           quantityToNumber(event.currentTarget.value),
                         )
@@ -577,16 +577,16 @@ export function ProductFormModal(props: {
                       aria-label="Harga jual satuan"
                       type="number"
                       value={
-                        isBaseUnit(unit)
+                        isBaseUnit(unit())
                           ? decimalToNumber(form().price, 2)
-                          : unit.sellingPrice
+                          : unit().sellingPrice
                       }
                       disabled={
-                        readOnly || unitEditorLocked() || isBaseUnit(unit)
+                        readOnly || unitEditorLocked() || isBaseUnit(unit())
                       }
                       onInput={(event) =>
                         updateUnit(
-                          index(),
+                          index,
                           "sellingPrice",
                           decimalToNumber(event.currentTarget.value, 2),
                         )
@@ -600,16 +600,14 @@ export function ProductFormModal(props: {
                     <Input
                       aria-label="Barcode satuan"
                       class="font-mono"
-                      value={isBaseUnit(unit) ? form().barcode : unit.barcode}
+                      value={
+                        isBaseUnit(unit()) ? form().barcode : unit().barcode
+                      }
                       disabled={
-                        readOnly || unitEditorLocked() || isBaseUnit(unit)
+                        readOnly || unitEditorLocked() || isBaseUnit(unit())
                       }
                       onInput={(event) =>
-                        updateUnit(
-                          index(),
-                          "barcode",
-                          event.currentTarget.value,
-                        )
+                        updateUnit(index, "barcode", event.currentTarget.value)
                       }
                     />
                   </label>
@@ -619,14 +617,14 @@ export function ProductFormModal(props: {
                       variant="ghost"
                       aria-label="Hapus satuan"
                       disabled={unitEditorLocked()}
-                      onClick={() => removeUnit(index())}
+                      onClick={() => removeUnit(index)}
                     >
                       <Trash2 size={15} />
                     </Button>
                   </Show>
                 </div>
               )}
-            </For>
+            </Index>
             <Show when={errors().units}>
               <p class="text-xs font-semibold text-danger">{errors().units}</p>
             </Show>

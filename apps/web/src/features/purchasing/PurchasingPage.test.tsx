@@ -253,6 +253,38 @@ describe("purchase cost prefill", () => {
   });
 });
 
+describe("purchase line input focus", () => {
+  it("keeps focus in quantity and unit cost while typing", async () => {
+    mocks.listProducts.mockResolvedValue([product(12000)]);
+    mount();
+    const dialog = await openPurchaseForm();
+    fillHeader(dialog!);
+    const selects = dialog!.querySelectorAll<HTMLSelectElement>("select");
+    select(selects[1]!, "prd-1");
+    await wait(30);
+
+    const quantity = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah"]',
+    )!;
+    quantity.focus();
+    input(quantity, "2");
+    expect(document.activeElement).toBe(quantity);
+    input(quantity, "3");
+    expect(document.activeElement).toBe(quantity);
+    expect(quantity.value).toBe("3");
+
+    const cost = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Harga satuan"]',
+    )!;
+    cost.focus();
+    input(cost, "1");
+    expect(document.activeElement).toBe(cost);
+    input(cost, "12000");
+    expect(document.activeElement).toBe(cost);
+    expect(cost.value).toBe("12000");
+  });
+});
+
 describe("supplier create retry", () => {
   it("retains the created supplier id when set-active fails", async () => {
     mocks.saveSupplier

@@ -20,7 +20,7 @@ import {
   useToast,
 } from "@tokojojo/ui";
 import { Plus } from "lucide-solid";
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Index, Show } from "solid-js";
 
 import { useAuth } from "../../app/auth";
 import { can } from "../../app/permissions";
@@ -968,15 +968,15 @@ export function WarehousePage() {
                     <Plus size={13} /> Tambah produk
                   </Button>
                 </div>
-                <For each={opnameRows()}>
+                <Index each={opnameRows()}>
                   {(row, index) => (
                     <div class="grid grid-cols-1 gap-2 rounded-[6px] border border-line p-2 sm:grid-cols-[1.6fr_80px_36px]">
                       <Select
                         aria-label="Produk opname"
-                        value={row.productId}
+                        value={row().productId}
                         onChange={(event) => {
                           const id = event.currentTarget.value;
-                          updateOpnameRow(index(), {
+                          updateOpnameRow(index, {
                             productId: id,
                             physicalQty: stockAt(opnameLocation(), id),
                           });
@@ -993,9 +993,9 @@ export function WarehousePage() {
                         aria-label="Jumlah fisik"
                         type="number"
                         min="0"
-                        value={row.physicalQty}
+                        value={row().physicalQty}
                         onInput={(event) =>
-                          updateOpnameRow(index(), {
+                          updateOpnameRow(index, {
                             physicalQty: quantityToNumber(
                               event.currentTarget.value,
                             ),
@@ -1007,16 +1007,16 @@ export function WarehousePage() {
                         variant="ghost"
                         aria-label="Hapus produk opname"
                         disabled={opnameRows().length === 1}
-                        onClick={() => removeOpnameRow(index())}
+                        onClick={() => removeOpnameRow(index)}
                       >
                         ×
                       </Button>
                       <span class="text-xs text-ink-muted sm:col-span-3">
-                        Stok sistem: {systemQty(row.productId)}
+                        Stok sistem: {systemQty(row().productId)}
                       </span>
                     </div>
                   )}
-                </For>
+                </Index>
               </div>
               <Show when={opnameError()}>
                 <p role="alert" class="text-xs font-semibold text-danger">

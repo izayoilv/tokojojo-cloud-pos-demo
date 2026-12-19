@@ -210,6 +210,29 @@ describe("opname draft recovery", () => {
     expect(root.textContent).toContain("Setujui");
   });
 
+  it("keeps focus in the physical quantity field while typing", async () => {
+    mocks.listOpnames.mockResolvedValue([draftOpname()]);
+    const root = mount();
+    await wait(100);
+
+    click(buttonByText(root, "Edit")!);
+    await wait(50);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const physical = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Jumlah fisik"]',
+    )!;
+    physical.focus();
+    physical.value = "2";
+    physical.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(physical);
+    physical.value = "23";
+    physical.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(10);
+    expect(document.activeElement).toBe(physical);
+    expect(physical.value).toBe("23");
+  });
+
   it("keeps a draft row recoverable when submission fails", async () => {
     mocks.listOpnames.mockResolvedValue([draftOpname()]);
     mocks.submitOpname.mockRejectedValueOnce(new Error("Server sibuk."));
