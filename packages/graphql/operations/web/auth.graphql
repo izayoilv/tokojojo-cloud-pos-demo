@@ -15,6 +15,10 @@ mutation Logout {
   logout
 }
 
+mutation WebChangePassword($input: ChangePasswordInput!) {
+  changePassword(input: $input)
+}
+
 query Me {
   me {
     id

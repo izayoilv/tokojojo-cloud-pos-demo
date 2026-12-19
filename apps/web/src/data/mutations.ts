@@ -53,6 +53,7 @@ export type MutationName =
   | "updateUser"
   | "setUserActive"
   | "resetUserPassword"
+  | "changePassword"
   | "updateStoreSettings"
   | "updateReceiptSettings"
   | "approveDevice"
@@ -145,6 +146,10 @@ const userKeys: KeyFactory[] = [
   (userId) => [...queryKeys.root(userId), "user"],
   (userId) => queryKeys.auditEvents(userId),
 ];
+const accountKeys: KeyFactory[] = [
+  ...userKeys,
+  (userId) => queryKeys.sessions(userId),
+];
 const settingsKeys: KeyFactory[] = [
   (userId) => queryKeys.storeSettings(userId),
   (userId) => queryKeys.receiptSettings(userId),
@@ -189,6 +194,7 @@ export const MUTATION_INVALIDATIONS: Record<MutationName, KeyFactory[]> = {
   updateUser: userKeys,
   setUserActive: userKeys,
   resetUserPassword: userKeys,
+  changePassword: accountKeys,
   updateStoreSettings: settingsKeys,
   updateReceiptSettings: settingsKeys,
   approveDevice: deviceSessionKeys,

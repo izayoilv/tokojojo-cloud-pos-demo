@@ -19,6 +19,7 @@ export interface AuthServiceOptions {
   nonceRateLimit?: Partial<LoginRateLimitOptions>;
   upgradeRateLimit?: Partial<LoginRateLimitOptions>;
   syncRateLimit?: Partial<LoginRateLimitOptions>;
+  passwordChangeRateLimit?: Partial<LoginRateLimitOptions>;
   sessionTtlMs?: number;
   refreshTtlMs?: number;
   argon2?: Semaphore;
@@ -36,6 +37,7 @@ export interface AuthServices {
   nonceRateLimit: LoginRateLimiter;
   upgradeRateLimit: LoginRateLimiter;
   syncRateLimit: LoginRateLimiter;
+  passwordChangeRateLimit: LoginRateLimiter;
   sessionTtlMs: number;
   refreshTtlMs: number;
   argon2: Semaphore;
@@ -117,6 +119,15 @@ export function createAuthServices(
     },
     () => now().getTime(),
   );
+  const passwordChangeRateLimit = new LoginRateLimiter(
+    {
+      perIp: 20,
+      perUsername: 5,
+      windowMs: 15 * 60 * 1000,
+      ...options.passwordChangeRateLimit,
+    },
+    () => now().getTime(),
+  );
 
   return {
     peppers,
@@ -125,6 +136,7 @@ export function createAuthServices(
     nonceRateLimit,
     upgradeRateLimit,
     syncRateLimit,
+    passwordChangeRateLimit,
     sessionTtlMs: options.sessionTtlMs ?? sessionTtlFromEnv(env),
     refreshTtlMs:
       options.refreshTtlMs ??
@@ -138,6 +150,7 @@ export function createAuthServices(
       nonceRateLimit.stop();
       upgradeRateLimit.stop();
       syncRateLimit.stop();
+      passwordChangeRateLimit.stop();
     },
   };
 }

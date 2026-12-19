@@ -162,12 +162,21 @@ export async function revokeSessionById(
 export async function revokeActiveSessionsForUser(
   client: DbClient,
   userId: string,
+  exceptSessionId?: string,
 ): Promise<Array<{ id: string; userId: string }>> {
-  const rows = await client`
-    update sessions
-    set revoked_at = now()
-    where user_id = ${userId} and revoked_at is null
-    returning id, user_id`;
+  const rows = exceptSessionId
+    ? await client`
+        update sessions
+        set revoked_at = now()
+        where user_id = ${userId}
+          and revoked_at is null
+          and id <> ${exceptSessionId}
+        returning id, user_id`
+    : await client`
+        update sessions
+        set revoked_at = now()
+        where user_id = ${userId} and revoked_at is null
+        returning id, user_id`;
 
   return rows.map((row: postgres.Row) => ({
     id: row.id,
@@ -408,18 +417,33 @@ export async function resetUserPasswordById(
     userId: string;
     passwordHash: string;
     pepperVersion: number;
+    expectedCredentialVersion?: number;
   },
 ): Promise<UserRow | null> {
-  const [row] = await client`
-    update users
-    set
-      password_hash = ${input.passwordHash},
-      password_pepper_version = ${input.pepperVersion},
-      password_changed_at = now(),
-      credential_version = credential_version + 1,
-      updated_at = now()
-    where id = ${input.userId}
-    returning ${USER_COLUMNS(client)}`;
+  const rows =
+    input.expectedCredentialVersion === undefined
+      ? await client`
+          update users
+          set
+            password_hash = ${input.passwordHash},
+            password_pepper_version = ${input.pepperVersion},
+            password_changed_at = now(),
+            credential_version = credential_version + 1,
+            updated_at = now()
+          where id = ${input.userId}
+          returning ${USER_COLUMNS(client)}`
+      : await client`
+          update users
+          set
+            password_hash = ${input.passwordHash},
+            password_pepper_version = ${input.pepperVersion},
+            password_changed_at = now(),
+            credential_version = credential_version + 1,
+            updated_at = now()
+          where id = ${input.userId}
+            and credential_version = ${input.expectedCredentialVersion}
+          returning ${USER_COLUMNS(client)}`;
+  const [row] = rows;
   return row ? mapUserRow(row) : null;
 }
 

@@ -97,9 +97,10 @@ totalPages }`; every list payload is `{ items, pageInfo }`.
 
 The SDL covers these operation groups:
 
-- Auth/devices: `login`, `logout`, `me`, `refresh`, `enrollDevice`,
-  `approveDevice`, `revokeDevice`, `rotateDeviceKey`, `upgradeOfflineSession`,
-  `revokeSession`, `sessions`, `device`, `devices`, `syncStatus`
+- Auth/devices: `login`, `logout`, `changePassword`, `me`, `refresh`,
+  `enrollDevice`, `approveDevice`, `revokeDevice`, `rotateDeviceKey`,
+  `upgradeOfflineSession`, `revokeSession`, `sessions`, `device`, `devices`,
+  `syncStatus`
 - Catalog: `products`, `product`, `createProduct`, `updateProduct`,
   `setProductActive`, `categories`, `createCategory`, `updateCategory`,
   `suppliers`, `supplier`, `createSupplier`, `updateSupplier`,
@@ -162,7 +163,11 @@ movements }`. Receiving creates a purchase + `PURCHASE` movements in one
   thresholds), categories, and suppliers plus `tombstones`; archived masters
   arrive with `isActive = false`. Null `since` means a full snapshot.
 - `resetUserPassword` returns `{ user, temporaryPassword }` shown once; there
-  is no email service in the course stack.
+  is no email service in the course stack. `changePassword(input: { currentPassword,
+newPassword })` is the self-service web-session mutation: it verifies the
+  current password, enforces the 12-character/new-password policy, keeps the
+  current web session, and revokes other sessions plus device refresh/offline
+  tokens.
 - `User.lastLoginAt` and `Customer.outstandingReceivable` are derived reads
   (sessions / `v_sale_balances`), not stored columns.
 - `Sale.paid/outstanding/paymentStatus` come from `v_sale_balances` and are

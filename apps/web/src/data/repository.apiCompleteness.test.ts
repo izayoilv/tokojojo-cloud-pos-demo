@@ -47,6 +47,7 @@ const REPOSITORY_METHODS = [
   "saveUser",
   "setUserActive",
   "resetUserPassword",
+  "changePassword",
   "listAuditEvents",
   "listDevices",
   "setDeviceStatus",

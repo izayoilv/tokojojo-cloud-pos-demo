@@ -1174,6 +1174,25 @@ describe("other web mutations", () => {
     expect(input.paymentMethod).toBe("CASH");
   });
 
+  it("sends only the changePassword current and new password input", async () => {
+    stub = stubFetch((request) => {
+      if (operation(request) === "WebChangePassword") {
+        return graphqlData({ changePassword: true });
+      }
+      throw new Error(`unexpected ${operation(request)}`);
+    });
+
+    await repository().changePassword("password-lama", "password-baru-123");
+
+    expect(stub.calls.map(operation)).toEqual(["WebChangePassword"]);
+    expect(stub.calls[0]?.body?.variables).toEqual({
+      input: {
+        currentPassword: "password-lama",
+        newPassword: "password-baru-123",
+      },
+    });
+  });
+
   it("sends only SDL fields for products, suppliers, users and settings", async () => {
     stub = stubFetch((request) => {
       switch (operation(request)) {

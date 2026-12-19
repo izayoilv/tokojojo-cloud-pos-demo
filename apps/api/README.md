@@ -733,6 +733,20 @@ Sales day buckets use `Asia/Jakarta` and are returned as `YYYY-MM-DD`.
   `resetUserPassword` require a web session with `users:manage`.
 - ADMIN cannot create, modify, deactivate, or reset an OWNER, and cannot grant the
   OWNER role. OWNER can manage every account.
+- `changePassword` requires a web session and works for every role. It requires
+  the current password, verifies it against the stored Argon2 hash and recorded
+  pepper version, and rejects an empty password, a new password shorter than 12
+  characters, or the demo password `tokojojo_dev` with `VALIDATION_FAILED`.
+  On success it updates the hash and `password_changed_at`, bumps the credential
+  version, revokes other web sessions plus all refresh and offline tokens, and
+  keeps the current session active. Audit events record
+  `USER_PASSWORD_CHANGED`, `AUTH_TOKENS_REVOKED`, and each revoked session.
+  Current-password guesses use a failure-only per-user/IP rate limit; failures
+  write `AUTH_LOGIN_FAILED` audit events with `CURRENT_PASSWORD_MISMATCH` or
+  `RATE_LIMITED` reasons, and success resets the budget. The update is
+  conditional on the credential version loaded for verification, so a
+  concurrent password reset/change returns `CONFLICT` instead of overwriting
+  the newer password.
 - `resetUserPassword` returns a one-time temporary password, bumps the credential
   version, and in one transaction revokes active web sessions, refresh-token
   families, and offline tokens. The audit event `AUTH_TOKENS_REVOKED` records

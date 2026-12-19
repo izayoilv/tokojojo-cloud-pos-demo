@@ -170,6 +170,11 @@ input CategoryInput {
   name: String!
 }
 
+input ChangePasswordInput {
+  currentPassword: String!
+  newPassword: String!
+}
+
 input CloseShiftInput {
   actualCash: String!
   closedAtClient: DateTime
@@ -433,6 +438,7 @@ type Mutation {
   approveOpname(id: ID!): StockOpname!
   cancelPurchase(id: ID!): Purchase!
   cancelTransfer(id: ID!): StockTransfer!
+  changePassword(input: ChangePasswordInput!): Boolean!
   closeShift(input: CloseShiftInput!): CashierShift!
   completeTransfer(id: ID!): StockTransfer!
   createCashFlow(input: CreateCashFlowInput!): CashFlow!

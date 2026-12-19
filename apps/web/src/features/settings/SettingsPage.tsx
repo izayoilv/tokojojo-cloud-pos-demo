@@ -34,6 +34,7 @@ import {
 
 import { useAuth } from "../../app/auth";
 import { canManageSettings } from "../../app/rbac";
+import { errorMessage } from "../../data/graphql/errors";
 import { invalidateMutation, isUnknownOutcome } from "../../data/mutations";
 import { queryKeys } from "../../data/queryKeys";
 import { repository } from "../../data/repository";
@@ -41,13 +42,15 @@ import type { WebSession } from "../../data/types";
 import { formatDateTime, formatOptionalText } from "../../lib/format";
 import { ForbiddenPage } from "../errors/ErrorPages";
 
-type SettingsTab = "PROFIL" | "STRUK" | "STOK" | "PERANGKAT" | "TAMPILAN";
+type SettingsTab =
+  "PROFIL" | "STRUK" | "STOK" | "PERANGKAT" | "AKUN" | "TAMPILAN";
 
 const tabs: Array<{ value: SettingsTab; label: string }> = [
   { value: "PROFIL", label: "Profil Toko" },
   { value: "STRUK", label: "Struk" },
   { value: "STOK", label: "Stok" },
   { value: "PERANGKAT", label: "Perangkat & Sesi" },
+  { value: "AKUN", label: "Akun" },
   { value: "TAMPILAN", label: "Tampilan" },
 ];
 
@@ -87,7 +90,7 @@ export function SettingsPage() {
     return manage() ? "PROFIL" : "TAMPILAN";
   });
   const forbidden = () =>
-    !manage() && !["TAMPILAN", ""].includes(requestedTab());
+    !manage() && !["TAMPILAN", "AKUN", ""].includes(requestedTab());
 
   const [storeForm, setStoreForm] = createSignal({
     name: "",
@@ -116,6 +119,20 @@ export function SettingsPage() {
   const [pendingTab, setPendingTab] = createSignal<SettingsTab | null>(null);
   const [discardOpen, setDiscardOpen] = createSignal(false);
   const [revokeTarget, setRevokeTarget] = createSignal<WebSession | null>(null);
+  const [passwordForm, setPasswordForm] = createSignal({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [passwordError, setPasswordError] = createSignal("");
+  const [changingPassword, setChangingPassword] = createSignal(false);
+  const updatePasswordField = (
+    key: "currentPassword" | "newPassword" | "confirmPassword",
+    value: string,
+  ) => {
+    setPasswordForm((current) => ({ ...current, [key]: value }));
+    setPasswordError("");
+  };
   const [saving, setSaving] = createSignal(false);
   const [hydrated, setHydrated] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
@@ -210,6 +227,17 @@ export function SettingsPage() {
     setReceiptForm(receipt);
     setReceiptBaseline(receipt);
     setHydrated(true);
+  });
+
+  createEffect(() => {
+    if (activeTab() !== "AKUN") {
+      setPasswordForm({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+      setPasswordError("");
+    }
   });
 
   const saveStore = async () => {
@@ -416,6 +444,62 @@ export function SettingsPage() {
     setRevokeTarget(null);
   };
 
+  const submitPasswordChange = async () => {
+    if (changingPassword()) return;
+    const values = passwordForm();
+    if (!values.currentPassword.trim()) {
+      setPasswordError("Password saat ini wajib diisi.");
+      return;
+    }
+    if (!values.newPassword.trim()) {
+      setPasswordError("Password baru wajib diisi.");
+      return;
+    }
+    if (values.newPassword.length < 12) {
+      setPasswordError("Password baru minimal 12 karakter.");
+      return;
+    }
+    if (values.newPassword !== values.confirmPassword) {
+      setPasswordError("Konfirmasi password baru tidak cocok.");
+      return;
+    }
+    setChangingPassword(true);
+    setPasswordError("");
+    try {
+      await repository.changePassword(
+        values.currentPassword,
+        values.newPassword,
+      );
+    } catch (caught) {
+      if (isUnknownOutcome(caught)) {
+        try {
+          await invalidateMutation(
+            queryClient,
+            auth.user()?.id,
+            "changePassword",
+          );
+        } catch {
+          // Keep the password error visible even if refresh fails.
+        }
+      }
+      setPasswordError(errorMessage(caught, "Password gagal diubah."));
+      setChangingPassword(false);
+      return;
+    }
+    setChangingPassword(false);
+    setPasswordForm({
+      currentPassword: "",
+      newPassword: "",
+      confirmPassword: "",
+    });
+    try {
+      await invalidateMutation(queryClient, auth.user()?.id, "changePassword");
+    } catch {
+      // The password change already succeeded; keep success visible.
+    }
+    toast.notify("Password berhasil diubah. Sesi lain telah dicabut.");
+  };
+
   return (
     <>
       <PageHeader
@@ -439,7 +523,10 @@ export function SettingsPage() {
                 items={
                   manage()
                     ? tabs
-                    : tabs.filter((tab) => tab.value === "TAMPILAN")
+                    : tabs.filter(
+                        (tab) =>
+                          tab.value === "AKUN" || tab.value === "TAMPILAN",
+                      )
                 }
                 label="Bagian pengaturan"
                 id="settings-tabs"
@@ -803,6 +890,82 @@ export function SettingsPage() {
                       </Show>
                     </Panel>
                   </div>
+                </Show>
+
+                <Show when={activeTab() === "AKUN"}>
+                  <Panel>
+                    <div class="border-b border-line px-4 py-3">
+                      <h3 class="text-sm font-bold text-ink">Ubah Password</h3>
+                      <p class="text-xs text-ink-muted">
+                        Gunakan password saat ini dan password baru minimal 12
+                        karakter. Sesi lain dan token perangkat akan dicabut;
+                        sesi ini tetap masuk.
+                      </p>
+                    </div>
+                    <div class="grid max-w-xl grid-cols-1 gap-3 p-4">
+                      <Field label="Password saat ini" required>
+                        <Input
+                          type="password"
+                          autocomplete="current-password"
+                          value={passwordForm().currentPassword}
+                          onInput={(event) =>
+                            updatePasswordField(
+                              "currentPassword",
+                              event.currentTarget.value,
+                            )
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label="Password baru"
+                        required
+                        hint="Minimal 12 karakter dan bukan kata sandi demo."
+                      >
+                        <Input
+                          type="password"
+                          autocomplete="new-password"
+                          value={passwordForm().newPassword}
+                          onInput={(event) =>
+                            updatePasswordField(
+                              "newPassword",
+                              event.currentTarget.value,
+                            )
+                          }
+                        />
+                      </Field>
+                      <Field label="Konfirmasi password baru" required>
+                        <Input
+                          type="password"
+                          autocomplete="new-password"
+                          value={passwordForm().confirmPassword}
+                          onInput={(event) =>
+                            updatePasswordField(
+                              "confirmPassword",
+                              event.currentTarget.value,
+                            )
+                          }
+                        />
+                      </Field>
+                      <Show when={passwordError()}>
+                        <p
+                          role="alert"
+                          class="text-xs font-semibold text-danger"
+                        >
+                          {passwordError()}
+                        </p>
+                      </Show>
+                      <div class="flex justify-end">
+                        <Button
+                          variant="primary"
+                          loading={changingPassword()}
+                          disabled={changingPassword()}
+                          onClick={() => void submitPasswordChange()}
+                        >
+                          Simpan password
+                        </Button>
+                      </div>
+                    </div>
+                  </Panel>
                 </Show>
 
                 <Show when={activeTab() === "TAMPILAN"}>

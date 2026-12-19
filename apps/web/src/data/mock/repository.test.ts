@@ -206,6 +206,44 @@ describe("mock dashboard stock balances", () => {
     ).rejects.toThrow("Kategori produk tidak ditemukan.");
   });
 
+  it("validates and changes the signed-in mock user's password", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    expect(await repo.listSessions()).toHaveLength(2);
+
+    await expect(
+      repo.changePassword("password-salah", "password-baru-123"),
+    ).rejects.toThrow("Password saat ini salah.");
+    await expect(repo.changePassword("tokojojo123", "pendek")).rejects.toThrow(
+      "Password baru minimal 12 karakter.",
+    );
+    await expect(
+      repo.changePassword("tokojojo123", "tokojojo_dev"),
+    ).rejects.toThrow("password demo");
+    await expect(
+      repo.changePassword("tokojojo123", "tokojojo123"),
+    ).rejects.toThrow("password demo");
+
+    await repo.changePassword("tokojojo123", "password-baru-123");
+    const sessions = await repo.listSessions();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.current).toBe(true);
+    await expect(repo.login("owner", "tokojojo123")).rejects.toThrow(
+      "Nama pengguna atau kata sandi salah",
+    );
+    const loggedIn = await repo.login("owner", "password-baru-123");
+    expect(loggedIn.id).toBe("USR-01");
+  });
+
+  it("supports changing a temporary password after signing in", async () => {
+    const repo = await freshMockRepository();
+    const temporary = await repo.resetUserPassword("USR-03");
+    await repo.login("kasir", temporary);
+    await repo.changePassword(temporary, "password-kasir-baru");
+    const loggedIn = await repo.login("kasir", "password-kasir-baru");
+    expect(loggedIn.id).toBe("USR-03");
+  });
+
   it("derives low stock from each product-location balance", async () => {
     const repo = await freshMockRepository();
     const products = await repo.listProducts();

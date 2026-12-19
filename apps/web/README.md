@@ -245,6 +245,12 @@ GraphQL.js, so an unknown field fails the test.
   no request. Resetting your own account also signs you out after the reset, so
   the dialog warns first and the temporary password stays visible without
   triggering a session-expiring refresh.
+- The Settings Akun tab lets any signed-in user change their own password with
+  `changePassword`: it checks the current password, enforces a minimum of 12
+  characters (rejecting the demo password), and confirms the new password on the
+  client. On success other sessions and device tokens are revoked while the
+  current session stays signed in; wrong-current-password and validation errors
+  stay in the form without clearing the session.
 - Queries do not retry auth, forbidden, validation, not-found, conflict, or
   origin-rejection errors. Network and 5xx failures retry at most twice with
   backoff. Mutations never retry automatically.
@@ -340,6 +346,7 @@ in `src/data/mutations.ts`:
 | cash-flow create                           | cash flows, finance report, dashboard                                                                                                                    |
 | user create/update/active/reset            | users, user detail, audit events                                                                                                                         |
 | store/receipt settings                     | store settings, receipt settings                                                                                                                         |
+| account password change                    | users, user detail, audit events, sessions                                                                                                               |
 | device approve/revoke, session revoke      | devices, sessions, audit events                                                                                                                          |
 
 ## Mutations, replay, and unknown outcomes
