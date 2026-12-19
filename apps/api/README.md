@@ -178,7 +178,8 @@ The seed creates one store's development data:
 
 - four staff accounts: `owner`, `admin`, `kasir`, `gudang`
 - the development password `tokojojo_dev`, hashed with Argon2id
-- three categories, six products with units and per-location thresholds
+- four categories, twelve products with units, costs, and per-location
+  thresholds
 - three suppliers
 - opening stock at `WAREHOUSE` and `STORE` via `ADJUSTMENT` movements
 

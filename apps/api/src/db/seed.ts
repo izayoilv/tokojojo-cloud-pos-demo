@@ -61,12 +61,14 @@ export const SEED_CATEGORY_IDS = [
   fixedUuid(201),
   fixedUuid(202),
   fixedUuid(203),
+  fixedUuid(204),
 ] as const;
 
 const seedCategories = [
   { id: SEED_CATEGORY_IDS[0], name: "Sembako" },
   { id: SEED_CATEGORY_IDS[1], name: "Minuman" },
   { id: SEED_CATEGORY_IDS[2], name: "Rumah Tangga" },
+  { id: SEED_CATEGORY_IDS[3], name: "Obat" },
 ];
 
 export const SEED_SUPPLIER_IDS = [
@@ -101,7 +103,7 @@ type SeedUnit = {
   unitName: string;
   conversionQty: number;
   sellingPrice: number;
-  barcode: string;
+  barcode: string | null;
 };
 
 type SeedProduct = {
@@ -110,6 +112,7 @@ type SeedProduct = {
   name: string;
   categoryId: string;
   baseUnit: string;
+  avgCost?: number;
   units: SeedUnit[];
   thresholds: { WAREHOUSE: number; STORE: number };
   opening: { WAREHOUSE: number; STORE: number };
@@ -122,6 +125,12 @@ export const SEED_PRODUCT_IDS = [
   fixedUuid(304),
   fixedUuid(305),
   fixedUuid(306),
+  fixedUuid(307),
+  fixedUuid(308),
+  fixedUuid(309),
+  fixedUuid(310),
+  fixedUuid(311),
+  fixedUuid(312),
 ] as const;
 
 const seedProducts: SeedProduct[] = [
@@ -247,6 +256,150 @@ const seedProducts: SeedProduct[] = [
     thresholds: { WAREHOUSE: 24, STORE: 12 },
     opening: { WAREHOUSE: 60, STORE: 24 },
   },
+  // The supplied EAN is shared by base and multipack units; product_units
+  // allows one barcode per row, so keep it on the base unit and null on packs.
+  {
+    id: SEED_PRODUCT_IDS[6],
+    sku: "8998667100206",
+    name: "Paramex",
+    categoryId: SEED_CATEGORY_IDS[3],
+    baseUnit: "pcs",
+    avgCost: 3_500,
+    units: [
+      {
+        id: fixedUuid(409),
+        unitName: "pcs",
+        conversionQty: 1,
+        sellingPrice: 4_000,
+        barcode: "8998667100206",
+      },
+      {
+        id: fixedUuid(410),
+        unitName: "box",
+        conversionQty: 50,
+        sellingPrice: 200_000,
+        barcode: null,
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 125, STORE: 125 },
+  },
+  {
+    id: SEED_PRODUCT_IDS[7],
+    sku: "8997021870014",
+    name: "Freshcare Citrus",
+    categoryId: SEED_CATEGORY_IDS[3],
+    baseUnit: "pcs",
+    avgCost: 11_500,
+    units: [
+      {
+        id: fixedUuid(411),
+        unitName: "pcs",
+        conversionQty: 1,
+        sellingPrice: 13_000,
+        barcode: "8997021870014",
+      },
+      {
+        id: fixedUuid(412),
+        unitName: "box",
+        conversionQty: 6,
+        sellingPrice: 78_000,
+        barcode: null,
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 6, STORE: 6 },
+  },
+  {
+    id: SEED_PRODUCT_IDS[8],
+    sku: "8999908000200",
+    name: "Bodrex Paracetamol",
+    categoryId: SEED_CATEGORY_IDS[3],
+    baseUnit: "papan",
+    avgCost: 3_750,
+    units: [
+      {
+        id: fixedUuid(413),
+        unitName: "papan",
+        conversionQty: 1,
+        sellingPrice: 5_000,
+        barcode: "8999908000200",
+      },
+      {
+        id: fixedUuid(414),
+        unitName: "pack",
+        conversionQty: 2,
+        sellingPrice: 9_000,
+        barcode: null,
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 10, STORE: 10 },
+  },
+  {
+    id: SEED_PRODUCT_IDS[9],
+    sku: "8997023760627",
+    name: "Teh Bubuk Prendak 1 kg",
+    categoryId: SEED_CATEGORY_IDS[1],
+    baseUnit: "pcs",
+    avgCost: 33_000,
+    units: [
+      {
+        id: fixedUuid(415),
+        unitName: "pcs",
+        conversionQty: 1,
+        sellingPrice: 36_000,
+        barcode: "8997023760627",
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 12, STORE: 12 },
+  },
+  {
+    id: SEED_PRODUCT_IDS[10],
+    sku: "8992759184013",
+    name: "Tisu Jolly Kotak 3000",
+    categoryId: SEED_CATEGORY_IDS[2],
+    baseUnit: "pcs",
+    avgCost: 2_800,
+    units: [
+      {
+        id: fixedUuid(416),
+        unitName: "pcs",
+        conversionQty: 1,
+        sellingPrice: 3_000,
+        barcode: "8992759184013",
+      },
+      {
+        id: fixedUuid(417),
+        unitName: "bal",
+        conversionQty: 10,
+        sellingPrice: 30_000,
+        barcode: null,
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 60, STORE: 60 },
+  },
+  {
+    id: SEED_PRODUCT_IDS[11],
+    sku: "8992759170580",
+    name: "Tisu Jolly Kotak 10000",
+    categoryId: SEED_CATEGORY_IDS[2],
+    baseUnit: "pcs",
+    avgCost: 9_000,
+    units: [
+      {
+        id: fixedUuid(418),
+        unitName: "pcs",
+        conversionQty: 1,
+        sellingPrice: 10_000,
+        barcode: "8992759170580",
+      },
+    ],
+    thresholds: { WAREHOUSE: 0, STORE: 0 },
+    opening: { WAREHOUSE: 13, STORE: 12 },
+  },
 ];
 
 export type OpeningStock = {
@@ -341,13 +494,15 @@ export async function seedDatabase(client: postgres.Sql = sql): Promise<void> {
         )
         values (
           ${product.id}, ${product.sku}, ${product.name},
-          ${product.categoryId}, ${product.baseUnit}, 0, true
+          ${product.categoryId}, ${product.baseUnit},
+          ${product.avgCost ?? 0}, true
         )
         on conflict (id) do update set
           sku = excluded.sku,
           name = excluded.name,
           category_id = excluded.category_id,
           base_unit = excluded.base_unit,
+          avg_cost = excluded.avg_cost,
           is_active = excluded.is_active,
           updated_at = now()`;
 
