@@ -515,11 +515,11 @@ describe("unit editor defaults and guards", () => {
     );
     const conversion = conversions[1]!;
     conversion.focus();
-    conversion.value = "12";
+    conversion.value = "24";
     conversion.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(10);
     expect(document.activeElement).toBe(conversion);
-    expect(conversion.value).toBe("12");
+    expect(conversion.value).toBe("24");
   });
 
   it("blocks deleting the only base unit until another unit becomes conversion 1", async () => {
