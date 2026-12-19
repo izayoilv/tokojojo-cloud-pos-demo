@@ -50,7 +50,7 @@ export function StockDonut(props: { slices: DonutSlice[] }) {
                 stroke-dasharray={`${slice.length} ${CIRCUMFERENCE - slice.length}`}
                 stroke-dashoffset={-slice.offset}
               >
-                <title>{`${slice.label}: ${slice.value} SKU`}</title>
+                <title>{`${slice.label}: ${slice.value} saldo stok`}</title>
               </circle>
             </Show>
           )}
@@ -74,7 +74,7 @@ export function StockDonut(props: { slices: DonutSlice[] }) {
             font-weight="700"
             fill="var(--tj-ink-muted)"
           >
-            SKU
+            saldo stok
           </text>
         </g>
       </svg>

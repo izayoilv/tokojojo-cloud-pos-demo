@@ -98,6 +98,60 @@ afterEach(() => {
 });
 
 describe("dashboard section isolation", () => {
+  it("shows the margin card without a target footer", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        cogsTotal: 12000,
+        grossProfit: 10500,
+        marginPercent: 46.67,
+        hppPercent: 53.33,
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    const label = [...root.querySelectorAll("div")].find(
+      (element) =>
+        element.children.length === 0 &&
+        element.textContent?.trim() === "Margin",
+    );
+    expect(label).toBeDefined();
+    const card = label!.parentElement!;
+    expect(card.textContent).toContain("46,7%");
+    expect(card.textContent).not.toContain("Target 30%");
+    expect(card.children).toHaveLength(2);
+  });
+
+  it("labels the stock status donut total as stock balances", async () => {
+    mocks.role = "OWNER";
+    mocks.summary.mockResolvedValue(
+      summary({
+        stockStatus: { aman: 2, menipis: 1, habis: 0 },
+      }),
+    );
+    mocks.payables.mockResolvedValue([]);
+    mocks.transfers.mockResolvedValue([]);
+    mocks.opnames.mockResolvedValue([]);
+
+    const root = mount();
+    await wait(200);
+
+    const donut = root.querySelector('svg[aria-label="Komposisi status stok"]');
+    expect(donut).not.toBeNull();
+    expect(donut!.textContent).toContain("saldo stok");
+    expect(donut!.textContent).not.toContain("SKU");
+    const titles = [...donut!.querySelectorAll("title")].map(
+      (element) => element.textContent ?? "",
+    );
+    expect(titles).toContain("Aman: 2 saldo stok");
+    expect(titles).toContain("Menipis: 1 saldo stok");
+  });
+
   it("keeps the page alive when one gated section fails and renders null cost as unavailable", async () => {
     mocks.role = "OWNER";
     mocks.summary.mockResolvedValue(summary());

@@ -100,7 +100,7 @@ function LinkButton(props: {
 function KpiCard(props: {
   label: string;
   value: string;
-  foot: string;
+  foot?: string;
   tone?: "default" | "success" | "warning";
 }) {
   return (
@@ -119,9 +119,11 @@ function KpiCard(props: {
       >
         {props.value}
       </div>
-      <div class="mt-2 border-t border-line pt-2 text-xs text-ink-muted">
-        {props.foot}
-      </div>
+      <Show when={props.foot}>
+        <div class="mt-2 border-t border-line pt-2 text-xs text-ink-muted">
+          {props.foot}
+        </div>
+      </Show>
     </Panel>
   );
 }
@@ -349,7 +351,6 @@ export function DashboardPage() {
                         ? "—"
                         : formatPercent(data()!.marginPercent!)
                     }
-                    foot="Target 30%"
                   />
                 </Show>
               </div>

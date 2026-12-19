@@ -513,7 +513,7 @@ export function SalesPage() {
                 </div>
                 <div>
                   <div class="text-xs text-ink-muted">Status</div>
-                  <b>{sale().status}</b>
+                  <b>{statusLabel[sale().status]}</b>
                 </div>
                 <div>
                   <div class="text-xs text-ink-muted">Dibayar</div>

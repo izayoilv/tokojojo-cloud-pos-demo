@@ -515,4 +515,22 @@ describe("sale return form", () => {
     expect(document.body.textContent).toContain("refund Rp 10.000");
     expect(document.body.textContent).not.toContain("total bersih");
   });
+
+  it("uses the localized status label in the sale detail drawer", async () => {
+    const root = mount();
+    await wait(80);
+    click(
+      [...root.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Detail",
+      )!,
+    );
+    await wait(60);
+
+    const drawer = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((dialog) => dialog.textContent?.includes("Invoice POS-1"));
+    expect(drawer).toBeDefined();
+    expect(drawer!.textContent).toContain("Selesai");
+    expect(drawer!.textContent).not.toContain("COMPLETED");
+  });
 });
