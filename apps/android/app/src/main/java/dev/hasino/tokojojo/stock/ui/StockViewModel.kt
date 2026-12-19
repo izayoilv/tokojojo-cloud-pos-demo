@@ -98,6 +98,7 @@ data class StockUiState(
     val drafts: List<StockDraft> = emptyList(),
     val submittingOperations: Set<StockDraftOperation> = emptySet(),
     val submittingTransferIds: Set<String> = emptySet(),
+    val submittingTransferActions: Map<String, TransferActionKind> = emptyMap(),
     val submittingDraftIds: Set<String> = emptySet(),
     val canWriteStock: Boolean = false,
     val logoutPrompt: Boolean = false,
@@ -120,6 +121,11 @@ data class StockUiState(
 )
 
 private val STOCK_WRITE_ROLES = setOf("OWNER", "ADMIN", "WAREHOUSE")
+
+enum class TransferActionKind {
+    COMPLETE,
+    CANCEL,
+}
 
 private sealed interface MutationGuardKey {
     data class DraftOperation(
@@ -158,6 +164,7 @@ class StockViewModel(
 
     private val mutationGuardLock = Any()
     private val activeMutationGuards = mutableMapOf<MutationGuardKey, Any>()
+    private val activeTransferActions = mutableMapOf<MutationGuardKey.TransferAction, TransferActionKind>()
     private val activeDraftTokens = mutableMapOf<String, Any>()
 
     private var consecutiveSigningFailures: Int = 0
@@ -356,6 +363,7 @@ class StockViewModel(
                 drafts = emptyList(),
                 submittingOperations = emptySet(),
                 submittingTransferIds = emptySet(),
+                submittingTransferActions = emptyMap(),
                 submittingDraftIds = emptySet(),
                 canWriteStock = false,
                 logoutPrompt = false,
@@ -395,6 +403,7 @@ class StockViewModel(
                 drafts = emptyList(),
                 submittingOperations = emptySet(),
                 submittingTransferIds = emptySet(),
+                submittingTransferActions = emptyMap(),
                 submittingDraftIds = emptySet(),
                 canWriteStock = user.role in STOCK_WRITE_ROLES && (device ?: it.device).status == DeviceStatus.APPROVED,
                 logoutPrompt = false,
@@ -433,6 +442,7 @@ class StockViewModel(
                 drafts = emptyList(),
                 submittingOperations = emptySet(),
                 submittingTransferIds = emptySet(),
+                submittingTransferActions = emptyMap(),
                 submittingDraftIds = emptySet(),
                 canWriteStock = false,
                 logoutPrompt = false,
@@ -1236,7 +1246,11 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Selesaikan mutasi saat online.") }
             return
         }
-        val guard = acquireMutationGuard(MutationGuardKey.TransferAction(id)) ?: return
+        val guard =
+            acquireMutationGuard(
+                MutationGuardKey.TransferAction(id),
+                TransferActionKind.COMPLETE,
+            ) ?: return
         launchGuardedMutation(guard) {
             try {
                 when (val result = repository.completeTransfer(stockSession(session), id)) {
@@ -1271,7 +1285,11 @@ class StockViewModel(
             _uiState.update { it.copy(message = "Batalkan mutasi saat online.") }
             return
         }
-        val guard = acquireMutationGuard(MutationGuardKey.TransferAction(id)) ?: return
+        val guard =
+            acquireMutationGuard(
+                MutationGuardKey.TransferAction(id),
+                TransferActionKind.CANCEL,
+            ) ?: return
         launchGuardedMutation(guard) {
             try {
                 when (val result = repository.cancelTransfer(stockSession(session), id)) {
@@ -1417,13 +1435,20 @@ class StockViewModel(
             activeMutationGuards.containsKey(key)
         }
 
-    private fun acquireMutationGuard(key: MutationGuardKey): MutationGuard? =
+    private fun acquireMutationGuard(
+        key: MutationGuardKey,
+        transferAction: TransferActionKind? = null,
+    ): MutationGuard? =
         synchronized(mutationGuardLock) {
             if (activeMutationGuards.containsKey(key)) {
                 null
             } else {
                 val token = Any()
                 activeMutationGuards[key] = token
+                if (key is MutationGuardKey.TransferAction) {
+                    requireNotNull(transferAction)
+                    activeTransferActions[key] = transferAction
+                }
                 publishMutationGuardsLocked()
                 MutationGuard(key, token)
             }
@@ -1434,6 +1459,7 @@ class StockViewModel(
             if (activeMutationGuards[guard.key] === guard.token) {
                 activeMutationGuards.remove(guard.key)
                 activeDraftTokens.entries.removeAll { it.value === guard.token }
+                (guard.key as? MutationGuardKey.TransferAction)?.let { activeTransferActions.remove(it) }
                 publishMutationGuardsLocked()
             }
         }
@@ -1441,8 +1467,13 @@ class StockViewModel(
 
     private fun clearMutationGuards() {
         synchronized(mutationGuardLock) {
-            if (activeMutationGuards.isNotEmpty() || activeDraftTokens.isNotEmpty()) {
+            if (
+                activeMutationGuards.isNotEmpty() ||
+                activeTransferActions.isNotEmpty() ||
+                activeDraftTokens.isNotEmpty()
+            ) {
                 activeMutationGuards.clear()
+                activeTransferActions.clear()
                 activeDraftTokens.clear()
                 publishMutationGuardsLocked()
             }
@@ -1460,11 +1491,16 @@ class StockViewModel(
                 .filterIsInstance<MutationGuardKey.TransferAction>()
                 .map { it.id }
                 .toSet()
+        val transferActions =
+            activeTransferActions
+                .filterKeys { it in activeMutationGuards }
+                .mapKeys { it.key.id }
         val draftIds = activeDraftTokens.keys.toSet()
         _uiState.update {
             it.copy(
                 submittingOperations = operations,
                 submittingTransferIds = transferIds,
+                submittingTransferActions = transferActions,
                 submittingDraftIds = draftIds,
             )
         }

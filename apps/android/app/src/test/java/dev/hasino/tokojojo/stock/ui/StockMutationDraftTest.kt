@@ -1249,6 +1249,233 @@ class StockMutationDraftTest {
         }
 
     @Test
+    fun `cancel transfer in flight shows CANCEL and locks complete and second cancel`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { blockCancel = CompletableDeferred() }
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-001" }
+            repository.sentOperations.clear()
+
+            repeat(2) { vm.cancelTransfer(transfer.id) }
+            vm.completeTransfer(transfer.id)
+            runCurrent()
+
+            assertEquals(
+                mapOf(transfer.id to TransferActionKind.CANCEL),
+                vm.uiState.value.submittingTransferActions,
+            )
+            assertEquals(setOf(transfer.id), vm.uiState.value.submittingTransferIds)
+            assertEquals(listOf("cancelTransfer"), repository.sentOperations)
+
+            repository.blockCancel?.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+            assertEquals(
+                "CANCELLED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+        }
+
+    @Test
+    fun `complete transfer in flight shows COMPLETE and locks cancel and second complete`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { blockComplete = CompletableDeferred() }
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-001" }
+            repository.sentOperations.clear()
+
+            repeat(2) { vm.completeTransfer(transfer.id) }
+            vm.cancelTransfer(transfer.id)
+            runCurrent()
+
+            assertEquals(
+                mapOf(transfer.id to TransferActionKind.COMPLETE),
+                vm.uiState.value.submittingTransferActions,
+            )
+            assertEquals(setOf(transfer.id), vm.uiState.value.submittingTransferIds)
+            assertEquals(listOf("completeTransfer"), repository.sentOperations)
+
+            repository.blockComplete?.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+            assertEquals(
+                "COMPLETED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+        }
+
+    @Test
+    fun `cancel transfer guard releases after error so retry uses CANCEL`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { cancelError = AppError.ValidationFailed }
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-001" }
+
+            vm.cancelTransfer(transfer.id)
+            advanceUntilIdle()
+
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+            assertEquals(
+                "PENDING",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+
+            repository.cancelError = null
+            vm.cancelTransfer(transfer.id)
+            assertEquals(
+                mapOf(transfer.id to TransferActionKind.CANCEL),
+                vm.uiState.value.submittingTransferActions,
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                "CANCELLED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+            assertEquals(2, repository.sentOperations.count { it == "cancelTransfer" })
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `logout clears transfer action and next session can acquire it again`() =
+        runTest {
+            val repository = FakeStockServerRepository().apply { blockCancel = CompletableDeferred() }
+            val vm = viewModel(this, repository)
+            vm.login("gudang", "tokojojo123")
+            advanceUntilIdle()
+            assertTrue(
+                vm.createTransfer(
+                    Location.WAREHOUSE,
+                    Location.STORE,
+                    listOf(TransferLine("PRD-001", "U-001", BigDecimal.ONE)),
+                ),
+            )
+            advanceUntilIdle()
+            val transfer =
+                vm.uiState.value.transfers
+                    .first { it.status == "PENDING" && it.lines.single().productId == "PRD-001" }
+            val oldGate = repository.blockCancel!!
+            vm.cancelTransfer(transfer.id)
+            runCurrent()
+            assertEquals(
+                mapOf(transfer.id to TransferActionKind.CANCEL),
+                vm.uiState.value.submittingTransferActions,
+            )
+
+            vm.logout()
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+
+            val newGate = CompletableDeferred<Unit>()
+            repository.blockCancel = newGate
+            vm.login("admin", "tokojojo123")
+            advanceUntilIdle()
+            vm.cancelTransfer(transfer.id)
+            runCurrent()
+            assertEquals(
+                mapOf(transfer.id to TransferActionKind.CANCEL),
+                vm.uiState.value.submittingTransferActions,
+            )
+            newGate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+
+            oldGate.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(
+                vm.uiState.value.submittingTransferActions
+                    .isEmpty(),
+            )
+            assertTrue(
+                vm.uiState.value.submittingTransferIds
+                    .isEmpty(),
+            )
+            assertEquals(
+                "CANCELLED",
+                vm.uiState.value.transfers
+                    .first { it.id == transfer.id }
+                    .status,
+            )
+        }
+
+    @Test
     fun `rapid double submit opname only sends one request`() =
         runTest {
             val repository = FakeStockServerRepository()

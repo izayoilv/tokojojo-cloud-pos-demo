@@ -19,6 +19,8 @@ class FakeStockServerRepository : StockRepository {
     var adjustError: AppError? = null
     var adjustThrowable: Throwable? = null
     var blockAdjust: CompletableDeferred<Unit>? = null
+    var blockComplete: CompletableDeferred<Unit>? = null
+    var blockCancel: CompletableDeferred<Unit>? = null
     var transferError: AppError? = null
     var transferThrowable: Throwable? = null
     var opnameError: AppError? = null
@@ -188,6 +190,7 @@ class FakeStockServerRepository : StockRepository {
         id: String,
     ): StockResult<Transfer> {
         sentOperations += "completeTransfer"
+        blockComplete?.await()
         completeError?.let { throw it }
         val transfer = transfers.firstOrNull { it.id == id } ?: throw AppError.NotFound
         if (transfer.status == "COMPLETED") return StockResult.Success(transfer)
@@ -202,6 +205,7 @@ class FakeStockServerRepository : StockRepository {
         id: String,
     ): StockResult<Transfer> {
         sentOperations += "cancelTransfer"
+        blockCancel?.await()
         cancelError?.let { throw it }
         val transfer = transfers.firstOrNull { it.id == id } ?: throw AppError.NotFound
         if (transfer.status == "CANCELLED") return StockResult.Success(transfer)

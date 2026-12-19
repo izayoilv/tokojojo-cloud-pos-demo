@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -41,6 +42,7 @@ import dev.hasino.tokojojo.stock.data.StockDraftOperation
 import dev.hasino.tokojojo.stock.data.Transfer
 import dev.hasino.tokojojo.stock.data.TransferLine
 import dev.hasino.tokojojo.stock.ui.StockUiState
+import dev.hasino.tokojojo.stock.ui.TransferActionKind
 import dev.hasino.tokojojo.stock.ui.components.EmptyState
 import dev.hasino.tokojojo.stock.ui.components.FieldLabel
 import dev.hasino.tokojojo.stock.ui.components.InfoBanner
@@ -59,8 +61,27 @@ import dev.hasino.tokojojo.stock.ui.theme.LocalTokoColors
 import dev.hasino.tokojojo.stock.ui.theme.PlusJakarta
 import java.math.BigDecimal
 
-internal fun transferAddLineQuantityError(raw: String): String? =
-    quantityInputError(raw, allowZero = false)
+internal fun transferAddLineQuantityError(raw: String): String? = quantityInputError(raw, allowZero = false)
+
+internal data class TransferActionButtonState(
+    val completeLoading: Boolean,
+    val completeEnabled: Boolean,
+    val cancelLoading: Boolean,
+    val cancelEnabled: Boolean,
+)
+
+internal fun transferActionButtonState(
+    canWrite: Boolean,
+    submittingAction: TransferActionKind?,
+): TransferActionButtonState {
+    val locked = submittingAction != null
+    return TransferActionButtonState(
+        completeLoading = submittingAction == TransferActionKind.COMPLETE,
+        completeEnabled = canWrite && !locked,
+        cancelLoading = submittingAction == TransferActionKind.CANCEL,
+        cancelEnabled = canWrite && !locked,
+    )
+}
 
 @Composable
 fun TransferScreen(
@@ -117,7 +138,7 @@ fun TransferScreen(
                 TransferRow(
                     transfer = transfer,
                     canWrite = state.canWriteStock,
-                    submitting = transfer.id in state.submittingTransferIds,
+                    submittingAction = state.submittingTransferActions[transfer.id],
                     onComplete = { onComplete(transfer.id) },
                     onCancel = { onCancel(transfer.id) },
                 )
@@ -130,11 +151,12 @@ fun TransferScreen(
 private fun TransferRow(
     transfer: Transfer,
     canWrite: Boolean,
-    submitting: Boolean,
+    submittingAction: TransferActionKind?,
     onComplete: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val colors = LocalTokoColors.current
+    val buttons = transferActionButtonState(canWrite, submittingAction)
     TokoCard {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -186,13 +208,13 @@ private fun TransferRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { if (!submitting) onComplete() },
-                        enabled = canWrite && !submitting,
+                        onClick = { if (buttons.completeEnabled) onComplete() },
+                        enabled = buttons.completeEnabled,
                         modifier = Modifier.weight(1f).height(Dimens.controlHeight),
                         shape = RoundedCornerShape(Dimens.radiusSm),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
                     ) {
-                        if (submitting) {
+                        if (buttons.completeLoading) {
                             CircularProgressIndicator(
                                 color = colors.onPrimary,
                                 strokeWidth = 2.dp,
@@ -202,14 +224,51 @@ private fun TransferRow(
                             Text("Selesaikan", fontFamily = PlusJakarta, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    SecondaryButton(
+                    TransferActionSecondaryButton(
                         text = "Batalkan",
-                        onClick = { if (!submitting) onCancel() },
-                        enabled = canWrite && !submitting,
+                        onClick = { if (buttons.cancelEnabled) onCancel() },
+                        enabled = buttons.cancelEnabled,
+                        loading = buttons.cancelLoading,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TransferActionSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+) {
+    val colors = LocalTokoColors.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled && !loading,
+        modifier = modifier.fillMaxWidth().height(Dimens.controlHeight),
+        shape = RoundedCornerShape(Dimens.radiusSm),
+        border = BorderStroke(1.dp, colors.lineControl),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                color = colors.ink,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp),
+            )
+        } else {
+            Text(
+                text,
+                fontFamily = PlusJakarta,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
