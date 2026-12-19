@@ -400,6 +400,68 @@ describe("mock dashboard stock balances", () => {
     expect(result.refundMethod).toBe("QRIS");
   });
 
+  it("uses the refund method and shift owner when computing expected cash", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    const sales = await repo.listSales();
+    const saleFor = (method: "TUNAI" | "QRIS") =>
+      sales.find(
+        (entry) =>
+          entry.status === "COMPLETED" &&
+          entry.method === method &&
+          entry.items.some((item) => item.quantity > item.returned),
+      )!;
+    const cashSale = saleFor("TUNAI");
+    const qrisSale = saleFor("QRIS");
+    const lineFor = (sale: typeof cashSale) => {
+      const item = sale.items.find((entry) => entry.quantity > entry.returned)!;
+      return { saleItemId: item.id, qty: "1" };
+    };
+
+    const opened = await repo.openShift(100000);
+    await repo.createSaleReturn({
+      saleId: cashSale.id,
+      items: [lineFor(cashSale)],
+      reason: "Rusak",
+      refundMethod: "QRIS",
+    });
+    const cashRefund = await repo.createSaleReturn({
+      saleId: qrisSale.id,
+      items: [lineFor(qrisSale)],
+      reason: "Rusak",
+      refundMethod: "TUNAI",
+    });
+    const closed = await repo.closeShift(
+      opened.id,
+      100000 - cashRefund.cashRefund,
+    );
+    expect(cashRefund.cashRefund).toBeGreaterThan(0);
+    expect(closed.expectedCash).toBe(100000 - cashRefund.cashRefund);
+  });
+
+  it("scopes mock manual cash flows to the active user's shift", async () => {
+    const repo = await freshMockRepository();
+    await repo.login("owner", "tokojojo123");
+    const ownerShift = await repo.openShift(100000);
+    await repo.login("kasir", "tokojojo123");
+    const cashierShift = await repo.openShift(50000);
+    await repo.login("owner", "tokojojo123");
+    await repo.createCashFlow({
+      time: new Date().toISOString(),
+      type: "IN",
+      category: "Tambahan kas",
+      method: "TUNAI",
+      amount: 25000,
+      reference: "OWNER-ONLY",
+    });
+
+    const closedOwner = await repo.closeShift(ownerShift.id, 125000);
+    expect(closedOwner.expectedCash).toBe(125000);
+    await repo.login("kasir", "tokojojo123");
+    const closedCashier = await repo.closeShift(cashierShift.id, 50000);
+    expect(closedCashier.expectedCash).toBe(50000);
+  });
+
   it("requires an open shift for cash refunds and subtracts refunds from expected cash", async () => {
     const repo = await freshMockRepository();
     await repo.login("owner", "tokojojo123");
